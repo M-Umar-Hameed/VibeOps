@@ -1,0 +1,284 @@
+import { describe, it, expect, beforeEach, afterEach } from "vitest";
+import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { execFileSync } from "node:child_process";
+import { startPipeline, awaitRun, getRunOutput } from "../src/forge/runs.js";
+import { branchName, ensureSandbox, forgeCommit, diskSpaceReader } from "../src/forge/sandbox.js";
+import { createActor } from "../src/services/actors.js";
+import { createProject } from "../src/services/projects.js";
+import { createTicket, updateTicket } from "../src/services/tickets.js";
+import { addComment } from "../src/services/comments.js";
+import { withSetting } from "./helpers/settings.js";
+import type { RelayConfig } from "../src/relay/config.js";
+
+process.env.EMBED_PROVIDER = "fake";
+
+const MULTI_STEP_PLAN = [
+  "### Step 1: Create module A",
+  "Create `src/a.ts` exporting `a`.",
+  "",
+  "### Step 2: Create module B",
+  "Create `src/b.ts` exporting `b`.",
+  "",
+  "Files: src/a.ts, src/b.ts",
+].join("\n");
+
+const STUB_SOURCE = `
+import { appendFileSync, mkdirSync, writeFileSync } from "node:fs";
+import { dirname, join } from "node:path";
+
+if (process.argv.includes("--version")) {
+  console.log("step-stub 1.0.0");
+  process.exit(0);
+}
+
+const prompt = process.argv[2] ?? "";
+const logPath = process.env.STEP_CALLS_LOG;
+const record = (role) => {
+  if (logPath) appendFileSync(logPath, JSON.stringify({ role, prompt, cwd: process.cwd() }) + "\\n");
+};
+
+const writeRel = (rel, content) => {
+  const full = join(process.cwd(), rel);
+  mkdirSync(dirname(full), { recursive: true });
+  writeFileSync(full, content);
+};
+
+if (prompt.includes("Implement this plan")) {
+  record("work");
+  if (prompt.includes("CURRENT TASK: Step 1 of 2 ONLY")) {
+    writeRel("src/a.ts", "export const a = 1;\\n");
+  } else if (prompt.includes("CURRENT TASK: Step 2 of 2 ONLY")) {
+    writeRel("src/b.ts", "export const b = 2;\\n");
+  } else if (prompt.includes("REWORK INSTRUCTIONS")) {
+    writeRel("src/b.ts", "export const b = 22;\\n");
+  } else {
+    writeRel("src/a.ts", "export const a = 1;\\n");
+    writeRel("src/b.ts", "export const b = 2;\\n");
+  }
+  console.log("implemented\\nREPORT: done");
+} else if (prompt.includes("VERDICT:")) {
+  record("review");
+  if (prompt.includes("src/a.ts") && prompt.includes("src/b.ts")) {
+    console.log("reviewed combined diff\\nVERDICT: PASS");
+  } else {
+    console.log("missing expected diff files\\nVERDICT: FAIL\\n- missing files");
+  }
+} else {
+  record("plan");
+  console.log(${JSON.stringify(MULTI_STEP_PLAN)});
+}
+`;
+
+function initRepo(): string {
+  const dir = mkdtempSync(join(tmpdir(), "forge-slm-base-"));
+  const g = (...a: string[]) => execFileSync("git", a, { cwd: dir });
+  g("init", "-b", "main");
+  g("config", "user.email", "t@t");
+  g("config", "user.name", "t");
+  writeFileSync(join(dir, "readme.md"), "base\n");
+  g("add", "-A");
+  g("commit", "-m", "base");
+  return dir;
+}
+
+function uniq(prefix: string): string {
+  return `${prefix}-${Date.now()}-${Math.random().toString(36).slice(2)}`;
+}
+
+async function seedTicket(title: string) {
+  const { actor } = await createActor({ name: uniq("slm-actor"), kind: "human", role: "admin" });
+  const project = await createProject({ key: uniq("slm-proj"), name: "SLM" });
+  const ticket = await createTicket(actor.id, { projectId: project.id, title });
+  return { actorId: actor.id, ticket };
+}
+
+type CallRecord = { role: "plan" | "work" | "review"; prompt: string; cwd: string };
+
+let workdir: string;
+let sandboxRoot: string;
+let scratchDir: string;
+let stubPath: string;
+let callsLogPath: string;
+
+const realDiskRead = diskSpaceReader.read;
+
+beforeEach(() => {
+  workdir = initRepo();
+  sandboxRoot = mkdtempSync(join(tmpdir(), "forge-slm-sbx-"));
+  scratchDir = mkdtempSync(join(tmpdir(), "forge-slm-stub-"));
+  stubPath = join(scratchDir, "step-stub.mjs");
+  callsLogPath = join(scratchDir, "calls.jsonl");
+  writeFileSync(stubPath, STUB_SOURCE);
+  process.env.VIBEOPS_SANDBOX_ROOT = sandboxRoot;
+  diskSpaceReader.read = () => ({ freeBytes: 1e12, totalBytes: 2e12 });
+});
+
+afterEach(() => {
+  delete process.env.VIBEOPS_SANDBOX_ROOT;
+  diskSpaceReader.read = realDiskRead;
+  rmSync(workdir, { recursive: true, force: true });
+  rmSync(sandboxRoot, { recursive: true, force: true });
+  rmSync(scratchDir, { recursive: true, force: true });
+});
+
+function relayConfig(): RelayConfig {
+  const agentBase = {
+    cmd: [process.execPath, stubPath, "{prompt}", "--model", "{model}"],
+    roles: ["plan", "work", "review"],
+    env: { STEP_CALLS_LOG: callsLogPath },
+  };
+  return {
+    workdir,
+    agents: {
+      fake: {
+        ...agentBase,
+        models: [{ name: "smart", tier: "expensive", quality: 5 }],
+      },
+      deepseek: {
+        ...agentBase,
+        models: [{ name: "deepseek-9b", tier: "cheap", quality: 3 }],
+      },
+      custom: {
+        ...agentBase,
+        models: [{ name: "deepseek-9b", tier: "cheap", quality: 3 }],
+      },
+    },
+  };
+}
+
+function readCalls(): CallRecord[] {
+  return readFileSync(callsLogPath, "utf-8")
+    .trim()
+    .split("\n")
+    .filter(Boolean)
+    .map((line) => JSON.parse(line) as CallRecord);
+}
+
+describe("forge SLM step-by-step runner", () => {
+  it("executes multi-step plans one session per step for SLM workers and commits between steps", async () => {
+    const { actorId, ticket } = await seedTicket("SLM multi-step");
+    const { runId } = await startPipeline(actorId, relayConfig(), {
+      ticketId: ticket.id,
+      planAgent: "fake",
+      workAgent: "deepseek",
+      reviewAgent: "fake",
+    });
+    await awaitRun(runId);
+
+    expect(getRunOutput(runId, 0)?.status).toBe("passed");
+
+    const calls = readCalls();
+    const workCalls = calls.filter((c) => c.role === "work");
+    const reviewCalls = calls.filter((c) => c.role === "review");
+    expect(workCalls).toHaveLength(2);
+    expect(reviewCalls).toHaveLength(1);
+
+    const planSliceOf = (prompt: string) =>
+      prompt.split("\nPlan:\n")[1]?.split(/\n(?:Memory|Relevant knowledge):/)[0] ?? "";
+
+    const step1Plan = planSliceOf(workCalls[0].prompt);
+    expect(step1Plan).toContain("CURRENT TASK: Step 1 of 2 ONLY");
+    expect(step1Plan).toContain("Files: src/a.ts");
+    expect(step1Plan).not.toContain("src/b.ts");
+
+    expect(workCalls[1].prompt).toContain("CURRENT TASK: Step 2 of 2 ONLY");
+    expect(workCalls[1].prompt).toContain("Completed steps: 1");
+    expect(workCalls[1].prompt).toContain("Already changed files: src/a.ts");
+    expect(workCalls[1].prompt).toContain("Files: src/b.ts");
+
+    const commitSubjects = execFileSync(
+      "git",
+      ["log", "--format=%s", `main..${branchName(ticket.id)}`],
+      { cwd: workdir, encoding: "utf-8" },
+    );
+    expect(commitSubjects).toContain("(step 1/2)");
+    expect(commitSubjects).toContain("(step 2/2)");
+
+    expect(reviewCalls[0].prompt).toContain("src/a.ts");
+    expect(reviewCalls[0].prompt).toContain("src/b.ts");
+  });
+
+  it("activates step-by-step execution when a custom lane runs a deepseek-9b model", async () => {
+    const { actorId, ticket } = await seedTicket("SLM custom model");
+    const { runId } = await startPipeline(actorId, relayConfig(), {
+      ticketId: ticket.id,
+      planAgent: "fake",
+      workAgent: "custom",
+      workModel: "deepseek-9b",
+      reviewAgent: "fake",
+    });
+    await awaitRun(runId);
+
+    expect(getRunOutput(runId, 0)?.status).toBe("passed");
+    const workCalls = readCalls().filter((c) => c.role === "work");
+    expect(workCalls).toHaveLength(2);
+  });
+
+  it("disables step-by-step execution when forge.slmStepByStep is false", async () => {
+    await withSetting("forge.slmStepByStep", "false", async () => {
+      const { actorId, ticket } = await seedTicket("SLM step mode disabled");
+      const { runId } = await startPipeline(actorId, relayConfig(), {
+        ticketId: ticket.id,
+        planAgent: "fake",
+        workAgent: "deepseek",
+        reviewAgent: "fake",
+      });
+      await awaitRun(runId);
+
+      expect(getRunOutput(runId, 0)?.status).toBe("passed");
+      const workCalls = readCalls().filter((c) => c.role === "work");
+      expect(workCalls).toHaveLength(1);
+      expect(workCalls[0].prompt).not.toContain("CURRENT TASK: Step 1 of 2 ONLY");
+      expect(workCalls[0].prompt).toContain("### Step 1: Create module A");
+      expect(workCalls[0].prompt).toContain("### Step 2: Create module B");
+    });
+  });
+
+  it("runs a single full-plan session for non-SLM frontier workers", async () => {
+    const { actorId, ticket } = await seedTicket("Frontier single session");
+    const { runId } = await startPipeline(actorId, relayConfig(), {
+      ticketId: ticket.id,
+      planAgent: "fake",
+      workAgent: "fake",
+      workModel: "smart",
+      reviewAgent: "fake",
+    });
+    await awaitRun(runId);
+
+    expect(getRunOutput(runId, 0)?.status).toBe("passed");
+    const workCalls = readCalls().filter((c) => c.role === "work");
+    expect(workCalls).toHaveLength(1);
+    expect(workCalls[0].prompt).not.toContain("CURRENT TASK: Step 1 of 2 ONLY");
+    expect(workCalls[0].prompt).toContain("### Step 1: Create module A");
+    expect(workCalls[0].prompt).toContain("### Step 2: Create module B");
+  });
+
+  it("runs rework passes once with rework instructions rather than step-by-step", async () => {
+    const { actorId, ticket } = await seedTicket("SLM rework single pass");
+    const sbx = await ensureSandbox(workdir, ticket.id);
+    mkdirSync(join(sbx, "src"), { recursive: true });
+    writeFileSync(join(sbx, "src", "a.ts"), "export const a = 1;\n");
+    await forgeCommit(ticket.id, "prior step 1");
+
+    await addComment(actorId, ticket.id, MULTI_STEP_PLAN, "plan");
+    await addComment(actorId, ticket.id, "Fix src/b.ts export.\nVERDICT: FAIL\n- implement src/b.ts", "review");
+    await updateTicket(actorId, ticket.id, ticket.version, { status: "planned" });
+
+    const { runId } = await startPipeline(actorId, relayConfig(), {
+      ticketId: ticket.id,
+      planAgent: "fake",
+      workAgent: "deepseek",
+      reviewAgent: "fake",
+    });
+    await awaitRun(runId);
+
+    expect(getRunOutput(runId, 0)?.status).toBe("passed");
+    const workCalls = readCalls().filter((c) => c.role === "work");
+    expect(workCalls).toHaveLength(1);
+    expect(workCalls[0].prompt).toContain("REWORK INSTRUCTIONS");
+    expect(workCalls[0].prompt).toContain("Fix src/b.ts export.");
+    expect(workCalls[0].prompt).not.toContain("CURRENT TASK: Step 1 of 2 ONLY");
+  });
+});

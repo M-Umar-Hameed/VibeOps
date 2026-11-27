@@ -1,4 +1,5 @@
 import { isSlmWorker, evaluateTaskSizing, atomicDirective } from "./sizing.js";
+import { parsePlanSteps, formatStepPlanSlice } from "./plan-steps.js";
 import { join } from "node:path";
 import { execFileSync } from "node:child_process";
 import { type RelayConfig, type RelayAgent } from "../relay/config.js";
@@ -324,22 +325,9 @@ export async function pipeline(
     };
   }
 
+  const hasExportTo = !!parseExportTo(ticket.body ?? "");
   const workChecks = resolveChecks(await getSetting(`forge.checks.${ticket.projectId}`), sandbox, await getSetting("forge.checks"));
   const workCheckCmds = workChecks.map((c) => typeof c === "string" ? c : c.cmd);
-  const workPrompt = composeWorkPrompt({
-    ticket, plan, knowledge, workdir: sandbox, memory,
-    skills: selectedSkills.bodies,
-    operatorEvidence: workEv.length ? workEv : undefined,
-    allowedCommands: (await loadWall(ticket.projectId, true, sandbox)).allowed,
-    checks: workCheckCmds,
-    rework,
-  })
-    // No lessons clause here: A/B'd 2026-08-12 (docs/findings/2026-08-12-lessons-clause-ab.md).
-    // On work prompts the doc measured inert - identical output on a control task, same
-    // defect rate on a task its own "test isolation" line targets. Most of its lines
-    // address the supervisor ("Supervisor sweeps before planning", "REPORT:/VERDICT:"),
-    // which a worker cannot act on. Still injected at the plan stage, which was not tested.
-    + NARRATION + (parseExportTo(ticket.body ?? "") ? EXPORT_NARRATION : "") + "\n\nDo NOT run git commit; the supervisor commits for you." + roleStyle("work", styleSetting) + extra;
   // Sandbox-escape sentinel: snapshot known-sensitive files OUTSIDE the sandbox
   // before the work stage runs. Bash in a work lane is not OS-jailed, so a diff
   // gate (which only sees the worktree) cannot catch a write to the installed
@@ -367,78 +355,90 @@ export async function pipeline(
     } catch (e) { append(run, `\nforge: ${label} retry skipped: ${(e as Error).message}\n`); }
   };
 
-  const workRes: AgentResult = await withAgyHook(agents.work.cmd, sandbox, agyFirewallHookCommand, () =>
-    track(actorId, ticket.id, "work", run.agents.work, workPrompt.length, () =>
-      runAgent({ ...agents.work, write: true, projectId: ticket.projectId, liftedRules, ...evidenceDirs }, workPrompt, sandbox, onData,
-        (child) => recordSpawn(run, child), (abort) => { run.abort = abort; },
-        modelOf(run.agents.work), run.logPath).then((r) => noteAccount(run, "work", r))),
-    () => append(run, "\nforge: agy firewall hook installed (.agents/hooks.json, removed before commit)\n"));
-  run.child = undefined;
-  run.abort = undefined;
-  const tampered = detectAndRestore(sentinelSnaps);
-  if (tampered.length) {
-    const report =
-      `\n[forge: SANDBOX-ESCAPE — the work stage wrote outside its sandbox to protected ` +
-      `path(s); each has been restored to its pre-run bytes and the run is failed]\n` +
-      tampered.map((p) => `  - ${p}`).join("\n") + "\n";
-    append(run, report);
-    // Same preservation as the stop/worker-failure paths: a sentinel fires on a
-    // run that did real work, so WIP-commit whatever is in the sandbox before
-    // settling — a later discard must not silently destroy it. forgeCommit
-    // no-ops on a clean tree.
-    const saved = await forgeCommit(ticket.id, `WIP (sandbox escape) ${ticket.title}`);
-    const note = saved
-      ? "\n\n[forge: uncommitted work was saved to the sandbox branch as a WIP commit; promote or discard after review]"
-      : "";
-    await bounce(run, actorId, "sandbox escape: protected path written outside the worktree", report + note);
-    setCause(run, "sandbox_escape", "sandbox escape: protected path written outside the worktree");
-    return settle(run, "failed");
-  }
-  const depsLeak = detectDepsLeak(depsBaseline);
-  if (depsLeak.length) {
-    let report =
-      `\n[forge: DEPS-LEAK — the work stage wrote through the shared node_modules ` +
-      `link into the base repo; additions reverted, run failed]\n` +
-      depsLeak.map((p) => `  - ${p}`).join("\n") + "\n";
-    if (!frontendDeps.length && depsLeak.some(p => p.includes("app/node_modules") || p.includes("app\\node_modules"))) {
-      report += `Hint: a frontend build needs forge.frontendDeps set to true. This costs a per-sandbox copy of app/node_modules.\n`;
+  const settleIfInterrupted = async (wipPrefix: string): Promise<boolean> => {
+    if (run.stallReason) {
+      // Same preservation as the stop path: the sweep killed a silent worker; save whatever it wrote.
+      const saved = await forgeCommit(ticket.id, `${wipPrefix} (stalled) ${ticket.title}`);
+      const note = saved ? "\n\n[forge: uncommitted work was saved to the sandbox branch as a WIP commit; promote or discard after review]" : "";
+      await bounce(run, actorId, run.stallReason, note);
+      setCause(run, "stall", run.stallReason);
+      settle(run, "failed");
+      return true;
     }
-    append(run, report);
-    // See the sandbox-escape path above: WIP-commit sandbox work before settling
-    // so a later discard can't destroy it. forgeCommit no-ops on a clean tree.
-    const saved = await forgeCommit(ticket.id, `WIP (deps leak) ${ticket.title}`);
-    const note = saved
-      ? "\n\n[forge: uncommitted work was saved to the sandbox branch as a WIP commit; promote or discard after review]"
-      : "";
-    await bounce(run, actorId, "deps leak: wrote through shared node_modules link", report + note);
-    setCause(run, "deps_leak", "deps leak: wrote through shared node_modules link");
-    return settle(run, "failed");
-  }
-  if (run.stallReason) {
-    // Same preservation as the stop path: the sweep killed a silent worker; save whatever it wrote.
-    const saved = await forgeCommit(ticket.id, `WIP (stalled) ${ticket.title}`);
-    const note = saved ? "\n\n[forge: uncommitted work was saved to the sandbox branch as a WIP commit; promote or discard after review]" : "";
-    await bounce(run, actorId, run.stallReason, note);
-    setCause(run, "stall", run.stallReason);
-    return settle(run, "failed");
-  }
-  if (run.stopped) {
-    // Same preservation as the worker-failure path below: a stop can land after
-    // the worker wrote a complete tree (killTree made runAgent return here). WIP-
-    // commit whatever exists so a later sandbox discard can't silently destroy
-    // it (live incident: five modified files left uncommitted after a stop).
-    // forgeCommit no-ops on a clean tree.
-    const saved = await forgeCommit(ticket.id, `WIP (stopped) ${ticket.title}`);
-    const note = saved
-      ? "\n\n[forge: uncommitted work was saved to the sandbox branch as a WIP commit; promote or discard after review]"
-      : "";
-    await bounce(run, actorId, "run stopped", note);
-    setCause(run, "stopped");
-    return settle(run, "stopped");
-  }
-  applyVerification(workRes, run.agents.work, run, config);
-  let crashed: string | undefined;
-  if (!workRes.ok) {
+    if (run.stopped) {
+      // Same preservation as the worker-failure path below: a stop can land after
+      // the worker wrote a complete tree (killTree made runAgent return here). WIP-
+      // commit whatever exists so a later sandbox discard can't silently destroy
+      // it (live incident: five modified files left uncommitted after a stop).
+      // forgeCommit no-ops on a clean tree.
+      const saved = await forgeCommit(ticket.id, `${wipPrefix} (stopped) ${ticket.title}`);
+      const note = saved
+        ? "\n\n[forge: uncommitted work was saved to the sandbox branch as a WIP commit; promote or discard after review]"
+        : "";
+      await bounce(run, actorId, "run stopped", note);
+      setCause(run, "stopped");
+      settle(run, "stopped");
+      return true;
+    }
+    return false;
+  };
+
+  const runSingleWorkSession = async (promptText: string, wipPrefix: string): Promise<AgentResult | null> => {
+    const res: AgentResult = await withAgyHook(agents.work.cmd, sandbox, agyFirewallHookCommand, () =>
+      track(actorId, ticket.id, "work", run.agents.work, promptText.length, () =>
+        runAgent({ ...agents.work, write: true, projectId: ticket.projectId, liftedRules, ...evidenceDirs }, promptText, sandbox, onData,
+          (child) => recordSpawn(run, child), (abort) => { run.abort = abort; },
+          modelOf(run.agents.work), run.logPath).then((r) => noteAccount(run, "work", r))),
+      () => append(run, "\nforge: agy firewall hook installed (.agents/hooks.json, removed before commit)\n"));
+    run.child = undefined;
+    run.abort = undefined;
+    const tampered = detectAndRestore(sentinelSnaps);
+    if (tampered.length) {
+      const report =
+        `\n[forge: SANDBOX-ESCAPE — the work stage wrote outside its sandbox to protected ` +
+        `path(s); each has been restored to its pre-run bytes and the run is failed]\n` +
+        tampered.map((p) => `  - ${p}`).join("\n") + "\n";
+      append(run, report);
+      // Same preservation as the stop/worker-failure paths: a sentinel fires on a
+      // run that did real work, so WIP-commit whatever is in the sandbox before
+      // settling — a later discard must not silently destroy it. forgeCommit
+      // no-ops on a clean tree.
+      const saved = await forgeCommit(ticket.id, `${wipPrefix} (sandbox escape) ${ticket.title}`);
+      const note = saved
+        ? "\n\n[forge: uncommitted work was saved to the sandbox branch as a WIP commit; promote or discard after review]"
+        : "";
+      await bounce(run, actorId, "sandbox escape: protected path written outside the worktree", report + note);
+      setCause(run, "sandbox_escape", "sandbox escape: protected path written outside the worktree");
+      settle(run, "failed");
+      return null;
+    }
+    const depsLeak = detectDepsLeak(depsBaseline);
+    if (depsLeak.length) {
+      let report =
+        `\n[forge: DEPS-LEAK — the work stage wrote through the shared node_modules ` +
+        `link into the base repo; additions reverted, run failed]\n` +
+        depsLeak.map((p) => `  - ${p}`).join("\n") + "\n";
+      if (!frontendDeps.length && depsLeak.some(p => p.includes("app/node_modules") || p.includes("app\\node_modules"))) {
+        report += `Hint: a frontend build needs forge.frontendDeps set to true. This costs a per-sandbox copy of app/node_modules.\n`;
+      }
+      append(run, report);
+      // See the sandbox-escape path above: WIP-commit sandbox work before settling
+      // so a later discard can't destroy it. forgeCommit no-ops on a clean tree.
+      const saved = await forgeCommit(ticket.id, `${wipPrefix} (deps leak) ${ticket.title}`);
+      const note = saved
+        ? "\n\n[forge: uncommitted work was saved to the sandbox branch as a WIP commit; promote or discard after review]"
+        : "";
+      await bounce(run, actorId, "deps leak: wrote through shared node_modules link", report + note);
+      setCause(run, "deps_leak", "deps leak: wrote through shared node_modules link");
+      settle(run, "failed");
+      return null;
+    }
+    if (await settleIfInterrupted(wipPrefix)) return null;
+    applyVerification(res, run.agents.work, run, config);
+    return res;
+  };
+
+  const handleWorkerFailure = async (res: AgentResult): Promise<{ settled: true } | { settled: false; crashed: string }> => {
     // Work stage failed after the agent may have written a complete tree (agy's
     // own request timeout self-exits non-zero; the child is already dead here).
     // Commit whatever exists under a WIP marker so hasCommitsToPromote() is true
@@ -446,29 +446,101 @@ export async function pipeline(
     // silently throwing away finished-but-uncommitted work. Never auto-promoted;
     // the ticket still bounces to `planned`. forgeCommit no-ops on a clean tree.
     const saved = await forgeCommit(ticket.id, `WIP (worker failed) ${ticket.title}`);
+    let reason: string | undefined;
     // A known-benign SDK error after this run saved a diff: review the diff instead of wasting the run.
-    if (saved && !run.limit && !workRes.limit && !run.stopped && !run.stallReason
+    if (saved && !run.limit && !res.limit && !run.stopped && !run.stallReason
       && (await getSetting("forge.reviewAfterBenignWorkerError")) !== "false") {
-      crashed = benignWorkerError(workRes.output);
+      reason = benignWorkerError(res.output);
     }
-    if (!crashed) {
+    if (!reason) {
       const note = saved
         ? "\n\n[forge: uncommitted work was saved to the sandbox branch as a WIP commit; promote or discard after review]"
         : "";
-      await bounce(run, actorId, "worker failed", workRes.output + note);
-      if (run.limit || workRes.limit) setCause(run, "usage_limit", "worker failed: usage limit");
+      await bounce(run, actorId, "worker failed", res.output + note);
+      if (run.limit || res.limit) setCause(run, "usage_limit", "worker failed: usage limit");
       else setCause(run, "crash", "worker failed");
+      settle(run, "failed");
+      return { settled: true };
+    }
+    append(run, `\nforge: worker crashed (${reason}) after saving a diff; continuing to review\n`);
+    return { settled: false, crashed: reason };
+  };
+
+  const stepModeSetting = await getSetting("forge.slmStepByStep");
+  const slmSteps = isSlmWorker(run.agents.work, modelOf(run.agents.work)) && !rework && stepModeSetting !== "false"
+    ? parsePlanSteps(plan)
+    : [];
+
+  let workReport = "";
+  let crashed: string | undefined;
+
+  if (slmSteps.length >= 2) {
+    const completedSteps: string[] = [];
+    const stepOutputs: string[] = [];
+    for (const step of slmSteps) {
+      const wipPrefix = `WIP (step ${step.index}/${slmSteps.length})`;
+      if (await settleIfInterrupted(wipPrefix)) return;
+      const changedSoFar = (await sandboxDiffNamesNoRenames(workdir, ticket.id).catch(() => null)) ?? [];
+      const stepPlan = formatStepPlanSlice(step, slmSteps.length, completedSteps, changedSoFar);
+      const stepPrompt = composeWorkPrompt({
+        ticket, plan: stepPlan, knowledge, workdir: sandbox, memory,
+        skills: selectedSkills.bodies,
+        operatorEvidence: workEv.length ? workEv : undefined,
+        allowedCommands: (await loadWall(ticket.projectId, true, sandbox)).allowed,
+        checks: workCheckCmds,
+      }) + NARRATION + (hasExportTo ? EXPORT_NARRATION : "") + "\n\nDo NOT run git commit; the supervisor commits for you." + roleStyle("work", styleSetting) + extra;
+      append(run, `\n=== FORGE work step ${step.index}/${slmSteps.length}: ${step.title} ===\n`);
+      const res = await runSingleWorkSession(stepPrompt, wipPrefix);
+      if (!res) return;
+      if (!res.ok) {
+        const fail = await handleWorkerFailure(res);
+        if (fail.settled) return;
+        crashed = fail.crashed;
+        stepOutputs.push(`[step ${step.index}/${slmSteps.length}: ${step.title}]\n${res.output}`);
+        break;
+      }
+      await forgeCommit(ticket.id, `${ticket.title} (step ${step.index}/${slmSteps.length})`);
+      completedSteps.push(`${step.index}. ${step.title}`);
+      stepOutputs.push(`[step ${step.index}/${slmSteps.length}: ${step.title}]\n${res.output}`);
+    }
+    workReport = stepOutputs.join("\n\n");
+    if (!crashed && (await sandboxHeadHash(workdir, ticket.id)) === headBefore
+      && !(hasExportTo && listExportOutputs(ticket.id).length)) {
+      run.cause = "no_changes";
+      await bounce(run, actorId, "no changes: work stage produced no diff", redactSecrets(workReport));
       return settle(run, "failed");
     }
-    append(run, `\nforge: worker crashed (${crashed}) after saving a diff; continuing to review\n`);
-  }
-  if (!crashed) {
-    const committed = await forgeCommit(ticket.id, ticket.title);
-    if (!committed && (await sandboxHeadHash(workdir, ticket.id)) === headBefore
-      && !(parseExportTo(ticket.body ?? "") && listExportOutputs(ticket.id).length)) {
-      run.cause = "no_changes";
-      await bounce(run, actorId, "no changes: work stage produced no diff", redactSecrets(workRes.output));
-      return settle(run, "failed");
+  } else {
+    const workPrompt = composeWorkPrompt({
+      ticket, plan, knowledge, workdir: sandbox, memory,
+      skills: selectedSkills.bodies,
+      operatorEvidence: workEv.length ? workEv : undefined,
+      allowedCommands: (await loadWall(ticket.projectId, true, sandbox)).allowed,
+      checks: workCheckCmds,
+      rework,
+    })
+      // No lessons clause here: A/B'd 2026-08-12 (docs/findings/2026-08-12-lessons-clause-ab.md).
+      // On work prompts the doc measured inert - identical output on a control task, same
+      // defect rate on a task its own "test isolation" line targets. Most of its lines
+      // address the supervisor ("Supervisor sweeps before planning", "REPORT:/VERDICT:"),
+      // which a worker cannot act on. Still injected at the plan stage, which was not tested.
+      + NARRATION + (hasExportTo ? EXPORT_NARRATION : "") + "\n\nDo NOT run git commit; the supervisor commits for you." + roleStyle("work", styleSetting) + extra;
+    const workRes = await runSingleWorkSession(workPrompt, "WIP");
+    if (!workRes) return;
+    workReport = workRes.output;
+    if (!workRes.ok) {
+      const fail = await handleWorkerFailure(workRes);
+      if (fail.settled) return;
+      crashed = fail.crashed;
+    }
+    if (!crashed) {
+      const committed = await forgeCommit(ticket.id, ticket.title);
+      if (!committed && (await sandboxHeadHash(workdir, ticket.id)) === headBefore
+        && !(hasExportTo && listExportOutputs(ticket.id).length)) {
+        run.cause = "no_changes";
+        await bounce(run, actorId, "no changes: work stage produced no diff", redactSecrets(workReport));
+        return settle(run, "failed");
+      }
     }
   }
   if (!crashed) {
@@ -509,8 +581,8 @@ export async function pipeline(
       }
     }
   }
-  await addComment(actorId, ticket.id, redactSecrets(workRes.output), "report");
-  void captureMemory({ actorId, text: redactSecrets(reportTail(workRes.output)), projectId: ticket.projectId ?? undefined });
+  await addComment(actorId, ticket.id, redactSecrets(workReport), "report");
+  void captureMemory({ actorId, text: redactSecrets(reportTail(workReport)), projectId: ticket.projectId ?? undefined });
   ticket = await setStatus(actorId, ticket.id, "review");
 
   // review — against the sandbox branch diff. On a rework the plan stage was
@@ -519,8 +591,8 @@ export async function pipeline(
   // amendments so supervisor-requested scope is not flagged as scope creep.
   const amendments = !planRegenerated && kept.length ? redactSecrets(commentsText) : undefined;
   const report = crashed
-    ? `WORKER CRASHED before finishing (${crashed}). The diff may be incomplete: check every plan step and acceptance criterion against the diff, not against the report; FAIL if any step is missing.\n\n${workRes.output}`
-    : workRes.output;
+    ? `WORKER CRASHED before finishing (${crashed}). The diff may be incomplete: check every plan step and acceptance criterion against the diff, not against the report; FAIL if any step is missing.\n\n${workReport}`
+    : workReport;
   return reviewStage(run, actorId, agents.review, workdir, sandbox, ticket, plan, report, styleSetting, config, amendments, selectSkills(plan, agents.review.skillAllowlist).bodies, operatorEvidence);
 }
 

@@ -152,12 +152,15 @@ app.get("/events", (c) =>
 app.post("/tickets", async (c) => {
   const body = await jsonBody(c);
   if (body === BAD_JSON) return c.json({ error: "invalid JSON body" }, 400);
-  const { projectId, title } = (body ?? {}) as { projectId?: unknown; title?: unknown };
+  const { projectId, title, body: ticketBody } = (body ?? {}) as { projectId?: unknown; title?: unknown; body?: unknown };
   if (typeof projectId !== "string" || !UUID.test(projectId)) {
     return c.json({ error: "projectId must be a uuid" }, 400);
   }
   if (typeof title !== "string" || !title.trim()) {
     return c.json({ error: "title required" }, 400);
+  }
+  if (ticketBody !== undefined && typeof ticketBody !== "string") {
+    return c.json({ error: "body must be a string" }, 400);
   }
   return c.json(await createTicket(c.get("actor").id, body as { projectId: string; title: string }), 201);
 });

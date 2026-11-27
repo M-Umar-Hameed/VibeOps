@@ -72,6 +72,25 @@ test("POST /tickets happy path still returns 201", async () => {
   expect((await res.json()).title).toBe("keep working");
 });
 
+test("POST /tickets rejects non-string body with 400", async () => {
+  const h = await admin();
+  const proj = await makeProject(h);
+
+  for (const badBody of [123, { a: 1 }, ["x"], null]) {
+    const res = await app.request("/tickets", {
+      method: "POST", headers: h, body: JSON.stringify({ projectId: proj.id, title: "x", body: badBody }),
+    });
+    expect(res.status).toBe(400);
+    expect((await res.json()).error).toContain("body");
+  }
+
+  const ok = await app.request("/tickets", {
+    method: "POST", headers: h, body: JSON.stringify({ projectId: proj.id, title: "ok", body: "valid description" }),
+  });
+  expect(ok.status).toBe(201);
+  expect((await ok.json()).body).toBe("valid description");
+});
+
 test("POST /projects validates body; duplicate key still 409", async () => {
   const h = await admin();
 

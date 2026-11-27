@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { execFileSync } from "node:child_process";
 import { startPipeline, awaitRun, getRunOutput } from "../src/forge/runs.js";
+import { slmPlanViolation } from "../src/forge/run-pipeline.js";
 import { branchName, ensureSandbox, forgeCommit, diskSpaceReader } from "../src/forge/sandbox.js";
 import { createActor } from "../src/services/actors.js";
 import { createProject } from "../src/services/projects.js";
@@ -280,5 +281,12 @@ describe("forge SLM step-by-step runner", () => {
     expect(workCalls[0].prompt).toContain("REWORK INSTRUCTIONS");
     expect(workCalls[0].prompt).toContain("Fix src/b.ts export.");
     expect(workCalls[0].prompt).not.toContain("CURRENT TASK: Step 1 of 2 ONLY");
+  });
+
+  it("slmPlanViolation flags stray edits and missing numbered steps only for SLM workers", () => {
+    expect(slmPlanViolation(false, true, "Summary without steps", ["src/a.ts"])).toBeNull();
+    expect(slmPlanViolation(true, false, MULTI_STEP_PLAN, ["src/a.ts"])).toContain("modified files in its read-only view");
+    expect(slmPlanViolation(true, true, "Summary without numbered steps\nFiles: src/a.ts, src/b.ts, src/c.ts", [])).toContain("did not output numbered steps");
+    expect(slmPlanViolation(true, true, MULTI_STEP_PLAN, [])).toBeNull();
   });
 });

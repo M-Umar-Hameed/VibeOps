@@ -70,6 +70,24 @@ const PLAN_ONLY =
   "implementation happens later in an isolated workspace. Refer to every file " +
   "with repository-relative paths only (src/..., tests/...), never absolute paths.";
 
+export function slmPlanViolation(
+  isSlm: boolean,
+  isTooBig: boolean,
+  output: string,
+  strayPaths: string[],
+): string | null {
+  if (!isSlm) return null;
+  if (strayPaths.length > 0) {
+    return `planner modified files in its read-only view (${strayPaths.join(", ")}) instead of writing a plan`;
+  }
+  const steps = parsePlanSteps(output);
+  const declared = declaredFullPaths(output);
+  if (steps.length === 0 && (isTooBig || (declared !== null && declared.length > 2))) {
+    return "planner did not output numbered steps (1. ..., 2. ...) for a multi-file SLM task";
+  }
+  return null;
+}
+
 // Populate the ticket spec from the plan when the body is empty. A human-written
 // spec is authoritative and must survive every run, so re-check emptiness against
 // the FRESH row before writing. Mirrors the optimistic-retry in lessons.ts.
@@ -223,20 +241,25 @@ export async function pipeline(
     const memory = await getMemorySafe(ticket.title, ticket.projectId);
     const isSlm = isSlmWorker(run.agents.work, modelOf(run.agents.work));
     let sizingClause = "";
+    let sizingTooBig = false;
     if (isSlm) {
       const sizing = await evaluateTaskSizing(ticket, priorPlan, run.agents.work, modelOf(run.agents.work));
+      sizingTooBig = sizing.isTooBig;
       sizingClause = atomicDirective(sizing);
       if (sizing.isTooBig) {
         append(run, `[forge: task sizing -> too broad for ${run.agents.work} (${sizing.reason}); injecting atomic directive]\n`);
       }
     }
-    const { result: res, strayPaths: planStray } = await withReadOnlyView(workdir, ticket.id, "plan", "HEAD", (view) => {
+    const slmStepDirective = isSlm
+      ? "\n\nFormat the implementation plan as numbered steps (1. ..., 2. ...) where each step touches 1-2 files and ends with `Files: path/a.ts`. Do NOT implement or edit files."
+      : "";
+    const runPlanAttempt = (correction = "") => withReadOnlyView(workdir, ticket.id, "plan", "HEAD", (view) => {
       const opEv = operatorEvidence ? mirrorOperatorEvidence(operatorEvidence.dir, view, operatorEvidence.files) : [];
       const planPrompt = composePlanPrompt({
         ticket, knowledge, memory,
         skillIndex: formatSkillIndex(skillsForAgent(catalogue, agents.plan.skillAllowlist)),
         operatorEvidence: opEv.length ? opEv : undefined,
-      }) + PLAN_ONLY + lessons + sizingClause + roleStyle("plan", styleSetting) + extra;
+      }) + PLAN_ONLY + slmStepDirective + lessons + sizingClause + roleStyle("plan", styleSetting) + extra + correction;
       return withAgyHook(agents.plan.cmd, view, agyFirewallHookCommand, () => track(actorId, ticket.id, "plan", run.agents.plan, planPrompt.length, () => runAgent(
         { ...agents.plan, projectId: ticket.projectId, ...evidenceDirs }, planPrompt, view, onData,
         (child) => recordSpawn(run, child),
@@ -244,6 +267,7 @@ export async function pipeline(
       ).then((r) => noteAccount(run, "plan", r))),
       () => append(run, "\nforge: agy firewall hook installed for plan (.agents/hooks.json, removed before the view is checked)\n"));
     });
+    let { result: res, strayPaths: planStray } = await runPlanAttempt();
     if (planStray.length) append(run, `\n[forge: planner changed files in its read-only copy; discarded: ${planStray.join(", ")}]\n`);
     run.child = undefined;
     if (run.stopped) { setCause(run, "stopped"); return settle(run, "stopped"); }
@@ -251,6 +275,26 @@ export async function pipeline(
     applyVerification(res, run.agents.plan, run, config);
     if (!res.ok) { await bounce(run, actorId, "planner failed", res.output); setCause(run, "planner", "planner failed"); return settle(run, "failed"); }
     if (!res.output.trim()) { await bounce(run, actorId, "planner returned an empty plan", ""); setCause(run, "planner", "planner returned an empty plan"); return settle(run, "failed"); }
+
+    const firstViolation = slmPlanViolation(isSlm, sizingTooBig, res.output, planStray);
+    if (firstViolation) {
+      append(run, `\n[forge: ${firstViolation}; retrying plan once with strict step-plan directive]\n`);
+      const correction = `\n\n[CORRECTION: Your previous response ${firstViolation}. Do NOT create, modify, or delete any files. Output ONLY a numbered step-by-step plan (1. ..., 2. ...) where each step touches 1-2 files and ends with \`Files: ...\`.]`;
+      ({ result: res, strayPaths: planStray } = await runPlanAttempt(correction));
+      if (planStray.length) append(run, `\n[forge: planner changed files in its read-only copy; discarded: ${planStray.join(", ")}]\n`);
+      run.child = undefined;
+      if (run.stopped) { setCause(run, "stopped"); return settle(run, "stopped"); }
+      if (run.stallReason) { await bounce(run, actorId, run.stallReason, ""); setCause(run, "stall", run.stallReason); return settle(run, "failed"); }
+      applyVerification(res, run.agents.plan, run, config);
+      if (!res.ok) { await bounce(run, actorId, "planner failed", res.output); setCause(run, "planner", "planner failed"); return settle(run, "failed"); }
+      if (!res.output.trim()) { await bounce(run, actorId, "planner returned an empty plan", ""); setCause(run, "planner", "planner returned an empty plan"); return settle(run, "failed"); }
+      const retryViolation = slmPlanViolation(isSlm, sizingTooBig, res.output, planStray);
+      if (retryViolation) {
+        await bounce(run, actorId, retryViolation, res.output);
+        setCause(run, "planner", retryViolation);
+        return settle(run, "failed");
+      }
+    }
     // Comments are the DURABLE record — redact them too, not just the console.
     await addComment(actorId, ticket.id, redactSecrets(res.output), "plan");
     ticket = await setStatus(actorId, ticket.id, "planned");

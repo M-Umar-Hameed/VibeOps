@@ -45,6 +45,23 @@ export function resolveMaxActive(setting: string | null): number {
   return Number.isInteger(n) && n >= 1 ? n : DEFAULT_MAX_ACTIVE;
 }
 
+const DEFAULT_LANE_MAX_ACTIVE: Record<string, number> = { deepseek: 1, qwen: 1 };
+export function resolveLaneMaxActive(setting: string | null, workAgent: string): number {
+  const fallback = Object.hasOwn(DEFAULT_LANE_MAX_ACTIVE, workAgent)
+    ? DEFAULT_LANE_MAX_ACTIVE[workAgent]
+    : Infinity;
+  if (!setting) return fallback;
+  try {
+    const parsed: unknown = JSON.parse(setting);
+    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return fallback;
+    if (!Object.hasOwn(parsed, workAgent)) return fallback;
+    const raw = (parsed as Record<string, unknown>)[workAgent];
+    return typeof raw === "number" && Number.isInteger(raw) && raw >= 1 ? raw : fallback;
+  } catch {
+    return fallback;
+  }
+}
+
 const MAX_EXTRA_PROMPT = 10_000;
 const MAX_OPERATOR_NOTES = 2000;
 
@@ -268,6 +285,17 @@ export async function startPipeline(
       `concurrency cap reached: ${active.length}/${cap} runs active. In flight: ${occupying}. ` +
       `Stop a run or wait for one to finish before starting another.`,
     );
+  }
+  const laneCap = resolveLaneMaxActive(await getSetting("forge.maxActivePerLane"), workPick.agent);
+  if (Number.isFinite(laneCap)) {
+    const laneActive = active.filter((r) => parsePair(r.agents.work).agent === workPick.agent);
+    if (laneActive.length >= laneCap) {
+      const occupying = laneActive.map((r) => `${r.ticketId} (${r.stage})`).join(", ");
+      throw new ConflictError(
+        `lane concurrency cap reached for "${workPick.agent}": ${laneActive.length}/${laneCap} runs active. In flight: ${occupying}. ` +
+        `Stop a run or wait for one to finish before starting another.`,
+      );
+    }
   }
 
   const ticket = await getTicket(opts.ticketId);

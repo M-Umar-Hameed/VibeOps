@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { resolveChecks, runChecks, selectChecks } from "../src/forge/checks.js";
+import { resolveChecks, runChecks, selectChecks, filterCheckOutputToChanged } from "../src/forge/checks.js";
 import { mkdtempSync, writeFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, dirname } from "node:path";
@@ -150,5 +150,76 @@ describe("forge checks", () => {
   it("selectChecks runs everything on null or empty changed list", () => {
     expect(selectChecks([{ cmd: "m", paths: ["mobile/**"] }], null).run).toEqual(["m"]);
     expect(selectChecks([{ cmd: "m", paths: ["mobile/**"] }], []).run).toEqual(["m"]);
+  });
+
+  it("filterCheckOutputToChanged returns full output when changed is null or empty", () => {
+    const out = "$ npm run typecheck\nexit 1\nsrc/other.ts(1,1): error TS2304";
+    expect(filterCheckOutputToChanged(out, null)).toBe(out);
+    expect(filterCheckOutputToChanged(out, [])).toBe(out);
+  });
+
+  it("filterCheckOutputToChanged keeps matching diagnostics plus up to 2 trailing context lines and excludes unrelated files", () => {
+    const out = [
+      "$ npm run typecheck",
+      "exit 2",
+      "src/unrelated.ts(10,5): error TS2322: Type 'string' is not assignable to type 'number'.",
+      "  detail unrelated 1",
+      "  detail unrelated 2",
+      "  detail unrelated 3",
+      "src/target.ts(42,3): error TS2345: Argument of type 'number' is not assignable.",
+      "  context line 1",
+      "  context line 2",
+      "  context line 3 (should be excluded)",
+      "src/another-unrelated.ts(8,1): error TS1005: ';' expected."
+    ].join("\n");
+
+    expect(filterCheckOutputToChanged(out, ["src/target.ts"])).toBe([
+      "$ npm run typecheck",
+      "exit 2",
+      "src/target.ts(42,3): error TS2345: Argument of type 'number' is not assignable.",
+      "  context line 1",
+      "  context line 2"
+    ].join("\n"));
+  });
+
+  it("filterCheckOutputToChanged falls back to full section output when no paths match", () => {
+    const out = [
+      "$ npm run typecheck",
+      "exit 1",
+      "src/a.ts(1,1): error TS2304: Cannot find name 'x'.",
+      "",
+      "$ npm test",
+      "exit 1",
+      "FAIL tests/unrelated.test.ts",
+      "  AssertionError: expected 1 to equal 2"
+    ].join("\n");
+
+    expect(filterCheckOutputToChanged(out, ["src/a.ts"])).toBe([
+      "$ npm run typecheck",
+      "exit 1",
+      "src/a.ts(1,1): error TS2304: Cannot find name 'x'.",
+      "",
+      "$ npm test",
+      "exit 1",
+      "FAIL tests/unrelated.test.ts",
+      "  AssertionError: expected 1 to equal 2"
+    ].join("\n"));
+  });
+
+  it("filterCheckOutputToChanged normalizes Windows path separators", () => {
+    const out = [
+      "$ npm run typecheck",
+      "exit 1",
+      "src\\unrelated.ts(1,1): error TS1005",
+      "src\\target.ts(5,2): error TS2304: Cannot find name 'y'.",
+      "  context 1"
+    ].join("\n");
+
+    expect(filterCheckOutputToChanged(out, ["src/target.ts"])).toBe([
+      "$ npm run typecheck",
+      "exit 1",
+      "src\\target.ts(5,2): error TS2304: Cannot find name 'y'.",
+      "  context 1"
+    ].join("\n"));
   });
 });

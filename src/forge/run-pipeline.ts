@@ -24,7 +24,7 @@ import { StaleVersionError } from "../services/errors.js";
 import { listActors } from "../services/actors.js";
 import { captureMemory, reportTail } from "../services/memory-capture.js";
 import { type Ticket } from "../db/schema.js";
-import { resolveChecks, runChecks, formatChecks, selectChecks } from "./checks.js";
+import { resolveChecks, runChecks, formatChecks, selectChecks, filterCheckOutputToChanged } from "./checks.js";
 import { declaredFullPaths, overlappingDeclared, plannedFiles, missingPlannedFiles } from "./gate.js";
 import { type Run, type Stage, append, enterStage, recordSpawn, setCause, settle, bounce, setStatus, activeRuns } from "./run-state.js";
 import { track, noteAccount, modelOf, applyVerification } from "./run-agents.js";
@@ -560,14 +560,15 @@ export async function pipeline(
   }
   if (!crashed && (await getSetting("forge.preReviewCheck")) === "true") {
     const preEntries = resolveChecks(await getSetting(`forge.checks.${ticket.projectId}`), sandbox, await getSetting("forge.checks"));
-    const { run: preChecks } = selectChecks(preEntries, await sandboxDiffNamesNoRenames(workdir, ticket.id).catch(() => null));
+    const changedBeforePre = await sandboxDiffNamesNoRenames(workdir, ticket.id).catch(() => null);
+    const { run: preChecks } = selectChecks(preEntries, changedBeforePre);
     if (preChecks.length > 0) {
       append(run, `\n=== FORGE pre-review check ===\n`);
       const results = await runChecks(preChecks, sandbox);
       const failed = results.filter((r) => r.code !== 0);
       if (failed.length > 0) {
         append(run, `\nforge: pre-review check failed (${failed.length} check(s)); running local rework retry before review\n`);
-        const preCheckOutput = formatChecks(results);
+        const preCheckOutput = filterCheckOutputToChanged(formatChecks(results), changedBeforePre);
         await retryWork("pre-review", composeWorkPrompt({
           ticket, plan, knowledge, workdir: sandbox, memory,
           skills: selectedSkills.bodies,

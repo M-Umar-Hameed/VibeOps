@@ -111,3 +111,50 @@ export async function runChecks(
 export function formatChecks(results: CheckResult[]): string {
   return results.map((r) => `$ ${r.command}\nexit ${r.code}\n${r.tail}`).join("\n\n");
 }
+
+function splitCheckSections(output: string): string[][] {
+  const lines = output.split(/\r?\n/);
+  const sections: string[][] = [];
+  let current: string[] = [];
+  for (let i = 0; i < lines.length; i++) {
+    if (lines[i].startsWith("$ ") && i + 1 < lines.length && /^exit -?\d+$/.test(lines[i + 1])) {
+      if (current.length > 0 && current[current.length - 1] === "") current.pop();
+      if (current.length) sections.push(current);
+      current = [lines[i], lines[i + 1]];
+      i++;
+      continue;
+    }
+    current.push(lines[i]);
+  }
+  if (current.length) sections.push(current);
+  return sections;
+}
+
+export function filterCheckOutputToChanged(output: string, changed: readonly string[] | null): string {
+  if (!changed || changed.length === 0 || !output) return output;
+  const paths = changed.map((p) => p.replace(/\\/g, "/").replace(/^\.\//, "")).filter(Boolean);
+  if (paths.length === 0) return output;
+
+  return splitCheckSections(output)
+    .map((lines) => {
+      const hasHeader = lines.length >= 2 && lines[0].startsWith("$ ") && /^exit -?\d+$/.test(lines[1]);
+      const header = hasHeader ? lines.slice(0, 2) : [];
+      const body = hasHeader ? lines.slice(2) : lines;
+      const kept: string[] = [];
+      let matched = false;
+      let contextLeft = 0;
+      for (const line of body) {
+        const norm = line.replace(/\\/g, "/");
+        if (paths.some((p) => norm.includes(p))) {
+          matched = true;
+          kept.push(line);
+          contextLeft = 2;
+        } else if (contextLeft > 0) {
+          kept.push(line);
+          contextLeft--;
+        }
+      }
+      return (matched ? [...header, ...kept] : lines).join("\n");
+    })
+    .join("\n\n");
+}

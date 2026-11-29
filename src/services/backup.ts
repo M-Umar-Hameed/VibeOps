@@ -3,6 +3,7 @@ import { join } from "node:path";
 import { sql } from "drizzle-orm";
 import type { PgDatabase } from "drizzle-orm/pg-core";
 import { db } from "../db/client.js";
+import { pageAll } from "../db/page-all.js";
 import { vibeopsHome } from "../runtime/home.js";
 import * as schema from "../db/schema.js";
 import { projects, actors, tickets, notes, comments, events, settings } from "../db/schema.js";
@@ -28,20 +29,9 @@ export type Dump = {
   settings: (typeof settings.$inferSelect)[];
 };
 
-// Embedded PGlite 0.2 overruns its WASM memory when one result passes ~16 MiB:
-// that query fails and every later one on the connection returns garbage or
-// nothing. So whole tables are read a page at a time.
-// ponytail: fixed row count per page. The largest live row is ~75 KB, so a page
-// stays under ~8 MB; page by bytes if rows ever average over ~160 KB.
-const PAGE = 100;
-
-async function readAll<T>(source: Db, table: any, key: any): Promise<T[]> {
-  const rows: T[] = [];
-  for (let offset = 0; ; offset += PAGE) {
-    const page = await source.select().from(table).orderBy(key).limit(PAGE).offset(offset);
-    rows.push(...(page as T[]));
-    if (page.length < PAGE) return rows;
-  }
+// Whole tables outgrow one PGlite result (see pageAll).
+function readAll<T>(source: Db, table: any, key: any): Promise<T[]> {
+  return pageAll(source, (tx, limit, offset) => tx.select().from(table).orderBy(key).limit(limit).offset(offset) as Promise<T[]>);
 }
 
 export async function dumpDurable(source: Db = db): Promise<Dump> {

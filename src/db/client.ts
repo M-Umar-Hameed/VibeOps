@@ -32,7 +32,7 @@ async function makeDb(): Promise<void> {
   const { vector } = await import("@electric-sql/pglite/vector");
   const { drizzle: drizzlePglite } = await import("drizzle-orm/pglite");
   const { migrate } = await import("drizzle-orm/pglite/migrator");
-  const { openEmbedded, EmbeddedDbOpenError, EmbeddedDbLockedError, closeEmbedded, yieldBetweenStatements } = await import("./lifecycle.js");
+  const { openEmbedded, EmbeddedDbOpenError, EmbeddedDbLockedError, closeEmbedded, yieldBetweenStatements, reopenOnWasmFault } = await import("./lifecycle.js");
   // PGlite's mkdir is not recursive; create the data dir (and ~/.vibeops) first.
   const dataDir = resolveEmbeddedDataDir();
   mkdirSync(dataDir, { recursive: true, mode: 0o700 });
@@ -40,10 +40,11 @@ async function makeDb(): Promise<void> {
   // postmaster.pid. Absent pid == prior close went through closeEmbedded.
   embeddedPrevShutdownClean = !existsSync(join(dataDir, "postmaster.pid"));
 
+  const makeClient = (dir: string) => yieldBetweenStatements(new PGlite(dir, { extensions: { vector } }));
   let client;
   try {
     ({ client } = await openEmbedded(dataDir, {
-      makeClient: (dir) => yieldBetweenStatements(new PGlite(dir, { extensions: { vector } })),
+      makeClient,
       now: () => new Date().toISOString().replace(/[:.]/g, "-"),
     }));
   } catch (e) {
@@ -63,6 +64,12 @@ async function makeDb(): Promise<void> {
     }
     throw e;
   }
+  // The lock from openEmbedded stays held, so a reopen only needs a new instance.
+  client = reopenOnWasmFault(client, async () => {
+    const fresh = makeClient(dataDir);
+    await fresh.exec("CREATE EXTENSION IF NOT EXISTS vector");
+    return fresh;
+  });
   embeddedClient = client;
   embeddedDataDir = dataDir;
   closeImpl = () => closeEmbedded(client, dataDir);

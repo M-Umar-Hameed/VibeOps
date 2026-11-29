@@ -6,6 +6,7 @@ import { redactSecrets } from "../forge/redact.js";
 import { NotFoundError, ConflictError } from "./errors.js";
 import { listActors } from "./actors.js";
 import { db } from "../db/client.js";
+import { pageAll } from "../db/page-all.js";
 import { embeddings, projects, notes } from "../db/schema.js";
 import { and, eq, like, asc, isNull } from "drizzle-orm";
 import { mkdirSync, readdirSync, unlinkSync, writeFileSync } from "node:fs";
@@ -82,10 +83,12 @@ export async function buildBriefParts(kind: "ticket" | "council" | "note" | "pro
       .from(projects).where(eq(projects.id, id));
     if (!p) throw new NotFoundError(`project not found: ${id}`);
 
-    const chunks = await db.select({ ref: embeddings.sourceRef, content: embeddings.content })
+    // A large repo's docs outgrow one PGlite result (see pageAll).
+    const chunks = await pageAll(db, (tx, limit, offset) => tx.select({ ref: embeddings.sourceRef, content: embeddings.content })
       .from(embeddings)
       .where(and(eq(embeddings.sourceKind, "repo"), like(embeddings.sourceRef, `${id}:%`)))
-      .orderBy(asc(embeddings.sourceRef), asc(embeddings.chunkIndex));
+      .orderBy(asc(embeddings.sourceRef), asc(embeddings.chunkIndex))
+      .limit(limit).offset(offset));
     if (chunks.length === 0) {
       throw new ConflictError(`project has no indexed repo docs — run "Index docs" in the workspace first`);
     }

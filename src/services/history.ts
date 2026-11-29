@@ -1,5 +1,7 @@
-import { and, asc, desc, eq, ilike, or, sql } from "drizzle-orm";
+import { and, asc, desc, eq, ilike, or, sql, type SQL } from "drizzle-orm";
 import { db } from "../db/client.js";
+import { pageAll } from "../db/page-all.js";
+import type { Db } from "./backup.js";
 import { tickets, events, type Ticket, type Event } from "../db/schema.js";
 import { NotFoundError } from "./errors.js";
 
@@ -16,18 +18,18 @@ export async function getTicketHistory(ticketId: string): Promise<Event[]> {
 export async function listTickets(
   filter: { projectId?: string; status?: string; limit?: number } = {},
 ): Promise<Ticket[]> {
-  let q = db.select().from(tickets).$dynamic();
-  const conds = [];
+  const conds: SQL[] = [];
   if (filter.projectId) conds.push(eq(tickets.projectId, filter.projectId));
   if (filter.status) conds.push(sql`${tickets.status} = ${filter.status}`);
-  if (conds.length) q = q.where(and(...conds));
-  q = q.orderBy(desc(tickets.updatedAt));
-  if (filter.limit) q = q.limit(filter.limit);
-  return q;
+  const query = (source: Db) => source.select().from(tickets).where(and(...conds))
+    .orderBy(desc(tickets.updatedAt), tickets.id).$dynamic();
+  if (filter.limit) return query(db).limit(filter.limit);
+  return pageAll(db, (tx, limit, offset) => query(tx).limit(limit).offset(offset));
 }
 
 export async function searchTickets(term: string): Promise<Ticket[]> {
   const pattern = `%${term}%`;
-  return db.select().from(tickets)
-    .where(or(ilike(tickets.title, pattern), ilike(tickets.body, pattern)));
+  return pageAll(db, (tx, limit, offset) => tx.select().from(tickets)
+    .where(or(ilike(tickets.title, pattern), ilike(tickets.body, pattern)))
+    .orderBy(tickets.id).limit(limit).offset(offset));
 }

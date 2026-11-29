@@ -2,7 +2,7 @@ import { expect, test } from "vitest";
 import { mkdtempSync, rmSync, existsSync, writeFileSync, readFileSync, mkdirSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { openEmbedded, EmbeddedDbOpenError, EmbeddedDbLockedError, closeEmbedded, lockAddress, yieldBetweenStatements } from "../src/db/lifecycle.js";
+import { openEmbedded, EmbeddedDbOpenError, EmbeddedDbLockedError, closeEmbedded, lockAddress, yieldBetweenStatements, reopenOnWasmFault } from "../src/db/lifecycle.js";
 
 test("openEmbedded happy path returns a usable client", { timeout: 60_000 }, async () => {
   const { PGlite } = await import("@electric-sql/pglite");
@@ -147,4 +147,39 @@ test("the server's own database client yields between statements", { timeout: 60
   for (let i = 0; i < 200; i++) await db.execute(sql`select 1`);
   clearInterval(probe);
   expect(turns).toBeGreaterThan(0);
+});
+
+const OVERSIZED = "select repeat('x', 20 * 1024 * 1024) as big";
+
+test("reopenOnWasmFault: an oversized result fails once, then the same dir serves committed data", { timeout: 120_000 }, async () => {
+  const { PGlite } = await import("@electric-sql/pglite");
+  const { vector } = await import("@electric-sql/pglite/vector");
+  const { drizzle } = await import("drizzle-orm/pglite");
+  const { sql } = await import("drizzle-orm");
+  const dir = mkdtempSync(join(tmpdir(), "vibeops-fault-"));
+  const make = () => new PGlite(dir, { extensions: { vector } });
+  let reopens = 0;
+  const client = reopenOnWasmFault(make(), async () => { reopens++; return make(); });
+  const d = drizzle(client as never);
+  await d.execute(sql`create table kv (k text primary key, v text)`);
+  await d.transaction(async (tx) => { await tx.execute(sql`insert into kv values ('a', '1')`); });
+
+  await expect(client.query(OVERSIZED)).rejects.toThrow();
+  expect(reopens).toBe(1);
+  const rows = (await d.execute(sql`select v from kv where k = 'a'`)) as unknown as { rows: { v: string }[] };
+  expect(rows.rows).toEqual([{ v: "1" }]);
+  await d.transaction(async (tx) => { await tx.execute(sql`insert into kv values ('b', '2')`); });
+  expect((await client.query("select count(*)::int n from kv")).rows).toEqual([{ n: 2 }]);
+  expect(reopens).toBe(1);
+  await client.close();
+  rmSync(dir, { recursive: true, force: true });
+});
+
+test("the server's own database client recovers from an oversized result", { timeout: 120_000 }, async () => {
+  const { db, isEmbedded } = await import("../src/db/client.js");
+  if (!isEmbedded) return;
+  const { sql } = await import("drizzle-orm");
+  await expect(db.execute(sql.raw(OVERSIZED))).rejects.toThrow();
+  const r = (await db.execute(sql`select 1 as n`)) as unknown as { rows: { n: number }[] };
+  expect(r.rows).toEqual([{ n: 1 }]);
 });

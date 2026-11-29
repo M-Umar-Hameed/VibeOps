@@ -179,3 +179,45 @@ export function yieldBetweenStatements(client: PGlite): PGlite {
   };
   return client;
 }
+
+// A WASM trap ("memory access out of bounds", e.g. one result over ~16 MiB) leaves
+// the instance's memory corrupt, and every later query returns garbage or nothing
+// ("received invalid response"). The files on disk stay consistent, so the cure is
+// a fresh instance on the same dir, recovered from the WAL like after a crash. The
+// faulted instance is dropped without close() so its corrupt buffers never write.
+function wasmFault(e: unknown): boolean {
+  return e instanceof WebAssembly.RuntimeError || /received invalid response/.test((e as Error)?.message ?? "");
+}
+
+export function reopenOnWasmFault(first: PGlite, reopen: () => Promise<PGlite>): PGlite {
+  let current = first;
+  let reopening: Promise<void> | null = null;
+  const guarded = (name: "query" | "exec" | "transaction") => async (...args: unknown[]) => {
+    if (reopening) await reopening;
+    const inst = current;
+    try {
+      return await (inst[name] as (...a: unknown[]) => Promise<unknown>)(...args);
+    } catch (e) {
+      // Calls queued on the faulted instance fail too; only the first one reopens.
+      if (wasmFault(e) && inst === current) {
+        console.error(`embedded db fault (${(e as Error).message}); reopening the database`);
+        reopening ??= reopen()
+          .then((c) => { current = c; })
+          .catch((r) => console.error(`embedded db reopen failed: ${(r as Error).message}`))
+          .finally(() => { reopening = null; });
+        await reopening;
+      }
+      throw e;
+    }
+  };
+  const methods: Record<string, unknown> = { query: guarded("query"), exec: guarded("exec"), transaction: guarded("transaction") };
+  // The target only lends the prototype (instanceof); it must not pin the first instance's memory.
+  return new Proxy(Object.create(Object.getPrototypeOf(first)) as PGlite, {
+    get: (_t, p) => {
+      if (typeof p === "string" && Object.hasOwn(methods, p)) return methods[p];
+      const v = Reflect.get(current, p, current);
+      return typeof v === "function" ? v.bind(current) : v;
+    },
+    set: (_t, p, v) => Reflect.set(current, p, v),
+  });
+}

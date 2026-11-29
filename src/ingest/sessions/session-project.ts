@@ -181,11 +181,12 @@ export async function backfillSessionKnowledge(opts: {
   const skipDirs = opts.skipDirs ?? defaultSkipDirs();
   const resolve = opts.resolve ?? await loadSessionProjectResolver(sandboxDir);
 
-  const rows = await db.select({ ref: embeddings.sourceRef })
+  // Distinct in SQL: one row per chunk passed ~8 MB, half of PGlite's per-result limit.
+  const rows = await db.selectDistinct({ ref: embeddings.sourceRef })
     .from(embeddings)
     .where(eq(embeddings.sourceKind, "session"));
 
-  const distinctRefs = [...new Set(rows.map((r) => r.ref))];
+  const distinctRefs = rows.map((r) => r.ref);
   const scopedRefs = distinctRefs.filter((ref) => {
     const parentDir = dirname(dirname(ref));
     return parentDir.toLowerCase() === projectsDir.toLowerCase();

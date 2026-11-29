@@ -28,15 +28,31 @@ export type Dump = {
   settings: (typeof settings.$inferSelect)[];
 };
 
+// Embedded PGlite 0.2 overruns its WASM memory when one result passes ~16 MiB:
+// that query fails and every later one on the connection returns garbage or
+// nothing. So whole tables are read a page at a time.
+// ponytail: fixed row count per page. The largest live row is ~75 KB, so a page
+// stays under ~8 MB; page by bytes if rows ever average over ~160 KB.
+const PAGE = 100;
+
+async function readAll<T>(source: Db, table: any, key: any): Promise<T[]> {
+  const rows: T[] = [];
+  for (let offset = 0; ; offset += PAGE) {
+    const page = await source.select().from(table).orderBy(key).limit(PAGE).offset(offset);
+    rows.push(...(page as T[]));
+    if (page.length < PAGE) return rows;
+  }
+}
+
 export async function dumpDurable(source: Db = db): Promise<Dump> {
   return {
-    projects: await source.select().from(projects),
-    actors: await source.select().from(actors),
-    tickets: await source.select().from(tickets),
-    notes: await source.select().from(notes),
-    comments: await source.select().from(comments),
-    events: await source.select().from(events),
-    settings: await source.select().from(settings),
+    projects: await readAll(source, projects, projects.id),
+    actors: await readAll(source, actors, actors.id),
+    tickets: await readAll(source, tickets, tickets.id),
+    notes: await readAll(source, notes, notes.id),
+    comments: await readAll(source, comments, comments.id),
+    events: await readAll(source, events, events.id),
+    settings: await readAll(source, settings, settings.key),
   };
 }
 

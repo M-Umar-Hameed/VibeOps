@@ -93,6 +93,21 @@ test("restore remaps colliding Inbox project + owner actor by key/name, no orpha
   await src.client.close(); await tgt.client.close();
 });
 
+test("dump of a table larger than one PGlite result buffer leaves the db readable", async () => {
+  const src = await freshDb();
+  const { t, owner } = await seed(src.d);
+  await src.d.insert(schema.settings).values({ key: "k", value: "v" });
+  const body = "x".repeat(20 * 1024);
+  const batch = Array.from({ length: 50 }, () => ({ ticketId: t.id, authorId: owner.id, body }));
+  for (let i = 0; i < 20; i++) await src.d.insert(comments).values(batch);
+
+  const dump = await dumpDurable(src.d);
+  expect(dump.comments.length).toBe(1001);
+  expect(dump.settings).toEqual([{ key: "k", value: "v" }]);
+  expect(await src.d.select().from(schema.settings)).toEqual([{ key: "k", value: "v" }]);
+  await src.client.close();
+}, 120_000);
+
 test("pruneBackups applies tiers and deletes only export-*.json", () => {
   const dir = mkdtempSync(join(tmpdir(), "vibeops-bkp-"));
   const n = (iso: string) => `export-${iso.replace(/[:.]/g, "-")}.json`;

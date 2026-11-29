@@ -2,7 +2,7 @@ import { expect, test } from "vitest";
 import { mkdtempSync, rmSync, existsSync, writeFileSync, readFileSync, mkdirSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { openEmbedded, EmbeddedDbOpenError, EmbeddedDbLockedError, closeEmbedded, lockAddress } from "../src/db/lifecycle.js";
+import { openEmbedded, EmbeddedDbOpenError, EmbeddedDbLockedError, closeEmbedded, lockAddress, yieldBetweenStatements } from "../src/db/lifecycle.js";
 
 test("openEmbedded happy path returns a usable client", { timeout: 60_000 }, async () => {
   const { PGlite } = await import("@electric-sql/pglite");
@@ -104,4 +104,47 @@ test("lockAddress is stable per dir and case-insensitive on Windows", () => {
     expect(lockAddress(dir.toUpperCase())).toBe(lockAddress(dir));
     expect(lockAddress(dir).startsWith("\\\\.\\pipe\\vibeops-db-")).toBe(true);
   }
+});
+
+test("yieldBetweenStatements gives the event loop a turn before each statement", async () => {
+  const seen: unknown[][] = [];
+  const reply = new Uint8Array([7]);
+  const fake = { execProtocolRaw: async (...args: unknown[]) => { seen.push(args); return reply; } };
+  const client = yieldBetweenStatements(fake as never) as unknown as typeof fake;
+  let turned = false;
+  setImmediate(() => { turned = true; });
+  const message = new Uint8Array([1]);
+  const options = { syncToFs: false };
+  const out = await client.execProtocolRaw(message, options);
+  expect(turned).toBe(true);
+  expect(out).toBe(reply);
+  expect(seen).toEqual([[message, options]]);
+});
+
+test("a transaction of embedded statements no longer starves the event loop", { timeout: 60_000 }, async () => {
+  const { PGlite } = await import("@electric-sql/pglite");
+  const client = yieldBetweenStatements(new PGlite());
+  await client.exec("create table t (n int)");
+  let turns = 0;
+  const probe = setInterval(() => { turns++; }, 1);
+  await client.transaction(async (tx) => {
+    for (let i = 0; i < 200; i++) await tx.query("insert into t values ($1)", [i]);
+  });
+  const r = await client.query("select count(*)::int as n from t");
+  clearInterval(probe);
+  expect((r.rows as { n: number }[])[0].n).toBe(200);
+  expect(turns).toBeGreaterThan(0);
+  await client.close();
+});
+
+// Embedded lane: fails unless client.ts wraps its PGlite. On the Postgres lane
+// every query is real network I/O, so it holds there trivially.
+test("the server's own database client yields between statements", { timeout: 60_000 }, async () => {
+  const { db } = await import("../src/db/client.js");
+  const { sql } = await import("drizzle-orm");
+  let turns = 0;
+  const probe = setInterval(() => { turns++; }, 1);
+  for (let i = 0; i < 200; i++) await db.execute(sql`select 1`);
+  clearInterval(probe);
+  expect(turns).toBeGreaterThan(0);
 });

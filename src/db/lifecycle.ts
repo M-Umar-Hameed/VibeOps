@@ -157,3 +157,25 @@ export async function closeEmbedded(client: PGlite, dataDir: string): Promise<vo
   try { unlinkSync(join(dataDir, "postmaster.pid")); } catch { /* best effort */ }
   releaseLock(dataDir);
 }
+
+// Captured at load so fake timers in tests cannot stall every statement.
+const nextLoopTurn = setImmediate;
+const SLICE_MS = 10;
+
+// Embedded PGlite runs each statement synchronously on this thread, and awaiting
+// one only reaches the microtask queue, so a run of statements with no real I/O
+// in between starves HTTP, timers and child pipes for its whole length. Giving
+// the loop a turn once a slice has run caps a stall at SLICE_MS plus one statement;
+// yielding on every round-trip instead halved throughput under load.
+export function yieldBetweenStatements(client: PGlite): PGlite {
+  const run = client.execProtocolRaw.bind(client);
+  let sliceStart = -Infinity;
+  client.execProtocolRaw = async (message, options) => {
+    if (performance.now() - sliceStart >= SLICE_MS) {
+      await new Promise<void>((resolve) => nextLoopTurn(resolve));
+      sliceStart = performance.now();
+    }
+    return run(message, options);
+  };
+  return client;
+}

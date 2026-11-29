@@ -3,7 +3,7 @@ import { statSync, readdirSync, readFileSync } from "node:fs";
 import { readFile, realpath } from "node:fs/promises";
 import { isAbsolute, join, relative, sep } from "node:path";
 import { resolveProjectVaultPath } from "../ingest/vault-path.js";
-import { and, eq, isNull, inArray, like, notInArray, sql as dsql } from "drizzle-orm";
+import { and, eq, isNull, inArray, like, ne, notInArray, or, sql as dsql } from "drizzle-orm";
 import { db } from "../db/client.js";
 import { embeddings, notes, projects, tickets } from "../db/schema.js";
 import { ConflictError, NotFoundError } from "./errors.js";
@@ -141,6 +141,11 @@ export async function prepareSourceDoc(
   return { kind, ref, hash, scopeId, newChunks, reuseIds, deadIds };
 }
 
+// Rows per write statement. Each row written costs an HNSW insert, and embedded
+// PGlite holds the event loop until the statement returns, so this caps one stall
+// (it also keeps a statement inside PGlite's WASM memory).
+const WRITE_BATCH = 10;
+
 export async function writeSourceDoc(
   prep: {
     kind: string;
@@ -169,12 +174,18 @@ export async function writeSourceDoc(
   // first, then insert new ones (freed indices reuse safely); rewrite reused rows'
   // contentHash to the current doc hash so every row for the ref shares one hash —
   // reindexFile's limit(1) gate and the one-distinct-hash invariant depend on it.
-  // Batched inserts: a multi-thousand-row statement overflows PGlite's WASM memory.
+  // Reused rows that already carry this hash and scope are skipped: rewriting an
+  // unchanged row re-inserts its vector into the HNSW index.
   await db.transaction(async (tx) => {
     if (prep.deadIds.length) await tx.delete(embeddings).where(inArray(embeddings.id, prep.deadIds));
-    if (prep.reuseIds.length) await tx.update(embeddings).set({ contentHash: prep.hash, projectId: prep.scopeId }).where(inArray(embeddings.id, prep.reuseIds));
-    for (let i = 0; i < rows.length; i += 100) {
-      await tx.insert(embeddings).values(rows.slice(i, i + 100));
+    for (let i = 0; i < prep.reuseIds.length; i += WRITE_BATCH) {
+      await tx.update(embeddings).set({ contentHash: prep.hash, projectId: prep.scopeId }).where(and(
+        inArray(embeddings.id, prep.reuseIds.slice(i, i + WRITE_BATCH)),
+        or(ne(embeddings.contentHash, prep.hash), dsql`${embeddings.projectId} is distinct from ${prep.scopeId}`),
+      ));
+    }
+    for (let i = 0; i < rows.length; i += WRITE_BATCH) {
+      await tx.insert(embeddings).values(rows.slice(i, i + WRITE_BATCH));
     }
   });
   bump("embed.chunks", vecs.length);
@@ -218,7 +229,7 @@ export async function appendSourceDoc(
     model: embedder.model, dim: embedder.dim, contentHash: hash, projectId: scopeId,
   }));
   await db.transaction(async (tx) => {
-    for (let i = 0; i < rows.length; i += 100) await tx.insert(embeddings).values(rows.slice(i, i + 100));
+    for (let i = 0; i < rows.length; i += WRITE_BATCH) await tx.insert(embeddings).values(rows.slice(i, i + WRITE_BATCH));
   });
   bump("embed.chunks", vecs.length);
   return vecs.length;

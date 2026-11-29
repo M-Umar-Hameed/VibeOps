@@ -1,5 +1,5 @@
 import { expect, test } from "vitest";
-import { and, eq } from "drizzle-orm";
+import { and, eq, sql } from "drizzle-orm";
 import { db } from "../src/db/client.js";
 import { embeddings } from "../src/db/schema.js";
 import { upsertSourceDoc, getKnowledgeSource } from "../src/services/knowledge.js";
@@ -76,4 +76,34 @@ test("document order preserved after incremental re-ingest", async () => {
   expect(iF).toBeLessThan(iC);
   expect(iC).toBeLessThan(iT);
   expect(iT).toBeLessThan(iD);
+});
+
+// xmin is the id of the transaction that wrote a row version, so it changes
+// whenever a row is rewritten, even with identical values.
+async function rowVersions(kind: "repo" | "session", ref: string) {
+  return db.select({ id: embeddings.id, xmin: sql<string>`xmin::text` })
+    .from(embeddings).where(and(eq(embeddings.sourceKind, kind), eq(embeddings.sourceRef, ref)))
+    .orderBy(embeddings.chunkIndex);
+}
+
+test("re-ingest identical doc rewrites no rows", async () => {
+  const ref = uniqRef("inc-norewrite");
+  const d = doc(["alpha one", "bravo two", "charlie three"]);
+  await upsertSourceDoc("repo", ref, d, emb);
+  const before = await rowVersions("repo", ref);
+  expect(before.length).toBe(3);
+  await upsertSourceDoc("repo", ref, d, emb);
+  expect(await rowVersions("repo", ref)).toEqual(before);
+});
+
+test("changed doc spanning several write batches: every row carries the new hash", async () => {
+  const ref = uniqRef("inc-batches");
+  const parts = Array.from({ length: 25 }, (_, i) => `part ${i} body`);
+  await upsertSourceDoc("repo", ref, doc(parts), emb, "hash-1");
+  const n = await upsertSourceDoc("repo", ref, doc([...parts, "appended tail"]), emb, "hash-2");
+  expect(n).toBe(1);
+  const stored = await db.select({ h: embeddings.contentHash }).from(embeddings)
+    .where(and(eq(embeddings.sourceKind, "repo"), eq(embeddings.sourceRef, ref)));
+  expect(stored.length).toBe(26);
+  expect(new Set(stored.map((r) => r.h))).toEqual(new Set(["hash-2"]));
 });

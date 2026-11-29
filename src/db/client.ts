@@ -32,7 +32,7 @@ async function makeDb(): Promise<void> {
   const { vector } = await import("@electric-sql/pglite/vector");
   const { drizzle: drizzlePglite } = await import("drizzle-orm/pglite");
   const { migrate } = await import("drizzle-orm/pglite/migrator");
-  const { openEmbedded, EmbeddedDbOpenError, EmbeddedDbLockedError, closeEmbedded } = await import("./lifecycle.js");
+  const { openEmbedded, EmbeddedDbOpenError, EmbeddedDbLockedError, closeEmbedded, yieldBetweenStatements } = await import("./lifecycle.js");
   // PGlite's mkdir is not recursive; create the data dir (and ~/.vibeops) first.
   const dataDir = resolveEmbeddedDataDir();
   mkdirSync(dataDir, { recursive: true, mode: 0o700 });
@@ -43,7 +43,7 @@ async function makeDb(): Promise<void> {
   let client;
   try {
     ({ client } = await openEmbedded(dataDir, {
-      makeClient: (dir) => new PGlite(dir, { extensions: { vector } }),
+      makeClient: (dir) => yieldBetweenStatements(new PGlite(dir, { extensions: { vector } })),
       now: () => new Date().toISOString().replace(/[:.]/g, "-"),
     }));
   } catch (e) {

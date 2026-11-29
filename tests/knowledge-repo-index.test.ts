@@ -7,7 +7,7 @@ import { createProject } from "../src/services/projects.js";
 import { indexRepoDocs, walkRepoDocs, parseGitignoreDirs } from "../src/services/knowledge.js";
 import { db } from "../src/db/client.js";
 import { projects, embeddings } from "../src/db/schema.js";
-import { eq, and } from "drizzle-orm";
+import { eq, and, like, sql } from "drizzle-orm";
 
 const parseCases: [string, string[], string[]][] = [
   ["Vibeops-data", ["Vibeops-data"], []],
@@ -86,6 +86,27 @@ test("indexRepoDocs removes rows of newly ignored folders", async () => {
       .where(and(eq(embeddings.sourceKind, "repo"), eq(embeddings.sourceRef, `${p.id}:${ref}`)));
     expect((await rows("data/x.md")).length).toBe(0);
     expect((await rows("keep.md")).length).toBeGreaterThan(0);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("re-indexing an unchanged repo rewrites no rows", async () => {
+  const root = mkdtempSync(join(tmpdir(), "repo-index-idem-"));
+  try {
+    writeFileSync(join(root, "a.md"), "# A\nalpha\n\n# B\nbravo");
+    writeFileSync(join(root, "b.md"), "# C\ncharlie");
+    const p = await createProject({ key: `ri-idem-${Date.now()}-${Math.random().toString(36).slice(2)}`, name: "RI Idem" });
+    await db.update(projects).set({ repoPath: root }).where(eq(projects.id, p.id));
+    // xmin changes whenever a row is rewritten, even with identical values.
+    const versions = () => db.select({ id: embeddings.id, xmin: sql<string>`xmin::text` }).from(embeddings)
+      .where(and(eq(embeddings.sourceKind, "repo"), like(embeddings.sourceRef, `${p.id}:%`)))
+      .orderBy(embeddings.sourceRef, embeddings.chunkIndex);
+    expect((await indexRepoDocs(p.id)).indexed).toBe(2);
+    const before = await versions();
+    expect(before.length).toBe(3);
+    expect((await indexRepoDocs(p.id)).indexed).toBe(2);
+    expect(await versions()).toEqual(before);
   } finally {
     rmSync(root, { recursive: true, force: true });
   }

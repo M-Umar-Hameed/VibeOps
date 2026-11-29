@@ -1,9 +1,9 @@
 import { mkdirSync, writeFileSync, readdirSync, rmSync } from "node:fs";
 import { join } from "node:path";
-import { sql } from "drizzle-orm";
+import { gt, sql } from "drizzle-orm";
 import type { PgDatabase } from "drizzle-orm/pg-core";
 import { db } from "../db/client.js";
-import { pageAll } from "../db/page-all.js";
+import { PAGE } from "../db/page-all.js";
 import { vibeopsHome } from "../runtime/home.js";
 import * as schema from "../db/schema.js";
 import { projects, actors, tickets, notes, comments, events, settings } from "../db/schema.js";
@@ -29,20 +29,30 @@ export type Dump = {
   settings: (typeof settings.$inferSelect)[];
 };
 
-// Whole tables outgrow one PGlite result (see pageAll).
-function readAll<T>(source: Db, table: any, key: any): Promise<T[]> {
-  return pageAll(source, (tx, limit, offset) => tx.select().from(table).orderBy(key).limit(limit).offset(offset) as Promise<T[]>);
+// Whole tables outgrow one PGlite result (see page-all.ts). Keyset pages on the
+// primary key never read a row twice and hold no lock between pages, so the
+// periodic export does not stall API requests the way one long snapshot would.
+async function readAll<T>(source: Db, table: any, field: string): Promise<T[]> {
+  const rows: T[] = [];
+  for (;;) {
+    const last = rows.at(-1) as Record<string, unknown> | undefined;
+    const page = await source.select().from(table)
+      .where(last ? gt(table[field], last[field]) : undefined)
+      .orderBy(table[field]).limit(PAGE) as T[];
+    rows.push(...page);
+    if (page.length < PAGE) return rows;
+  }
 }
 
 export async function dumpDurable(source: Db = db): Promise<Dump> {
   return {
-    projects: await readAll(source, projects, projects.id),
-    actors: await readAll(source, actors, actors.id),
-    tickets: await readAll(source, tickets, tickets.id),
-    notes: await readAll(source, notes, notes.id),
-    comments: await readAll(source, comments, comments.id),
-    events: await readAll(source, events, events.id),
-    settings: await readAll(source, settings, settings.key),
+    projects: await readAll(source, projects, "id"),
+    actors: await readAll(source, actors, "id"),
+    tickets: await readAll(source, tickets, "id"),
+    notes: await readAll(source, notes, "id"),
+    comments: await readAll(source, comments, "id"),
+    events: await readAll(source, events, "id"),
+    settings: await readAll(source, settings, "key"),
   };
 }
 

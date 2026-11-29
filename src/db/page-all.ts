@@ -6,7 +6,7 @@ import type { Db } from "../services/backup.js";
 // nothing. Reads that grow with the data go through here a page at a time.
 // ponytail: fixed row count per page. The largest live row is ~75 KB, so a page
 // stays under ~8 MB; page by bytes if rows ever average over ~160 KB.
-const PAGE = 100;
+export const PAGE = 100;
 
 // fetchPage must use a total ORDER BY. All pages read one repeatable-read snapshot,
 // so a write landing between pages cannot shift offsets into a skipped or doubled row.

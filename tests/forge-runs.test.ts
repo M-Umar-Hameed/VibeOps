@@ -2481,6 +2481,8 @@ describe("read-only stage views", () => {
     expect(chunk).not.toContain("=== FORGE review");
     const persisted = await waitForPersistedRun(runId);
     expect(persisted.cause).toBe("no_changes");
+    const reports = (await listComments(ticket.id)).filter((c) => c.kind === "report");
+    expect(reports.some((c) => c.body.includes("already changes 1 file(s)") && c.body.includes("result.txt") && c.body.includes("Resume"))).toBe(true);
   });
 });
 

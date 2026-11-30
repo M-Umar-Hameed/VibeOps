@@ -11,7 +11,7 @@ import { listSkills, formatSkillIndex, formatSkillBodies, parseOperatorSkills, p
 import { type AgentResult } from "../relay/invoke.js";
 import { runAgent } from "../relay/dispatch.js";
 import { redactSecrets } from "./redact.js";
-import { ensureSandbox, forgeCommit, sandboxDiffNamesNoRenames, sandboxExists, snapshotDeps, detectDepsLeak, withReadOnlyView, resolveDepsDirs, resolveFrontendDeps, listExportOutputs, attachmentsDir, EVIDENCE_MAX_BYTES, stageOperatorEvidence, mirrorOperatorEvidence, OPERATOR_EVIDENCE_MAX_FILES, OPERATOR_EVIDENCE_MAX_TOTAL, sandboxHeadHash, syncSandboxWithBase } from "./sandbox.js";
+import { ensureSandbox, forgeCommit, sandboxDiffNamesNoRenames, sandboxExists, snapshotDeps, detectDepsLeak, withReadOnlyView, resolveDepsDirs, resolveFrontendDeps, listExportOutputs, attachmentsDir, EVIDENCE_MAX_BYTES, stageOperatorEvidence, mirrorOperatorEvidence, OPERATOR_EVIDENCE_MAX_FILES, OPERATOR_EVIDENCE_MAX_TOTAL, sandboxHeadHash, syncSandboxWithBase, sandboxDiffNames } from "./sandbox.js";
 import { resolveSensitivePaths, snapshotSensitive, detectAndRestore } from "./sentinel.js";
 import { stripGateDirectives, parseExportTo, parseEvidence, parseAllowCommand } from "./policy.js";
 import { RISK_IDS } from "../relay/risk.js";
@@ -551,7 +551,7 @@ export async function pipeline(
     if (!crashed && (await sandboxHeadHash(workdir, ticket.id)) === headBefore
       && !(hasExportTo && listExportOutputs(ticket.id).length)) {
       run.cause = "no_changes";
-      await bounce(run, actorId, "no changes: work stage produced no diff", redactSecrets(workReport));
+      await bounce(run, actorId, await noChangesWhy(workdir, ticket.id), redactSecrets(workReport));
       return settle(run, "failed");
     }
   } else {
@@ -582,7 +582,7 @@ export async function pipeline(
       if (!committed && (await sandboxHeadHash(workdir, ticket.id)) === headBefore
         && !(hasExportTo && listExportOutputs(ticket.id).length)) {
         run.cause = "no_changes";
-        await bounce(run, actorId, "no changes: work stage produced no diff", redactSecrets(workReport));
+        await bounce(run, actorId, await noChangesWhy(workdir, ticket.id), redactSecrets(workReport));
         return settle(run, "failed");
       }
     }
@@ -648,4 +648,12 @@ function benignWorkerError(output: string): string | undefined {
   if (!lines.some((l) => l.startsWith("[forge: sdk result error_during_execution "))) return undefined;
   const errLine = lines.find((l) => l.startsWith("[forge: sdk errors: "));
   return errLine ? BENIGN_SDK_ERRORS.find((e) => errLine.includes(e)) : undefined;
+}
+
+// Bounce reason for a work stage that left the branch unchanged. Names earlier branch work so the operator knows to Resume.
+async function noChangesWhy(workdir: string, ticketId: string): Promise<string> {
+  const base = "no changes: work stage produced no diff";
+  const prior = await sandboxDiffNames(workdir, ticketId).catch(() => [] as string[]);
+  if (!prior.length) return base;
+  return `${base}, but the ticket branch already changes ${prior.length} file(s) from earlier runs (${prior.slice(0, 10).join(", ")}). If that earlier work is complete, use Resume on the ticket to send it to review.`;
 }

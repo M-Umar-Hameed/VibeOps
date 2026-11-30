@@ -2765,3 +2765,54 @@ describe("missing planned files retry", () => {
     expect(modes()).toContain("review-pass");
   });
 });
+
+describe("protected paths named in the plan", () => {
+  let cwdOut: string;
+  beforeEach(() => {
+    cwdOut = join(counterDir, "cwd.txt");
+    process.env.FAKE_CWD_OUT = cwdOut;
+  });
+  afterEach(() => {
+    delete process.env.FAKE_CWD_OUT;
+  });
+  const modes = () => readFileSync(cwdOut, "utf-8").trim().split("\n").map((l) => l.split("\t")[0]);
+
+  it("bounces before the work stage when the plan names a protected path", async () => {
+    const { actorId, ticket } = await seedTicket("Protected path in plan");
+    setScript("plan-protected,work,review-pass", true);
+    const { runId } = await startPipeline(actorId, relayConfig(), {
+      ticketId: ticket.id, planAgent: "fake", workAgent: "fake", reviewAgent: "fake",
+    });
+    const persisted = await waitForPersistedRun(runId);
+    expect(persisted.status).toBe("failed");
+    expect(persisted.cause).toBe("protected_paths");
+    expect(persisted.causeDetail).toContain("package.json");
+    expect(modes()).not.toContain("work");
+    const report = [...(await listComments(ticket.id))].reverse().find((c) => c.kind === "report");
+    expect(report?.body).toContain("ALLOW-PROTECTED: package.json");
+  });
+
+  it("ALLOW-PROTECTED in the ticket body lets the planned protected path proceed to work", async () => {
+    const { actorId, ticket } = await seedTicket("Protected path in plan allowed");
+    await updateTicket(actorId, ticket.id, ticket.version, { body: "x\nALLOW-PROTECTED: package.json" });
+    setScript("plan-protected,work,work,review-pass", true);
+    const { runId } = await startPipeline(actorId, relayConfig(), {
+      ticketId: ticket.id, planAgent: "fake", workAgent: "fake", reviewAgent: "fake",
+    });
+    await awaitRun(runId);
+    expect(modes()).toContain("work");
+    expect((await waitForPersistedRun(runId)).cause).not.toBe("protected_paths");
+  });
+
+  it("bounces a step plan whose earlier Files line names a protected path", async () => {
+    const { actorId, ticket } = await seedTicket("Protected path in step plan");
+    setScript("plan-protected-step,work,review-pass", true);
+    const { runId } = await startPipeline(actorId, relayConfig(), {
+      ticketId: ticket.id, planAgent: "fake", workAgent: "fake", reviewAgent: "fake",
+    });
+    const persisted = await waitForPersistedRun(runId);
+    expect(persisted.cause).toBe("protected_paths");
+    expect(persisted.causeDetail).toBe("tsconfig.json");
+    expect(modes()).not.toContain("work");
+  });
+});

@@ -13,7 +13,7 @@ import { runAgent } from "../relay/dispatch.js";
 import { redactSecrets } from "./redact.js";
 import { ensureSandbox, forgeCommit, sandboxDiffNamesNoRenames, sandboxExists, snapshotDeps, detectDepsLeak, withReadOnlyView, resolveDepsDirs, resolveFrontendDeps, listExportOutputs, attachmentsDir, EVIDENCE_MAX_BYTES, stageOperatorEvidence, mirrorOperatorEvidence, OPERATOR_EVIDENCE_MAX_FILES, OPERATOR_EVIDENCE_MAX_TOTAL, sandboxHeadHash, syncSandboxWithBase } from "./sandbox.js";
 import { resolveSensitivePaths, snapshotSensitive, detectAndRestore } from "./sentinel.js";
-import { stripGateDirectives, parseExportTo, parseEvidence, parseAllowCommand } from "./policy.js";
+import { stripGateDirectives, parseExportTo, parseEvidence, parseAllowCommand, resolveProtectedPaths, parseAllowProtected, evaluateProtectedPaths } from "./policy.js";
 import { RISK_IDS } from "../relay/risk.js";
 import { updateTicket } from "../services/tickets.js";
 import { addComment, listComments } from "../services/comments.js";
@@ -312,6 +312,21 @@ export async function pipeline(
     }
   } else {
     plan = priorPlan;
+  }
+
+  // Bounce before the work stage when the plan names a protected path the ticket
+  // does not waive: the review-stage gate would fail the diff and no rework can fix it.
+  const plannedProtected = evaluateProtectedPaths(
+    plan.split(/\r?\n/).flatMap((l) => plannedFiles(l)),
+    resolveProtectedPaths(await getSetting("forge.protectedPaths")),
+    parseAllowProtected(ticket.body ?? ""),
+  );
+  if (plannedProtected.length > 0) {
+    const list = [...new Set(plannedProtected)].join(", ");
+    const msg = `The plan names protected path(s): ${list}.\nThe protected-path policy would fail review and no rework can fix it.\nAn admin must add this exact line to the ticket body, then re-run:\nALLOW-PROTECTED: ${list}`;
+    await bounce(run, actorId, "plan names protected paths", msg);
+    setCause(run, "protected_paths", list);
+    return settle(run, "failed");
   }
 
   run.projectId = ticket.projectId;

@@ -33,6 +33,9 @@ const OUTPUTS = {
   // Strict manifest: work (FAKE_WRITE) changes only forge-made.txt, so tests/missing.test.ts is missing.
   "plan-files": "1. do the thing\nFiles: forge-made.txt, tests/missing.test.ts",
   "plan-files-ok": "1. do the thing\nFiles: forge-made.txt",
+  // Protected path named in the plan: bounced before the work stage.
+  "plan-protected": "1. do the thing\nFiles: package.json",
+  "plan-protected-step": "1. step one\nFiles: tsconfig.json\n2. step two\nFiles: forge-made.txt",
   work: "did it\nREPORT: changed x",
   "review-pass": "looks good\nVERDICT: PASS",
   "review-fail": "broken\nVERDICT: FAIL\n- fix y",

@@ -117,10 +117,11 @@ test("FAST-PATH directive requires admin on create, update, and REST PATCH, and 
   const memberEdit = await updateTicket(member.id, t.id, withFastPath.version, { body: "updated\nFAST-PATH" });
   expect(memberEdit.body).toContain("FAST-PATH");
 
-  const res = await app.request(`/api/tickets/${t.id}`, {
+  const t2 = await createTicket(member.id, { projectId: project.id, title: "t2", body: "plain" });
+  const res = await app.request(`/tickets/${t2.id}`, {
     method: "PATCH",
     headers: { "content-type": "application/json", authorization: `Bearer ${memberKey}` },
-    body: JSON.stringify({ version: memberEdit.version, body: "updated" }),
+    body: JSON.stringify({ expectedVersion: t2.version, body: "plain\nFAST-PATH" }),
   });
   expect(res.status).toBe(403);
   const json = await res.json() as { error?: string };

@@ -18,7 +18,7 @@ test("claude-code source skips sessions whose cwd is inside the Forge sandbox ro
   writeFileSync(join(proj, "user.jsonl"), session(join(dir, "repo"), "user task"));
   try {
     const docs = await makeClaudeCodeSource(projects, sandbox).listSessionDocs(30);
-    expect(docs.map((d) => d.ref)).toEqual([join(proj, "user.jsonl")]);
+    expect(docs.map((d) => d.ref)).toEqual(["user"]);
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
@@ -52,11 +52,11 @@ test("warmup and Forge transcripts are skipped", async () => {
   try {
     const docs = await makeClaudeCodeSource(projects).listSessionDocs(30);
     const refs = docs.map((d) => d.ref);
-    expect(refs).toContain(join(proj, "agent-r.jsonl"));
-    expect(refs).toContain(join(proj, "human.jsonl"));
-    expect(refs).not.toContain(join(proj, "agent-w.jsonl"));
-    expect(refs).not.toContain(join(proj, "forge-plan.jsonl"));
-    expect(refs).not.toContain(join(proj, "forge-memory.jsonl"));
+    expect(refs).toContain("agent-r");
+    expect(refs).toContain("human");
+    expect(refs).not.toContain("agent-w");
+    expect(refs).not.toContain("forge-plan");
+    expect(refs).not.toContain("forge-memory");
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
@@ -76,7 +76,7 @@ test("skip dirs are skipped", async () => {
 
   try {
     const docs = await makeClaudeCodeSource(projects, undefined, { skipDirs: [skipDir] }).listSessionDocs(30);
-    expect(docs.map((d) => d.ref)).toEqual([join(okFolder, "session.jsonl")]);
+    expect(docs.map((d) => d.ref)).toEqual(["session"]);
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }

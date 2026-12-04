@@ -3,6 +3,7 @@ import { homedir } from "node:os";
 import { join } from "node:path";
 import { readJsonlDelta, readHead, TAIL_BYTES, MAX_TAIL_BYTES } from "./tail.js";
 import type { SessionSource, SessionDoc } from "./source.js";
+import { pathSessionKey, keepNewest } from "./session-key.js";
 import { sandboxRoot, inside } from "../../forge/sandbox.js";
 import {
 
@@ -70,7 +71,7 @@ export function makeClaudeCodeSource(
       const windowBytes = opts.windowBytes ?? MAX_TAIL_BYTES;
       if (!existsSync(projectsDir)) return [];
       const cutoff = Date.now() - sinceDays * 24 * 3600 * 1000;
-      const docs: SessionDoc[] = [];
+      const byRef = new Map<string, { doc: SessionDoc; mtimeMs: number }>();
       const skipDirs = opts.skipDirs ?? defaultSkipDirs();
       let resolveProject: ((folder: string) => Promise<string | null>) | undefined;
       const projectIdByFolder = new Map<string, string | null>();
@@ -101,14 +102,16 @@ export function makeClaudeCodeSource(
         for (const name of entries) {
           if (!name.endsWith(".jsonl")) continue;
           const path = join(pdir, name);
+          const ref = pathSessionKey(path);
           try {
             const st = statSync(path);
             if (st.mtimeMs < cutoff) continue;
-            const d = readJsonlDelta(path, cursors?.get(path), tailBytes, windowBytes);
+            // ponytail: if two paths for one session are different files rather than a junction, the single cursor's offset may not match both; readJsonlDelta falls back to a full read.
+            const d = readJsonlDelta(path, cursors?.get(ref), tailBytes, windowBytes);
             if (!d) continue; // unchanged since the cursor, unreadable, or no complete line yet
             if (d.texts.some(isLocalModelTranscript)) {
               if (d.append) {
-                docs.push({ ref: path, text: "", hash: d.hash, projectId, cursor: { offset: d.offset, size: d.size }, append: true });
+                keepNewest(byRef, { ref, text: "", hash: d.hash, projectId, cursor: { offset: d.offset, size: d.size }, append: true }, st.mtimeMs);
               }
               continue;
             }
@@ -127,13 +130,13 @@ export function makeClaudeCodeSource(
               // ponytail: first ingest keeps the most recent 200k chars; later growth is appended in full via the cursor.
               if (text.length > 200_000) text = text.slice(-200_000);
             }
-            docs.push({ ref: path, text, hash: d.hash, projectId, cursor: { offset: d.offset, size: d.size }, append: d.append });
+            keepNewest(byRef, { ref, text, hash: d.hash, projectId, cursor: { offset: d.offset, size: d.size }, append: d.append }, st.mtimeMs);
           } catch (e) {
             console.warn(`transcript skipped ${path}: ${(e as Error).message}`);
           }
         }
       }
-      return docs;
+      return [...byRef.values()].map((v) => v.doc);
     },
   };
 }

@@ -31,6 +31,7 @@ import { getSetting } from "../services/settings.js";
 import { fetchCatalog } from "../chat/catalog.js";
 import { getKnownModelsForAgent } from "../relay/known-models.js";
 import { requireAdmin } from "./auth.js";
+import { getCandidates, getLessons, promoteCandidate, rejectCandidate } from "../forge/lessons.js";
 
 export { attachmentsDir };
 
@@ -261,6 +262,43 @@ export function registerForgeRoutes(app: Hono<AppEnv>): void {
     }
 
     return c.json({ filed, skipped });
+  });
+
+  app.get("/forge/lessons/candidates", requireAdmin, async (c) => {
+    const projectId = c.req.query("projectId") ?? "";
+    if (!UUID.test(projectId)) {
+      return c.json({ error: "projectId must be a uuid" }, 400);
+    }
+    const [candidates, live] = await Promise.all([getCandidates(projectId), getLessons(projectId)]);
+    return c.json({ candidates, live });
+  });
+
+  app.post("/forge/lessons/promote", requireAdmin, async (c) => {
+    const body = await c.req.json().catch(() => null) as { projectId?: string; index?: unknown; line?: string } | null;
+    const projectId = body?.projectId ?? "";
+    if (!UUID.test(projectId)) {
+      return c.json({ error: "projectId must be a uuid" }, 400);
+    }
+    if (typeof body?.index !== "number" || !Number.isInteger(body.index) || body.index < 0) {
+      return c.json({ error: "index must be a non-negative integer" }, 400);
+    }
+    const line = typeof body.line === "string" ? body.line : undefined;
+    const result = await promoteCandidate(c.get("actor").id, projectId, body.index, line);
+    return c.json(result);
+  });
+
+  app.post("/forge/lessons/reject", requireAdmin, async (c) => {
+    const body = await c.req.json().catch(() => null) as { projectId?: string; index?: unknown; line?: string } | null;
+    const projectId = body?.projectId ?? "";
+    if (!UUID.test(projectId)) {
+      return c.json({ error: "projectId must be a uuid" }, 400);
+    }
+    if (typeof body?.index !== "number" || !Number.isInteger(body.index) || body.index < 0) {
+      return c.json({ error: "index must be a non-negative integer" }, 400);
+    }
+    const line = typeof body.line === "string" ? body.line : undefined;
+    const result = await rejectCandidate(c.get("actor").id, projectId, body.index, line);
+    return c.json(result);
   });
 
   app.get("/forge/auto-picks", requireAdmin, async (c) => {

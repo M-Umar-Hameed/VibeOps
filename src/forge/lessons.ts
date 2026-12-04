@@ -1,6 +1,6 @@
 import { saveNote, updateNote, listNotes } from "../services/notes.js";
 import { redactSecrets } from "./redact.js";
-import { StaleVersionError } from "../services/errors.js";
+import { StaleVersionError, NotFoundError, ConflictError } from "../services/errors.js";
 import { createEndpointTracker } from "./endpoint-status.js";
 
 const tracker = createEndpointTracker("lesson harvester", "VIBEOPS_LESSONS_ENDPOINT");
@@ -8,6 +8,7 @@ export const getLessonsEndpointStatus = tracker.status;
 export const resetLessonsEndpointStatus = tracker.reset;
 
 const LESSONS_TITLE = "prompt-lessons";
+const CANDIDATES_TITLE = "prompt-lessons-candidates";
 export const LESSONS_CAP = 1500;
 
 async function findNote(title: string, projectId: string) {
@@ -20,10 +21,35 @@ export async function getLessons(projectId: string): Promise<string> {
   return note?.body ?? "";
 }
 
+export async function getCandidates(projectId: string): Promise<string[]> {
+  const note = await findNote(CANDIDATES_TITLE, projectId);
+  if (!note?.body) return [];
+  return note.body.split("\n").filter((l) => l.trim() !== "");
+}
+
 export function capLessons(text: string, cap = LESSONS_CAP): string {
   const lines = text.split("\n");
   while (lines.length && lines.join("\n").length > cap) lines.shift();
   return lines.join("\n");
+}
+
+async function upsertNote(actorId: string, projectId: string, title: string, body: string): Promise<void> {
+  const existing = await findNote(title, projectId);
+  if (!existing) {
+    await saveNote(actorId, { body, scope: "project", refId: projectId, title });
+    return;
+  }
+  try {
+    await updateNote(actorId, existing.id, existing.version, { body });
+  } catch (e) {
+    if (!(e instanceof StaleVersionError)) throw e;
+    const fresh = await findNote(title, projectId);
+    if (!fresh) {
+      await saveNote(actorId, { body, scope: "project", refId: projectId, title });
+      return;
+    }
+    await updateNote(actorId, fresh.id, fresh.version, { body });
+  }
 }
 
 // Redact BEFORE capping: capping first can slice a secret in half at the 1500
@@ -34,22 +60,7 @@ async function writeNote(actorId: string, projectId: string, title: string, text
   const capped = capLessons(redactSecrets(text));
   if (!capped) return;
   try {
-    const existing = await findNote(title, projectId);
-    if (!existing) {
-      await saveNote(actorId, { body: capped, scope: "project", refId: projectId, title });
-      return;
-    }
-    try {
-      await updateNote(actorId, existing.id, existing.version, { body: capped });
-    } catch (e) {
-      if (!(e instanceof StaleVersionError)) throw e;
-      const fresh = await findNote(title, projectId);
-      if (!fresh) {
-        await saveNote(actorId, { body: capped, scope: "project", refId: projectId, title });
-        return;
-      }
-      await updateNote(actorId, fresh.id, fresh.version, { body: capped });
-    }
+    await upsertNote(actorId, projectId, title, capped);
   } catch (e) {
     console.warn(`forge: failed to update ${title} note:`, (e as Error).message);
   }
@@ -122,14 +133,68 @@ export async function harvestLessons(actorId: string, ctx: HarvestContext): Prom
     if (!text || text.length < 5) return undefined;
 
     const cleanLesson = text.replace(/^[-*•\s]+/, "").trim();
-    const existing = await getLessons(ctx.projectId);
-    if (existing.includes(cleanLesson)) return cleanLesson;
+    const live = await getLessons(ctx.projectId);
+    if (live.includes(cleanLesson)) return cleanLesson;
 
-    const updated = existing ? `${existing}\n- ${cleanLesson}` : `- ${cleanLesson}`;
-    await setLessons(actorId, ctx.projectId, updated);
+    const candidates = await getCandidates(ctx.projectId);
+    if (candidates.some((c) => c.includes(cleanLesson))) return cleanLesson;
+
+    const updated = candidates.length ? `${candidates.join("\n")}\n- ${cleanLesson}` : `- ${cleanLesson}`;
+    await writeNote(actorId, ctx.projectId, CANDIDATES_TITLE, updated);
     return cleanLesson;
   } catch {
     return undefined;
   }
+}
+
+export async function promoteCandidate(
+  actorId: string,
+  projectId: string,
+  index: number,
+  expectLine?: string,
+): Promise<{ line: string; live: string; candidates: string[] }> {
+  const candidates = await getCandidates(projectId);
+  if (!Number.isInteger(index) || index < 0 || index >= candidates.length) {
+    throw new NotFoundError(`candidate index ${index} out of range`);
+  }
+  const line = candidates[index];
+  if (expectLine !== undefined && expectLine !== line) {
+    throw new ConflictError("candidate line mismatch");
+  }
+
+  // ponytail: no lock between live and candidates writes; a crash after writing
+  // live leaves the line in both notes, which is harmless because harvest dedupes.
+  const live = await getLessons(projectId);
+  const liveLines = live ? live.split("\n").filter((l) => l.trim() !== "") : [];
+  const nextLive = liveLines.includes(line)
+    ? live
+    : capLessons(live ? `${live}\n${line}` : line);
+  if (nextLive !== live) {
+    await upsertNote(actorId, projectId, LESSONS_TITLE, nextLive);
+  }
+
+  const nextCandidates = candidates.filter((_, i) => i !== index);
+  await upsertNote(actorId, projectId, CANDIDATES_TITLE, nextCandidates.join("\n"));
+  return { line, live: nextLive, candidates: nextCandidates };
+}
+
+export async function rejectCandidate(
+  actorId: string,
+  projectId: string,
+  index: number,
+  expectLine?: string,
+): Promise<{ line: string; candidates: string[] }> {
+  const candidates = await getCandidates(projectId);
+  if (!Number.isInteger(index) || index < 0 || index >= candidates.length) {
+    throw new NotFoundError(`candidate index ${index} out of range`);
+  }
+  const line = candidates[index];
+  if (expectLine !== undefined && expectLine !== line) {
+    throw new ConflictError("candidate line mismatch");
+  }
+
+  const nextCandidates = candidates.filter((_, i) => i !== index);
+  await upsertNote(actorId, projectId, CANDIDATES_TITLE, nextCandidates.join("\n"));
+  return { line, candidates: nextCandidates };
 }
 

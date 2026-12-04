@@ -154,11 +154,12 @@ export async function deleteNote(actorId: string, id: string, expectedVersion: n
 }
 
 export async function listNotes(
-  filter: { scope?: "global" | "project" | "ticket"; refId?: string; limit?: number } = {},
+  filter: { scope?: "global" | "project" | "ticket"; refId?: string; title?: string; limit?: number } = {},
 ): Promise<Note[]> {
   const conds = [isNull(notes.deletedAt)];
   if (filter.scope) conds.push(eq(notes.scope, filter.scope));
   if (filter.refId) conds.push(eq(notes.refId, filter.refId));
+  if (filter.title) conds.push(eq(notes.title, filter.title));
   return db.select().from(notes).where(and(...conds))
     .orderBy(desc(notes.createdAt)).limit(filter.limit ?? 50);
 }

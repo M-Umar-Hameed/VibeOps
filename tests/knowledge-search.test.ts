@@ -98,3 +98,13 @@ test("dim mismatch rows are excluded", async () => {
   const hits = await searchKnowledge("some indexed content", { limit: 20 }, small);
   expect(hits.length).toBe(0);
 });
+
+test("searchKnowledge dedupes identical content across refs", async () => {
+  const marker = `dedupe-marker-${Date.now()}-${Math.random()}`;
+  const content = `Unique session content ${marker}`;
+  await upsertSourceDoc("session", `ref-a-${marker}`, content, null, emb);
+  await upsertSourceDoc("session", `ref-b-${marker}`, content, null, emb);
+  const hits = await searchKnowledge(content, { limit: 20 }, emb);
+  const matching = hits.filter((h) => h.content.includes(marker));
+  expect(matching).toHaveLength(1);
+});

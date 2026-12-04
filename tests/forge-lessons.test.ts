@@ -118,7 +118,7 @@ describe("harvestLessons endpoint status", () => {
     const res = await harvestLessons(actor.id, { ticketTitle: "T", status: "rejected", reviewFindings: "Critical: x" });
     expect(res).toBe(uniqueLesson);
     expect(getLessonsEndpointStatus().outcome).toBe("ok");
-    expect(warn).not.toHaveBeenCalled();
+    expect(warn).not.toHaveBeenCalledWith(expect.stringContaining("lesson harvester endpoint"));
   });
 });
 

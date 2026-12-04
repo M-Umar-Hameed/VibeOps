@@ -7,7 +7,7 @@ import {
   assertTicketId, sandboxPath, sandboxExists, ensureSandbox, branchName,
   forgeCommit, sandboxDiff, sandboxDiffSummary, promoteSandbox, discardSandbox,
   unlinkDeps, hasCommitsToPromote, sandboxActivity, sandboxWorkingDiff,
-  snapshotDeps, detectDepsLeak, listSandboxTicketIds, sandboxSizeBytes, withReadOnlyView,
+  snapshotDeps, emptyDepsDirs, detectDepsLeak, listSandboxTicketIds, sandboxSizeBytes, withReadOnlyView,
   validateExportPath, exportOutputs, copyEvidence, EVIDENCE_MAX_BYTES,
   DEPS_DIRS, resolveDepsDirs, resolveFrontendDeps,
   stageOperatorEvidence, mirrorOperatorEvidence, OPERATOR_EVIDENCE_MAX_FILES, OPERATOR_EVIDENCE_MAX_TOTAL, OPERATOR_EVIDENCE_DIR,
@@ -18,6 +18,13 @@ import { ConflictError } from "../src/services/errors.js";
 
 const TID = "11111111-2222-3333-4444-555555555555";
 const TID2 = "22222222-3333-4444-5555-666666666666";
+
+function seedDeps(dir: string, n: number): void {
+  mkdirSync(dir, { recursive: true });
+  for (let i = 0; i < n; i++) {
+    mkdirSync(join(dir, `pkg-${i}`), { recursive: true });
+  }
+}
 
 function git(cwd: string, ...args: string[]): string {
   return execFileSync("git", args, { cwd, encoding: "utf-8" });
@@ -435,6 +442,10 @@ describe("forge sandbox", () => {
 });
 
 describe("deps leak guard", () => {
+  beforeEach(() => {
+    seedDeps(join(workdir, "node_modules"), 5);
+  });
+
   it("clean case: snapshotDeps then no changes returns empty detectDepsLeak", () => {
     const baseline = snapshotDeps(workdir);
     const leaked = detectDepsLeak(baseline);
@@ -528,6 +539,77 @@ describe("deps leak guard", () => {
     expect(leaked[0]).toContain("evil-pkg");
     expect(leaked[0]).toContain("added; reverted");
     expect(existsSync(pkg)).toBe(false);
+  });
+
+  it("empty baseline plus 200 added: nothing deleted, all reported", () => {
+    const nm = join(workdir, "node_modules");
+    rmSync(nm, { recursive: true, force: true });
+    mkdirSync(nm, { recursive: true });
+    const baseline = snapshotDeps(workdir);
+    seedDeps(nm, 200);
+    const leaked = detectDepsLeak(baseline);
+    expect(leaked).toHaveLength(200);
+    for (const entry of leaked) {
+      expect(entry).not.toContain("added; reverted");
+      expect(entry).toContain("NOT reverted");
+    }
+    for (let i = 0; i < 200; i++) {
+      expect(existsSync(join(nm, `pkg-${i}`))).toBe(true);
+    }
+  });
+
+  it("baseline of 50 plus 1 added: that one is reverted", () => {
+    const nm = join(workdir, "node_modules");
+    seedDeps(nm, 50);
+    const baseline = snapshotDeps(workdir);
+    const evil = join(nm, "evil-one");
+    mkdirSync(evil, { recursive: true });
+    const leaked = detectDepsLeak(baseline);
+    expect(leaked).toHaveLength(1);
+    expect(leaked[0]).toContain("added; reverted");
+    expect(existsSync(evil)).toBe(false);
+    for (let i = 0; i < 50; i++) {
+      expect(existsSync(join(nm, `pkg-${i}`))).toBe(true);
+    }
+  });
+
+  it("baseline of 4 plus 1 added: nothing deleted, entry reported", () => {
+    const nm = join(workdir, "node_modules");
+    rmSync(nm, { recursive: true, force: true });
+    seedDeps(nm, 4);
+    const baseline = snapshotDeps(workdir);
+    const extra = join(nm, "extra-one");
+    mkdirSync(extra, { recursive: true });
+    const leaked = detectDepsLeak(baseline);
+    expect(leaked).toHaveLength(1);
+    expect(leaked[0]).toContain("NOT reverted");
+    expect(existsSync(extra)).toBe(true);
+  });
+
+  it("baseline of 50 plus 5 added reverts; 50 plus 6 added does not delete", () => {
+    const nm = join(workdir, "node_modules");
+    seedDeps(nm, 50);
+    const baseline5 = snapshotDeps(workdir);
+    for (let i = 0; i < 5; i++) mkdirSync(join(nm, `added-${i}`), { recursive: true });
+    const leaked5 = detectDepsLeak(baseline5);
+    expect(leaked5).toHaveLength(5);
+    for (const entry of leaked5) expect(entry).toContain("added; reverted");
+    for (let i = 0; i < 5; i++) expect(existsSync(join(nm, `added-${i}`))).toBe(false);
+
+    const baseline6 = snapshotDeps(workdir);
+    for (let i = 0; i < 6; i++) mkdirSync(join(nm, `added6-${i}`), { recursive: true });
+    const leaked6 = detectDepsLeak(baseline6);
+    expect(leaked6).toHaveLength(6);
+    for (const entry of leaked6) expect(entry).toContain("NOT reverted");
+    for (let i = 0; i < 6; i++) expect(existsSync(join(nm, `added6-${i}`))).toBe(true);
+  });
+
+  it("emptyDepsDirs flags existing empty dir and ignores populated or missing dirs", () => {
+    const nm = join(workdir, "node_modules");
+    expect(emptyDepsDirs(workdir)).toEqual([]);
+    rmSync(nm, { recursive: true, force: true });
+    mkdirSync(nm, { recursive: true });
+    expect(emptyDepsDirs(workdir)).toEqual(["node_modules"]);
   });
 });
 
@@ -862,7 +944,12 @@ describe("per-project deps folders", () => {
     mkdirSync(join(workdir, "site", "node_modules"), { recursive: true });
     writeFileSync(join(workdir, "site", "node_modules", "m.txt"), "site-marker\n");
     mkdirSync(join(workdir, "mobile", "node_modules"), { recursive: true });
+    writeFileSync(join(workdir, "node_modules", "marker.txt"), "marker\n");
+    seedDeps(join(workdir, "node_modules"), 5);
+    writeFileSync(join(workdir, "site", "node_modules", "m.txt"), "site-marker\n");
+    seedDeps(join(workdir, "site", "node_modules"), 5);
     writeFileSync(join(workdir, "mobile", "node_modules", "m.txt"), "mobile-marker\n");
+    seedDeps(join(workdir, "mobile", "node_modules"), 5);
 
     const dirs = resolveDepsDirs('["node_modules","site/node_modules","mobile/node_modules"]');
     await ensureSandbox(workdir, TID, false, dirs);
@@ -877,7 +964,12 @@ describe("per-project deps folders", () => {
     mkdirSync(join(workdir, "site", "node_modules"), { recursive: true });
     writeFileSync(join(workdir, "site", "node_modules", "m.txt"), "site-marker\n");
     mkdirSync(join(workdir, "mobile", "node_modules"), { recursive: true });
+    writeFileSync(join(workdir, "node_modules", "marker.txt"), "marker\n");
+    seedDeps(join(workdir, "node_modules"), 5);
+    writeFileSync(join(workdir, "site", "node_modules", "m.txt"), "site-marker\n");
+    seedDeps(join(workdir, "site", "node_modules"), 5);
     writeFileSync(join(workdir, "mobile", "node_modules", "m.txt"), "mobile-marker\n");
+    seedDeps(join(workdir, "mobile", "node_modules"), 5);
 
     const dirs = resolveDepsDirs('["node_modules","site/node_modules","mobile/node_modules"]');
     await ensureSandbox(workdir, TID, false, dirs);
@@ -892,7 +984,12 @@ describe("per-project deps folders", () => {
     mkdirSync(join(workdir, "site", "node_modules"), { recursive: true });
     writeFileSync(join(workdir, "site", "node_modules", "m.txt"), "site-marker\n");
     mkdirSync(join(workdir, "mobile", "node_modules"), { recursive: true });
+    writeFileSync(join(workdir, "node_modules", "marker.txt"), "marker\n");
+    seedDeps(join(workdir, "node_modules"), 5);
+    writeFileSync(join(workdir, "site", "node_modules", "m.txt"), "site-marker\n");
+    seedDeps(join(workdir, "site", "node_modules"), 5);
     writeFileSync(join(workdir, "mobile", "node_modules", "m.txt"), "mobile-marker\n");
+    seedDeps(join(workdir, "mobile", "node_modules"), 5);
 
     const dirs = resolveDepsDirs('["node_modules","site/node_modules","mobile/node_modules"]');
     await ensureSandbox(workdir, TID, false, dirs);
@@ -917,7 +1014,12 @@ describe("per-project deps folders", () => {
     mkdirSync(join(workdir, "site", "node_modules"), { recursive: true });
     writeFileSync(join(workdir, "site", "node_modules", "m.txt"), "site-marker\n");
     mkdirSync(join(workdir, "mobile", "node_modules"), { recursive: true });
+    writeFileSync(join(workdir, "node_modules", "marker.txt"), "marker\n");
+    seedDeps(join(workdir, "node_modules"), 5);
+    writeFileSync(join(workdir, "site", "node_modules", "m.txt"), "site-marker\n");
+    seedDeps(join(workdir, "site", "node_modules"), 5);
     writeFileSync(join(workdir, "mobile", "node_modules", "m.txt"), "mobile-marker\n");
+    seedDeps(join(workdir, "mobile", "node_modules"), 5);
 
     const dirs = resolveDepsDirs('["node_modules","site/node_modules","mobile/node_modules"]');
     const copy = resolveFrontendDeps('["site/node_modules"]', null);

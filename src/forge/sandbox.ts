@@ -680,18 +680,31 @@ export function snapshotDeps(workdir: string, dirs: string[] = DEPS_DIRS): DepsB
 // cache dirs via the work stage env if a tool ever reads a stale shared cache.
 const DEPS_LEAK_IGNORE = new Set([".vite-temp", ".vite", ".vitest", ".cache"]);
 
+// ponytail: 5/5 thresholds are heuristics to distinguish a small accidental leak
+// from a full npm ci/install; upgrade path is a real manifest or lockfile diff.
+const DEPS_REVERT_MIN_BASELINE = 5;
+const DEPS_REVERT_MAX_ADDED = 5;
+
+export function emptyDepsDirs(workdir: string, dirs: string[] = DEPS_DIRS): string[] {
+  return snapshotDeps(workdir, dirs).filter(b => b.entries.size === 0).map(b => relative(workdir, b.dir));
+}
+
 export function detectDepsLeak(baseline: DepsBaseline): string[] {
   const leaked: string[] = [];
   for (const { dir, entries } of baseline) {
     let now: string[];
     try { now = readdirSync(dir); } catch { continue; }
     const nowSet = new Set(now);
-    for (const name of now) {
-      if (entries.has(name)) continue;
-      if (DEPS_LEAK_IGNORE.has(name)) continue;
+    const added = now.filter(n => !entries.has(n) && !DEPS_LEAK_IGNORE.has(n));
+    const safe = entries.size >= DEPS_REVERT_MIN_BASELINE && added.length <= DEPS_REVERT_MAX_ADDED;
+    for (const name of added) {
       const p = join(dir, name);
-      try { rmSync(p, { recursive: true, force: true }); } catch { /* best-effort revert */ }
-      leaked.push(`${p} (added; reverted)`);
+      if (safe) {
+        try { rmSync(p, { recursive: true, force: true }); } catch { /* best-effort revert */ }
+        leaked.push(`${p} (added; reverted)`);
+      } else {
+        leaked.push(`${p} (added; NOT reverted: baseline ${entries.size}, added ${added.length})`);
+      }
     }
     for (const [name, mtime] of entries) {
       if (!nowSet.has(name)) continue;

@@ -11,7 +11,7 @@ import { listSkills, formatSkillIndex, formatSkillBodies, parseOperatorSkills, p
 import { type AgentResult } from "../relay/invoke.js";
 import { runAgent } from "../relay/dispatch.js";
 import { redactSecrets } from "./redact.js";
-import { ensureSandbox, forgeCommit, sandboxDiffNamesNoRenames, sandboxExists, snapshotDeps, detectDepsLeak, withReadOnlyView, resolveDepsDirs, resolveFrontendDeps, listExportOutputs, attachmentsDir, EVIDENCE_MAX_BYTES, stageOperatorEvidence, mirrorOperatorEvidence, OPERATOR_EVIDENCE_MAX_FILES, OPERATOR_EVIDENCE_MAX_TOTAL, sandboxHeadHash, syncSandboxWithBase, sandboxDiffNames } from "./sandbox.js";
+import { ensureSandbox, forgeCommit, sandboxDiffNamesNoRenames, sandboxExists, snapshotDeps, emptyDepsDirs, detectDepsLeak, withReadOnlyView, resolveDepsDirs, resolveFrontendDeps, listExportOutputs, attachmentsDir, EVIDENCE_MAX_BYTES, stageOperatorEvidence, mirrorOperatorEvidence, OPERATOR_EVIDENCE_MAX_FILES, OPERATOR_EVIDENCE_MAX_TOTAL, sandboxHeadHash, syncSandboxWithBase, sandboxDiffNames } from "./sandbox.js";
 import { resolveSensitivePaths, snapshotSensitive, detectAndRestore } from "./sentinel.js";
 import { stripGateDirectives, parseExportTo, parseEvidence, parseAllowCommand, resolveProtectedPaths, parseAllowProtected, evaluateProtectedPaths } from "./policy.js";
 import { RISK_IDS } from "../relay/risk.js";
@@ -344,11 +344,20 @@ export async function pipeline(
   const selectedSkills = selectSkills(plan, agents.work.skillAllowlist);
   if (selectedSkills.names.length) append(run, `\nforge: skills attached: ${selectedSkills.names.join(", ")}\n`);
 
+  const { frontendDeps, depsDirs, minFreeBytes } = await depsConfig(ticket.projectId);
+  const emptyDeps = emptyDepsDirs(workdir, depsDirs);
+  if (emptyDeps.length) {
+    const list = emptyDeps.join(", ");
+    const msg = `Base repo deps dir(s) are empty: ${list}.\nEvery sandbox links these dirs, so the checks can never pass (e.g. 'tsc' is not recognized).\nRun \`npm ci\` in the base repo (and in app/ if it has its own package.json), then re-run.`;
+    await bounce(run, actorId, "deps missing: base node_modules is empty", msg);
+    setCause(run, "deps_missing", list);
+    return settle(run, "failed");
+  }
+
   // work — claim, then run inside the sandbox
   enterStage(run, "work");
   append(run, `\n=== FORGE work (${run.agents.work}) ===\n`);
   ticket = await setStatus(actorId, ticket.id, "in_progress");
-  const { frontendDeps, depsDirs, minFreeBytes } = await depsConfig(ticket.projectId);
   const existed = sandboxExists(ticket.id);
   const sandbox = await ensureSandbox(workdir, ticket.id, frontendDeps, depsDirs, minFreeBytes);
   const sync = existed ? await syncSandboxWithBase(workdir, ticket.id, true) : undefined;
@@ -475,7 +484,7 @@ export async function pipeline(
     if (depsLeak.length) {
       let report =
         `\n[forge: DEPS-LEAK — the work stage wrote through the shared node_modules ` +
-        `link into the base repo; additions reverted, run failed]\n` +
+        `link into the base repo; additions reverted only when few and the baseline was populated; entries not marked 'reverted' were left in place, run failed]\n` +
         depsLeak.map((p) => `  - ${p}`).join("\n") + "\n";
       if (!frontendDeps.length && depsLeak.some(p => p.includes("app/node_modules") || p.includes("app\\node_modules"))) {
         report += `Hint: a frontend build needs forge.frontendDeps set to true. This costs a per-sandbox copy of app/node_modules.\n`;

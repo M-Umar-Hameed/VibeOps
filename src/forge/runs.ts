@@ -25,6 +25,7 @@ import { forgeRuns, tickets } from "../db/schema.js";
 import { type Run, type Stage, type Status, type Effort, runs, append, activeRuns, setCause, settle, bounce, persistRun, trim } from "./run-state.js";
 import { getAgent, composite, parsePair, checkBudget } from "./run-agents.js";
 import { BASE_CONFLICT } from "./review-stage.js";
+import { parseFastPath, parseAllowFiles } from "./policy.js";
 import { pipeline, resolveMinFreeBytes } from "./run-pipeline.js";
 import { hasActiveRun, latestRunStatus } from "./run-queries.js";
 
@@ -251,7 +252,8 @@ export async function startPipeline(
   }
 
   const styleSetting = await getSetting("agents.commProfile");
-  const lessons = lessonsClause(await getLessons());
+  const { projectId } = await getTicket(opts.ticketId);
+  const lessons = lessonsClause(await getLessons(projectId));
   const { planPick, workPick, reviewPick, escalated } = await resolvePicks(config, opts);
 
   // Cache-only doctor check: a spawn-level failure (binary renamed/missing)
@@ -299,6 +301,10 @@ export async function startPipeline(
   }
 
   const ticket = await getTicket(opts.ticketId);
+  const fastPath = parseFastPath(ticket.body ?? "");
+  if (fastPath && !parseAllowFiles(ticket.body ?? "").length) {
+    throw new Error("FAST-PATH needs an ALLOW-FILES line in the ticket body listing the files the change may touch; add one (admin only) or remove FAST-PATH");
+  }
   const workdir = await resolveWorkdir(ticket.projectId, config);
   if (opts.resumeStage === "review") {
     // Resume-to-review skips plan+work and reviews the existing sandbox commit.
@@ -348,6 +354,7 @@ export async function startPipeline(
     agents: { plan: composite(planPick), work: composite(workPick), review: composite(reviewPick) },
     operatorNotes: opts.operatorNotes?.slice(0, MAX_OPERATOR_NOTES),
     effort: opts.effort,
+    ...(fastPath ? { fastPath: true } : {}),
     logPath, runToken,
     output: "", startedAt: new Date().toISOString(), stopped: false,
     done: Promise.resolve(),

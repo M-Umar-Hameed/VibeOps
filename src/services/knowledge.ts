@@ -540,14 +540,23 @@ export async function searchKnowledge(
       limit ${limit * 4}
     ) candidates
     order by score desc
-    limit ${limit}`);
+    limit ${limit * 2}`);
   });
   const rows = (Array.isArray(res) ? res : (res as { rows: unknown[] }).rows) as any[];
-  const out = rows.map((r: any) => ({
-    content: r.content, sourceKind: r.source_kind, sourceRef: r.source_ref,
-    score: Number(r.score), citation: r.source_ref,
-    createdAt: new Date(r.created_at).toISOString(),
-  }));
+  const seenHashes = new Set<string>();
+  const out = rows
+    .filter((r: any) => {
+      const h = fileHash(r.content);
+      if (seenHashes.has(h)) return false;
+      seenHashes.add(h);
+      return true;
+    })
+    .slice(0, limit)
+    .map((r: any) => ({
+      content: r.content, sourceKind: r.source_kind, sourceRef: r.source_ref,
+      score: Number(r.score), citation: r.source_ref,
+      createdAt: new Date(r.created_at).toISOString(),
+    }));
   await logKnowledgeQuery({
     caller: opts.caller ?? "unknown",
     projectId: opts.projectId,

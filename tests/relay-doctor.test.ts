@@ -1,9 +1,11 @@
-import { afterAll, expect, test } from "vitest";
+import { afterAll, expect, test, vi } from "vitest";
 import { mkdtempSync, writeFileSync, rmSync, mkdirSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { runDoctor, pipelineStartWarnings, pipelineStartBlockingError } from "../src/relay/doctor.js";
+import { harvestLessons, resetLessonsEndpointStatus } from "../src/forge/lessons.js";
+import { evaluateTaskSizing, resetSizingEndpointStatus } from "../src/forge/sizing.js";
 import type { RelayConfig } from "../src/relay/config.js";
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
@@ -226,4 +228,32 @@ test("pipelineStartWarnings: agy-basename agent produces firewall warning, non-a
 
   const claudeWarnings = pipelineStartWarnings(cfg, [claudeName]);
   expect(claudeWarnings).toEqual([]);
+});
+
+test("runDoctor: appends warning rows for unreachable lessons and sizing endpoints", async () => {
+  resetLessonsEndpointStatus();
+  resetSizingEndpointStatus();
+  vi.spyOn(globalThis, "fetch").mockRejectedValue(new Error("ECONNREFUSED"));
+  vi.spyOn(console, "warn").mockImplementation(() => {});
+
+  try {
+    await harvestLessons("actor-1", { projectId: "proj-1", ticketTitle: "T", status: "rejected", reviewFindings: "Critical: x" });
+    await evaluateTaskSizing({ title: "T" }, null, "deepseek", "deepseek-9b");
+
+    const rows = await runDoctor(configWith(uniq("ok-agent"), EXIT0), { fresh: true });
+    expect(rows[0].probe.ok).toBe(true);
+    const bad = rows.filter((r) => !r.probe.ok);
+    expect(bad).toHaveLength(2);
+    expect(bad.some((r) => r.probe.error?.includes("VIBEOPS_LESSONS_ENDPOINT"))).toBe(true);
+    expect(bad.some((r) => r.probe.error?.includes("VIBEOPS_SIZING_ENDPOINT"))).toBe(true);
+
+    resetLessonsEndpointStatus();
+    resetSizingEndpointStatus();
+    const cleanRows = await runDoctor(configWith(uniq("ok-agent"), EXIT0), { fresh: true });
+    expect(cleanRows.filter((r) => !r.probe.ok)).toHaveLength(0);
+  } finally {
+    vi.restoreAllMocks();
+    resetLessonsEndpointStatus();
+    resetSizingEndpointStatus();
+  }
 });

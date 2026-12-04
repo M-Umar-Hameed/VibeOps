@@ -100,7 +100,7 @@ export async function reviewStage(
   run: Run, actorId: string, reviewAgent: RelayAgent, workdir: string,
   sandbox: string, ticket: Ticket, plan: string, reportOutput: string,
   styleSetting: string, config: RelayConfig, amendments?: string, skills?: string,
-  operatorEvidence?: OperatorEvidence, acceptance?: string,
+  operatorEvidence?: OperatorEvidence, acceptance?: string, fastPath?: boolean,
 ): Promise<void> {
   enterStage(run, "review");
   append(run, `\n=== FORGE review (${run.agents.review}) ===\n`);
@@ -186,7 +186,8 @@ export async function reviewStage(
   const gate = await runGate({
     workdir,
     ticketId: ticket.id,
-    planText: plan,
+    // fast path: the body is the plan; the file-set gate must use ALLOW-FILES only
+    planText: fastPath ? "" : plan,
     ticketBody: ticket.body ?? "",
     maxSourceFiles: parseInt((await getSetting("forge.mutationProbe.maxSourceFiles")) ?? "", 10) || 3,
     mutationCmd: resolveMutationCmd(await getSetting("forge.mutationProbe.command"), sandbox),

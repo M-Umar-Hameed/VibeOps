@@ -3,6 +3,7 @@ import { homedir } from "node:os";
 import { join } from "node:path";
 import { readJsonlDelta, TAIL_BYTES, MAX_TAIL_BYTES } from "./tail.js";
 import type { SessionSource, SessionDoc } from "./source.js";
+import { pathSessionKey, keepNewest } from "./session-key.js";
 
 // Rollout jsonl: clean conversation text lives in event_msg lines with
 // payload.type user_message/agent_message; everything else is tool/reasoning noise.
@@ -40,22 +41,24 @@ export function makeCodexSource(
     async listSessionDocs(sinceDays: number, cursors?: ReadonlyMap<string, number>): Promise<SessionDoc[]> {
       if (!existsSync(sessionsDir)) return [];
       const cutoff = Date.now() - sinceDays * 24 * 3600 * 1000;
-      const docs: SessionDoc[] = [];
+      const byRef = new Map<string, { doc: SessionDoc; mtimeMs: number }>();
       const tailBytes = opts.tailBytes ?? TAIL_BYTES;
       const windowBytes = opts.windowBytes ?? MAX_TAIL_BYTES;
       for (const path of walkJsonl(sessionsDir)) {
         try {
-          if (statSync(path).mtimeMs < cutoff) continue;
-          const d = readJsonlDelta(path, cursors?.get(path), tailBytes, windowBytes);
+          const st = statSync(path);
+          if (st.mtimeMs < cutoff) continue;
+          const ref = pathSessionKey(path);
+          const d = readJsonlDelta(path, cursors?.get(ref), tailBytes, windowBytes);
           if (!d) continue;
           let text = d.texts.map(extractText).filter(Boolean).join("\n\n");
           if (!d.append) { if (!text) continue; if (text.length > 200_000) text = text.slice(-200_000); }
-          docs.push({ ref: path, text, hash: d.hash, cursor: { offset: d.offset, size: d.size }, append: d.append });
+          keepNewest(byRef, { ref, text, hash: d.hash, cursor: { offset: d.offset, size: d.size }, append: d.append }, st.mtimeMs);
         } catch (e) {
           console.warn(`codex session skipped ${path}: ${(e as Error).message}`);
         }
       }
-      return docs;
+      return [...byRef.values()].map((v) => v.doc);
     },
   };
 }

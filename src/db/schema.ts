@@ -227,6 +227,7 @@ export const forgeRuns = pgTable('forge_runs', {
   resumeAt: timestamp('resume_at', { withTimezone: true }),
   limitWaits: integer('limit_waits'),
   promoteOnPass: boolean('promote_on_pass'),
+  fastPath: boolean('fast_path'),
   allowPaths: jsonb('allow_paths').$type<string[]>(),
   gateOnlyPaths: jsonb('gate_only_paths').$type<string[]>(),
   gateOnlySha: text('gate_only_sha'),

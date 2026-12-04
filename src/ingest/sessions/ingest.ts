@@ -39,6 +39,8 @@ export async function ingestSessions(
       r.failed++;
       continue;
     }
+    const seenRefs = new Set<string>();
+    docs = docs.filter((d) => (seenRefs.has(d.ref) ? false : (seenRefs.add(d.ref), true)));
 
     ctx?.progress({ phase: `${tag}: checking`, done: 0, total: docs.length });
     let done = 0;

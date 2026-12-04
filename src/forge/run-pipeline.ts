@@ -184,7 +184,7 @@ export async function pipeline(
   if (resumeStage === "review") {
     run.stage = "review";
     const comments = await listComments(ticket.id);
-    const plan = [...comments].reverse().find(isAdminPlan)?.body ?? "";
+    const plan = run.fastPath ? (ticket.body ?? "") : ([...comments].reverse().find(isAdminPlan)?.body ?? "");
     const report = [...comments].reverse().find((c) => c.kind === "report")?.body ?? "";
     // ponytail: resume-to-review reuses the stale plan without passing
     // change-request comments as amendments (see reviewStage caller below).
@@ -195,10 +195,11 @@ export async function pipeline(
     append(run, `\n=== FORGE resume: straight to review (existing sandbox) ===\n`);
     const resumeSkills = selectSkills(plan, agents.review.skillAllowlist);
     if (resumeSkills.names.length) append(run, `\nforge: skills attached: ${resumeSkills.names.join(", ")}\n`);
-    return reviewStage(run, actorId, agents.review, workdir, sandbox, ticket, plan, report, styleSetting, config, undefined, resumeSkills.bodies, operatorEvidence);
+    return reviewStage(run, actorId, agents.review, workdir, sandbox, ticket, plan, report, styleSetting, config, undefined, resumeSkills.bodies, operatorEvidence, undefined, run.fastPath);
   }
 
   const allComments = await listComments(ticket.id);
+  const fastPath = run.fastPath === true;
   const planCommentIndex = allComments.map(isAdminPlan).lastIndexOf(true);
   const recentComments = planCommentIndex === -1 ? allComments : allComments.slice(planCommentIndex + 1);
   // Include ALL human comments (kind "comment") written since the last plan;
@@ -231,10 +232,10 @@ export async function pipeline(
   const priorPlan = planCommentIndex === -1 ? "" : allComments[planCommentIndex].body;
   // Rework (and interrupted-run resume) are scoped to review findings: resumeStage
   // "work" keeps the existing plan even if the spec changed since.
-  const specChanged = planCommentIndex !== -1 && !!priorPlan.trim() && ticket.status !== "open" && resumeStage !== "work"
+  const specChanged = !fastPath && planCommentIndex !== -1 && !!priorPlan.trim() && ticket.status !== "open" && resumeStage !== "work"
     && await specEditedSince(ticket.id, allComments[planCommentIndex].createdAt, stripGateDirectives(priorPlan));
   if (specChanged) append(run, `=== FORGE ticket title/body changed since the last plan: re-planning ===\n`);
-  const planRegenerated = ticket.status === "open" || !priorPlan.trim() || specChanged;
+  const planRegenerated = !fastPath && (ticket.status === "open" || !priorPlan.trim() || specChanged);
   if (planRegenerated) {
     enterStage(run, "plan");
     append(run, `=== FORGE plan (${run.agents.plan}) ===\n`);
@@ -319,7 +320,12 @@ export async function pipeline(
       }
     }
   } else {
-    plan = priorPlan;
+    if (fastPath) {
+      append(run, "=== FORGE fast path: plan stage skipped, ticket body is the plan ===\n");
+      plan = ticket.body ?? "";
+    } else {
+      plan = priorPlan;
+    }
     if (parseAcceptanceTest(plan).kind === "missing") {
       append(run, `\n[forge: plan has no ACCEPTANCE-TEST line (older plan); acceptance gate skipped]\n`);
     }
@@ -692,7 +698,7 @@ export async function pipeline(
   const report = crashed
     ? `WORKER CRASHED before finishing (${crashed}). The diff may be incomplete: check every plan step and acceptance criterion against the diff, not against the report; FAIL if any step is missing.\n\n${workReport}`
     : workReport;
-  return reviewStage(run, actorId, agents.review, workdir, sandbox, ticket, plan, report, styleSetting, config, amendments, selectSkills(plan, agents.review.skillAllowlist).bodies, operatorEvidence, acceptanceText);
+  return reviewStage(run, actorId, agents.review, workdir, sandbox, ticket, plan, report, styleSetting, config, amendments, selectSkills(plan, agents.review.skillAllowlist).bodies, operatorEvidence, acceptanceText, fastPath);
 }
 
 // Known-benign SDK worker errors: matched only on the supervisor marker lines from invoke-sdk.ts, never worker text.

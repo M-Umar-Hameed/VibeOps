@@ -9,6 +9,7 @@ import { and, eq } from "drizzle-orm";
 import { FakeEmbedder } from "../src/knowledge/embedder.js";
 import { ingestSessions } from "../src/ingest/sessions/ingest.js";
 import { makeClaudeCodeSource } from "../src/ingest/sessions/claude-code.js";
+import { sessionKeyOf } from "../src/ingest/sessions/session-key.js";
 import { makeCodexSource } from "../src/ingest/sessions/codex.js";
 
 const emb = new FakeEmbedder(1024);
@@ -21,12 +22,12 @@ function al(text: string, model = "claude-opus-5-5") {
 async function rows(ref: string) {
   return db.select({ id: embeddings.id, chunkIndex: embeddings.chunkIndex, content: embeddings.content })
     .from(embeddings)
-    .where(and(eq(embeddings.sourceKind, "session"), eq(embeddings.sourceRef, ref)))
+    .where(and(eq(embeddings.sourceKind, "session"), eq(embeddings.sourceRef, sessionKeyOf(ref))))
     .orderBy(embeddings.chunkIndex);
 }
 
 async function cursor(ref: string) {
-  const [c] = await db.select().from(sessionCursors).where(eq(sessionCursors.sourceRef, ref));
+  const [c] = await db.select().from(sessionCursors).where(eq(sessionCursors.sourceRef, sessionKeyOf(ref)));
   return c;
 }
 

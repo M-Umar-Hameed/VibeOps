@@ -20,7 +20,7 @@ test("antigravity reader ingests markdown artifacts from brain and conversations
 
   const docs = await makeAntigravitySource([root], { resolveProject: async () => null }).listSessionDocs(30);
   const refs = docs.map((d) => d.ref).sort();
-  expect(refs).toEqual([join(conv, "plan.md"), join(root, "conversations", "notes.txt")].sort());
+  expect(refs).toEqual(["brain/conv-123/plan.md", "conversations/notes.txt"].sort());
   expect(docs.find((d) => d.ref.endsWith("plan.md"))!.text).toContain("Refactor the auth module.");
 });
 
@@ -49,7 +49,7 @@ test("antigravity reader sets projectId on brain docs from the conversation reso
   const docs = await makeAntigravitySource([root], {
     resolveProject: async (d) => { seen.push(d); return "proj-x"; },
   }).listSessionDocs(30);
-  const brain = docs.filter((d) => d.ref.startsWith(join(root, "brain")));
+  const brain = docs.filter((d) => d.ref.startsWith("brain/"));
   expect(brain.length).toBe(2);
   for (const d of brain) expect(d.projectId).toBe("proj-x");
   expect(seen.every((d) => d === conv)).toBe(true);

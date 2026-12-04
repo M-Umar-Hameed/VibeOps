@@ -3,6 +3,7 @@ import { homedir } from "node:os";
 import { join } from "node:path";
 import { readIndexTail } from "./tail.js";
 import type { SessionSource, SessionDoc } from "./source.js";
+import { antigravityKey, keepNewest } from "./session-key.js";
 
 // ponytail: not append-cursored — .md/.txt artifacts are rewritten in place, not plain append-only JSONL; keeps tail+hash replace.
 // Antigravity's Agent Manager writes markdown artifacts (plans, task lists) under brain/<conversation>/
@@ -62,7 +63,7 @@ export function makeAntigravitySource(
     source: "antigravity",
     async listSessionDocs(sinceDays: number): Promise<SessionDoc[]> {
       const cutoff = Date.now() - sinceDays * 24 * 3600 * 1000;
-      const docs: SessionDoc[] = [];
+      const byRef = new Map<string, { doc: SessionDoc; mtimeMs: number }>();
       // Lazy: the DB-backed resolver is only loaded when a brain doc exists.
       let resolve: ((d: string) => Promise<string | null>) | undefined;
 
@@ -72,7 +73,8 @@ export function makeAntigravitySource(
         if (!existsSync(dir)) continue;
         for (const path of walkFiles(dir)) {
           try {
-            if (statSync(path).mtimeMs < cutoff) continue;
+            const st = statSync(path);
+            if (st.mtimeMs < cutoff) continue;
             const t = readIndexTail(path);
             if (!t) continue;
 
@@ -91,14 +93,14 @@ export function makeAntigravitySource(
               resolve ??= opts.resolveProject ?? await (await import("./antigravity-project.js")).loadAntigravityProjectResolver();
               projectId = await resolve(conv);
             }
-            docs.push({ ref: path, text, hash: t.hash, projectId });
+            keepNewest(byRef, { ref: antigravityKey(rootDir, path), text, hash: t.hash, projectId }, st.mtimeMs);
           } catch (e) {
             console.warn(`antigravity artifact skipped ${path}: ${(e as Error).message}`);
           }
         }
       }
     }
-    return docs;
+    return [...byRef.values()].map((v) => v.doc);
   },
   };
 }

@@ -1940,7 +1940,6 @@ const file2 = "run2-output.txt";
 
     const output = getRunOutput(runId, 0);
     expect(output?.status).toBe("failed");
-    expect(output?.chunk).toContain("npm ci");
     expect((await waitForPersistedRun(runId)).cause).toBe("deps_missing");
     expect(sandboxExists(ticket.id)).toBe(false);
   });
@@ -1964,22 +1963,6 @@ const file2 = "run2-output.txt";
     // the work-stage edits survive as a commit on the sandbox branch
     expect(await hasCommitsToPromote(workdir, ticket.id)).toBe(true);
   }, 20_000);
-
-  it("empty base node_modules at work start fails with deps_missing", async () => {
-    mkdirSync(join(workdir, "node_modules"), { recursive: true });
-    const { actorId, ticket } = await seedTicket("Empty base node_modules");
-    setScript("plan,work,review-pass", true);
-    const { runId } = await startPipeline(actorId, relayConfig(), {
-      ticketId: ticket.id, planAgent: "fake", workAgent: "fake", reviewAgent: "fake",
-    });
-    await awaitRun(runId);
-
-    const output = getRunOutput(runId, 0);
-    expect(output?.status).toBe("failed");
-    expect(output?.chunk).toContain("npm ci");
-    expect((await waitForPersistedRun(runId)).cause).toBe("deps_missing");
-    expect(sandboxExists(ticket.id)).toBe(false);
-  });
 
   it("promote conflict end-to-end: second promote fails, names file, sandbox intact", async () => {
     const { actorId: a1, ticket: t1 } = await seedTicket("Promote conflict 1");

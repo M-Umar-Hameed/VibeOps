@@ -643,6 +643,7 @@ describe("frontend deps mode", () => {
   it("frontendDeps on: a genuine write into the linked ROOT node_modules is still detected and reverted", async () => {
     await ensureSandbox(workdir, TID, true); // root node_modules still junctioned
     const sp = sandboxPath(TID);
+    seedDeps(join(workdir, "node_modules"), 5);
     const baseline = snapshotDeps(workdir);
 
     // write through the sandbox's root node_modules junction into the base

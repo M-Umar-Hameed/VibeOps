@@ -34,7 +34,7 @@ test("transcript reader keeps user/assistant text, strips tool noise, windows by
   expect(t).not.toContain("secret reasoning");
   expect(t).not.toContain("/etc/passwd");
   expect(t).not.toContain("root:x:0:0");
-  expect(docs[0].ref).toBe(join(proj, "session-1.jsonl"));
+  expect(docs[0].ref).toBe("session-1");
   rmSync(dir, { recursive: true, force: true });
 });
 

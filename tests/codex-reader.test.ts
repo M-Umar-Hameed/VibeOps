@@ -34,7 +34,7 @@ test("codex reader extracts user/agent messages only, skips noise and old files"
 
   const docs = await makeCodexSource(root).listSessionDocs(30);
   expect(docs).toHaveLength(1);
-  expect(docs[0].ref).toBe(join(day, "rollout-1.jsonl"));
+  expect(docs[0].ref).toBe("rollout-1");
   expect(docs[0].text).toBe("please fix the login bug\n\nI will inspect the auth module.");
   expect(docs[0].hash).toMatch(/^[0-9a-f]{64}$/);
 });

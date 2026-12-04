@@ -6,6 +6,8 @@ import { saveNote } from "../src/services/notes.js";
 import { app } from "../src/api/app.js";
 import { FakeEmbedder } from "../src/knowledge/embedder.js";
 import { createActor } from "../src/services/actors.js";
+import { db } from "../src/db/client.js";
+import { sql as dsql } from "drizzle-orm";
 
 const emb = new FakeEmbedder(1024);
 
@@ -18,16 +20,21 @@ async function seed() {
   const sessA = `vis-sessA-${k}`;
   const sessB = `vis-sessB-${k}`;
   const sessNull = `vis-sessN-${k}`;
-  await upsertSourceDoc("session", sessA, shared, emb, undefined, A.id);
-  await upsertSourceDoc("session", sessB, shared, emb, undefined, B.id);
-  await upsertSourceDoc("session", sessNull, shared, emb, undefined, null);
-  const gNote = await saveNote(actor.id, { body: shared, scope: "global" }, emb);
-  await upsertSourceDoc("note", gNote.id, shared, emb);
-  const aNote = await saveNote(actor.id, { body: shared, scope: "project", refId: A.id }, emb);
-  await upsertSourceDoc("note", aNote.id, shared, emb);
+  await upsertSourceDoc("session", sessA, `${shared} (sessA)`, emb, undefined, A.id);
+  await upsertSourceDoc("session", sessB, `${shared} (sessB)`, emb, undefined, B.id);
+  await upsertSourceDoc("session", sessNull, `${shared} (sessNull)`, emb, undefined, null);
+  const gNote = await saveNote(actor.id, { body: `${shared} (gNote)`, scope: "global" }, emb);
+  await upsertSourceDoc("note", gNote.id, `${shared} (gNote)`, emb);
+  const aNote = await saveNote(actor.id, { body: `${shared} (aNote)`, scope: "project", refId: A.id }, emb);
+  await upsertSourceDoc("note", aNote.id, `${shared} (aNote)`, emb);
   const vault = `vis-vault-${k}.md`;
-  await upsertSourceDoc("vault", vault, shared, emb);
+  await upsertSourceDoc("vault", vault, `${shared} (vault)`, emb);
   const refs = [sessA, sessB, sessNull, gNote.id, aNote.id, vault];
+  const [sharedVec] = await emb.embed([shared]);
+  const lit = `[${sharedVec.join(",")}]`;
+  for (const ref of refs) {
+    await db.execute(dsql`update embeddings set embedding = ${lit}::vector where source_ref = ${ref}`);
+  }
   return { shared, A, sessA, sessB, sessNull, gNote: gNote.id, aNote: aNote.id, vault, refs };
 }
 
@@ -92,8 +99,8 @@ test("unscoped search excludes replay-* projects; scoped search keeps them", asy
   const real = await createProject({ key: `real-${k}`, name: "Real" });
   const replayRef = `replay-sess-${k}`;
   const realRef = `real-sess-${k}`;
-  await upsertSourceDoc("session", replayRef, content, emb, replay.id);
-  await upsertSourceDoc("session", realRef, content, emb, real.id);
+  await upsertSourceDoc("session", replayRef, content, emb, undefined, replay.id);
+  await upsertSourceDoc("session", realRef, content, emb, undefined, real.id);
 
   const unscoped = (await searchKnowledge(content, { limit: 20 }, emb)).map((h) => h.sourceRef);
   expect(unscoped).toContain(realRef);

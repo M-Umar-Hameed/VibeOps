@@ -13,7 +13,7 @@
  * - Only weeks with any activity are emitted, sorted ascending by week. Empty project returns `[]`.
  */
 import { and, asc, eq, gte, inArray, ne } from "drizzle-orm";
-import { db } from "../db/index.js";
+import { db } from "../db/client.js";
 import { actors, comments, forgeRuns, tickets } from "../db/schema.js";
 import { parseVerdict } from "../relay/prompts.js";
 

@@ -1,6 +1,6 @@
 import { describe, it, expect } from "vitest";
 import { randomUUID } from "node:crypto";
-import { db } from "../src/db/index.js";
+import { db } from "../src/db/client.js";
 import { comments, forgeRuns } from "../src/db/schema.js";
 import { createActor } from "../src/services/actors.js";
 import { createProject } from "../src/services/projects.js";
@@ -26,20 +26,20 @@ describe("forgeMetrics", () => {
   });
 
   it("computes per-week metrics, excludes member reviews, filters by project, and enforces auth/validation", async () => {
-    const admin = await createActor({ name: uniq("admin"), role: "admin" });
-    const member = await createActor({ name: uniq("member"), role: "member" });
+    const admin = await createActor({ name: uniq("admin"), kind: "human", role: "admin" });
+    const member = await createActor({ name: uniq("member"), kind: "human", role: "member" });
     const adminHeaders = { Authorization: `Bearer ${admin.apiKey}` };
     const memberHeaders = { Authorization: `Bearer ${member.apiKey}` };
 
-    const projA = await createProject({ name: uniq("proj-a") });
-    const projB = await createProject({ name: uniq("proj-b") });
-    const emptyProj = await createProject({ name: uniq("proj-empty") });
+    const projA = await createProject({ key: uniq("pa"), name: uniq("proj-a") });
+    const projB = await createProject({ key: uniq("pb"), name: uniq("proj-b") });
+    const emptyProj = await createProject({ key: uniq("pe"), name: uniq("proj-empty") });
 
-    const tA1 = await createTicket({ projectId: projA.id, title: "A1", authorId: admin.actor.id });
-    const tA2 = await createTicket({ projectId: projA.id, title: "A2", authorId: admin.actor.id });
-    const tA3 = await createTicket({ projectId: projA.id, title: "A3", authorId: admin.actor.id });
-    const tA4 = await createTicket({ projectId: projA.id, title: "A4", authorId: admin.actor.id });
-    const tB1 = await createTicket({ projectId: projB.id, title: "B1", authorId: admin.actor.id });
+    const tA1 = await createTicket(admin.actor.id, { projectId: projA.id, title: "A1" });
+    const tA2 = await createTicket(admin.actor.id, { projectId: projA.id, title: "A2" });
+    const tA3 = await createTicket(admin.actor.id, { projectId: projA.id, title: "A3" });
+    const tA4 = await createTicket(admin.actor.id, { projectId: projA.id, title: "A4" });
+    const tB1 = await createTicket(admin.actor.id, { projectId: projB.id, title: "B1" });
 
     const mkRun = (ticketId: string, finishedAt: Date, status: string, cause: string | null) => ({
       id: randomUUID(),

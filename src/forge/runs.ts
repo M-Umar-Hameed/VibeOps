@@ -251,7 +251,8 @@ export async function startPipeline(
   }
 
   const styleSetting = await getSetting("agents.commProfile");
-  const lessons = lessonsClause(await getLessons());
+  const { projectId } = await getTicket(opts.ticketId);
+  const lessons = lessonsClause(await getLessons(projectId));
   const { planPick, workPick, reviewPick, escalated } = await resolvePicks(config, opts);
 
   // Cache-only doctor check: a spawn-level failure (binary renamed/missing)

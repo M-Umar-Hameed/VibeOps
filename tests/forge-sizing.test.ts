@@ -1,5 +1,5 @@
-import { describe, it, expect, vi } from "vitest";
-import { isSlmWorker, heuristicSizing, evaluateTaskSizing, atomicDirective } from "../src/forge/sizing.js";
+import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
+import { isSlmWorker, heuristicSizing, evaluateTaskSizing, atomicDirective, getSizingEndpointStatus, resetSizingEndpointStatus } from "../src/forge/sizing.js";
 
 describe("isSlmWorker", () => {
   it("identifies known SLM agents and model names", () => {
@@ -89,5 +89,64 @@ describe("evaluateTaskSizing", () => {
       if (originalEndpoint) process.env.VIBEOPS_SIZING_ENDPOINT = originalEndpoint;
       else delete process.env.VIBEOPS_SIZING_ENDPOINT;
     }
+  });
+});
+
+describe("evaluateTaskSizing endpoint status", () => {
+  const prevEnv = process.env.VIBEOPS_SIZING_ENDPOINT;
+
+  beforeEach(() => {
+    resetSizingEndpointStatus();
+  });
+
+  afterEach(() => {
+    vi.restoreAllMocks();
+    if (prevEnv === undefined) delete process.env.VIBEOPS_SIZING_ENDPOINT;
+    else process.env.VIBEOPS_SIZING_ENDPOINT = prevEnv;
+  });
+
+  it("leaves outcome never-called for a frontier worker", async () => {
+    await evaluateTaskSizing({ title: "T", body: "a.ts" }, null, "claude", "Opus");
+    expect(getSizingEndpointStatus().outcome).toBe("never-called");
+  });
+
+  it("warns once across two failed fetches, marks unreachable, and returns heuristicSizing", async () => {
+    process.env.VIBEOPS_SIZING_ENDPOINT = "http://127.0.0.1:59998/x";
+    vi.spyOn(globalThis, "fetch").mockRejectedValue(new Error("ECONNREFUSED"));
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    const ticket = { title: "Fix a.ts", body: "Single file fix in a.ts" };
+
+    const r1 = await evaluateTaskSizing(ticket, null, "deepseek", "deepseek-9b");
+    const r2 = await evaluateTaskSizing(ticket, null, "deepseek", "deepseek-9b");
+
+    expect(r1).toEqual(heuristicSizing(ticket, null));
+    expect(r2).toEqual(heuristicSizing(ticket, null));
+    expect(warn).toHaveBeenCalledTimes(1);
+    expect(warn.mock.calls[0][0]).toContain("VIBEOPS_SIZING_ENDPOINT");
+    expect(getSizingEndpointStatus().outcome).toBe("unreachable");
+  });
+
+  it("marks unreachable and warns once on non-2xx response", async () => {
+    process.env.VIBEOPS_SIZING_ENDPOINT = "http://127.0.0.1:59998/x";
+    vi.spyOn(globalThis, "fetch").mockResolvedValue({ ok: false, status: 503 } as Response);
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+
+    const res = await evaluateTaskSizing({ title: "Fix a.ts" }, null, "deepseek", "deepseek-9b");
+    expect(res).toEqual(heuristicSizing({ title: "Fix a.ts" }, null));
+    expect(warn).toHaveBeenCalledTimes(1);
+    expect(getSizingEndpointStatus().outcome).toBe("unreachable");
+  });
+
+  it("returns model decision and sets outcome ok on success", async () => {
+    vi.spyOn(globalThis, "fetch").mockResolvedValue({
+      ok: true,
+      json: async () => ({ choices: [{ message: { content: '{"isTooBig":true,"reason":"multi-concern"}' } }] }),
+    } as Response);
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+
+    const res = await evaluateTaskSizing({ title: "Fix a.ts" }, null, "deepseek", "deepseek-9b");
+    expect(res).toEqual({ isTooBig: true, reason: "multi-concern" });
+    expect(getSizingEndpointStatus().outcome).toBe("ok");
+    expect(warn).not.toHaveBeenCalled();
   });
 });

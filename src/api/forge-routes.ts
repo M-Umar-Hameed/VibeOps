@@ -3,7 +3,9 @@ import { randomUUID } from "node:crypto";
 import { homedir } from "node:os";
 import { join, resolve, sep } from "node:path";
 import type { Hono } from "hono";
-import type { Actor } from "../db/schema.js";
+import { and, eq, ne } from "drizzle-orm";
+import { db } from "../db/client.js";
+import { tickets, type Actor } from "../db/schema.js";
 import { loadRelayConfig } from "../relay/config.js";
 import { relayConfigPath, writeRelayConfig } from "../relay/bootstrap-config.js";
 import { runDoctor } from "../relay/doctor.js";
@@ -14,11 +16,12 @@ import {
   attachmentsDir, exportOutputs, validateExportPath, workdirDirtyFiles, checkSandboxDisk, listSandboxTicketIds, sandboxSizeBytes,
 } from "../forge/sandbox.js";
 import { listSkillDir } from "../forge/skills.js";
+import { forgeMetrics, findRecurringFailures } from "../forge/metrics.js";
 import { indexRepoDocs } from "../services/knowledge.js";
 import { pickAgents, pairsForRole } from "../forge/router.js";
 import { runAgent } from "../relay/invoke.js";
 import { resolveCmd } from "../relay/config.js";
-import { updateTicket } from "../services/tickets.js";
+import { createTicket, updateTicket } from "../services/tickets.js";
 import { getTicket } from "../services/history.js";
 import { parseGateOverrides, parseExportTo } from "../forge/policy.js";
 import { addComment, listComments } from "../services/comments.js";
@@ -206,6 +209,58 @@ export function registerForgeRoutes(app: Hono<AppEnv>): void {
       return c.json({ error: (e as Error).message }, 400);
     }
     return c.json(await runDoctor(config, { fresh }));
+  });
+
+  app.get("/forge/metrics", requireAdmin, async (c) => {
+    const projectId = c.req.query("projectId");
+    if (projectId !== undefined && projectId !== "" && !UUID.test(projectId)) {
+      return c.json({ error: "projectId must be a uuid" }, 400);
+    }
+    const weeksParam = c.req.query("weeks");
+    let weeks = 8;
+    if (weeksParam !== undefined && weeksParam !== "") {
+      if (!/^\d+$/.test(weeksParam)) {
+        return c.json({ error: "weeks must be an integer from 1 to 52" }, 400);
+      }
+      weeks = Number(weeksParam);
+      if (weeks < 1 || weeks > 52) {
+        return c.json({ error: "weeks must be an integer from 1 to 52" }, 400);
+      }
+    }
+    return c.json(await forgeMetrics({ projectId: projectId || undefined, weeks }));
+  });
+
+  app.post("/forge/recurring-failures/file", requireAdmin, async (c) => {
+    const projectId = c.req.query("projectId") ?? "";
+    if (!UUID.test(projectId)) {
+      return c.json({ error: "projectId must be a uuid" }, 400);
+    }
+    const groups = await findRecurringFailures(projectId);
+    const filed: { key: string; ticketId: string; title: string }[] = [];
+    const skipped: { key: string; ticketId: string }[] = [];
+    const actorId = c.get("actor").id;
+
+    // ponytail: no lock, so two concurrent calls could double-file. The upgrade path is a unique sourceKey.
+    for (const group of groups) {
+      const title = `Recurring forge failure: ${group.key}`;
+      const [existing] = await db
+        .select({ id: tickets.id })
+        .from(tickets)
+        .where(and(eq(tickets.projectId, projectId), eq(tickets.title, title), ne(tickets.status, "closed")))
+        .limit(1);
+
+      if (existing) {
+        skipped.push({ key: group.key, ticketId: existing.id });
+        continue;
+      }
+
+      const exampleLines = group.ticketIds.map((id) => `- /tickets/${id}`).join("\n");
+      const body = `${group.count} failed or rejected forge runs in the last 7 days (threshold 3).\n\nExample tickets:\n${exampleLines}`;
+      const created = await createTicket(actorId, { projectId, title, body });
+      filed.push({ key: group.key, ticketId: created.id, title });
+    }
+
+    return c.json({ filed, skipped });
   });
 
   app.get("/forge/auto-picks", requireAdmin, async (c) => {

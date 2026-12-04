@@ -158,6 +158,7 @@ async function harvestRunLessons(run: Run, status: Status): Promise<void> {
   const actorId = actorsList[0]?.id;
   if (!actorId) return;
   await harvestLessons(actorId, {
+    projectId: ticket.projectId,
     ticketTitle: ticket.title,
     status,
     reviewFindings: reviewBody,

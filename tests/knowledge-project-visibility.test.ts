@@ -84,3 +84,25 @@ test("GET /knowledge/sessions with and without project", async () => {
   const all = (await allRes.json() as { ref: string }[]).map(d => d.ref);
   for (const r of [s.sessA, s.sessB, s.sessNull]) expect(all).toContain(r);
 });
+
+test("unscoped search excludes replay-* projects; scoped search keeps them", async () => {
+  const k = randomUUID();
+  const content = `# ReplayExclusion ${k}\nunique content for replay exclusion`;
+  const replay = await createProject({ key: `replay-${k}`, name: "Replay" });
+  const real = await createProject({ key: `real-${k}`, name: "Real" });
+  const replayRef = `replay-sess-${k}`;
+  const realRef = `real-sess-${k}`;
+  await upsertSourceDoc("session", replayRef, content, emb, replay.id);
+  await upsertSourceDoc("session", realRef, content, emb, real.id);
+
+  const unscoped = (await searchKnowledge(content, { limit: 20 }, emb)).map((h) => h.sourceRef);
+  expect(unscoped).toContain(realRef);
+  expect(unscoped).not.toContain(replayRef);
+
+  const scopedReplay = (await searchKnowledge(content, { limit: 20, projectId: replay.id }, emb)).map((h) => h.sourceRef);
+  expect(scopedReplay).toContain(replayRef);
+
+  const scopedReal = (await searchKnowledge(content, { limit: 20, projectId: real.id }, emb)).map((h) => h.sourceRef);
+  expect(scopedReal).toContain(realRef);
+  expect(scopedReal).not.toContain(replayRef);
+});

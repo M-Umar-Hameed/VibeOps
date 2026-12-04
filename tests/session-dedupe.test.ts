@@ -11,7 +11,7 @@ import { ingestSessions } from "../src/ingest/sessions/ingest.js";
 import { dedupeSessionRowsOnce } from "../src/ingest/sessions/session-dedupe.js";
 import { upsertSourceDoc } from "../src/services/knowledge.js";
 import { getSetting, setSetting } from "../src/services/settings.js";
-import { FakeEmbedder } from "./helpers/fake-embedder.js";
+import { FakeEmbedder } from "../src/knowledge/embedder.js";
 import type { SessionDoc } from "../src/ingest/sessions/source.js";
 
 describe("session-key", () => {
@@ -27,6 +27,9 @@ describe("session-key", () => {
     ).toBe("brain/conv-1/.system_generated/logs/transcript.jsonl");
     expect(
       sessionKeyOf("/home/u/.gemini/antigravity/conversations/notes.txt"),
+    ).toBe("conversations/notes.txt");
+    expect(
+      sessionKeyOf("/home/u/.gemini/antigravity-cli/conversations/notes.txt"),
     ).toBe("conversations/notes.txt");
     expect(
       antigravityKey("C:\\Users\\Admin\\.gemini\\antigravity", "C:\\Users\\Admin\\.gemini\\antigravity\\brain\\c1\\task.md"),

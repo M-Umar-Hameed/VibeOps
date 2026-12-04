@@ -55,7 +55,7 @@ export function parseAcceptanceTest(plan: string): AcceptanceSpec {
 }
 
 export function acceptanceCommand(s: { path: string; name: string }): string {
-  return `npx vitest run "${s.path}" -t "${s.name}" --reporter=json --outputFile=${REPORT_REL}`;
+  return `node scripts/test-lane.mjs "${s.path}" -t "${s.name}" --reporter=json --outputFile=${REPORT_REL}`;
 }
 
 export function passedFromReport(json: string): boolean {
@@ -71,6 +71,15 @@ export function passedFromReport(json: string): boolean {
   }
 }
 
+export function failedFromReport(json: string): boolean {
+  try {
+    const data = JSON.parse(json) as { numFailedTests?: unknown };
+    return typeof data.numFailedTests === "number" && data.numFailedTests >= 1;
+  } catch {
+    return false;
+  }
+}
+
 export async function runAcceptanceTest(
   cwd: string,
   spec: { path: string; name: string },
@@ -81,7 +90,19 @@ export async function runAcceptanceTest(
   rmSync(reportPath, { force: true });
 
   const [r] = await runChecks([acceptanceCommand(spec)], cwd, CHECK_TIMEOUT_MS, onSpawn);
-  if (r.code !== 0) return r;
+  if (r.code !== 0) {
+    let genuineFailure = false;
+    try {
+      genuineFailure = failedFromReport(readFileSync(reportPath, "utf8"));
+    } catch {
+      genuineFailure = false;
+    }
+    if (genuineFailure) return r;
+    return {
+      ...r,
+      tail: `${r.tail}\n[forge: acceptance test did not record a test failure]`.trimStart(),
+    };
+  }
 
   let passed = false;
   try {
@@ -121,6 +142,13 @@ export async function checkAcceptance(
       text,
     };
   }
+  if (base.tail.includes("[forge: acceptance test did not record a test failure]")) {
+    return {
+      ok: false,
+      reason: `acceptance test failed to run on the base commit (not a genuine test failure): ${spec.path}::${spec.name}`,
+      text,
+    };
+  }
   if (branch.code !== 0) {
     return {
       ok: false,
@@ -137,15 +165,14 @@ export async function withBaseSource<T>(workdir: string, ticketId: string, fn: (
   const added = diff.filter((d) => d.status === "A" && !isTestPath(d.path)).map((d) => d.path);
   // ponytail: D (deleted) source files are not reverted; upgrade path: restore them from base too.
 
-  if (modified.length > 0) {
-    const base = await sandboxBaseCommit(workdir, ticketId);
-    await sandboxCheckout(ticketId, base, modified);
-  }
-  if (added.length > 0) {
-    await sandboxDeletePaths(ticketId, added);
-  }
-
   try {
+    if (modified.length > 0) {
+      const base = await sandboxBaseCommit(workdir, ticketId);
+      await sandboxCheckout(ticketId, base, modified);
+    }
+    if (added.length > 0) {
+      await sandboxDeletePaths(ticketId, added);
+    }
     return await fn();
   } finally {
     const toRestore = [...modified, ...added];

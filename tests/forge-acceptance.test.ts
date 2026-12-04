@@ -1,10 +1,13 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import {
   acceptanceCommand,
   checkAcceptance,
+  failedFromReport,
   parseAcceptanceTest,
   passedFromReport,
+  withBaseSource,
 } from "../src/forge/acceptance.js";
+import * as sandbox from "../src/forge/sandbox.js";
 
 describe("parseAcceptanceTest", () => {
   it("parses a valid path::name line", () => {
@@ -47,8 +50,9 @@ describe("parseAcceptanceTest", () => {
     expect(parseAcceptanceTest("ACCEPTANCE-TEST: tests/a.test.ts::has;semi").kind).toBe("invalid");
   });
 
-  it("acceptanceCommand quotes path and name", () => {
+  it("acceptanceCommand uses test-lane.mjs and quotes path and name", () => {
     const cmd = acceptanceCommand({ path: "tests/a.test.ts", name: "does the thing" });
+    expect(cmd).toContain("node scripts/test-lane.mjs");
     expect(cmd).toContain('"tests/a.test.ts"');
     expect(cmd).toContain('"does the thing"');
     expect(cmd).toContain("--reporter=json");
@@ -95,6 +99,41 @@ describe("checkAcceptance", () => {
     expect(res.ok).toBe(true);
     expect(res.text).toContain("base: exit 1");
     expect(res.text).toContain("branch: exit 0");
+  });
+
+  it("rejects when base fails without a genuine test failure", async () => {
+    const res = await checkAcceptance(spec, async (where) => ({
+      command: "vitest",
+      code: where === "base" ? 1 : 0,
+      tail: where === "base" ? "[forge: acceptance test did not record a test failure]" : "",
+      timedOut: false,
+    }));
+    expect(res.ok).toBe(false);
+    if (!res.ok) expect(res.reason).toContain("not a genuine test failure");
+  });
+});
+
+describe("failedFromReport", () => {
+  it("requires numFailedTests >= 1", () => {
+    expect(failedFromReport(JSON.stringify({ numFailedTests: 1 }))).toBe(true);
+    expect(failedFromReport(JSON.stringify({ numFailedTests: 0 }))).toBe(false);
+    expect(failedFromReport("not json")).toBe(false);
+  });
+});
+
+describe("withBaseSource", () => {
+  it("restores HEAD even when fn throws or sandboxDeletePaths throws", async () => {
+    vi.spyOn(sandbox, "sandboxDiffNameStatus").mockResolvedValue([
+      { status: "M", path: "src/a.ts" },
+      { status: "A", path: "src/b.ts" },
+    ]);
+    vi.spyOn(sandbox, "sandboxBaseCommit").mockResolvedValue("base-sha");
+    const checkoutSpy = vi.spyOn(sandbox, "sandboxCheckout").mockResolvedValue(undefined);
+    vi.spyOn(sandbox, "sandboxDeletePaths").mockRejectedValueOnce(new Error("delete failed"));
+
+    await expect(withBaseSource("/tmp/w", "t-1", async () => "ok")).rejects.toThrow("delete failed");
+    expect(checkoutSpy).toHaveBeenCalledWith("t-1", "HEAD", ["src/a.ts", "src/b.ts"]);
+    vi.restoreAllMocks();
   });
 });
 

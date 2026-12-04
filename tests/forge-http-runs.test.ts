@@ -165,7 +165,7 @@ describe("forge http lane (integration through runs.ts)", () => {
     // string it stores on the run; a model id that itself contains a colon (the
     // OpenRouter ":free" suffix convention) must not be truncated there.
     const httpAgentModule = await import("../src/relay/http-agent.js");
-    const spy = vi.spyOn(httpAgentModule, "runHttpAgent").mockResolvedValue({ ok: true, output: "1. do it\nFiles: forge-made.txt" });
+    const spy = vi.spyOn(httpAgentModule, "runHttpAgent").mockResolvedValue({ ok: true, output: "1. do it\nACCEPTANCE-TEST: none (fixture)\nFiles: forge-made.txt" });
     const modelId = "meta-llama/llama-3.1-8b-instruct:free";
     try {
       const { actorId, ticket } = await seedTicket("HTTP colon-suffixed model id");

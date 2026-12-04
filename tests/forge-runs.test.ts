@@ -295,7 +295,8 @@ describe("forge run manager", () => {
     expect(output?.chunk).toContain("=== FORGE plan");
     expect(output?.chunk).toContain("=== FORGE work");
     expect(output?.chunk).toContain("=== FORGE review");
-    expect(output?.chunk).not.toContain("=== FORGE checks ===");
+    expect(output?.chunk).toContain("=== FORGE checks ===");
+    expect(output?.chunk).toContain("ACCEPTANCE-TEST: none (fixture)");
 
     const persisted = await waitForPersistedRun(runId);
     expect(persisted.status).toBe("passed");

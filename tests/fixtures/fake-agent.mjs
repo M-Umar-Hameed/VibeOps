@@ -182,7 +182,7 @@ if (mode === "echo-prompt") {
     try { names = readdirSync(join(process.cwd(), ".forge", "evidence")); } catch {}
     writeFileSync(process.env.FAKE_REVIEW_LS, names.join("\n"));
   }
-  console.log(`PROMPT:${prompt}`);
+  console.log(`PROMPT:${prompt}\nACCEPTANCE-TEST: none (fixture)`);
   process.exit(0);
 }
 if (mode === "explain-diff") {

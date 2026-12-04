@@ -9,6 +9,7 @@ import { startPipeline, awaitRun } from "../src/forge/runs.js";
 import { createActor } from "../src/services/actors.js";
 import { createProject } from "../src/services/projects.js";
 import { createTicket } from "../src/services/tickets.js";
+import { saveNote } from "../src/services/notes.js";
 import { randomUUID } from "node:crypto";
 import type { RelayConfig } from "../src/relay/config.js";
 
@@ -196,6 +197,24 @@ describe("harvestLessons endpoint status", () => {
     expect(res).toBe(uniqueLesson);
     expect(getLessonsEndpointStatus().outcome).toBe("ok");
     expect(warn).not.toHaveBeenCalledWith(expect.stringContaining("lesson harvester endpoint"));
+  });
+
+  it("finds the lessons note even after 250 newer project notes", async () => {
+    const { actor } = await createActor({ name: uniq("lessons-actor"), kind: "human" });
+    const project = await mkProject();
+    const body = "- keep this lesson";
+    await setLessons(actor.id, project.id, body);
+
+    for (let i = 0; i < 250; i++) {
+      await saveNote(actor.id, {
+        scope: "project",
+        refId: project.id,
+        title: `other-note-${i}`,
+        body: `note ${i}`,
+      });
+    }
+
+    expect(await getLessons(project.id)).toBe(body);
   });
 });
 

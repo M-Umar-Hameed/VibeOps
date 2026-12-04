@@ -11,8 +11,8 @@ const LESSONS_TITLE = "prompt-lessons";
 export const LESSONS_CAP = 1500;
 
 async function findNote(title: string, projectId: string) {
-  const rows = await listNotes({ scope: "project", refId: projectId, limit: 200 });
-  return rows.find((n) => n.title === title);
+  const [note] = await listNotes({ scope: "project", refId: projectId, title, limit: 1 });
+  return note;
 }
 
 export async function getLessons(projectId: string): Promise<string> {

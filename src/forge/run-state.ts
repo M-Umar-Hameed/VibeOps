@@ -48,6 +48,7 @@ export type Run = {
   resumeAt?: string;
   limitWaits?: number;
   promoteOnPass?: boolean;
+  fastPath?: boolean;
   allowPaths?: string[]; gateOnlyPaths?: string[]; gateOnlySha?: string;
   limit?: { role: "plan" | "work" | "review"; account: string }; // usage limit hit this run (memory only)
   projectId?: string; title?: string; declared?: string[]; // plan overlap check (memory only)
@@ -195,6 +196,7 @@ export async function persistRun(run: Run): Promise<void> {
       resumeAt,
       limitWaits: run.limitWaits ?? null,
       promoteOnPass: run.promoteOnPass ?? null,
+      fastPath: run.fastPath ?? null,
       allowPaths: run.allowPaths ?? null,
       gateOnlyPaths: run.gateOnlyPaths ?? null,
       gateOnlySha: run.gateOnlySha ?? null,
@@ -202,7 +204,7 @@ export async function persistRun(run: Run): Promise<void> {
       finishedAt,
     }).onConflictDoUpdate({
       target: forgeRuns.id,
-      set: { status: run.status, stage: run.stage, finishedAt, protectedViolations: run.protectedViolations ?? null, checksDurationMs: run.checksDurationMs ?? null, pid: run.pid ?? null, procStartedAt: run.procStartedAt ?? null, accounts: run.accounts ?? null, cause: run.cause ?? null, causeDetail: run.causeDetail ?? null, workBaseSha: run.workBaseSha ?? null, baseBranch: run.baseBranch ?? null, stageTimes: run.stageTimes ?? null, resumeAt, limitWaits: run.limitWaits ?? null, promoteOnPass: run.promoteOnPass ?? null, allowPaths: run.allowPaths ?? null, gateOnlyPaths: run.gateOnlyPaths ?? null, gateOnlySha: run.gateOnlySha ?? null }
+      set: { status: run.status, stage: run.stage, finishedAt, protectedViolations: run.protectedViolations ?? null, checksDurationMs: run.checksDurationMs ?? null, pid: run.pid ?? null, procStartedAt: run.procStartedAt ?? null, accounts: run.accounts ?? null, cause: run.cause ?? null, causeDetail: run.causeDetail ?? null, workBaseSha: run.workBaseSha ?? null, baseBranch: run.baseBranch ?? null, stageTimes: run.stageTimes ?? null, resumeAt, limitWaits: run.limitWaits ?? null, promoteOnPass: run.promoteOnPass ?? null, fastPath: run.fastPath ?? null, allowPaths: run.allowPaths ?? null, gateOnlyPaths: run.gateOnlyPaths ?? null, gateOnlySha: run.gateOnlySha ?? null }
     });
   } catch (e) {
     console.warn(`forge: failed to persist run ${run.id}:`, (e as Error).message);

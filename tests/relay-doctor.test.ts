@@ -237,7 +237,7 @@ test("runDoctor: appends warning rows for unreachable lessons and sizing endpoin
   vi.spyOn(console, "warn").mockImplementation(() => {});
 
   try {
-    await harvestLessons("actor-1", { ticketTitle: "T", status: "rejected", reviewFindings: "Critical: x" });
+    await harvestLessons("actor-1", { projectId: "proj-1", ticketTitle: "T", status: "rejected", reviewFindings: "Critical: x" });
     await evaluateTaskSizing({ title: "T" }, null, "deepseek", "deepseek-9b");
 
     const rows = await runDoctor(configWith(uniq("ok-agent"), EXIT0), { fresh: true });

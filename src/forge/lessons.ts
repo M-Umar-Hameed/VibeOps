@@ -8,36 +8,44 @@ export const getLessonsEndpointStatus = tracker.status;
 export const resetLessonsEndpointStatus = tracker.reset;
 
 const LESSONS_TITLE = "prompt-lessons";
-const LESSONS_CAP = 1500;
+export const LESSONS_CAP = 1500;
 
-async function findNote(title: string) {
-  const rows = await listNotes({ scope: "global" });
+async function findNote(title: string, projectId: string) {
+  const rows = await listNotes({ scope: "project", refId: projectId, limit: 200 });
   return rows.find((n) => n.title === title);
 }
 
-export async function getLessons(): Promise<string> {
-  const note = await findNote(LESSONS_TITLE);
+export async function getLessons(projectId: string): Promise<string> {
+  const note = await findNote(LESSONS_TITLE, projectId);
   return note?.body ?? "";
+}
+
+export function capLessons(text: string, cap = LESSONS_CAP): string {
+  const lines = text.split("\n");
+  while (lines.length && lines.join("\n").length > cap) lines.shift();
+  return lines.join("\n");
 }
 
 // Redact BEFORE capping: capping first can slice a secret in half at the 1500
 // boundary, leaving a partial credential that no longer matches redactSecrets'
 // patterns and slips through unredacted.
-async function writeNote(actorId: string, title: string, text: string): Promise<void> {
-  const capped = redactSecrets(text).slice(0, LESSONS_CAP);
+// Capping drops whole oldest lines from the top so no line is cut mid-line.
+async function writeNote(actorId: string, projectId: string, title: string, text: string): Promise<void> {
+  const capped = capLessons(redactSecrets(text));
+  if (!capped) return;
   try {
-    const existing = await findNote(title);
+    const existing = await findNote(title, projectId);
     if (!existing) {
-      await saveNote(actorId, { body: capped, scope: "global", title });
+      await saveNote(actorId, { body: capped, scope: "project", refId: projectId, title });
       return;
     }
     try {
       await updateNote(actorId, existing.id, existing.version, { body: capped });
     } catch (e) {
       if (!(e instanceof StaleVersionError)) throw e;
-      const fresh = await findNote(title);
+      const fresh = await findNote(title, projectId);
       if (!fresh) {
-        await saveNote(actorId, { body: capped, scope: "global", title });
+        await saveNote(actorId, { body: capped, scope: "project", refId: projectId, title });
         return;
       }
       await updateNote(actorId, fresh.id, fresh.version, { body: capped });
@@ -47,8 +55,8 @@ async function writeNote(actorId: string, title: string, text: string): Promise<
   }
 }
 
-export async function setLessons(actorId: string, text: string): Promise<void> {
-  await writeNote(actorId, LESSONS_TITLE, text);
+export async function setLessons(actorId: string, projectId: string, text: string): Promise<void> {
+  await writeNote(actorId, projectId, LESSONS_TITLE, text);
 }
 
 export function lessonsClause(lessons: string): string {
@@ -57,6 +65,7 @@ export function lessonsClause(lessons: string): string {
 }
 
 export type HarvestContext = {
+  projectId: string;
   ticketTitle: string;
   status: string;
   verdict?: string;
@@ -113,11 +122,11 @@ export async function harvestLessons(actorId: string, ctx: HarvestContext): Prom
     if (!text || text.length < 5) return undefined;
 
     const cleanLesson = text.replace(/^[-*•\s]+/, "").trim();
-    const existing = await getLessons();
+    const existing = await getLessons(ctx.projectId);
     if (existing.includes(cleanLesson)) return cleanLesson;
 
     const updated = existing ? `${existing}\n- ${cleanLesson}` : `- ${cleanLesson}`;
-    await setLessons(actorId, updated);
+    await setLessons(actorId, ctx.projectId, updated);
     return cleanLesson;
   } catch {
     return undefined;

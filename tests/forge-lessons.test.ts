@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { execFileSync } from "node:child_process";
-import { getLessons, setLessons, lessonsClause, harvestLessons, getLessonsEndpointStatus, resetLessonsEndpointStatus } from "../src/forge/lessons.js";
+import { getLessons, setLessons, lessonsClause, harvestLessons, getLessonsEndpointStatus, resetLessonsEndpointStatus, LESSONS_CAP, capLessons } from "../src/forge/lessons.js";
 import { startPipeline, awaitRun } from "../src/forge/runs.js";
 import { createActor } from "../src/services/actors.js";
 import { createProject } from "../src/services/projects.js";
@@ -13,6 +13,7 @@ import { randomUUID } from "node:crypto";
 import type { RelayConfig } from "../src/relay/config.js";
 
 const uniq = (p: string) => `${p}-${Date.now()}-${randomUUID().slice(0, 8)}`;
+const mkProject = () => createProject({ key: uniq("lessons-proj"), name: "L" });
 const __dirname2 = dirname(fileURLToPath(import.meta.url));
 const FAKE_AGENT = join(__dirname2, "fixtures", "fake-agent.mjs");
 
@@ -32,29 +33,102 @@ describe("lessonsClause", () => {
 
   it("round-trips through the note store", async () => {
     const { actor } = await createActor({ name: uniq("lessons-actor"), kind: "human" });
+    const project = await mkProject();
     const body = `lesson-${randomUUID()}`;
-    await setLessons(actor.id, body);
-    expect(await getLessons()).toBe(body);
+    await setLessons(actor.id, project.id, body);
+    expect(await getLessons(project.id)).toBe(body);
+  });
+
+  it("evicts oldest whole lines when exceeding LESSONS_CAP", async () => {
+    const { actor } = await createActor({ name: uniq("lessons-actor"), kind: "human" });
+    const project = await mkProject();
+    const inputLines = Array.from({ length: 40 }, (_, i) => `- lesson ${String(i).padStart(2, "0")} ${"x".repeat(40)}`);
+    await setLessons(actor.id, project.id, inputLines.join("\n"));
+
+    const stored = await getLessons(project.id);
+    expect(stored.length).toBeLessThanOrEqual(LESSONS_CAP);
+    expect(stored).toContain(inputLines[inputLines.length - 1]);
+    expect(stored).not.toContain("- lesson 00");
+
+    const returnedLines = stored.split("\n");
+    for (const line of returnedLines) {
+      expect(inputLines).toContain(line);
+    }
+    expect(returnedLines).toEqual(inputLines.slice(inputLines.length - returnedLines.length));
+  });
+
+  it("capLessons returns text under cap unchanged and drops a single over-cap line", () => {
+    expect(capLessons("- short line")).toBe("- short line");
+    expect(capLessons(`- ${"x".repeat(LESSONS_CAP + 10)}`)).toBe("");
+  });
+
+  it("isolates lessons per project", async () => {
+    const { actor } = await createActor({ name: uniq("lessons-actor"), kind: "human" });
+    const projA = await mkProject();
+    const projB = await mkProject();
+    await setLessons(actor.id, projA.id, "- lesson for A");
+
+    expect(await getLessons(projB.id)).toBe("");
+    expect(await getLessons(projA.id)).toContain("- lesson for A");
+  });
+
+  it("redacts secrets before applying LESSONS_CAP", async () => {
+    const { actor } = await createActor({ name: uniq("lessons-actor"), kind: "human" });
+    const project = await mkProject();
+    const body = `- first\n- sk-${"a".repeat(1600)}`;
+    await setLessons(actor.id, project.id, body);
+
+    const stored = await getLessons(project.id);
+    expect(stored).toContain("- first");
+    expect(stored).toContain("[redacted]");
+    expect(stored).not.toContain("sk-aaaa");
   });
 });
 
 describe("harvestLessons", () => {
   it("returns undefined when no findings or checks exist", async () => {
     const { actor } = await createActor({ name: uniq("lessons-actor"), kind: "human" });
-    const res = await harvestLessons(actor.id, { ticketTitle: "Clean run", status: "passed" });
+    const project = await mkProject();
+    const res = await harvestLessons(actor.id, { projectId: project.id, ticketTitle: "Clean run", status: "passed" });
     expect(res).toBeUndefined();
   });
 
   it("distills a lesson from review findings and appends to prompt-lessons note", async () => {
     const { actor } = await createActor({ name: uniq("lessons-actor"), kind: "human" });
+    const project = await mkProject();
     const res = await harvestLessons(actor.id, {
+      projectId: project.id,
       ticketTitle: "Fix Claude Code stderr leakage",
       status: "rejected",
       reviewFindings: "Critical: filterClaudeStderr was not exported for unit tests",
     });
-    const lessons = await getLessons();
+    const lessons = await getLessons(project.id);
     if (res) {
       expect(lessons).toContain(res);
+    }
+  });
+
+  it("isolates harvested lessons to the target project", async () => {
+    const { actor } = await createActor({ name: uniq("lessons-actor"), kind: "human" });
+    const projA = await mkProject();
+    const projB = await mkProject();
+    const uniqueLesson = `Always isolate ${uniq("lesson")}`;
+    vi.spyOn(globalThis, "fetch").mockResolvedValue({
+      ok: true,
+      json: async () => ({ choices: [{ text: ` ${uniqueLesson}` }] }),
+    } as Response);
+    try {
+      const res = await harvestLessons(actor.id, {
+        projectId: projA.id,
+        ticketTitle: "T",
+        status: "rejected",
+        reviewFindings: "Critical: x",
+      });
+      expect(res).toBe(uniqueLesson);
+      expect(await getLessons(projA.id)).toContain(uniqueLesson);
+      expect(await getLessons(projB.id)).not.toContain(uniqueLesson);
+    } finally {
+      vi.restoreAllMocks();
     }
   });
 });
@@ -81,7 +155,8 @@ describe("harvestLessons endpoint status", () => {
     vi.spyOn(globalThis, "fetch").mockRejectedValue(new Error("ECONNREFUSED"));
     const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
     const { actor } = await createActor({ name: uniq("lessons-actor"), kind: "human" });
-    const ctx = { ticketTitle: "T", status: "rejected", reviewFindings: "Critical: missing export" };
+    const project = await mkProject();
+    const ctx = { projectId: project.id, ticketTitle: "T", status: "rejected", reviewFindings: "Critical: missing export" };
 
     expect(await harvestLessons(actor.id, ctx)).toBeUndefined();
     expect(await harvestLessons(actor.id, ctx)).toBeUndefined();
@@ -100,8 +175,9 @@ describe("harvestLessons endpoint status", () => {
     vi.spyOn(globalThis, "fetch").mockResolvedValue({ ok: false, status: 503 } as Response);
     const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
     const { actor } = await createActor({ name: uniq("lessons-actor"), kind: "human" });
+    const project = await mkProject();
 
-    expect(await harvestLessons(actor.id, { ticketTitle: "T", status: "rejected", reviewFindings: "Critical: x" })).toBeUndefined();
+    expect(await harvestLessons(actor.id, { projectId: project.id, ticketTitle: "T", status: "rejected", reviewFindings: "Critical: x" })).toBeUndefined();
     expect(warn).toHaveBeenCalledTimes(1);
     expect(getLessonsEndpointStatus().outcome).toBe("unreachable");
   });
@@ -114,8 +190,9 @@ describe("harvestLessons endpoint status", () => {
     } as Response);
     const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
     const { actor } = await createActor({ name: uniq("lessons-actor"), kind: "human" });
+    const project = await mkProject();
 
-    const res = await harvestLessons(actor.id, { ticketTitle: "T", status: "rejected", reviewFindings: "Critical: x" });
+    const res = await harvestLessons(actor.id, { projectId: project.id, ticketTitle: "T", status: "rejected", reviewFindings: "Critical: x" });
     expect(res).toBe(uniqueLesson);
     expect(getLessonsEndpointStatus().outcome).toBe("ok");
     expect(warn).not.toHaveBeenCalledWith(expect.stringContaining("lesson harvester endpoint"));

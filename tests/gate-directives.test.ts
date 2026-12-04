@@ -97,3 +97,32 @@ test("a member cannot add an EVIDENCE directive; an admin can", async () => {
   const withEvidence = await updateTicket(admin.id, t.id, t.version, { body: "plain\nEVIDENCE: /tmp/qa" });
   expect(withEvidence.body).toContain("EVIDENCE: /tmp/qa");
 });
+
+test("FAST-PATH directive requires admin on create, update, and REST PATCH, and names FAST-PATH", async () => {
+  const { admin, member, memberKey, project } = await setup();
+
+  await expect(createTicket(member.id, { projectId: project.id, title: "t", body: "do x\nFAST-PATH" }))
+    .rejects.toSatisfy((e: unknown) => e instanceof ForbiddenError && e.message.includes("FAST-PATH") && !e.message.includes("FAST-PAT\n") && !/\bFAST-PAT\b/.test(e.message));
+
+  const t = await createTicket(member.id, { projectId: project.id, title: "t", body: "plain" });
+  await expect(updateTicket(member.id, t.id, t.version, { body: "plain\nFAST-PATH" }))
+    .rejects.toBeInstanceOf(ForbiddenError);
+  const fresh = await getTicket(t.id);
+  expect(fresh.version).toBe(t.version);
+  expect(fresh.body).toBe("plain");
+
+  const withFastPath = await updateTicket(admin.id, t.id, t.version, { body: "plain\nFAST-PATH" });
+  expect(withFastPath.body).toContain("FAST-PATH");
+
+  const memberEdit = await updateTicket(member.id, t.id, withFastPath.version, { body: "updated\nFAST-PATH" });
+  expect(memberEdit.body).toContain("FAST-PATH");
+
+  const res = await app.request(`/api/tickets/${t.id}`, {
+    method: "PATCH",
+    headers: { "content-type": "application/json", authorization: `Bearer ${memberKey}` },
+    body: JSON.stringify({ version: memberEdit.version, body: "updated" }),
+  });
+  expect(res.status).toBe(403);
+  const json = await res.json() as { error?: string };
+  expect(json.error).toContain("FAST-PATH");
+});

@@ -136,6 +136,7 @@ export async function listRunsWithHistory(ticketId?: string, opts: RunListOpts =
       agents: { plan: r.planAgent, work: r.workAgent, review: r.reviewAgent },
       effort: (r.effort ?? undefined) as Effort | undefined,
       checksDurationMs: r.checksDurationMs ?? undefined,
+      fastPath: r.fastPath ?? undefined,
       cause: r.cause ?? undefined, causeDetail: r.causeDetail ?? undefined,
       startedAt: r.startedAt.toISOString(),
       finishedAt: r.finishedAt ? r.finishedAt.toISOString() : undefined,

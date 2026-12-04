@@ -922,6 +922,12 @@ test("composePlanPrompt asks for the full file list the gate will enforce", () =
   expect(prompt).toContain("Name every file the worker will create or modify, including test files");
 });
 
+test("composePlanPrompt requires an ACCEPTANCE-TEST line or none (<reason>)", () => {
+  const prompt = composePlanPrompt({ ticket: { title: "Fix the widget" }, knowledge: [] });
+  expect(prompt).toContain("ACCEPTANCE-TEST: <path>::<test name>");
+  expect(prompt).toContain("ACCEPTANCE-TEST: none (");
+});
+
 test("composeWorkPrompt names the gate rules and asks for targeted tests only", () => {
   const prompt = composeWorkPrompt({ ticket: { title: "Fix the widget" }, plan: "do it", knowledge: [], workdir: "/w" });
   expect(prompt).toContain("Change only the files the plan names.");

@@ -107,7 +107,7 @@ function relayConfig(fakeRoles: string[], fakeScript: string, httpRole: string):
 
 describe("forge http lane (integration through runs.ts)", () => {
   it("plan stage on an http lane posts the plan comment from the mock's reply", async () => {
-    handler = (_req, res) => json(res, 200, { choices: [{ message: { content: "1. do the thing via openrouter\nFiles: forge-made.txt" } }] });
+    handler = (_req, res) => json(res, 200, { choices: [{ message: { content: "1. do the thing via openrouter\nACCEPTANCE-TEST: none (fixture)\nFiles: forge-made.txt" } }] });
     const { actorId, ticket } = await seedTicket("HTTP plan lane");
 
     await withSetting("orRunsTestKey", "sk-or-test", async () => {

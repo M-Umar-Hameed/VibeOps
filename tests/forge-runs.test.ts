@@ -2794,6 +2794,21 @@ describe("protected paths named in the plan", () => {
     expect(report?.body).toContain("ALLOW-PROTECTED: package.json");
   });
 
+  it("bounces at plan time with cause no_acceptance_test when plan has no ACCEPTANCE-TEST line", async () => {
+    const { actorId, ticket } = await seedTicket("No acceptance test in plan");
+    setScript("plan-no-acceptance,work,review-pass", true);
+    const { runId } = await startPipeline(actorId, relayConfig(), {
+      ticketId: ticket.id, planAgent: "fake", workAgent: "fake", reviewAgent: "fake",
+    });
+    const persisted = await waitForPersistedRun(runId);
+    expect(persisted.status).toBe("failed");
+    expect(persisted.cause).toBe("no_acceptance_test");
+    expect(modes()).not.toContain("work");
+    const comments = await listComments(ticket.id);
+    expect(comments.filter((c) => c.kind === "plan")).toHaveLength(0);
+    expect((await getTicket(ticket.id)).status).toBe("open");
+  });
+
   it("ALLOW-PROTECTED in the ticket body lets the planned protected path proceed to work", async () => {
     const { actorId, ticket } = await seedTicket("Protected path in plan allowed");
     await updateTicket(actorId, ticket.id, ticket.version, { body: "x\nALLOW-PROTECTED: package.json" });

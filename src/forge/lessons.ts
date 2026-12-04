@@ -1,6 +1,11 @@
 import { saveNote, updateNote, listNotes } from "../services/notes.js";
 import { redactSecrets } from "./redact.js";
 import { StaleVersionError } from "../services/errors.js";
+import { createEndpointTracker } from "./endpoint-status.js";
+
+const tracker = createEndpointTracker("lesson harvester", "VIBEOPS_LESSONS_ENDPOINT");
+export const getLessonsEndpointStatus = tracker.status;
+export const resetLessonsEndpointStatus = tracker.reset;
 
 const LESSONS_TITLE = "prompt-lessons";
 const LESSONS_CAP = 1500;
@@ -78,8 +83,9 @@ export async function harvestLessons(actorId: string, ctx: HarvestContext): Prom
     "Rule:",
   ].filter(Boolean).join("\n");
 
+  let res: Response;
   try {
-    const res = await fetch(endpoint, {
+    res = await fetch(endpoint, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
@@ -90,7 +96,18 @@ export async function harvestLessons(actorId: string, ctx: HarvestContext): Prom
       }),
       signal: AbortSignal.timeout(4000),
     });
-    if (!res.ok) return undefined;
+  } catch (e) {
+    tracker.fail(endpoint, (e as Error).message);
+    return undefined;
+  }
+
+  if (!res.ok) {
+    tracker.fail(endpoint, `HTTP ${res.status}`);
+    return undefined;
+  }
+  tracker.ok(endpoint);
+
+  try {
     const data = await res.json() as { choices?: { text?: string }[] };
     const text = (data.choices?.[0]?.text || "").trim();
     if (!text || text.length < 5) return undefined;

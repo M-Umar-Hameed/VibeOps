@@ -4,6 +4,7 @@ import { homedir } from "node:os";
 import { promisify } from "node:util";
 import { readClaudeAccount, readCodexAccount } from "../system/agents.js";
 import { winCommand } from "./win-bin.js";
+import { unreachableEndpoints } from "../forge/endpoint-status.js";
 import type { RelayConfig } from "./config.js";
 
 const execFileAsync = promisify(execFile);
@@ -176,7 +177,7 @@ export async function runDoctor(
   const now = Date.now();
   const names = Object.keys(config.agents);
 
-  return Promise.all(names.map(async (name) => {
+  const rows = await Promise.all(names.map(async (name) => {
     const cmd0 = config.agents[name].cmd?.[0];
     if (!cmd0) {
       // sdk agents have no CLI binary to probe; auth is the OAuth token / CLI login.
@@ -196,6 +197,16 @@ export async function runDoctor(
     cache.set(cacheKey(name, cmd0), { status, expiresAt: now + CACHE_TTL_MS });
     return status;
   }));
+
+  const endpointRows: AgentDoctorStatus[] = unreachableEndpoints().map(({ label, envVar, endpoint, at }) => ({
+    name: `${label} endpoint`,
+    binary: envVar,
+    probe: { ok: false, error: `${label} endpoint ${endpoint} unreachable since ${at}; set ${envVar}` },
+    auth: { known: false, connected: null },
+    lastChecked: at ?? new Date(now).toISOString(),
+  }));
+
+  return [...rows, ...endpointRows];
 }
 
 // Cache-only reads for the pipeline-start path -- deliberately never trigger a

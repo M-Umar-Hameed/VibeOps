@@ -1,10 +1,10 @@
-import { describe, it, expect, beforeAll, afterAll } from "vitest";
+import { describe, it, expect, beforeAll, afterAll, beforeEach, afterEach, vi } from "vitest";
 import { mkdtempSync, writeFileSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { execFileSync } from "node:child_process";
-import { getLessons, setLessons, lessonsClause, harvestLessons } from "../src/forge/lessons.js";
+import { getLessons, setLessons, lessonsClause, harvestLessons, getLessonsEndpointStatus, resetLessonsEndpointStatus } from "../src/forge/lessons.js";
 import { startPipeline, awaitRun } from "../src/forge/runs.js";
 import { createActor } from "../src/services/actors.js";
 import { createProject } from "../src/services/projects.js";
@@ -56,6 +56,69 @@ describe("harvestLessons", () => {
     if (res) {
       expect(lessons).toContain(res);
     }
+  });
+});
+
+describe("harvestLessons endpoint status", () => {
+  const prevEnv = process.env.VIBEOPS_LESSONS_ENDPOINT;
+
+  beforeEach(() => {
+    resetLessonsEndpointStatus();
+  });
+
+  afterEach(() => {
+    vi.restoreAllMocks();
+    if (prevEnv === undefined) delete process.env.VIBEOPS_LESSONS_ENDPOINT;
+    else process.env.VIBEOPS_LESSONS_ENDPOINT = prevEnv;
+  });
+
+  it("reports never-called before any call", () => {
+    expect(getLessonsEndpointStatus().outcome).toBe("never-called");
+  });
+
+  it("warns once across two failed fetches and marks unreachable", async () => {
+    process.env.VIBEOPS_LESSONS_ENDPOINT = "http://127.0.0.1:59998/x";
+    vi.spyOn(globalThis, "fetch").mockRejectedValue(new Error("ECONNREFUSED"));
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    const { actor } = await createActor({ name: uniq("lessons-actor"), kind: "human" });
+    const ctx = { ticketTitle: "T", status: "rejected", reviewFindings: "Critical: missing export" };
+
+    expect(await harvestLessons(actor.id, ctx)).toBeUndefined();
+    expect(await harvestLessons(actor.id, ctx)).toBeUndefined();
+
+    expect(warn).toHaveBeenCalledTimes(1);
+    expect(warn.mock.calls[0][0]).toContain("http://127.0.0.1:59998/x");
+    expect(warn.mock.calls[0][0]).toContain("VIBEOPS_LESSONS_ENDPOINT");
+
+    const status = getLessonsEndpointStatus();
+    expect(status.outcome).toBe("unreachable");
+    expect(typeof status.at).toBe("string");
+  });
+
+  it("marks unreachable and warns once on non-2xx response", async () => {
+    process.env.VIBEOPS_LESSONS_ENDPOINT = "http://127.0.0.1:59998/x";
+    vi.spyOn(globalThis, "fetch").mockResolvedValue({ ok: false, status: 503 } as Response);
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    const { actor } = await createActor({ name: uniq("lessons-actor"), kind: "human" });
+
+    expect(await harvestLessons(actor.id, { ticketTitle: "T", status: "rejected", reviewFindings: "Critical: x" })).toBeUndefined();
+    expect(warn).toHaveBeenCalledTimes(1);
+    expect(getLessonsEndpointStatus().outcome).toBe("unreachable");
+  });
+
+  it("returns trimmed lesson and sets outcome ok on success without warning", async () => {
+    const uniqueLesson = `Always validate ${uniq("lesson")}`;
+    vi.spyOn(globalThis, "fetch").mockResolvedValue({
+      ok: true,
+      json: async () => ({ choices: [{ text: ` ${uniqueLesson}` }] }),
+    } as Response);
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    const { actor } = await createActor({ name: uniq("lessons-actor"), kind: "human" });
+
+    const res = await harvestLessons(actor.id, { ticketTitle: "T", status: "rejected", reviewFindings: "Critical: x" });
+    expect(res).toBe(uniqueLesson);
+    expect(getLessonsEndpointStatus().outcome).toBe("ok");
+    expect(warn).not.toHaveBeenCalled();
   });
 });
 

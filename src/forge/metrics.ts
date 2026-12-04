@@ -12,7 +12,7 @@
  * - `promoted`: distinct tickets with a `"forge: promoted"` comment that week.
  * - Only weeks with any activity are emitted, sorted ascending by week. Empty project returns `[]`.
  */
-import { and, asc, eq, gte, inArray, ne } from "drizzle-orm";
+import { and, asc, desc, eq, gte, inArray, isNotNull, ne } from "drizzle-orm";
 import { db } from "../db/client.js";
 import { actors, comments, forgeRuns, tickets } from "../db/schema.js";
 import { parseVerdict } from "../relay/prompts.js";
@@ -148,4 +148,112 @@ export async function forgeMetrics(opts: {
         promoted: promotedCount,
       };
     });
+}
+
+export interface RecurringFailure {
+  key: string;
+  count: number;
+  ticketIds: string[];
+}
+
+const FINDING_LINE_RE = /^[\s>*_-]*(?:\d+[.)]\s*)?[*_]*(?:critical|important)[*_]*\s*:[*_\s]*(.+)$/im;
+
+export function reviewFindingPhrase(body: string): string | null {
+  const m = FINDING_LINE_RE.exec(body);
+  if (!m) return null;
+  const cleaned = m[1].toLowerCase().replace(/[`*_]/g, "").trim();
+  if (!cleaned) return null;
+  const words = cleaned.split(/\s+/).slice(0, 6);
+  return words.length > 0 ? words.join(" ") : null;
+}
+
+export async function findRecurringFailures(
+  projectId: string,
+  sinceDays = 7,
+  threshold = 3,
+): Promise<RecurringFailure[]> {
+  const since = new Date(Date.now() - sinceDays * 86_400_000);
+  const runs = await db
+    .select({
+      ticketId: forgeRuns.ticketId,
+      cause: forgeRuns.cause,
+      finishedAt: forgeRuns.finishedAt,
+    })
+    .from(forgeRuns)
+    .innerJoin(tickets, eq(forgeRuns.ticketId, tickets.id))
+    .where(
+      and(
+        eq(tickets.projectId, projectId),
+        inArray(forgeRuns.status, ["failed", "rejected"]),
+        gte(forgeRuns.finishedAt, since),
+        isNotNull(forgeRuns.cause),
+      ),
+    )
+    .orderBy(desc(forgeRuns.finishedAt));
+
+  if (runs.length === 0) return [];
+
+  const reviewerTicketIds = new Set<string>();
+  for (const r of runs) {
+    if (r.cause === "reviewer") reviewerTicketIds.add(r.ticketId);
+  }
+
+  const reviewsByTicket = new Map<string, { body: string; createdAt: Date }[]>();
+  if (reviewerTicketIds.size > 0) {
+    // ponytail: inArray(reviewerTicketIds) is fine at current volume.
+    const revs = await db
+      .select({
+        ticketId: comments.ticketId,
+        body: comments.body,
+        createdAt: comments.createdAt,
+      })
+      .from(comments)
+      .where(and(eq(comments.kind, "review"), inArray(comments.ticketId, [...reviewerTicketIds])))
+      .orderBy(asc(comments.createdAt));
+
+    for (const rev of revs) {
+      let list = reviewsByTicket.get(rev.ticketId);
+      if (!list) {
+        list = [];
+        reviewsByTicket.set(rev.ticketId, list);
+      }
+      list.push({ body: rev.body, createdAt: rev.createdAt });
+    }
+  }
+
+  const groups = new Map<string, { count: number; ticketIds: string[]; seenTickets: Set<string> }>();
+  for (const r of runs) {
+    if (!r.cause || !r.finishedAt) continue;
+    let key = r.cause;
+    if (r.cause === "reviewer") {
+      const revs = reviewsByTicket.get(r.ticketId);
+      let latestBody: string | null = null;
+      if (revs) {
+        for (const rev of revs) {
+          if (rev.createdAt.getTime() <= r.finishedAt.getTime()) {
+            latestBody = rev.body;
+          } else {
+            break;
+          }
+        }
+      }
+      key = (latestBody ? reviewFindingPhrase(latestBody) : null) ?? "reviewer";
+    }
+
+    let g = groups.get(key);
+    if (!g) {
+      g = { count: 0, ticketIds: [], seenTickets: new Set() };
+      groups.set(key, g);
+    }
+    g.count += 1;
+    if (!g.seenTickets.has(r.ticketId)) {
+      g.seenTickets.add(r.ticketId);
+      if (g.ticketIds.length < 3) g.ticketIds.push(r.ticketId);
+    }
+  }
+
+  return [...groups.entries()]
+    .filter(([, g]) => g.count >= threshold)
+    .map(([key, g]) => ({ key, count: g.count, ticketIds: g.ticketIds }))
+    .sort((a, b) => b.count - a.count || (a.key < b.key ? -1 : a.key > b.key ? 1 : 0));
 }

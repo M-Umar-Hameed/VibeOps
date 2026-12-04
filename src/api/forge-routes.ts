@@ -14,6 +14,7 @@ import {
   attachmentsDir, exportOutputs, validateExportPath, workdirDirtyFiles, checkSandboxDisk, listSandboxTicketIds, sandboxSizeBytes,
 } from "../forge/sandbox.js";
 import { listSkillDir } from "../forge/skills.js";
+import { forgeMetrics } from "../forge/metrics.js";
 import { indexRepoDocs } from "../services/knowledge.js";
 import { pickAgents, pairsForRole } from "../forge/router.js";
 import { runAgent } from "../relay/invoke.js";
@@ -206,6 +207,25 @@ export function registerForgeRoutes(app: Hono<AppEnv>): void {
       return c.json({ error: (e as Error).message }, 400);
     }
     return c.json(await runDoctor(config, { fresh }));
+  });
+
+  app.get("/forge/metrics", requireAdmin, async (c) => {
+    const projectId = c.req.query("projectId");
+    if (projectId !== undefined && projectId !== "" && !UUID.test(projectId)) {
+      return c.json({ error: "projectId must be a uuid" }, 400);
+    }
+    const weeksParam = c.req.query("weeks");
+    let weeks = 8;
+    if (weeksParam !== undefined && weeksParam !== "") {
+      if (!/^\d+$/.test(weeksParam)) {
+        return c.json({ error: "weeks must be an integer from 1 to 52" }, 400);
+      }
+      weeks = Number(weeksParam);
+      if (weeks < 1 || weeks > 52) {
+        return c.json({ error: "weeks must be an integer from 1 to 52" }, 400);
+      }
+    }
+    return c.json(await forgeMetrics({ projectId: projectId || undefined, weeks }));
   });
 
   app.get("/forge/auto-picks", requireAdmin, async (c) => {

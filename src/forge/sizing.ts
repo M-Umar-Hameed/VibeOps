@@ -1,3 +1,9 @@
+import { createEndpointTracker } from "./endpoint-status.js";
+
+const tracker = createEndpointTracker("task sizing", "VIBEOPS_SIZING_ENDPOINT");
+export const getSizingEndpointStatus = tracker.status;
+export const resetSizingEndpointStatus = tracker.reset;
+
 export type SizingDecision = {
   isTooBig: boolean;
   reason: string;
@@ -65,8 +71,9 @@ export async function evaluateTaskSizing(
     plan ? `Plan:\n${plan.slice(0, 1500)}` : "",
   ].filter(Boolean).join("\n\n");
 
+  let res: Response;
   try {
-    const res = await fetch(endpoint, {
+    res = await fetch(endpoint, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
@@ -87,23 +94,32 @@ export async function evaluateTaskSizing(
       }),
       signal: AbortSignal.timeout(4000),
     });
+  } catch (e) {
+    tracker.fail(endpoint, (e as Error).message);
+    return heuristicSizing(ticket, plan);
+  }
 
-    if (res.ok) {
-      const data = await res.json() as { choices?: { message?: { content?: string } }[] };
-      const raw = data.choices?.[0]?.message?.content?.trim() || "";
-      const jsonMatch = raw.match(/\{[\s\S]*"isTooBig"[\s\S]*\}/);
-      if (jsonMatch) {
-        const parsed = JSON.parse(jsonMatch[0]) as { isTooBig?: boolean; reason?: string };
-        if (typeof parsed.isTooBig === "boolean") {
-          return {
-            isTooBig: parsed.isTooBig,
-            reason: parsed.reason || (parsed.isTooBig ? "LFM sized task as too big for SLM worker" : "LFM sized task as atomic"),
-          };
-        }
+  if (!res.ok) {
+    tracker.fail(endpoint, `HTTP ${res.status}`);
+    return heuristicSizing(ticket, plan);
+  }
+  tracker.ok(endpoint);
+
+  try {
+    const data = await res.json() as { choices?: { message?: { content?: string } }[] };
+    const raw = data.choices?.[0]?.message?.content?.trim() || "";
+    const jsonMatch = raw.match(/\{[\s\S]*"isTooBig"[\s\S]*\}/);
+    if (jsonMatch) {
+      const parsed = JSON.parse(jsonMatch[0]) as { isTooBig?: boolean; reason?: string };
+      if (typeof parsed.isTooBig === "boolean") {
+        return {
+          isTooBig: parsed.isTooBig,
+          reason: parsed.reason || (parsed.isTooBig ? "LFM sized task as too big for SLM worker" : "LFM sized task as atomic"),
+        };
       }
     }
   } catch {
-    // Fall back to heuristic sizing on endpoint failure or timeout
+    // Fall back to heuristic sizing on parse failure
   }
 
   return heuristicSizing(ticket, plan);

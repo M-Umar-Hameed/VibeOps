@@ -1,7 +1,7 @@
 import { expect, test } from "vitest";
 import { eq } from "drizzle-orm";
 import { FakeEmbedder } from "../src/knowledge/embedder.js";
-import { upsertVaultFile, searchKnowledge } from "../src/services/knowledge.js";
+import { upsertVaultFile, upsertSourceDoc, searchKnowledge } from "../src/services/knowledge.js";
 import { db } from "../src/db/client.js";
 import { embeddings } from "../src/db/schema.js";
 import { createActor } from "../src/services/actors.js";
@@ -70,7 +70,7 @@ test("search results carry provenance and recency-decayed score", async () => {
   const fresh = `${project.id}:fresh-${uniq}.md`;
   const stale = `${project.id}:stale-${uniq}.md`;
   await upsertVaultFile(fresh, content, emb);
-  await upsertVaultFile(stale, content, emb);
+  await upsertVaultFile(stale, `${content} (archived)`, emb);
   // 30 days, not 300. Decay is 1/(1 + age_days/90), so 300 days scores 0.23x and
   // the stale row gets re-ranked out of the final top-20 by any fresher rows other
   // test files write mid-run — that is what made this fail intermittently, on a
@@ -102,8 +102,8 @@ test("dim mismatch rows are excluded", async () => {
 test("searchKnowledge dedupes identical content across refs", async () => {
   const marker = `dedupe-marker-${Date.now()}-${Math.random()}`;
   const content = `Unique session content ${marker}`;
-  await upsertSourceDoc("session", `ref-a-${marker}`, content, null, emb);
-  await upsertSourceDoc("session", `ref-b-${marker}`, content, null, emb);
+  await upsertSourceDoc("session", `ref-a-${marker}`, content, emb);
+  await upsertSourceDoc("session", `ref-b-${marker}`, content, emb);
   const hits = await searchKnowledge(content, { limit: 20 }, emb);
   const matching = hits.filter((h) => h.content.includes(marker));
   expect(matching).toHaveLength(1);

@@ -95,8 +95,8 @@ describe("session-key", () => {
     const gRef = `C:\\Users\\Admin\\.claude\\projects\\G--p\\${id}.jsonl`;
     const fRef = `C:\\Users\\Admin\\.claude\\projects\\F--p\\${id}.jsonl`;
 
-    await upsertSourceDoc("session", gRef, `older content ${id}`, null, emb);
-    await upsertSourceDoc("session", fRef, `newer content ${id}`, null, emb);
+    await upsertSourceDoc("session", gRef, `older content ${id}`, emb);
+    await upsertSourceDoc("session", fRef, `newer content ${id}`, emb);
 
     const olderDate = new Date(Date.now() - 60_000);
     const newerDate = new Date(Date.now() - 10_000);

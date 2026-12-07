@@ -1,6 +1,6 @@
 import { describe, it, expect } from "vitest";
-import { resolveChecks, runChecks, selectChecks, filterCheckOutputToChanged } from "../src/forge/checks.js";
-import { mkdtempSync, writeFileSync, rmSync } from "node:fs";
+import { resolveChecks, runChecks, selectChecks, filterCheckOutputToChanged, isEnvironmentFailure, environmentFailure, reviewerSaysEnvironment, resolveRequiredTools, missingRequiredTools } from "../src/forge/checks.js";
+import { mkdtempSync, writeFileSync, rmSync, mkdirSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -221,5 +221,124 @@ describe("forge checks", () => {
       "src\\target.ts(5,2): error TS2304: Cannot find name 'y'.",
       "  context 1"
     ].join("\n"));
+  });
+});
+
+describe("environment failure detection and required tools", () => {
+  it("isEnvironmentFailure detects missing Windows command", () => {
+    expect(isEnvironmentFailure({
+      command: "npm run typecheck",
+      code: 1,
+      timedOut: false,
+      tail: "'tsc' is not recognized as an internal or external command,\noperable program or batch file.",
+    })).toBe(true);
+  });
+
+  it("isEnvironmentFailure detects POSIX command not found", () => {
+    expect(isEnvironmentFailure({
+      command: "npm run typecheck",
+      code: 127,
+      timedOut: false,
+      tail: "sh: tsc: command not found",
+    })).toBe(true);
+  });
+
+  it("isEnvironmentFailure detects Cannot find module under node_modules", () => {
+    expect(isEnvironmentFailure({
+      command: "npm run typecheck",
+      code: 1,
+      timedOut: false,
+      tail: "Error: Cannot find module '/x/node_modules/typescript/bin/tsc'",
+    })).toBe(true);
+  });
+
+  it("isEnvironmentFailure returns false for TS2307 and worker relative imports", () => {
+    expect(isEnvironmentFailure({
+      command: "npm run typecheck",
+      code: 2,
+      timedOut: false,
+      tail: "src/index.ts(1,1): error TS2307: Cannot find module './a' or its corresponding type declarations.",
+    })).toBe(false);
+    expect(isEnvironmentFailure({
+      command: "node dist/x.js",
+      code: 1,
+      timedOut: false,
+      tail: "Cannot find module '/sbx/src/x.js'",
+    })).toBe(false);
+  });
+
+  it("isEnvironmentFailure returns false for a worker's broken import even when Node prints MODULE_NOT_FOUND", () => {
+    for (const spec of ["./foo.js", "G:\\sbx\\src\\foo.js", "/sbx/src/foo.js", "file:///G:/sbx/src/foo.js"]) {
+      expect(isEnvironmentFailure({
+        command: "npx vitest run",
+        code: 1,
+        timedOut: false,
+        tail: `Error: Cannot find module '${spec}' imported from G:\\sbx\\tests\\a.test.ts\n  code: 'ERR_MODULE_NOT_FOUND'`,
+      })).toBe(false);
+    }
+  });
+
+  it("isEnvironmentFailure detects a missing package or a deps path on Windows", () => {
+    expect(isEnvironmentFailure({ command: "npx vitest run", code: 1, timedOut: false, tail: "Error: Cannot find module 'vitest/config'\n  code: 'MODULE_NOT_FOUND'" })).toBe(true);
+    expect(isEnvironmentFailure({ command: "npm run typecheck", code: 1, timedOut: false, tail: "Error: Cannot find module 'X:\\deps\\node_modules\\typescript\\bin\\tsc'" })).toBe(true);
+  });
+
+  it("isEnvironmentFailure returns false for plain exit 1 or timedOut", () => {
+    expect(isEnvironmentFailure({
+      command: "npm test",
+      code: 1,
+      timedOut: false,
+      tail: "FAIL tests/a.test.ts\nAssertionError: expected 1 to be 2",
+    })).toBe(false);
+    expect(isEnvironmentFailure({
+      command: "npm run typecheck",
+      code: 124,
+      timedOut: true,
+      tail: "'tsc' is not recognized as an internal or external command",
+    })).toBe(false);
+    expect(isEnvironmentFailure({
+      command: "npm run typecheck",
+      code: 0,
+      timedOut: false,
+      tail: "'tsc' is not recognized as an internal or external command",
+    })).toBe(false);
+  });
+
+  it("environmentFailure returns first env-failing check", () => {
+    const r1 = { command: "npm test", code: 1, timedOut: false, tail: "AssertionError" };
+    const r2 = { command: "npm run typecheck", code: 1, timedOut: false, tail: "sh: tsc: command not found" };
+    expect(environmentFailure([r1, r2])).toBe(r2);
+    expect(environmentFailure([r1])).toBeUndefined();
+  });
+
+  it("reviewerSaysEnvironment returns last marker or undefined", () => {
+    expect(reviewerSaysEnvironment("looks fine\nVERDICT: PASS")).toBeUndefined();
+    expect(reviewerSaysEnvironment("ENVIRONMENT: first reason\nmore text\nENVIRONMENT: second reason\nVERDICT: FAIL")).toBe("second reason");
+  });
+
+  it("resolveRequiredTools prefers valid setting, falls back to TypeScript when checks exist, rejects invalid entries", () => {
+    const dir = mkdtempSync(join(tmpdir(), "forge-tools-test-"));
+    try {
+      writeFileSync(join(dir, "package.json"), JSON.stringify({ devDependencies: { typescript: "^5.0.0" } }));
+      expect(resolveRequiredTools('["node_modules/.bin/vitest"]', dir, ["npm test"])).toEqual([join("node_modules", ".bin", "vitest")]);
+      expect(resolveRequiredTools(null, dir, ["npm run typecheck"])).toEqual(["node_modules/typescript/bin/tsc"]);
+      expect(resolveRequiredTools(null, dir, [])).toEqual([]);
+      expect(resolveRequiredTools('["../outside"]', dir, ["npm run typecheck"])).toEqual(["node_modules/typescript/bin/tsc"]);
+      expect(resolveRequiredTools('["/abs/path"]', dir, ["npm run typecheck"])).toEqual(["node_modules/typescript/bin/tsc"]);
+      expect(resolveRequiredTools('["C:\\\\bad"]', dir, ["npm run typecheck"])).toEqual(["node_modules/typescript/bin/tsc"]);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("missingRequiredTools checks existence on disk", () => {
+    const dir = mkdtempSync(join(tmpdir(), "forge-missing-test-"));
+    try {
+      mkdirSync(join(dir, "node_modules", "typescript", "bin"), { recursive: true });
+      writeFileSync(join(dir, "node_modules", "typescript", "bin", "tsc"), "");
+      expect(missingRequiredTools(dir, ["node_modules/typescript/bin/tsc", "node_modules/missing/bin/x"])).toEqual(["node_modules/missing/bin/x"]);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
   });
 });

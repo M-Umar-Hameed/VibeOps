@@ -524,6 +524,9 @@ export async function listInterruptedRuns(config: RelayConfig, ticketId?: string
         reason = "died during review but the committed sandbox is gone — nothing to review; start a new run instead";
       }
     }
+    if (r.cause === "environment") {
+      reason = `environment failure (not a code failure): fix the sandbox dependencies, then resume. ${reason}`;
+    }
     items.push({
       runId: r.id, ticketId: r.ticketId, ticketTitle: ticket.title, stage,
       sandboxExists: sbx, hasCommits: commits, resumable, resumeMode,

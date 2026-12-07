@@ -9,6 +9,7 @@ type RelayAgent = {
   roles: string[];
   timeoutMs?: number;
   maxTurnTokens?: number; // per-turn max_tokens cap (positive integer); local lanes default to 8192
+  stallWindowMs?: number; // work-stage stall window in ms (positive integer); local lanes default to 1200000 (20 min), other lanes use forge.stallWindowMs
   models?: RelayModel[];
   env?: Record<string, string>;
   type?: "cli" | "sdk";
@@ -18,7 +19,7 @@ type RelayAgent = {
   executable?: string; // sdk lanes only: absolute path to a Claude Code executable
 };
 
-Note: `deepseek` and `qwen` are treated as local when `local` is absent. Local lanes default `maxTurnTokens` to 8192, and the built-in adapter cuts turns where thinking or reply repeats a 200-character span 3 times.
+Note: `deepseek` and `qwen` are treated as local when `local` is absent. Local lanes default `maxTurnTokens` to 8192, and the built-in adapter cuts turns where thinking or reply repeats a 200-character span 3 times. A lane's `stallWindowMs` overrides, local lanes default to 20 minutes, and plan and review stages and hosted lanes use `forge.stallWindowMs`.
 
 type RelayModel = {
   name: string;

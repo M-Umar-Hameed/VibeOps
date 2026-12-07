@@ -22,7 +22,7 @@ export type RelayModel = { name: string; tier: ModelTier; quality: number };
 export type PromptDelivery = "argv" | "file" | "stdin";
 export const PROMPT_DELIVERIES: PromptDelivery[] = ["argv", "file", "stdin"];
 export type RelayAccount = { id: string; label: string; configDir: string; priority: number; disabled?: boolean };
-export type RelayAgent = { cmd: string[]; roles: string[]; timeoutMs?: number; maxTurnTokens?: number; models?: RelayModel[]; env?: Record<string, string>; type?: "cli" | "sdk" | "http"; mcp?: boolean; local?: boolean; baseUrl?: string; keySetting?: string; write?: boolean; promptDelivery?: PromptDelivery; projectId?: string; addDirs?: string[]; liftedRules?: string[]; skillAllowlist?: string[]; accounts?: RelayAccount[]; usage?: "exact"; executable?: string };
+export type RelayAgent = { cmd: string[]; roles: string[]; timeoutMs?: number; maxTurnTokens?: number; stallWindowMs?: number; models?: RelayModel[]; env?: Record<string, string>; type?: "cli" | "sdk" | "http"; mcp?: boolean; local?: boolean; baseUrl?: string; keySetting?: string; write?: boolean; promptDelivery?: PromptDelivery; projectId?: string; addDirs?: string[]; liftedRules?: string[]; skillAllowlist?: string[]; accounts?: RelayAccount[]; usage?: "exact"; executable?: string };
 export type RelayConfig = {
   workdir: string; apiKey?: string; baseUrl?: string; pollMs?: number;
   agents: Record<string, RelayAgent>;
@@ -113,6 +113,9 @@ export function validateRelayConfig(parsed: unknown, configPath: string): RelayC
     }
     if (a.maxTurnTokens !== undefined && (typeof a.maxTurnTokens !== "number" || !Number.isInteger(a.maxTurnTokens) || a.maxTurnTokens <= 0)) {
       throw new Error(`relay config agent "${name}" maxTurnTokens must be a positive integer`);
+    }
+    if (a.stallWindowMs !== undefined && (typeof a.stallWindowMs !== "number" || !Number.isInteger(a.stallWindowMs) || a.stallWindowMs <= 0)) {
+      throw new Error(`relay config agent "${name}" stallWindowMs must be a positive integer`);
     }
     if (a.type !== "sdk" && a.type !== "http") {
       if (!Array.isArray(a.cmd) || a.cmd.length === 0 || !a.cmd.every((c) => typeof c === "string")) {

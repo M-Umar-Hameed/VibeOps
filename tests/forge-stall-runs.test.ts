@@ -2,7 +2,7 @@ import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
 import { mkdtempSync, writeFileSync, rmSync, existsSync } from "node:fs";
 import { treeCpuReader } from "../src/runtime/proc-tree-cpu.js";
 import { hasCommitsToPromote } from "../src/forge/sandbox.js";
-import { worktreeFingerprintReader } from "../src/forge/stall-sweep.js";
+import { worktreeFingerprintReader, resolveRunStallWindowMs } from "../src/forge/stall-sweep.js";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -134,6 +134,102 @@ describe("forge stall detection", () => {
     expect(report!.body).toContain("uncommitted work was saved to the sandbox branch as a WIP commit");
     const item = (await listRunsWithHistory(ticket.id)).find((r) => r.id === runId);
     expect(item?.failureReason).toMatch(/^stopped by the stall timer after \d+ minutes without activity in work stage/);
+  }, 20_000);
+
+  describe("resolveRunStallWindowMs", () => {
+    const GLOBAL = 90 * 60_000;
+    const baseAgent = { cmd: ["node"], roles: ["work"] };
+
+    it("falls back to 20 minutes for legacy local agent names when agents config is absent", () => {
+      expect(resolveRunStallWindowMs({ stage: "work", agents: { work: "qwen:x" } }, GLOBAL)).toBe(1_200_000);
+    });
+
+    it("defaults local: true work lanes to 20 minutes", () => {
+      expect(resolveRunStallWindowMs({ stage: "work", agents: { work: "custom:m" } }, GLOBAL, { custom: { ...baseAgent, local: true } })).toBe(1_200_000);
+    });
+
+    it("uses per-agent stallWindowMs over the local default", () => {
+      expect(resolveRunStallWindowMs({ stage: "work", agents: { work: "custom:m" } }, GLOBAL, { custom: { ...baseAgent, local: true, stallWindowMs: 600_000 } })).toBe(600_000);
+    });
+
+    it("uses per-agent stallWindowMs on non-local lanes", () => {
+      expect(resolveRunStallWindowMs({ stage: "work", agents: { work: "claude:opus" } }, GLOBAL, { claude: { ...baseAgent, stallWindowMs: 300_000 } })).toBe(300_000);
+    });
+
+    it("keeps the global window for hosted work lanes", () => {
+      expect(resolveRunStallWindowMs({ stage: "work", agents: { work: "claude:opus" } }, GLOBAL, { claude: { ...baseAgent, local: false } })).toBe(GLOBAL);
+    });
+
+    it("keeps the global window for plan and review stages even on a local agent", () => {
+      const agents = { qwen: { ...baseAgent, local: true } };
+      expect(resolveRunStallWindowMs({ stage: "plan", agents: { work: "qwen:x" } }, GLOBAL, agents)).toBe(GLOBAL);
+      expect(resolveRunStallWindowMs({ stage: "review", agents: { work: "qwen:x" } }, GLOBAL, agents)).toBe(GLOBAL);
+    });
+  });
+
+  it("sweeps a local work run after 20 minutes even when the global window is 90 minutes", async () => {
+    const { actorId, ticket } = await seedTicket("local stall 20m");
+    setScript("plan,work-hang");
+    const cfg = relayConfig();
+    cfg.agents.fake.local = true;
+    const { runId } = await startPipeline(actorId, cfg, {
+      ticketId: ticket.id, planAgent: "fake", workAgent: "fake", reviewAgent: "fake",
+    });
+    await waitForStage(runId, "work");
+    await waitForPid(runId);
+    await waitForFile(join(sandboxRoot, ticket.id, "partial.txt"));
+
+    const origLog = logSizeReader.read;
+    const origCpu = treeCpuReader.read;
+    const origFp = worktreeFingerprintReader.read;
+    logSizeReader.read = () => 100;
+    treeCpuReader.read = () => 5;
+    worktreeFingerprintReader.read = async () => "1:5";
+    try {
+      const t0 = 1_700_000_000_000;
+      const GLOBAL = 90 * 60_000;
+      expect(await sweepStalledRuns(t0, GLOBAL, cfg.agents)).toEqual([]);
+      expect(await sweepStalledRuns(t0 + 20 * 60_000 + 60_000, GLOBAL, cfg.agents)).toEqual([runId]);
+    } finally {
+      logSizeReader.read = origLog;
+      treeCpuReader.read = origCpu;
+      worktreeFingerprintReader.read = origFp;
+    }
+
+    await awaitRun(runId);
+    expect(getRunOutput(runId, 0)?.status).toBe("failed");
+  }, 20_000);
+
+  it("does not sweep a hosted work run after 21 minutes when the global window is 90 minutes", async () => {
+    const { actorId, ticket } = await seedTicket("hosted stall 90m");
+    setScript("plan,work-hang");
+    const cfg = relayConfig();
+    cfg.agents.fake.local = false;
+    const { runId } = await startPipeline(actorId, cfg, {
+      ticketId: ticket.id, planAgent: "fake", workAgent: "fake", reviewAgent: "fake",
+    });
+    await waitForStage(runId, "work");
+    await waitForPid(runId);
+    await waitForFile(join(sandboxRoot, ticket.id, "partial.txt"));
+
+    const origLog = logSizeReader.read;
+    const origCpu = treeCpuReader.read;
+    const origFp = worktreeFingerprintReader.read;
+    logSizeReader.read = () => 100;
+    treeCpuReader.read = () => 5;
+    worktreeFingerprintReader.read = async () => "1:5";
+    try {
+      const t0 = 1_700_000_000_000;
+      const GLOBAL = 90 * 60_000;
+      expect(await sweepStalledRuns(t0, GLOBAL, cfg.agents)).toEqual([]);
+      expect(await sweepStalledRuns(t0 + 21 * 60_000, GLOBAL, cfg.agents)).toEqual([]);
+    } finally {
+      logSizeReader.read = origLog;
+      treeCpuReader.read = origCpu;
+      worktreeFingerprintReader.read = origFp;
+      await stopRun(runId);
+      await awaitRun(runId);
+    }
   }, 20_000);
 
   it("a work stage whose worktree keeps changing is not swept, even with a silent log and idle CPU", async () => {

@@ -8,24 +8,43 @@ import { getTicket } from "../services/history.js";
 import { listActors } from "../services/actors.js";
 import { getSetting } from "../services/settings.js";
 import { activeRuns, setCause, settle, bounce, append } from "./run-state.js";
+import { isLocalAgent, loadRelayConfig, type RelayAgent } from "../relay/config.js";
 
 // Server-side stall detector. Silence in the log, in process-tree CPU and (work
 // stage) in the sandbox worktree is the signal. Tree CPU misses commands started
 // through Git Bash on Windows (its fork leaves a dead pid in the parent chain);
 // the worktree fingerprint covers edit-and-test loops. A run whose log file has not grown and whose process tree used no
-// CPU for windowMs is wedged (agent alive but blocked, typically on a child `npm
+// CPU for its stall window is wedged (agent alive but blocked, typically on a child `npm
 // test` that never exits), while a legitimately long stage narrates or runs tests
-// so its clock keeps resetting. The per-child setTimeout in invoke.ts cannot
+// so its clock keeps resetting. Work-stage runs use the lane's `stallWindowMs` if
+// set, else 20 minutes for local lanes, else the global `forge.stallWindowMs`
+// (30-minute default); plan and review stages always use the global window.
+// The per-child setTimeout in invoke.ts cannot
 // cover this — it dies with the API process on restart and is never re-armed for
 // a reattached run (tailUntilExit only polls pidAlive), so a wedged survivor runs
 // forever. Settle such runs FAILED with a reason naming the stall, save WIP
 // work in the sandbox, NOT interrupted (interrupted offers resume as if nothing
 // were wrong).
 const DEFAULT_STALL_WINDOW_MS = 30 * 60_000;
+const LOCAL_STALL_WINDOW_MS = 20 * 60_000;
 
 export function resolveStallWindowMs(setting: string | null): number {
   const n = parseInt(setting ?? "", 10);
   return Number.isInteger(n) && n >= 1 ? n : DEFAULT_STALL_WINDOW_MS;
+}
+
+export function resolveRunStallWindowMs(
+  run: { stage: string; agents: { work: string } },
+  globalMs: number,
+  agents?: Record<string, RelayAgent>,
+): number {
+  if (run.stage !== "work") return globalMs;
+  const name = run.agents.work;
+  const idx = name.indexOf(":");
+  const bare = idx >= 0 ? name.slice(0, idx) : name;
+  const own = agents && Object.hasOwn(agents, bare) ? agents[bare].stallWindowMs : undefined;
+  if (own !== undefined) return own;
+  return isLocalAgent(name, agents) ? LOCAL_STALL_WINDOW_MS : globalMs;
 }
 
 // Injectable so tests drive size growth without a real file. ponytail: statSync
@@ -68,7 +87,7 @@ export const worktreeFingerprintReader = {
 // wedged child stays under it.
 const BUSY_CPU_MS = 1000;
 
-export async function sweepStalledRuns(now: number, windowMs: number): Promise<string[]> {
+export async function sweepStalledRuns(now: number, windowMs: number, agents?: Record<string, RelayAgent>): Promise<string[]> {
   const stalled: string[] = [];
   for (const run of activeRuns()) {
     try {
@@ -86,7 +105,8 @@ export async function sweepStalledRuns(now: number, windowMs: number): Promise<s
       if (fp !== null) run.lastWorktreeFp = fp;
       if (grew || busy || edited) { run.lastActivityAt = now; continue; }
       const since = run.lastActivityAt ?? now;
-      if (now - since <= windowMs) continue;
+      const win = resolveRunStallWindowMs(run, windowMs, agents);
+      if (now - since <= win) continue;
       const mins = Math.round((now - since) / 60_000);
       const iso = new Date(since).toISOString().replace(/\.\d{3}Z$/, "Z");
       const reason = `stopped by the stall timer after ${mins} minutes without activity in ${run.stage} stage (last activity ${iso})`;
@@ -123,5 +143,7 @@ export async function sweepStalledRuns(now: number, windowMs: number): Promise<s
 // interval (see src/api/server.ts).
 export async function sweepStalledRunsWithConfig(now = Date.now()): Promise<string[]> {
   const windowMs = resolveStallWindowMs(await getSetting("forge.stallWindowMs"));
-  return sweepStalledRuns(now, windowMs);
+  let agents: Record<string, RelayAgent> | undefined;
+  try { agents = loadRelayConfig().agents; } catch { /* no relay.json: legacy local-name fallback, global window */ }
+  return sweepStalledRuns(now, windowMs, agents);
 }

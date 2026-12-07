@@ -170,7 +170,7 @@ export function isEnvironmentFailure(r: CheckResult): boolean {
   if (ENV_PATTERNS.some((re) => re.test(r.tail))) return true;
   return r.tail.split(/\r?\n/).some((line) => {
     if (/\bTS\d{3,5}\b/.test(line)) return false;
-    const spec = /Cannot find module '([^']+)'/.exec(line)?.[1];
+    const spec = line.match(/Cannot find module '([^']+)'/)?.[1];
     return spec !== undefined && isDependencySpecifier(spec);
   });
 }

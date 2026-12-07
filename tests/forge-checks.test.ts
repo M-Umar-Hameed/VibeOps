@@ -267,6 +267,22 @@ describe("environment failure detection and required tools", () => {
     })).toBe(false);
   });
 
+  it("isEnvironmentFailure returns false for a worker's broken import even when Node prints MODULE_NOT_FOUND", () => {
+    for (const spec of ["./foo.js", "G:\\sbx\\src\\foo.js", "/sbx/src/foo.js", "file:///G:/sbx/src/foo.js"]) {
+      expect(isEnvironmentFailure({
+        command: "npx vitest run",
+        code: 1,
+        timedOut: false,
+        tail: `Error: Cannot find module '${spec}' imported from G:\\sbx\\tests\\a.test.ts\n  code: 'ERR_MODULE_NOT_FOUND'`,
+      })).toBe(false);
+    }
+  });
+
+  it("isEnvironmentFailure detects a missing package or a deps path on Windows", () => {
+    expect(isEnvironmentFailure({ command: "npx vitest run", code: 1, timedOut: false, tail: "Error: Cannot find module 'vitest/config'\n  code: 'MODULE_NOT_FOUND'" })).toBe(true);
+    expect(isEnvironmentFailure({ command: "npm run typecheck", code: 1, timedOut: false, tail: "Error: Cannot find module 'X:\\deps\\node_modules\\typescript\\bin\\tsc'" })).toBe(true);
+  });
+
   it("isEnvironmentFailure returns false for plain exit 1 or timedOut", () => {
     expect(isEnvironmentFailure({
       command: "npm test",

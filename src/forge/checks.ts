@@ -168,10 +168,18 @@ const ENV_PATTERNS = [
 export function isEnvironmentFailure(r: CheckResult): boolean {
   if (r.code === 0 || r.timedOut) return false;
   if (ENV_PATTERNS.some((re) => re.test(r.tail))) return true;
-  if (r.tail.includes("node_modules") || r.tail.includes("MODULE_NOT_FOUND")) {
-    return r.tail.split(/\r?\n/).some((line) => /Cannot find module/.test(line) && !/\bTS\d{3,5}\b/.test(line));
-  }
-  return false;
+  return r.tail.split(/\r?\n/).some((line) => {
+    if (/\bTS\d{3,5}\b/.test(line)) return false;
+    const spec = /Cannot find module '([^']+)'/.exec(line)?.[1];
+    return spec !== undefined && isDependencySpecifier(spec);
+  });
+}
+
+// A missing package or a path inside node_modules is the sandbox's deps; a missing
+// relative or absolute source path is the worker's own broken import.
+function isDependencySpecifier(spec: string): boolean {
+  if (/[\\/]node_modules[\\/]/.test(spec)) return true;
+  return !(spec.startsWith(".") || spec.startsWith("/") || spec.startsWith("\\") || /^[A-Za-z]:/.test(spec) || spec.startsWith("file:"));
 }
 
 export function environmentFailure(results: CheckResult[]): CheckResult | undefined {

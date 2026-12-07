@@ -12,9 +12,12 @@ type RelayAgent = {
   env?: Record<string, string>;
   type?: "cli" | "sdk";
   mcp?: boolean; // written by auto-wiring as a record that the lane is registered; set false to opt out
+  local?: boolean; // marks a local-GPU lane: counts as a small-model worker and defaults to 1 active run per lane
   accounts?: RelayAccount[];
   executable?: string; // sdk lanes only: absolute path to a Claude Code executable
 };
+
+Note: `deepseek` and `qwen` are treated as local when `local` is absent.
 
 type RelayModel = {
   name: string;

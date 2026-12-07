@@ -1,4 +1,5 @@
 import { createEndpointTracker } from "./endpoint-status.js";
+import { isLocalAgent, type RelayAgent } from "../relay/config.js";
 
 const tracker = createEndpointTracker("task sizing", "VIBEOPS_SIZING_ENDPOINT");
 export const getSizingEndpointStatus = tracker.status;
@@ -9,12 +10,14 @@ export type SizingDecision = {
   reason: string;
 };
 
-export function isSlmWorker(agentName: string, modelName?: string): boolean {
-  const normAgent = (agentName || "").toLowerCase();
+export function isSlmWorker(
+  agentName: string,
+  modelName?: string,
+  agents?: Record<string, RelayAgent>,
+): boolean {
+  if (isLocalAgent(agentName, agents)) return true;
   const normModel = (modelName || "").toLowerCase();
-  if (normAgent === "deepseek" || normAgent === "qwen") return true;
   if (/(\b|[-_])(1b|3b|7b|8b|9b|14b|xs|small|slm)(\b|[-_])/i.test(normModel)) return true;
-  if (normModel.includes("deepseek-9b") || normModel.includes("qwen3.6-35b-a3b")) return true;
   return false;
 }
 
@@ -59,8 +62,9 @@ export async function evaluateTaskSizing(
   plan?: string | null,
   workAgent?: string,
   workModel?: string,
+  agents?: Record<string, RelayAgent>,
 ): Promise<SizingDecision> {
-  if (workAgent && !isSlmWorker(workAgent, workModel)) {
+  if (workAgent && !isSlmWorker(workAgent, workModel, agents)) {
     return { isTooBig: false, reason: "Frontier model worker can handle multi-concern tasks" };
   }
 

@@ -4,7 +4,7 @@ import { existsSync, statSync, readdirSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { vibeopsHome } from "../runtime/home.js";
 import { startTimeReader } from "../runtime/proc-start.js";
-import { resolveCmd, loadRelayConfig, type RelayConfig, type RelayAgent } from "../relay/config.js";
+import { resolveCmd, loadRelayConfig, isLocalAgent, type RelayConfig, type RelayAgent } from "../relay/config.js";
 import { pipelineStartWarnings, pipelineStartBlockingError } from "../relay/doctor.js";
 import { parseVerdict } from "../relay/prompts.js";
 import { killTree, killPidTree } from "../relay/invoke.js";
@@ -46,11 +46,12 @@ export function resolveMaxActive(setting: string | null): number {
   return Number.isInteger(n) && n >= 1 ? n : DEFAULT_MAX_ACTIVE;
 }
 
-const DEFAULT_LANE_MAX_ACTIVE: Record<string, number> = { deepseek: 1, qwen: 1 };
-export function resolveLaneMaxActive(setting: string | null, workAgent: string): number {
-  const fallback = Object.hasOwn(DEFAULT_LANE_MAX_ACTIVE, workAgent)
-    ? DEFAULT_LANE_MAX_ACTIVE[workAgent]
-    : Infinity;
+export function resolveLaneMaxActive(
+  setting: string | null,
+  workAgent: string,
+  agents?: Record<string, RelayAgent>,
+): number {
+  const fallback = isLocalAgent(workAgent, agents) ? 1 : Infinity;
   if (!setting) return fallback;
   try {
     const parsed: unknown = JSON.parse(setting);
@@ -288,7 +289,7 @@ export async function startPipeline(
       `Stop a run or wait for one to finish before starting another.`,
     );
   }
-  const laneCap = resolveLaneMaxActive(await getSetting("forge.maxActivePerLane"), workPick.agent);
+  const laneCap = resolveLaneMaxActive(await getSetting("forge.maxActivePerLane"), workPick.agent, config.agents);
   if (Number.isFinite(laneCap)) {
     const laneActive = active.filter((r) => parsePair(r.agents.work).agent === workPick.agent);
     if (laneActive.length >= laneCap) {

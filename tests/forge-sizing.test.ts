@@ -18,6 +18,20 @@ describe("isSlmWorker", () => {
     expect(isSlmWorker("codex", "gpt-5.6-sol")).toBe(false);
     expect(isSlmWorker("argon", "gemini-4-argon")).toBe(false);
   });
+
+  it("uses local flag on relay agents and strips composite suffixes", () => {
+    const agents = {
+      mine: { cmd: ["x"], roles: ["work"], local: true },
+      hosted: { cmd: ["y"], roles: ["work"] },
+      deepseek: { cmd: ["z"], roles: ["work"], local: false },
+    };
+    expect(isSlmWorker("mine", "my-model", agents)).toBe(true);
+    expect(isSlmWorker("mine:my-model", "my-model", agents)).toBe(true);
+    expect(isSlmWorker("hosted", "my-model", agents)).toBe(false);
+    expect(isSlmWorker("deepseek", "anything", agents)).toBe(false);
+    expect(isSlmWorker("custom", "llama-3-8b-instruct", agents)).toBe(true);
+    expect(isSlmWorker("deepseek", "anything")).toBe(true);
+  });
 });
 
 describe("heuristicSizing", () => {
@@ -89,6 +103,24 @@ describe("evaluateTaskSizing", () => {
       if (originalEndpoint) process.env.VIBEOPS_SIZING_ENDPOINT = originalEndpoint;
       else delete process.env.VIBEOPS_SIZING_ENDPOINT;
     }
+  });
+
+  it("reaches endpoint for local: true agent and short-circuits for hosted agent", async () => {
+    const agents = {
+      mine: { cmd: ["x"], roles: ["work"], local: true },
+      hosted: { cmd: ["y"], roles: ["work"] },
+    };
+    const fetchSpy = vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(
+      new Response(JSON.stringify({ choices: [{ message: { content: '{"isTooBig":false,"reason":"ok"}' } }] }), { status: 200 }),
+    );
+    const localRes = await evaluateTaskSizing({ title: "Fix a.ts" }, null, "mine:my-model", "my-model", agents);
+    expect(localRes.isTooBig).toBe(false);
+    expect(fetchSpy).toHaveBeenCalledTimes(1);
+
+    const hostedRes = await evaluateTaskSizing({ title: "Fix a.ts" }, null, "hosted:my-model", "my-model", agents);
+    expect(hostedRes.isTooBig).toBe(false);
+    expect(fetchSpy).toHaveBeenCalledTimes(1);
+    fetchSpy.mockRestore();
   });
 });
 

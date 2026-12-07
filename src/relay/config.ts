@@ -22,7 +22,7 @@ export type RelayModel = { name: string; tier: ModelTier; quality: number };
 export type PromptDelivery = "argv" | "file" | "stdin";
 export const PROMPT_DELIVERIES: PromptDelivery[] = ["argv", "file", "stdin"];
 export type RelayAccount = { id: string; label: string; configDir: string; priority: number; disabled?: boolean };
-export type RelayAgent = { cmd: string[]; roles: string[]; timeoutMs?: number; models?: RelayModel[]; env?: Record<string, string>; type?: "cli" | "sdk" | "http"; mcp?: boolean; baseUrl?: string; keySetting?: string; write?: boolean; promptDelivery?: PromptDelivery; projectId?: string; addDirs?: string[]; liftedRules?: string[]; skillAllowlist?: string[]; accounts?: RelayAccount[]; usage?: "exact"; executable?: string };
+export type RelayAgent = { cmd: string[]; roles: string[]; timeoutMs?: number; models?: RelayModel[]; env?: Record<string, string>; type?: "cli" | "sdk" | "http"; mcp?: boolean; local?: boolean; baseUrl?: string; keySetting?: string; write?: boolean; promptDelivery?: PromptDelivery; projectId?: string; addDirs?: string[]; liftedRules?: string[]; skillAllowlist?: string[]; accounts?: RelayAccount[]; usage?: "exact"; executable?: string };
 export type RelayConfig = {
   workdir: string; apiKey?: string; baseUrl?: string; pollMs?: number;
   agents: Record<string, RelayAgent>;
@@ -107,6 +107,9 @@ export function validateRelayConfig(parsed: unknown, configPath: string): RelayC
     }
     if (a.mcp !== undefined && typeof a.mcp !== "boolean") {
       throw new Error(`relay config agent "${name}" mcp must be a boolean`);
+    }
+    if (a.local !== undefined && typeof a.local !== "boolean") {
+      throw new Error(`relay config agent "${name}" local must be a boolean`);
     }
     if (a.type !== "sdk" && a.type !== "http") {
       if (!Array.isArray(a.cmd) || a.cmd.length === 0 || !a.cmd.every((c) => typeof c === "string")) {
@@ -230,4 +233,17 @@ export function resolveCmd(agent: RelayAgent, model?: string): string[] {
     return substituteCmd(agent.cmd, { model: agent.models[0].name });
   }
   return agent.cmd;
+}
+
+// ponytail: covers existing installs whose relay.json has no `local` flag.
+// Upgrade path: the lane template in f860f177 writes `local: true`, after which this set and fallback can be deleted.
+const LEGACY_LOCAL_AGENTS = new Set(["deepseek", "qwen"]);
+
+export function isLocalAgent(name: string, agents?: Record<string, RelayAgent>): boolean {
+  const idx = name.indexOf(":");
+  const bare = idx >= 0 ? name.slice(0, idx) : name;
+  if (agents && Object.hasOwn(agents, bare) && agents[bare]?.local !== undefined) {
+    return agents[bare].local;
+  }
+  return LEGACY_LOCAL_AGENTS.has(bare.toLowerCase());
 }

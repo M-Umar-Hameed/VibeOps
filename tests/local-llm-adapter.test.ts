@@ -1,0 +1,501 @@
+import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { app } from "../src/api/app.js";
+import { isLoopback, mapUpstreamError } from "../src/local-llm/adapter.js";
+import { parseOpenAIStream, StreamAssembler, toOpenAI } from "../src/local-llm/translate.js";
+
+const LOOPBACK_ENV = { incoming: { socket: { remoteAddress: "127.0.0.1" } } };
+
+function parseSSEFrames(raw: string): Array<{ event: string; data: any }> {
+  const frames: Array<{ event: string; data: any }> = [];
+  for (const block of raw.split(/\n\n+/)) {
+    const trimmed = block.trim();
+    if (!trimmed) continue;
+    let event = "";
+    let dataStr = "";
+    for (const line of trimmed.split("\n")) {
+      if (line.startsWith("event:")) event = line.slice(6).trim();
+      else if (line.startsWith("data:")) dataStr += line.slice(5).trim();
+    }
+    if (event || dataStr) {
+      frames.push({ event, data: dataStr ? JSON.parse(dataStr) : null });
+    }
+  }
+  return frames;
+}
+
+function sseChunk(obj: unknown): string {
+  return `data: ${JSON.stringify(obj)}\n\n`;
+}
+
+describe("local-llm adapter", () => {
+  const servers: Array<ReturnType<typeof createServer>> = [];
+  const tempDirs: string[] = [];
+
+  afterEach(async () => {
+    vi.unstubAllGlobals();
+    delete process.env.VIBEOPS_RELAY_CONFIG;
+    await Promise.all(
+      servers.splice(0).map(
+        (s) => new Promise<void>((resolve) => s.close(() => resolve())),
+      ),
+    );
+    for (const dir of tempDirs.splice(0)) {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  async function startMockServer(
+    handler: (req: IncomingMessage, res: ServerResponse, body: any) => void | Promise<void>,
+  ): Promise<string> {
+    const server = createServer((req, res) => {
+      let raw = "";
+      req.on("data", (chunk) => {
+        raw += chunk;
+      });
+      req.on("end", () => {
+        let parsed: any = null;
+        if (raw) {
+          try {
+            parsed = JSON.parse(raw);
+          } catch {
+            parsed = raw;
+          }
+        }
+        void handler(req, res, parsed);
+      });
+    });
+    servers.push(server);
+    await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", () => resolve()));
+    const addr = server.address();
+    if (!addr || typeof addr === "string") throw new Error("unexpected server address");
+    const baseUrl = `http://127.0.0.1:${addr.port}/v1`;
+    writeRelayConfig(baseUrl);
+    return baseUrl;
+  }
+
+  function writeRelayConfig(baseUrl: string) {
+    const dir = mkdtempSync(join(tmpdir(), "local-llm-test-"));
+    tempDirs.push(dir);
+    const cfgPath = join(dir, "relay.json");
+    writeFileSync(
+      cfgPath,
+      JSON.stringify({
+        workdir: tmpdir(),
+        agents: {
+          local: {
+            cmd: ["claude"],
+            roles: ["work"],
+            baseUrl,
+            models: [{ name: "m1", tier: "free", quality: 3 }],
+          },
+        },
+      }),
+    );
+    process.env.VIBEOPS_RELAY_CONFIG = cfgPath;
+  }
+
+  describe("unit helpers", () => {
+    it("isLoopback accepts loopback addresses and fails closed otherwise", () => {
+      expect(isLoopback("127.0.0.1")).toBe(true);
+      expect(isLoopback("::1")).toBe(true);
+      expect(isLoopback("::ffff:127.0.0.1")).toBe(true);
+      expect(isLoopback("127.0.1.1")).toBe(true);
+      expect(isLoopback("10.0.0.5")).toBe(false);
+      expect(isLoopback(undefined)).toBe(false);
+      expect(isLoopback("")).toBe(false);
+    });
+
+    it("toOpenAI translates system, tools, tool_use, and tool_result in order", () => {
+      const out = toOpenAI(
+        {
+          system: [{ type: "text", text: "sys1" }, { type: "text", text: "sys2" }],
+          tools: [{ name: "read", description: "Read file", input_schema: { type: "object", properties: { path: { type: "string" } } } }],
+          tool_choice: { type: "any" },
+          max_tokens: 512,
+          stop_sequences: ["DONE"],
+          messages: [
+            { role: "user", content: [{ type: "text", text: "go" }, { type: "image", source: {} }] },
+            {
+              role: "assistant",
+              content: [
+                { type: "thinking", thinking: "plan" },
+                { type: "text", text: "ok" },
+                { type: "tool_use", id: "tu_1", name: "read", input: { path: "a.ts" } },
+              ],
+            },
+            {
+              role: "user",
+              content: [
+                { type: "text", text: "after" },
+                { type: "tool_result", tool_use_id: "tu_1", content: "err", is_error: true },
+              ],
+            },
+          ],
+        },
+        "m1",
+      );
+
+      expect(out.model).toBe("m1");
+      expect(out.stream).toBe(true);
+      expect(out.stream_options).toEqual({ include_usage: true });
+      expect(out.tool_choice).toBe("required");
+      expect(out.max_tokens).toBe(512);
+      expect(out.stop).toEqual(["DONE"]);
+      expect(out.tools).toEqual([
+        {
+          type: "function",
+          function: {
+            name: "read",
+            description: "Read file",
+            parameters: { type: "object", properties: { path: { type: "string" } } },
+          },
+        },
+      ]);
+      expect(out.messages).toEqual([
+        { role: "system", content: "sys1\nsys2" },
+        { role: "user", content: "go" },
+        {
+          role: "assistant",
+          content: "ok",
+          reasoning_content: "plan",
+          tool_calls: [{ id: "tu_1", type: "function", function: { name: "read", arguments: "{\"path\":\"a.ts\"}" } }],
+        },
+        { role: "tool", tool_call_id: "tu_1", content: "[error] err" },
+        { role: "user", content: "after" },
+      ]);
+    });
+
+    it("parseOpenAIStream buffers partial lines and stops on [DONE]", async () => {
+      const encoder = new TextEncoder();
+      const stream = new ReadableStream<Uint8Array>({
+        start(controller) {
+          controller.enqueue(encoder.encode('data: {"choices":[{"delta":{"content":"hi"}}]}\n'));
+          controller.enqueue(encoder.encode('data: {"choices":[{"delta":'));
+          controller.enqueue(encoder.encode('{"content":"!"}}]}\n\ndata: [DONE]\n'));
+          controller.close();
+        },
+      });
+      const chunks = [];
+      for await (const c of parseOpenAIStream(stream)) {
+        chunks.push(c);
+      }
+      expect(chunks).toHaveLength(2);
+      expect(chunks[0].choices?.[0]?.delta?.content).toBe("hi");
+      expect(chunks[1].choices?.[0]?.delta?.content).toBe("!");
+    });
+
+    it("StreamAssembler synthesizes empty tool id and empty arguments", () => {
+      const asm = new StreamAssembler("m1");
+      const events = [
+        asm.start(),
+        ...asm.push({ choices: [{ delta: { tool_calls: [{ index: 0, function: { name: "ping", arguments: "" } }] }, finish_reason: "stop" }] }),
+        ...asm.finish(),
+      ];
+      const msg = asm.toMessage() as any;
+      expect(msg.stop_reason).toBe("tool_use");
+      expect(msg.content[0].id).toMatch(/^toolu_/);
+      expect(msg.content[0].input).toEqual({});
+      expect(events.some((e) => e.type === "content_block_delta" && (e.delta as any).partial_json === "{}")).toBe(true);
+    });
+
+    it("mapUpstreamError maps HTTP statuses and Error causes", () => {
+      expect(mapUpstreamError(400, '{"error":{"message":"bad"}}')).toEqual({
+        status: 400,
+        body: { type: "error", error: { type: "invalid_request_error", message: "bad" } },
+      });
+      expect(mapUpstreamError(401, "nope").status).toBe(401);
+      expect(mapUpstreamError(403, "nope").body.error.type).toBe("authentication_error");
+      expect(mapUpstreamError(404, "missing").status).toBe(404);
+      expect(mapUpstreamError(429, "slow down")).toEqual({
+        status: 429,
+        body: { type: "error", error: { type: "rate_limit_error", message: "slow down" } },
+      });
+      const err = new Error("fetch failed", { cause: new Error("ECONNREFUSED") });
+      expect(mapUpstreamError(500, err)).toEqual({
+        status: 502,
+        body: { type: "error", error: { type: "api_error", message: "fetch failed (ECONNREFUSED)" } },
+      });
+    });
+  });
+
+  it("returns a text reply for stream:false", async () => {
+    await startMockServer((_req, res) => {
+      res.writeHead(200, { "Content-Type": "text/event-stream" });
+      res.write(sseChunk({ choices: [{ delta: { content: "Hello " } }] }));
+      res.write(sseChunk({ choices: [{ delta: { content: "world" }, finish_reason: "stop" }], usage: { prompt_tokens: 11, completion_tokens: 5 } }));
+      res.end("data: [DONE]\n\n");
+    });
+
+    const res = await app.request(
+      "/local-llm/local/v1/messages",
+      {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ model: "m1", stream: false, messages: [{ role: "user", content: "hi" }] }),
+      },
+      LOOPBACK_ENV,
+    );
+
+    expect(res.status).toBe(200);
+    const body = await res.json();
+    expect(body.type).toBe("message");
+    expect(body.role).toBe("assistant");
+    expect(body.content).toEqual([{ type: "text", text: "Hello world" }]);
+    expect(body.stop_reason).toBe("end_turn");
+    expect(body.usage).toEqual({ input_tokens: 11, output_tokens: 5 });
+  });
+
+  it("handles tool call with arguments split across >=3 stream chunks for stream:false and stream:true", async () => {
+    await startMockServer((_req, res) => {
+      res.writeHead(200, { "Content-Type": "text/event-stream" });
+      res.write(sseChunk({ choices: [{ delta: { tool_calls: [{ index: 0, id: "call_1", function: { name: "bash", arguments: '{"com' } }] } }] }));
+      res.write(sseChunk({ choices: [{ delta: { tool_calls: [{ index: 0, function: { arguments: 'mand":"ls' } }] } }] }));
+      res.write(sseChunk({ choices: [{ delta: { tool_calls: [{ index: 0, function: { arguments: ' -la"}' } }] }, finish_reason: "tool_calls" }] }));
+      res.end("data: [DONE]\n\n");
+    });
+
+    const nonStreamRes = await app.request(
+      "/local-llm/local/v1/messages",
+      {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ model: "m1", stream: false, messages: [{ role: "user", content: "list files" }] }),
+      },
+      LOOPBACK_ENV,
+    );
+    expect(nonStreamRes.status).toBe(200);
+    const json = await nonStreamRes.json();
+    expect(json.stop_reason).toBe("tool_use");
+    expect(json.content).toEqual([{ type: "tool_use", id: "call_1", name: "bash", input: { command: "ls -la" } }]);
+
+    const streamRes = await app.request(
+      "/local-llm/local/v1/messages",
+      {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ model: "m1", stream: true, messages: [{ role: "user", content: "list files" }] }),
+      },
+      LOOPBACK_ENV,
+    );
+    expect(streamRes.status).toBe(200);
+    const frames = parseSSEFrames(await streamRes.text());
+    expect(frames.map((f) => f.event)).toEqual([
+      "message_start",
+      "content_block_start",
+      "content_block_delta",
+      "content_block_delta",
+      "content_block_delta",
+      "content_block_stop",
+      "message_delta",
+      "message_stop",
+    ]);
+    const partial = frames
+      .filter((f) => f.event === "content_block_delta")
+      .map((f) => f.data.delta.partial_json)
+      .join("");
+    expect(partial).toBe('{"command":"ls -la"}');
+    expect(frames[6].data.delta.stop_reason).toBe("tool_use");
+  });
+
+  it("translates tool_result round trip and captures upstream request payload", async () => {
+    let captured: any = null;
+    await startMockServer((_req, res, body) => {
+      captured = body;
+      res.writeHead(200, { "Content-Type": "text/event-stream" });
+      res.write(sseChunk({ choices: [{ delta: { content: "Done." }, finish_reason: "stop" }] }));
+      res.end("data: [DONE]\n\n");
+    });
+
+    const res = await app.request(
+      "/local-llm/local/v1/messages",
+      {
+        method: "POST",
+        headers: { "Content-Type": "application/json", "x-api-key": "lane-secret" },
+        body: JSON.stringify({
+          model: "m1",
+          stream: false,
+          system: "You are concise.",
+          tools: [{ name: "bash", description: "Run cmd", input_schema: { type: "object" } }],
+          messages: [
+            { role: "user", content: "run ls" },
+            { role: "assistant", content: [{ type: "tool_use", id: "call_1", name: "bash", input: { command: "ls" } }] },
+            { role: "user", content: [{ type: "tool_result", tool_use_id: "call_1", content: "a.txt\nb.txt" }] },
+          ],
+        }),
+      },
+      LOOPBACK_ENV,
+    );
+
+    expect(res.status).toBe(200);
+    const reply = await res.json();
+    expect(reply.content).toEqual([{ type: "text", text: "Done." }]);
+    expect(captured.messages).toEqual([
+      { role: "system", content: "You are concise." },
+      { role: "user", content: "run ls" },
+      {
+        role: "assistant",
+        content: null,
+        tool_calls: [{ id: "call_1", type: "function", function: { name: "bash", arguments: '{"command":"ls"}' } }],
+      },
+      { role: "tool", tool_call_id: "call_1", content: "a.txt\nb.txt" },
+    ]);
+    expect(captured.tools).toEqual([
+      { type: "function", function: { name: "bash", description: "Run cmd", parameters: { type: "object" } } },
+    ]);
+  });
+
+  it("carries reasoning_content as thinking block in stream:true and stream:false", async () => {
+    await startMockServer((_req, res) => {
+      res.writeHead(200, { "Content-Type": "text/event-stream" });
+      res.write(sseChunk({ choices: [{ delta: { reasoning_content: "step 1" } }] }));
+      res.write(sseChunk({ choices: [{ delta: { content: "answer" }, finish_reason: "stop" }] }));
+      res.end("data: [DONE]\n\n");
+    });
+
+    const streamRes = await app.request(
+      "/local-llm/local/v1/messages",
+      {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ model: "m1", stream: true, messages: [{ role: "user", content: "think" }] }),
+      },
+      LOOPBACK_ENV,
+    );
+    const frames = parseSSEFrames(await streamRes.text());
+    expect(frames.map((f) => f.event)).toEqual([
+      "message_start",
+      "content_block_start",
+      "content_block_delta",
+      "content_block_stop",
+      "content_block_start",
+      "content_block_delta",
+      "content_block_stop",
+      "message_delta",
+      "message_stop",
+    ]);
+    expect(frames[1].data.content_block.type).toBe("thinking");
+    expect(frames[2].data.delta).toEqual({ type: "thinking_delta", thinking: "step 1" });
+    expect(frames[4].data.content_block.type).toBe("text");
+    expect(frames[5].data.delta).toEqual({ type: "text_delta", text: "answer" });
+
+    const jsonRes = await app.request(
+      "/local-llm/local/v1/messages",
+      {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ model: "m1", stream: false, messages: [{ role: "user", content: "think" }] }),
+      },
+      LOOPBACK_ENV,
+    );
+    const json = await jsonRes.json();
+    expect(json.content).toEqual([
+      { type: "thinking", thinking: "step 1" },
+      { type: "text", text: "answer" },
+    ]);
+  });
+
+  it("maps upstream 500, 429, 400 and unreachable server to Anthropic errors", async () => {
+    let statusToSend = 500;
+    await startMockServer((_req, res) => {
+      res.writeHead(statusToSend, { "Content-Type": "application/json" });
+      res.end(JSON.stringify({ error: { message: `err ${statusToSend}` } }));
+    });
+
+    for (const [up, expectedStatus, expectedType] of [
+      [500, 502, "api_error"],
+      [429, 429, "rate_limit_error"],
+      [400, 400, "invalid_request_error"],
+    ] as const) {
+      statusToSend = up;
+      const res = await app.request(
+        "/local-llm/local/v1/messages",
+        {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ model: "m1", messages: [{ role: "user", content: "hi" }] }),
+        },
+        LOOPBACK_ENV,
+      );
+      expect(res.status).toBe(expectedStatus);
+      expect(await res.json()).toEqual({ type: "error", error: { type: expectedType, message: `err ${up}` } });
+    }
+
+    // Unreachable upstream
+    writeRelayConfig("http://127.0.0.1:1/v1");
+    const downRes = await app.request(
+      "/local-llm/local/v1/messages",
+      {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ model: "m1", messages: [{ role: "user", content: "hi" }] }),
+      },
+      LOOPBACK_ENV,
+    );
+    expect(downRes.status).toBe(502);
+    const downBody = await downRes.json();
+    expect(downBody.type).toBe("error");
+    expect(downBody.error.type).toBe("api_error");
+  });
+
+  it("handles count_tokens, models, and 404 for unknown agent", async () => {
+    writeRelayConfig("http://127.0.0.1:1/v1");
+
+    const payload = { model: "m1", messages: [{ role: "user", content: "hello world" }] };
+    const countRes = await app.request(
+      "/local-llm/local/v1/messages/count_tokens",
+      {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(payload),
+      },
+      LOOPBACK_ENV,
+    );
+    expect(countRes.status).toBe(200);
+    expect(await countRes.json()).toEqual({
+      input_tokens: Math.max(1, Math.ceil(JSON.stringify(payload).length / 4)),
+    });
+
+    const modelsRes = await app.request("/local-llm/local/v1/models", {}, LOOPBACK_ENV);
+    expect(modelsRes.status).toBe(200);
+    expect(await modelsRes.json()).toEqual({
+      data: [{ type: "model", id: "m1", display_name: "m1", created_at: "1970-01-01T00:00:00Z" }],
+      has_more: false,
+      first_id: "m1",
+      last_id: "m1",
+    });
+
+    for (const [method, path] of [
+      ["POST", "/local-llm/unknown/v1/messages"],
+      ["POST", "/local-llm/unknown/v1/messages/count_tokens"],
+      ["GET", "/local-llm/unknown/v1/models"],
+    ] as const) {
+      const r = await app.request(
+        path,
+        { method, headers: { "Content-Type": "application/json" }, body: method === "POST" ? "{}" : undefined },
+        LOOPBACK_ENV,
+      );
+      expect(r.status).toBe(404);
+    }
+  });
+
+  it("rejects non-loopback or missing remoteAddress with 403 and keeps /chat/models authed", async () => {
+    writeRelayConfig("http://127.0.0.1:1/v1");
+
+    const nonLoopback = await app.request(
+      "/local-llm/local/v1/models",
+      {},
+      { incoming: { socket: { remoteAddress: "10.0.0.5" } } },
+    );
+    expect(nonLoopback.status).toBe(403);
+
+    const missingAddr = await app.request("/local-llm/local/v1/models");
+    expect(missingAddr.status).toBe(403);
+
+    const unauthedChat = await app.request("/chat/models", {}, LOOPBACK_ENV);
+    expect(unauthedChat.status).toBe(401);
+  });
+});

@@ -1,8 +1,10 @@
 import type { Context, Hono, Next } from "hono";
 import { streamSSE } from "hono/streaming";
 import type { Actor } from "../db/schema.js";
-import { loadRelayConfig, type RelayAgent } from "../relay/config.js";
+import { isLocalAgent, loadRelayConfig, type RelayAgent } from "../relay/config.js";
 import {
+  DEFAULT_MAX_TURN_TOKENS,
+  LoopWatch,
   parseOpenAIStream,
   StreamAssembler,
   toOpenAI,
@@ -69,7 +71,7 @@ async function loopbackGuard(c: Context, next: Next) {
   await next();
 }
 
-function resolveAgent(name: string): { agent: RelayAgent; baseUrl: string } | null {
+function resolveAgent(name: string): { name: string; agent: RelayAgent; baseUrl: string; maxTurnTokens: number | undefined } | null {
   let agent: RelayAgent | undefined;
   try {
     const cfg = loadRelayConfig(process.env.VIBEOPS_RELAY_CONFIG);
@@ -78,7 +80,8 @@ function resolveAgent(name: string): { agent: RelayAgent; baseUrl: string } | nu
     return null;
   }
   if (!agent || !agent.baseUrl) return null;
-  return { agent, baseUrl: agent.baseUrl.replace(/\/+$/, "") };
+  const maxTurnTokens = agent.maxTurnTokens ?? (isLocalAgent(name, { [name]: agent }) ? DEFAULT_MAX_TURN_TOKENS : undefined);
+  return { name, agent, baseUrl: agent.baseUrl.replace(/\/+$/, ""), maxTurnTokens };
 }
 
 function upstreamHeaders(c: Context): Record<string, string> {
@@ -127,7 +130,7 @@ export function registerLocalLlmRoutes(app: Hono<{ Variables: { actor: Actor } }
 
     const model =
       typeof reqBody.model === "string" && reqBody.model ? reqBody.model : resolved.agent.models?.[0]?.name ?? "";
-    const openAIBody = toOpenAI(reqBody, model);
+    const openAIBody = toOpenAI(reqBody, model, { maxTokens: resolved.maxTurnTokens });
     const { signal, cleanup } = linkAbort(c.req.raw.signal, resolved.agent.timeoutMs ?? 600_000);
 
     let res: Response;
@@ -167,8 +170,22 @@ export function registerLocalLlmRoutes(app: Hono<{ Variables: { actor: Actor } }
         };
         try {
           await send(assembler.start());
+          const watch = new LoopWatch();
+          let cutWhich: "thinking" | "reply" | null = null;
           for await (const chunk of parseOpenAIStream(body)) {
+            const hit = watch.check(assembler, chunk);
+            if (hit) {
+              cutWhich = hit;
+              break;
+            }
             for (const ev of assembler.push(chunk)) {
+              await send(ev);
+            }
+          }
+          if (cutWhich) {
+            const n = cutWhich === "thinking" ? assembler.thinking.length : assembler.reply.length;
+            console.warn(`[local-llm] ${resolved.name}: repetition cut-off in ${cutWhich} after ${n} chars`);
+            for (const ev of assembler.cut()) {
               await send(ev);
             }
           }
@@ -189,8 +206,20 @@ export function registerLocalLlmRoutes(app: Hono<{ Variables: { actor: Actor } }
     }
 
     try {
+      const watch = new LoopWatch();
+      let cutWhich: "thinking" | "reply" | null = null;
       for await (const chunk of parseOpenAIStream(res.body)) {
+        const hit = watch.check(assembler, chunk);
+        if (hit) {
+          cutWhich = hit;
+          break;
+        }
         assembler.push(chunk);
+      }
+      if (cutWhich) {
+        const n = cutWhich === "thinking" ? assembler.thinking.length : assembler.reply.length;
+        console.warn(`[local-llm] ${resolved.name}: repetition cut-off in ${cutWhich} after ${n} chars`);
+        assembler.cut();
       }
       return c.json(assembler.toMessage(), 200);
     } catch (err) {

@@ -80,7 +80,29 @@ function extractTextBlocks(content: string | Array<{ type: string; text?: string
     .join("\n");
 }
 
-export function toOpenAI(req: AnthropicRequest, model: string): Record<string, unknown> {
+export const DEFAULT_MAX_TURN_TOKENS = 8192;
+export const LOOP_CHECK_EVERY = 50;
+
+export function clampMaxTokens(requested: number | undefined, cap: number | undefined): number | undefined {
+  if (cap === undefined) return requested;
+  if (requested === undefined) return cap;
+  return Math.min(requested, cap);
+}
+
+export function findRepeat(text: string, span = 200, times = 3): boolean {
+  if (text.length < span * times) return false;
+  const tail = text.slice(-span);
+  let count = 0;
+  let pos = 0;
+  while ((pos = text.indexOf(tail, pos)) !== -1) {
+    count++;
+    if (count >= times) return true;
+    pos += tail.length;
+  }
+  return false;
+}
+
+export function toOpenAI(req: AnthropicRequest, model: string, opts?: { maxTokens?: number }): Record<string, unknown> {
   const messages: OpenAIMessage[] = [];
 
   if (req.system !== undefined) {
@@ -189,7 +211,8 @@ export function toOpenAI(req: AnthropicRequest, model: string): Record<string, u
     }
   }
 
-  if (req.max_tokens !== undefined) body.max_tokens = req.max_tokens;
+  const maxTokens = clampMaxTokens(req.max_tokens, opts?.maxTokens);
+  if (maxTokens !== undefined) body.max_tokens = maxTokens;
   if (req.temperature !== undefined) body.temperature = req.temperature;
   if (req.top_p !== undefined) body.top_p = req.top_p;
   if (req.stop_sequences && req.stop_sequences.length > 0) body.stop = req.stop_sequences;
@@ -247,7 +270,16 @@ export class StreamAssembler {
   private toolCalls = new Map<number, ToolAccumulator>();
   private toolIdCounter = 0;
   private finishReason: string | null = null;
+  private cutFlag = false;
   private usage = { input_tokens: 0, output_tokens: 0 };
+
+  get thinking(): string {
+    return this.thinkingText;
+  }
+
+  get reply(): string {
+    return this.textContent;
+  }
 
   constructor(model: string) {
     this.id = `msg_${randomUUID().replace(/-/g, "").slice(0, 24)}`;
@@ -394,10 +426,26 @@ export class StreamAssembler {
   }
 
   private computeStopReason(): "tool_use" | "max_tokens" | "end_turn" {
+    if (this.cutFlag) return "end_turn";
     if (this.finishReason === "tool_calls") return "tool_use";
     if (this.toolCalls.size > 0 && (this.finishReason === "stop" || !this.finishReason)) return "tool_use";
     if (this.finishReason === "length") return "max_tokens";
     return "end_turn";
+  }
+
+  cut(): AnthropicSSEEvent[] {
+    this.cutFlag = true;
+    const out: AnthropicSSEEvent[] = [];
+    if (this.currentBlock) {
+      if (this.currentBlock.type === "tool_use" && this.currentBlock.toolIndex !== undefined) {
+        this.toolCalls.delete(this.currentBlock.toolIndex);
+        this.currentBlock = null;
+      } else {
+        out.push({ type: "content_block_stop", index: this.currentBlock.index });
+        this.currentBlock = null;
+      }
+    }
+    return out;
   }
 
   finish(): AnthropicSSEEvent[] {
@@ -441,5 +489,18 @@ export class StreamAssembler {
       stop_sequence: null,
       usage: { ...this.usage },
     };
+  }
+}
+
+export class LoopWatch {
+  private chunks = 0;
+
+  check(asm: StreamAssembler, chunk: OpenAIChunk): "thinking" | "reply" | null {
+    this.chunks++;
+    const hasToolCall = Boolean(chunk.choices?.[0]?.delta?.tool_calls?.length);
+    if (!hasToolCall && this.chunks % LOOP_CHECK_EVERY !== 0) return null;
+    if (findRepeat(asm.thinking)) return "thinking";
+    if (findRepeat(asm.reply)) return "reply";
+    return null;
   }
 }

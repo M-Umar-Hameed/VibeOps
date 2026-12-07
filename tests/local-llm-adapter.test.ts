@@ -5,7 +5,15 @@ import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { app } from "../src/api/app.js";
 import { isLoopback, mapUpstreamError } from "../src/local-llm/adapter.js";
-import { parseOpenAIStream, StreamAssembler, toOpenAI } from "../src/local-llm/translate.js";
+import {
+  clampMaxTokens,
+  DEFAULT_MAX_TURN_TOKENS,
+  findRepeat,
+  LoopWatch,
+  parseOpenAIStream,
+  StreamAssembler,
+  toOpenAI,
+} from "../src/local-llm/translate.js";
 
 const LOOPBACK_ENV = { incoming: { socket: { remoteAddress: "127.0.0.1" } } };
 
@@ -50,6 +58,7 @@ describe("local-llm adapter", () => {
 
   async function startMockServer(
     handler: (req: IncomingMessage, res: ServerResponse, body: any) => void | Promise<void>,
+    agentExtra: Record<string, unknown> = { local: true },
   ): Promise<string> {
     const server = createServer((req, res) => {
       let raw = "";
@@ -73,11 +82,11 @@ describe("local-llm adapter", () => {
     const addr = server.address();
     if (!addr || typeof addr === "string") throw new Error("unexpected server address");
     const baseUrl = `http://127.0.0.1:${addr.port}/v1`;
-    writeRelayConfig(baseUrl);
+    writeRelayConfig(baseUrl, agentExtra);
     return baseUrl;
   }
 
-  function writeRelayConfig(baseUrl: string) {
+  function writeRelayConfig(baseUrl: string, agentExtra: Record<string, unknown> = { local: true }) {
     const dir = mkdtempSync(join(tmpdir(), "local-llm-test-"));
     tempDirs.push(dir);
     const cfgPath = join(dir, "relay.json");
@@ -91,6 +100,7 @@ describe("local-llm adapter", () => {
             roles: ["work"],
             baseUrl,
             models: [{ name: "m1", tier: "free", quality: 3 }],
+            ...agentExtra,
           },
         },
       }),
@@ -497,5 +507,205 @@ describe("local-llm adapter", () => {
 
     const unauthedChat = await app.request("/chat/models", {}, LOOPBACK_ENV);
     expect(unauthedChat.status).toBe(401);
+  });
+
+  describe("token cap and repetition cut-off", () => {
+    it("findRepeat detects 3x 200-char tail repeats and ignores shorter or unique text", () => {
+      expect(findRepeat("a".repeat(599))).toBe(false);
+      const unique = Array.from({ length: 40 }, (_, i) => `seg-${String(i).padStart(4, "0")}-${"x".repeat(15)}`).join("");
+      expect(findRepeat(unique)).toBe(false);
+      const phrase = "The quick brown fox jumps over the lazy dog near the riverbank! ".padEnd(70, ".");
+      expect(findRepeat(phrase.repeat(10))).toBe(true);
+      const span200 = "x".repeat(200);
+      expect(findRepeat(span200 + "y".repeat(250) + span200)).toBe(false);
+    });
+
+    it("clampMaxTokens clamps to cap and toOpenAI without opts leaves max_tokens untouched", () => {
+      expect(clampMaxTokens(32000, DEFAULT_MAX_TURN_TOKENS)).toBe(8192);
+      expect(clampMaxTokens(512, DEFAULT_MAX_TURN_TOKENS)).toBe(512);
+      expect(clampMaxTokens(undefined, DEFAULT_MAX_TURN_TOKENS)).toBe(8192);
+      const req = { model: "m1", max_tokens: 32000, messages: [{ role: "user" as const, content: "hi" }] };
+      expect(toOpenAI(req, "m1").max_tokens).toBe(32000);
+    });
+
+    it.each([
+      { label: "local: true clamps 32000 to 8192", agentExtra: { local: true }, reqMax: 32000, expected: 8192 },
+      { label: "maxTurnTokens: 4096 overrides default", agentExtra: { local: true, maxTurnTokens: 4096 }, reqMax: 32000, expected: 4096 },
+      { label: "maxTurnTokens: 16000 raises ceiling", agentExtra: { local: true, maxTurnTokens: 16000 }, reqMax: 32000, expected: 16000 },
+      { label: "request 512 passes through", agentExtra: { local: true }, reqMax: 512, expected: 512 },
+      { label: "non-local without maxTurnTokens passes 32000 through", agentExtra: {}, reqMax: 32000, expected: 32000 },
+    ])("$label", async ({ agentExtra, reqMax, expected }) => {
+      let seenMaxTokens: unknown;
+      await startMockServer((_req, res, body) => {
+        seenMaxTokens = body.max_tokens;
+        res.writeHead(200, { "Content-Type": "text/event-stream" });
+        res.end(sseChunk({ choices: [{ delta: { content: "ok" }, finish_reason: "stop" }] }) + "data: [DONE]\n\n");
+      }, agentExtra);
+
+      const res = await app.request(
+        "/local-llm/local/v1/messages",
+        {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ model: "m1", max_tokens: reqMax, messages: [{ role: "user", content: "hi" }] }),
+        },
+        LOOPBACK_ENV,
+      );
+      expect(res.status).toBe(200);
+      expect(seenMaxTokens).toBe(expected);
+    });
+
+    it.each([true, false])("cuts looping reasoning_content stream (stream=%s)", async (streamMode) => {
+      const warnSpy = vi.spyOn(console, "warn").mockImplementation(() => {});
+      let chunksWritten = 0;
+      let closed = false;
+      const phrase = "Let me check that file again carefully. ";
+
+      await startMockServer((_req, res) => {
+        res.writeHead(200, { "Content-Type": "text/event-stream" });
+        res.on("close", () => {
+          closed = true;
+        });
+        let i = 0;
+        const timer = setInterval(() => {
+          if (closed || i >= 2000) {
+            clearInterval(timer);
+            if (!res.writableEnded) res.end("data: [DONE]\n\n");
+            return;
+          }
+          i++;
+          chunksWritten++;
+          res.write(sseChunk({ choices: [{ delta: { reasoning_content: phrase }, finish_reason: null }] }));
+        }, 1);
+      });
+
+      const res = await app.request(
+        "/local-llm/local/v1/messages",
+        {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ model: "m1", max_tokens: 32000, stream: streamMode, messages: [{ role: "user", content: "hi" }] }),
+        },
+        LOOPBACK_ENV,
+      );
+
+      expect(res.status).toBe(200);
+      if (streamMode) {
+        const frames = parseSSEFrames(await res.text());
+        expect(frames[0].event).toBe("message_start");
+        const starts = frames.filter((f) => f.event === "content_block_start").map((f) => f.data.index);
+        const stops = frames.filter((f) => f.event === "content_block_stop").map((f) => f.data.index);
+        expect(starts.length).toBeGreaterThan(0);
+        expect(stops).toEqual(starts);
+        const delta = frames.find((f) => f.event === "message_delta");
+        expect(delta?.data.delta.stop_reason).toBe("end_turn");
+        expect(frames[frames.length - 1].event).toBe("message_stop");
+      } else {
+        const body = (await res.json()) as any;
+        expect(body.stop_reason).toBe("end_turn");
+        expect(body.content.some((b: any) => b.type === "thinking")).toBe(true);
+      }
+
+      expect(chunksWritten).toBeLessThan(2000);
+      expect(warnSpy).toHaveBeenCalledTimes(1);
+      expect(warnSpy.mock.calls[0][0]).toContain("local");
+      warnSpy.mockRestore();
+    });
+
+    it.each([true, false])("drops tool_use when looping text precedes tool_calls (stream=%s)", async (streamMode) => {
+      const warnSpy = vi.spyOn(console, "warn").mockImplementation(() => {});
+      const loopChunk = "Repeating this exact sentence over and over again. ";
+
+      await startMockServer((_req, res) => {
+        res.writeHead(200, { "Content-Type": "text/event-stream" });
+        for (let i = 0; i < 20; i++) {
+          res.write(sseChunk({ choices: [{ delta: { content: loopChunk }, finish_reason: null }] }));
+        }
+        res.write(
+          sseChunk({
+            choices: [
+              {
+                delta: { tool_calls: [{ index: 0, id: "call_1", type: "function", function: { name: "Read", arguments: '{"path":"a"}' } }] },
+                finish_reason: "tool_calls",
+              },
+            ],
+          }),
+        );
+        res.end("data: [DONE]\n\n");
+      });
+
+      const res = await app.request(
+        "/local-llm/local/v1/messages",
+        {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ model: "m1", max_tokens: 32000, stream: streamMode, messages: [{ role: "user", content: "hi" }] }),
+        },
+        LOOPBACK_ENV,
+      );
+
+      expect(res.status).toBe(200);
+      if (streamMode) {
+        const frames = parseSSEFrames(await res.text());
+        expect(frames.some((f) => f.event === "content_block_start" && f.data.content_block.type === "tool_use")).toBe(false);
+        expect(frames.find((f) => f.event === "message_delta")?.data.delta.stop_reason).toBe("end_turn");
+      } else {
+        const body = (await res.json()) as any;
+        expect(body.stop_reason).toBe("end_turn");
+        expect(body.content.some((b: any) => b.type === "tool_use")).toBe(false);
+      }
+      warnSpy.mockRestore();
+    });
+
+    it.each([true, false])("passes through long non-repeating reply and split tool call (stream=%s)", async (streamMode) => {
+      const warnSpy = vi.spyOn(console, "warn").mockImplementation(() => {});
+      const segments = Array.from({ length: 140 }, (_, i) => `Segment-${String(i).padStart(4, "0")}: unique analysis content. `);
+      const fullText = segments.join("");
+      expect(fullText.length).toBeGreaterThan(5000);
+
+      await startMockServer((_req, res) => {
+        res.writeHead(200, { "Content-Type": "text/event-stream" });
+        for (const seg of segments) {
+          res.write(sseChunk({ choices: [{ delta: { content: seg }, finish_reason: null }] }));
+        }
+        res.write(sseChunk({ choices: [{ delta: { tool_calls: [{ index: 0, id: "call_ok", type: "function", function: { name: "Read", arguments: '{"pa' } }] }, finish_reason: null }] }));
+        res.write(sseChunk({ choices: [{ delta: { tool_calls: [{ index: 0, function: { arguments: 'th":"src/' } }] }, finish_reason: null }] }));
+        res.write(sseChunk({ choices: [{ delta: { tool_calls: [{ index: 0, function: { arguments: 'index.ts"}' } }] }, finish_reason: "tool_calls" }] }));
+        res.end("data: [DONE]\n\n");
+      });
+
+      const res = await app.request(
+        "/local-llm/local/v1/messages",
+        {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ model: "m1", max_tokens: 32000, stream: streamMode, messages: [{ role: "user", content: "hi" }] }),
+        },
+        LOOPBACK_ENV,
+      );
+
+      expect(res.status).toBe(200);
+      if (streamMode) {
+        const frames = parseSSEFrames(await res.text());
+        const textOut = frames
+          .filter((f) => f.event === "content_block_delta" && f.data.delta.type === "text_delta")
+          .map((f) => f.data.delta.text)
+          .join("");
+        const jsonOut = frames
+          .filter((f) => f.event === "content_block_delta" && f.data.delta.type === "input_json_delta")
+          .map((f) => f.data.delta.partial_json)
+          .join("");
+        expect(textOut).toBe(fullText);
+        expect(JSON.parse(jsonOut)).toEqual({ path: "src/index.ts" });
+        expect(frames.find((f) => f.event === "message_delta")?.data.delta.stop_reason).toBe("tool_use");
+      } else {
+        const body = (await res.json()) as any;
+        expect(body.stop_reason).toBe("tool_use");
+        expect(body.content.find((b: any) => b.type === "text")?.text).toBe(fullText);
+        expect(body.content.find((b: any) => b.type === "tool_use")?.input).toEqual({ path: "src/index.ts" });
+      }
+      expect(warnSpy).not.toHaveBeenCalled();
+      warnSpy.mockRestore();
+    });
   });
 });

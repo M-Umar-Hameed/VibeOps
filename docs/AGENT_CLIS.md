@@ -306,3 +306,34 @@ evaluated and is a feature-sized project on Windows, not a bounded change:
 - **Council context setting:** `council.contextTokenBudget` caps the repository briefing injected into council persona prompts. Empty/`unlimited` (default) = no token cap, structural caps only; `0` = no briefing, no repo scan; `N` = briefing truncated to ~N estimated tokens, lowest-priority sections dropped first.
 - **Node_modules leak guard:** the work stage snapshots top-level `node_modules` entries before running; additions through the shared junction are reverted and fail the run. In-place nested edits are not caught (ceiling documented in code).
 - **Promote conflict:** `promoteSandbox` aborts on merge conflict, names the conflicting files in the error, and leaves the sandbox and branch intact for rework.
+
+## Local Model Lanes
+
+Admin endpoints create and remove local-model worker lanes in `relay.json` without hand-editing JSON:
+
+- `POST /relay/agents/local` with `{ name, baseUrl, model, contextTokens? }` validates `name` (`^[A-Za-z0-9][A-Za-z0-9_-]{0,31}$`), an `http(s)` `baseUrl` without credentials, a non-empty `model`, and an optional positive-integer `contextTokens` (default `65536`). It creates `~/.vibeops/local-lanes/<name>/claude`, writes the agent via `writeRelayConfig`, and returns `201 { name, baseUrl, model }` (never returning the generated key).
+- `DELETE /relay/agents/local/:name` removes a lane with `local: true` (refusing non-local or legacy lanes without `local: true` with `400`), deletes its `~/.vibeops/local-lanes/<name>` directory, and returns `200 { name }`.
+
+Generated agent shape:
+
+```json
+{
+  "local": true,
+  "baseUrl": "http://127.0.0.1:8080/v1",
+  "roles": ["work"],
+  "promptDelivery": "stdin",
+  "mcp": true,
+  "models": [{ "name": "qwen2.5-coder", "tier": "free", "quality": 1 }],
+  "cmd": ["claude", "--model", "{model}", "-p", "--disable-slash-commands", "--system-prompt-file", "<prompts/local-worker-system.md>"],
+  "env": {
+    "ANTHROPIC_BASE_URL": "http://127.0.0.1:8787/local-llm/<name>",
+    "ANTHROPIC_API_KEY": "vo-local-<random>",
+    "CLAUDE_CODE_MAX_CONTEXT_TOKENS": "65536",
+    "CLAUDE_CODE_MAX_OUTPUT_TOKENS": "8192",
+    "CLAUDE_CODE_DISABLE_AUTO_MEMORY": "1",
+    "CLAUDE_CONFIG_DIR": "<VIBEOPS_HOME>/.vibeops/local-lanes/<name>/claude"
+  }
+}
+```
+
+Note: `ANTHROPIC_API_KEY` is generated and stored in `relay.json`, but is not yet checked by the `/local-llm` adapter (`d6852fd6`).

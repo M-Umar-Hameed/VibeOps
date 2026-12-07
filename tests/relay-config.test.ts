@@ -22,3 +22,12 @@ describe("relay config executable", () => {
     expect(() => validateRelayConfig(cfg({ executable: join(tmpdir(), "claude.exe") }), "p")).not.toThrow();
   });
 });
+
+describe("relay config local", () => {
+  it("rejects non-boolean local", () => {
+    expect(() => validateRelayConfig(cfg({ local: "yes" }), "p")).toThrow(/local must be a boolean/);
+  });
+  it("accepts boolean local", () => {
+    expect(() => validateRelayConfig(cfg({ local: true }), "p")).not.toThrow();
+  });
+});

@@ -240,11 +240,11 @@ export async function pipeline(
     append(run, `=== FORGE plan (${run.agents.plan}) ===\n`);
     const knowledge = await getKnowledgeSafe(knowledgeQuery(ticket), ticket.projectId);
     const memory = await getMemorySafe(ticket.title, ticket.projectId);
-    const isSlm = isSlmWorker(run.agents.work, modelOf(run.agents.work));
+    const isSlm = isSlmWorker(run.agents.work, modelOf(run.agents.work), config.agents);
     let sizingClause = "";
     let sizingTooBig = false;
     if (isSlm) {
-      const sizing = await evaluateTaskSizing(ticket, priorPlan, run.agents.work, modelOf(run.agents.work));
+      const sizing = await evaluateTaskSizing(ticket, priorPlan, run.agents.work, modelOf(run.agents.work), config.agents);
       sizingTooBig = sizing.isTooBig;
       sizingClause = atomicDirective(sizing);
       if (sizing.isTooBig) {
@@ -532,7 +532,7 @@ export async function pipeline(
   };
 
   const stepModeSetting = await getSetting("forge.slmStepByStep");
-  const slmSteps = isSlmWorker(run.agents.work, modelOf(run.agents.work)) && !rework && stepModeSetting !== "false"
+  const slmSteps = isSlmWorker(run.agents.work, modelOf(run.agents.work), config.agents) && !rework && stepModeSetting !== "false"
     ? parsePlanSteps(plan)
     : [];
 

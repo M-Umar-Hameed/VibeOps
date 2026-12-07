@@ -9,6 +9,7 @@ import { tickets, type Actor } from "../db/schema.js";
 import { loadRelayConfig } from "../relay/config.js";
 import { relayConfigPath, writeRelayConfig } from "../relay/bootstrap-config.js";
 import { buildLocalLane, localLaneConfigDir, localLanesRoot, localServerUrl, newLocalLaneKey, validateLocalLaneInput } from "../relay/local-lane.js";
+import { runLocalCheck } from "../relay/local-check.js";
 import { runDoctor } from "../relay/doctor.js";
 import { parseVerdict } from "../relay/prompts.js";
 import { startPipeline, resolvePicks, composite, listRunsWithHistory, getRunOutput, getSettledRunOutput, stopRun, resolveWorkdir, hasActiveRun, latestRunStatus, reviewDiffPayload, activeStageForTicket, latestRunPolicy, markPolicyWaived, listInterruptedRuns, cleanupMergedSandboxes, parsePair, RUN_STATUSES, type RunListOpts, resolveMinFreeBytes } from "../forge/runs.js";
@@ -28,7 +29,7 @@ import { parseGateOverrides, parseExportTo } from "../forge/policy.js";
 import { addComment, listComments } from "../services/comments.js";
 import { listActors } from "../services/actors.js";
 import { ConflictError, NotFoundError } from "../services/errors.js";
-import { getSetting } from "../services/settings.js";
+import { deleteSetting, getSetting, setSetting } from "../services/settings.js";
 import { fetchCatalog } from "../chat/catalog.js";
 import { getKnownModelsForAgent } from "../relay/known-models.js";
 import { requireAdmin } from "./auth.js";
@@ -904,7 +905,29 @@ export function registerForgeRoutes(app: Hono<AppEnv>): void {
       try { rmSync(laneDir, { recursive: true, force: true }); } catch {}
     }
 
+    await deleteSetting("forge.localCheck." + name);
+
     return c.json({ name }, 200);
+  });
+
+  app.post("/relay/agents/local/:name/check", requireAdmin, async (c) => {
+    const name = c.req.param("name");
+    const config = forgeConfig();
+    const agent = Object.prototype.hasOwnProperty.call(config.agents, name)
+      ? config.agents[name]
+      : undefined;
+    if (!agent) return c.json({ error: "agent not found" }, 404);
+    if (agent.local !== true) return c.json({ error: "not a local lane" }, 400);
+
+    // ponytail: fakes the loopback env for in-process app.request; the upgrade is a real fetch to localServerUrl().
+    const result = await runLocalCheck(name, agent, (p, init) =>
+      app.request(p, init, { incoming: { socket: { remoteAddress: "127.0.0.1" } } }),
+    );
+    await setSetting(
+      "forge.localCheck." + name,
+      JSON.stringify({ ok: result.ok, at: new Date().toISOString(), steps: result.steps }),
+    );
+    return c.json(result, 200);
   });
 
   app.get("/relay/agents/:name/catalog", requireAdmin, async (c) => {

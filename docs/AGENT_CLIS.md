@@ -336,4 +336,4 @@ Generated agent shape:
 }
 ```
 
-Note: `ANTHROPIC_API_KEY` is generated and stored in `relay.json`, but is not yet checked by the `/local-llm` adapter (`d6852fd6`).
+Note: The `/local-llm` adapter requires `x-api-key` to equal the lane's `env.ANTHROPIC_API_KEY`, on top of the loopback check. Lanes with no key are allowed. Local-lane workers start with inherited `CLAUDE*` and `ANTHROPIC*` env stripped.

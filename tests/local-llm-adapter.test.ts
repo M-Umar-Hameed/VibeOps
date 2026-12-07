@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { app } from "../src/api/app.js";
-import { isLoopback, mapUpstreamError } from "../src/local-llm/adapter.js";
+import { checkLaneKey, isLoopback, mapUpstreamError } from "../src/local-llm/adapter.js";
 import {
   clampMaxTokens,
   DEFAULT_MAX_TURN_TOKENS,
@@ -706,6 +706,125 @@ describe("local-llm adapter", () => {
       }
       expect(warnSpy).not.toHaveBeenCalled();
       warnSpy.mockRestore();
+    });
+  });
+
+  describe("per-lane x-api-key auth", () => {
+    it("checkLaneKey handles undefined, missing, length mismatch, and exact match", () => {
+      expect(checkLaneKey(undefined, undefined)).toBe(true);
+      expect(checkLaneKey(undefined, "anything")).toBe(true);
+      expect(checkLaneKey("vo-local-secret", undefined)).toBe(false);
+      expect(checkLaneKey("vo-local-secret", "")).toBe(false);
+      expect(checkLaneKey("vo-local-secret", "short")).toBe(false);
+      expect(checkLaneKey("vo-local-secret", "vo-local-wrong1")).toBe(false);
+      expect(checkLaneKey("vo-local-secret", "vo-local-secret")).toBe(true);
+    });
+
+    it("rejects missing, wrong, and different-length x-api-key with 401 on all three routes", async () => {
+      writeRelayConfig("http://127.0.0.1:9999/v1", {
+        local: true,
+        env: { ANTHROPIC_API_KEY: "vo-local-test" },
+      });
+
+      const routes: Array<{ path: string; method: "GET" | "POST"; body?: string }> = [
+        { path: "/local-llm/local/v1/models", method: "GET" },
+        { path: "/local-llm/local/v1/messages/count_tokens", method: "POST", body: JSON.stringify({ messages: [] }) },
+        { path: "/local-llm/local/v1/messages", method: "POST", body: JSON.stringify({ model: "m1", messages: [{ role: "user", content: "hi" }] }) },
+      ];
+
+      for (const r of routes) {
+        for (const presented of [undefined, "vo-local-nope", "short"]) {
+          const headers: Record<string, string> = { "Content-Type": "application/json" };
+          if (presented !== undefined) headers["x-api-key"] = presented;
+          const res = await app.request(r.path, { method: r.method, headers, body: r.body }, LOOPBACK_ENV);
+          expect(res.status).toBe(401);
+          const body = (await res.json()) as any;
+          expect(body.type).toBe("error");
+          expect(body.error.type).toBe("authentication_error");
+        }
+      }
+    });
+
+    it("allows correct x-api-key on all three routes and does not forward it upstream", async () => {
+      let seenAuth: string | undefined;
+      const upstreamUrl = await startMockServer((req, res) => {
+        seenAuth = req.headers.authorization;
+        res.writeHead(200, { "Content-Type": "application/json" });
+        if (req.url?.endsWith("/models")) {
+          res.end(JSON.stringify({ data: [{ id: "m1" }] }));
+        } else {
+          res.end(JSON.stringify({ choices: [{ message: { content: "ok" }, finish_reason: "stop" }] }));
+        }
+      });
+      writeRelayConfig(upstreamUrl, {
+        local: true,
+        models: undefined,
+        env: { ANTHROPIC_API_KEY: "vo-local-test" },
+      });
+
+      const modelsRes = await app.request(
+        "/local-llm/local/v1/models",
+        { method: "GET", headers: { "x-api-key": "vo-local-test" } },
+        LOOPBACK_ENV,
+      );
+      expect(modelsRes.status).toBe(200);
+      expect(seenAuth).toBeUndefined();
+
+      const countRes = await app.request(
+        "/local-llm/local/v1/messages/count_tokens",
+        {
+          method: "POST",
+          headers: { "Content-Type": "application/json", "x-api-key": "vo-local-test" },
+          body: JSON.stringify({ messages: [{ role: "user", content: "hi" }] }),
+        },
+        LOOPBACK_ENV,
+      );
+      expect(countRes.status).toBe(200);
+
+      const msgRes = await app.request(
+        "/local-llm/local/v1/messages",
+        {
+          method: "POST",
+          headers: { "Content-Type": "application/json", "x-api-key": "vo-local-test" },
+          body: JSON.stringify({ model: "m1", stream: false, messages: [{ role: "user", content: "hi" }] }),
+        },
+        LOOPBACK_ENV,
+      );
+      expect(msgRes.status).toBe(200);
+      expect(seenAuth).toBeUndefined();
+    });
+
+    it("allows lane without ANTHROPIC_API_KEY and still blocks non-loopback even with correct key", async () => {
+      let seenAuth: string | undefined;
+      const upstreamUrl = await startMockServer((req, res) => {
+        seenAuth = req.headers.authorization;
+        res.writeHead(200, { "Content-Type": "application/json" });
+        res.end(JSON.stringify({ choices: [{ message: { content: "ok" }, finish_reason: "stop" }] }));
+      });
+      writeRelayConfig(upstreamUrl);
+
+      const noKeyRes = await app.request(
+        "/local-llm/local/v1/messages",
+        {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ model: "m1", stream: false, messages: [{ role: "user", content: "hi" }] }),
+        },
+        LOOPBACK_ENV,
+      );
+      expect(noKeyRes.status).toBe(200);
+      expect(seenAuth).toBeUndefined();
+
+      writeRelayConfig(upstreamUrl, {
+        local: true,
+        env: { ANTHROPIC_API_KEY: "vo-local-test" },
+      });
+      const remoteRes = await app.request(
+        "/local-llm/local/v1/models",
+        { method: "GET", headers: { "x-api-key": "vo-local-test" } },
+        { incoming: { socket: { remoteAddress: "10.0.0.5" } } },
+      );
+      expect(remoteRes.status).toBe(403);
     });
   });
 });

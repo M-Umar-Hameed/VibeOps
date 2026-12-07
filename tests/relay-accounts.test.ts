@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { validateRelayConfig } from "../src/relay/config.js";
 import { laneKind, pickAccount, accountEnv } from "../src/relay/accounts.js";
-import { runAgent } from "../src/relay/invoke.js";
+import { buildLocalBaseEnv, runAgent } from "../src/relay/invoke.js";
 import type { RelayAgent } from "../src/relay/config.js";
 
 describe("relay-accounts", () => {
@@ -287,6 +287,82 @@ describe("relay-accounts", () => {
       expect(res.ok).toBe(true);
       expect(res.output).toContain("CH=from-env");
       expect(res.account).toBeUndefined();
+    }, 60000);
+
+    test("buildLocalBaseEnv strips CLAUDE* and ANTHROPIC* case-insensitively without mutating input", () => {
+      const input: NodeJS.ProcessEnv = {
+        PATH: "/usr/bin",
+        claude_code_x: "secret",
+        ANTHROPIC_FOO: "bar",
+        OTHER_VAR: "keep",
+      };
+      const out = buildLocalBaseEnv(input);
+      expect(out.PATH).toBe("/usr/bin");
+      expect(out.OTHER_VAR).toBe("keep");
+      expect(out.claude_code_x).toBeUndefined();
+      expect(out.ANTHROPIC_FOO).toBeUndefined();
+      expect(input.claude_code_x).toBe("secret");
+      expect(input.ANTHROPIC_FOO).toBe("bar");
+    });
+
+    test("local agent strips inherited CLAUDE* and ANTHROPIC* env and skips ENABLE_PROMPT_CACHING_1H", async () => {
+      const prevOAuth = process.env.CLAUDE_CODE_OAUTH_TOKEN;
+      const prevAuth = process.env.ANTHROPIC_AUTH_TOKEN;
+      const prevKey = process.env.ANTHROPIC_API_KEY;
+      process.env.CLAUDE_CODE_OAUTH_TOKEN = "inherited";
+      process.env.ANTHROPIC_AUTH_TOKEN = "inherited";
+      process.env.ANTHROPIC_API_KEY = "inherited";
+      try {
+        const script = "console.log(JSON.stringify({oauth:process.env.CLAUDE_CODE_OAUTH_TOKEN,auth:process.env.ANTHROPIC_AUTH_TOKEN,key:process.env.ANTHROPIC_API_KEY,cache:process.env.ENABLE_PROMPT_CACHING_1H}))";
+
+        const localWithEnv: RelayAgent = {
+          cmd: [bin, "-e", script],
+          roles: [],
+          local: true,
+          env: { ANTHROPIC_API_KEY: "lane-key" },
+        };
+        const r1 = await runAgent(localWithEnv, "", workdir);
+        expect(r1.ok).toBe(true);
+        expect(r1.output).not.toContain("inherited");
+        const parsed1 = JSON.parse(r1.output.trim());
+        expect(parsed1.key).toBe("lane-key");
+        expect(parsed1.oauth).toBeUndefined();
+        expect(parsed1.auth).toBeUndefined();
+        expect(parsed1.cache).toBeUndefined();
+
+        const localNoEnv: RelayAgent = {
+          cmd: [bin, "-e", script],
+          roles: [],
+          local: true,
+        };
+        const r2 = await runAgent(localNoEnv, "", workdir);
+        expect(r2.ok).toBe(true);
+        expect(r2.output).not.toContain("inherited");
+        const parsed2 = JSON.parse(r2.output.trim());
+        expect(parsed2.oauth).toBeUndefined();
+        expect(parsed2.auth).toBeUndefined();
+        expect(parsed2.key).toBeUndefined();
+        expect(parsed2.cache).toBeUndefined();
+
+        const hosted: RelayAgent = {
+          cmd: [bin, "-e", script],
+          roles: [],
+        };
+        const r3 = await runAgent(hosted, "", workdir);
+        expect(r3.ok).toBe(true);
+        const parsed3 = JSON.parse(r3.output.trim());
+        expect(parsed3.oauth).toBe("inherited");
+        expect(parsed3.auth).toBe("inherited");
+        expect(parsed3.key).toBe("inherited");
+        expect(parsed3.cache).toBe("1");
+      } finally {
+        if (prevOAuth === undefined) delete process.env.CLAUDE_CODE_OAUTH_TOKEN;
+        else process.env.CLAUDE_CODE_OAUTH_TOKEN = prevOAuth;
+        if (prevAuth === undefined) delete process.env.ANTHROPIC_AUTH_TOKEN;
+        else process.env.ANTHROPIC_AUTH_TOKEN = prevAuth;
+        if (prevKey === undefined) delete process.env.ANTHROPIC_API_KEY;
+        else process.env.ANTHROPIC_API_KEY = prevKey;
+      }
     }, 60000);
   });
 });

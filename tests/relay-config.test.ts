@@ -40,3 +40,12 @@ describe("relay config maxTurnTokens", () => {
     expect(() => validateRelayConfig(cfg({ maxTurnTokens: val }), "p")).toThrow(/maxTurnTokens must be a positive integer/);
   });
 });
+
+describe("relay config stallWindowMs", () => {
+  it("accepts a positive integer stallWindowMs", () => {
+    expect(() => validateRelayConfig(cfg({ stallWindowMs: 600000 }), "p")).not.toThrow();
+  });
+  it.each([0, -1, 1.5, "8", Number.NaN])("rejects invalid stallWindowMs (%p)", (val) => {
+    expect(() => validateRelayConfig(cfg({ stallWindowMs: val }), "p")).toThrow(/stallWindowMs must be a positive integer/);
+  });
+});

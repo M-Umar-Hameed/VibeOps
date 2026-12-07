@@ -31,3 +31,12 @@ describe("relay config local", () => {
     expect(() => validateRelayConfig(cfg({ local: true }), "p")).not.toThrow();
   });
 });
+
+describe("relay config maxTurnTokens", () => {
+  it("accepts a positive integer maxTurnTokens", () => {
+    expect(() => validateRelayConfig(cfg({ maxTurnTokens: 4096 }), "p")).not.toThrow();
+  });
+  it.each([0, -1, 1.5, "8", Number.NaN])("rejects invalid maxTurnTokens (%p)", (val) => {
+    expect(() => validateRelayConfig(cfg({ maxTurnTokens: val }), "p")).toThrow(/maxTurnTokens must be a positive integer/);
+  });
+});

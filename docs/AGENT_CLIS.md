@@ -8,6 +8,7 @@ type RelayAgent = {
   cmd: string[];
   roles: string[];
   timeoutMs?: number;
+  maxTurnTokens?: number; // per-turn max_tokens cap (positive integer); local lanes default to 8192
   models?: RelayModel[];
   env?: Record<string, string>;
   type?: "cli" | "sdk";
@@ -17,7 +18,7 @@ type RelayAgent = {
   executable?: string; // sdk lanes only: absolute path to a Claude Code executable
 };
 
-Note: `deepseek` and `qwen` are treated as local when `local` is absent.
+Note: `deepseek` and `qwen` are treated as local when `local` is absent. Local lanes default `maxTurnTokens` to 8192, and the built-in adapter cuts turns where thinking or reply repeats a 200-character span 3 times.
 
 type RelayModel = {
   name: string;

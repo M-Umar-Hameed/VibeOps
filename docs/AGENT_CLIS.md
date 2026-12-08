@@ -19,7 +19,7 @@ type RelayAgent = {
   executable?: string; // sdk lanes only: absolute path to a Claude Code executable
 };
 
-Note: `deepseek` and `qwen` are treated as local when `local` is absent. Local lanes default `maxTurnTokens` to 8192, and the built-in adapter cuts turns where thinking or reply repeats a 200-character span 3 times. A lane's `stallWindowMs` overrides, local lanes default to 20 minutes, and plan and review stages and hosted lanes use `forge.stallWindowMs`.
+Note: `deepseek` and `qwen` are treated as local when `local` is absent. Local lanes default `maxTurnTokens` to 8192, and the built-in adapter cuts turns where thinking or reply repeats a 200-character span 3 times. A lane's `stallWindowMs` overrides, local lanes default to 20 minutes, and plan and review stages and hosted lanes use `forge.stallWindowMs`. For work stages the stall timer also counts growth of the worker's Claude Code transcript (`<CLAUDE_CONFIG_DIR>/projects/<encoded sandbox path>/*.jsonl`) as activity.
 
 type RelayModel = {
   name: string;

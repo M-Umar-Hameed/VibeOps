@@ -657,3 +657,21 @@ describe("local model onboarding check", () => {
     expect(existsSync(readFileSync(cwdOut, "utf-8"))).toBe(false);
   });
 });
+
+describe("findTsc", () => {
+  it("finds typescript from the server's own install or the forge project folder", async () => {
+    const { findTsc } = await import("../src/relay/local-check.js");
+    const proj = mkdtempSync(join(tmpdir(), "find-tsc-"));
+    try {
+      mkdirSync(join(proj, "node_modules", "typescript", "bin"), { recursive: true });
+      writeFileSync(join(proj, "node_modules", "typescript", "package.json"), JSON.stringify({ name: "typescript", version: "0.0.0" }));
+      writeFileSync(join(proj, "node_modules", "typescript", "bin", "tsc"), "");
+      writeFileSync(join(proj, "package.json"), "{}");
+      const found = findTsc(proj);
+      expect(found).toBeTruthy();
+      expect(existsSync(found!)).toBe(true);
+    } finally {
+      rmSync(proj, { recursive: true, force: true });
+    }
+  });
+});

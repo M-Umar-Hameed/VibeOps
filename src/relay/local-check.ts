@@ -3,6 +3,7 @@ import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { pathToFileURL } from "node:url";
 import { promisify } from "node:util";
 import { resolveCmd, type RelayAgent } from "./config.js";
 import { runAgent } from "./invoke.js";
@@ -212,16 +213,23 @@ function parseTurns(output: string): number | null {
   return null;
 }
 
+// The packaged server is one bundled file without typescript, so also look in the forge project folder.
+export function findTsc(projectDir?: string): string | null {
+  const bases = [import.meta.url, ...(projectDir ? [pathToFileURL(join(projectDir, "package.json")).href] : [])];
+  for (const base of bases) {
+    try { return createRequire(base).resolve("typescript/bin/tsc"); } catch { /* next */ }
+  }
+  return null;
+}
+
 async function runTaskStep(
   agent: RelayAgent,
   timeoutMs: number,
+  projectDir?: string,
 ): Promise<{ ok: boolean; detail: string }> {
-  const req = createRequire(import.meta.url);
-  let tscPath: string;
-  try {
-    tscPath = req.resolve("typescript/bin/tsc");
-  } catch {
-    return { ok: false, detail: "typescript not found in base repo" };
+  const tscPath = findTsc(projectDir);
+  if (!tscPath) {
+    return { ok: false, detail: "typescript not found: install it in the forge project folder (npm i -D typescript) to run this step" };
   }
 
   const dir = await mkdtemp(join(tmpdir(), "vibeops-local-check-task-"));
@@ -306,7 +314,7 @@ export async function runLocalCheck(
   name: string,
   agent: RelayAgent,
   callAdapter: CallAdapter,
-  opts?: { serverTimeoutMs?: number; taskTimeoutMs?: number },
+  opts?: { serverTimeoutMs?: number; taskTimeoutMs?: number; projectDir?: string },
 ): Promise<LocalCheckResult> {
   const baseUrl = (agent.baseUrl ?? "").replace(/\/+$/, "");
   const model = agent.models?.[0]?.name ?? "";
@@ -331,7 +339,7 @@ export async function runLocalCheck(
   steps.push(toolsStep);
   if (!toolsStep.ok) return { ok: false, steps };
 
-  const taskStep = await execStep("task", () => runTaskStep(agent, taskTimeoutMs));
+  const taskStep = await execStep("task", () => runTaskStep(agent, taskTimeoutMs, opts?.projectDir));
   steps.push(taskStep);
   if (!taskStep.ok) return { ok: false, steps };
 

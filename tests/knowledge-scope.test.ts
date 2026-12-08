@@ -1,12 +1,12 @@
 import { expect, test } from "vitest";
 import { randomUUID } from "node:crypto";
-import { FakeEmbedder } from "../src/knowledge/embedder.js";
+import { SharedVectorEmbedder, withRef } from "./helpers/shared-vector-embedder.js";
 import { upsertSourceDoc, upsertVaultFile, searchKnowledge } from "../src/services/knowledge.js";
 
-const emb = new FakeEmbedder(1024);
+const emb = new SharedVectorEmbedder(1024);
 
-// FakeEmbedder hashes text -> identical text = identical vector (distance 0).
-// A per-run unique marker isolates these rows from the shared embeddings table.
+// Identical content is deduped across refs in searchKnowledge, so each ref gets
+// a distinct @@ref suffix while SharedVectorEmbedder hashes only the shared prefix.
 function seedRefs() {
   const uniq = `scope-${Date.now()}-${Math.round(performance.now() * 1000)}`;
   const shared = `# Scope ${uniq}\ncross project marker text`;
@@ -20,9 +20,9 @@ function seedRefs() {
 
 test("projectId scopes out other projects' repo chunks, keeps global", async () => {
   const s = seedRefs();
-  await upsertSourceDoc("repo", s.aRef, s.shared, emb);
-  await upsertSourceDoc("repo", s.bRef, s.shared, emb);
-  await upsertVaultFile(s.vaultRef, s.shared, emb);
+  await upsertSourceDoc("repo", s.aRef, withRef(s.shared, s.aRef), emb);
+  await upsertSourceDoc("repo", s.bRef, withRef(s.shared, s.bRef), emb);
+  await upsertVaultFile(s.vaultRef, withRef(s.shared, s.vaultRef), emb);
 
   const hits = await searchKnowledge(s.shared, { limit: 20, projectId: s.projA }, emb);
   const refs = hits.map((h) => h.sourceRef);
@@ -33,9 +33,9 @@ test("projectId scopes out other projects' repo chunks, keeps global", async () 
 
 test("no projectId behaves as today (all projects returned)", async () => {
   const s = seedRefs();
-  await upsertSourceDoc("repo", s.aRef, s.shared, emb);
-  await upsertSourceDoc("repo", s.bRef, s.shared, emb);
-  await upsertVaultFile(s.vaultRef, s.shared, emb);
+  await upsertSourceDoc("repo", s.aRef, withRef(s.shared, s.aRef), emb);
+  await upsertSourceDoc("repo", s.bRef, withRef(s.shared, s.bRef), emb);
+  await upsertVaultFile(s.vaultRef, withRef(s.shared, s.vaultRef), emb);
 
   const refs = (await searchKnowledge(s.shared, { limit: 20 }, emb)).map((h) => h.sourceRef);
   expect(refs).toContain(s.aRef);

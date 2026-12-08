@@ -289,7 +289,7 @@ async function runTaskStep(
     }
 
     try {
-      await execFileAsync(process.execPath, [tscPath, "--noEmit", "-p", dir], { timeout: 60_000 });
+      await execFileAsync(process.execPath, [tscPath, "--noEmit", "-p", dir], { timeout: 60_000, windowsHide: true });
     } catch (err: unknown) {
       const e = err as { stdout?: string; stderr?: string; message?: string };
       const msg = ((e.stdout ?? "") + (e.stderr ?? "") || e.message || "tsc failed")

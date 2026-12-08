@@ -341,9 +341,9 @@ Note: The `/local-llm` adapter requires `x-api-key` to equal the lane's `env.ANT
 
 ### Onboarding Check
 
-- `POST /relay/agents/local/:name/check` (admin only, refuses non-local agents with `400` and unknown names with `404`) runs three sequential checks and stops at the first failure, returning `200 { ok, steps: [{ name, ok, detail, ms }] }`:
+- `POST /relay/agents/local/:name/check` (admin only, refuses non-local agents with `400` and unknown names with `404`) runs four sequential checks and stops at the first failure, returning `200 { ok, steps: [{ name, ok, detail, ms }] }` (the route can take up to about 10 minutes more when step 4 runs):
   1. `server`: `GET <baseUrl>/models` within 10 s, verifying the lane's `models[0].name` is listed in `data[].id` or `models[].name`.
   2. `speed`: `POST <baseUrl>/chat/completions` (~300 tokens for a fixed short coding prompt) and checks generation speed from `timings.predicted_per_second` or `usage.completion_tokens / elapsedSeconds` against the 10 tok/s minimum (`MIN_TOK_PER_S = 10`).
   3. `tools`: `POST /local-llm/<name>/v1/messages` with the lane's `x-api-key` and a `Read` tool request (`"Read package.json"`), verifying a `Read` `tool_use` block with a string `file_path`.
+  4. `task`: creates a throwaway TypeScript project in `os.tmpdir()` with a deliberate type error in `src/add.ts`, runs the lane's worker via `runAgent` (`write: true`, `--output-format json`, 10-minute `TASK_TIMEOUT_MS`), verifies `tsc --noEmit` exits 0 with the function signature unchanged, reports turn count and seconds in `detail`, and removes the folder afterwards.
 - The latest result is persisted in setting `forge.localCheck.<name>` as JSON (`{ ok, at, steps }`) and cleared by `DELETE /relay/agents/local/:name`.
-- Out of scope for this slice: step 4 (an end-to-end edit-and-typecheck task) is deferred.

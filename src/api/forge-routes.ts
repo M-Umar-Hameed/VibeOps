@@ -922,7 +922,7 @@ export function registerForgeRoutes(app: Hono<AppEnv>): void {
     // ponytail: fakes the loopback env for in-process app.request; the upgrade is a real fetch to localServerUrl().
     const result = await runLocalCheck(name, agent, (p, init) =>
       app.request(p, init, { incoming: { socket: { remoteAddress: "127.0.0.1" } } }),
-    );
+    { projectDir: config.workdir });
     await setSetting(
       "forge.localCheck." + name,
       JSON.stringify({ ok: result.ok, at: new Date().toISOString(), steps: result.steps }),

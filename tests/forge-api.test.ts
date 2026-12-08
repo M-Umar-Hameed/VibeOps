@@ -19,6 +19,8 @@ import { resolveSyncActor } from "../src/sync/actor.js";
 import { addComment, listComments } from "../src/services/comments.js";
 import * as commentsSvc from "../src/services/comments.js";
 import { settleAll, reconcileMergedTickets, stopRun, awaitRun, activeStageForTicket, listRuns } from "../src/forge/runs.js";
+import { resetLessonsEndpointStatus } from "../src/forge/lessons.js";
+import { resetSizingEndpointStatus } from "../src/forge/sizing.js";
 import { withSetting } from "./helpers/settings.js";
 import * as sandbox from "../src/forge/sandbox.js";
 
@@ -78,6 +80,8 @@ beforeEach(() => {
 
 afterEach(async () => {
   await settleAll();
+  resetLessonsEndpointStatus();
+  resetSizingEndpointStatus();
   delete process.env.VIBEOPS_SANDBOX_ROOT;
   delete process.env.VIBEOPS_RELAY_CONFIG;
   delete process.env.FAKE_SCRIPT;

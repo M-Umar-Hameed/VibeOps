@@ -387,7 +387,7 @@ export async function syncSandboxWithBase(workdir: string, ticketId: string, kee
 
 const TEST_FILE = /(^|\/)(tests?|__tests__)\/|\.(test|spec)\.[cm]?[jt]sx?$/;
 
-// Files whose ADDED lines contain an ordered conflict-marker triple (<<<<<<<, =======, >>>>>>>) in the same hunk.
+// Files whose ADDED lines open and then close a conflict block (<<<<<<< then >>>>>>>) in the same hunk; ======= is optional so half-resolved blocks still count.
 // Skips lines inside backtick template literals in test files.
 // ponytail: backtick parity is heuristic; backticks in comments or regexes can fool it.
 export function conflictMarkerFiles(diff: string): string[] {
@@ -407,9 +407,8 @@ export function conflictMarkerFiles(diff: string): string[] {
       if (wasIn) continue;
     }
     if (!line.startsWith("+")) continue;
-    if (step === 0 && /^<{7}( |$)/.test(text)) step = 1;
-    else if (step === 1 && /^={7}$/.test(text)) step = 2;
-    else if (step === 2 && /^>{7}( |$)/.test(text)) { files.add(file); step = 0; }
+    if (/^<{7}( |$)/.test(text)) step = 1;
+    else if (step === 1 && /^>{7}( |$)/.test(text)) { files.add(file); step = 0; }
   }
   return [...files];
 }

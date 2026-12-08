@@ -170,6 +170,12 @@ describe("forge sandbox", () => {
     expect(conflictMarkerFiles(mk([`+${R} abc`, `+${M}`, `+${L} HEAD`]))).toEqual([]);
   });
 
+  it("conflictMarkerFiles still flags a half-resolved block whose ======= line was deleted", () => {
+    const L = "<".repeat(7), R = ">".repeat(7);
+    const diff = ["--- a/src/a.ts", "+++ b/src/a.ts", "@@ -0,0 +1,3 @@", `+${L} HEAD`, "+const x = 1;", `+${R} abc`, ""].join("\n");
+    expect(conflictMarkerFiles(diff)).toEqual(["src/a.ts"]);
+  });
+
   it("conflictMarkerFiles flags a full triple in a source file and ignores one split across hunks", () => {
     const L = "<".repeat(7), M = "=".repeat(7), R = ">".repeat(7);
     const full = ["--- a/src/a.ts", "+++ b/src/a.ts", "@@ -0,0 +1,3 @@", `+${L} HEAD`, `+${M}`, `+${R} abc`, ""].join("\n");

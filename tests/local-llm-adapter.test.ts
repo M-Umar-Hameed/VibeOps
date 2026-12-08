@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { app } from "../src/api/app.js";
+import { withSetting } from "./helpers/settings.js";
 import { checkLaneKey, isLoopback, mapUpstreamError } from "../src/local-llm/adapter.js";
 import {
   clampMaxTokens,
@@ -825,6 +826,50 @@ describe("local-llm adapter", () => {
         { incoming: { socket: { remoteAddress: "10.0.0.5" } } },
       );
       expect(remoteRes.status).toBe(403);
+    });
+
+    it("sends Authorization Bearer from keySetting on /messages and /models without forwarding x-api-key", async () => {
+      const seenAuths: Array<string | undefined> = [];
+      const seenXApiKeys: Array<string | string[] | undefined> = [];
+      const upstreamUrl = await startMockServer((req, res) => {
+        seenAuths.push(req.headers.authorization);
+        seenXApiKeys.push(req.headers["x-api-key"]);
+        res.writeHead(200, { "Content-Type": "application/json" });
+        if (req.url?.endsWith("/models")) {
+          res.end(JSON.stringify({ data: [{ id: "m1" }] }));
+        } else {
+          res.end(JSON.stringify({ choices: [{ message: { content: "ok" }, finish_reason: "stop" }] }));
+        }
+      });
+      writeRelayConfig(upstreamUrl, {
+        local: true,
+        models: undefined,
+        keySetting: "local-lane.local.upstreamKey",
+        env: { ANTHROPIC_API_KEY: "vo-local-test" },
+      });
+
+      await withSetting("local-lane.local.upstreamKey", "up-test-b", async () => {
+        const modelsRes = await app.request(
+          "/local-llm/local/v1/models",
+          { method: "GET", headers: { "x-api-key": "vo-local-test" } },
+          LOOPBACK_ENV,
+        );
+        expect(modelsRes.status).toBe(200);
+
+        const msgRes = await app.request(
+          "/local-llm/local/v1/messages",
+          {
+            method: "POST",
+            headers: { "Content-Type": "application/json", "x-api-key": "vo-local-test" },
+            body: JSON.stringify({ model: "m1", stream: false, messages: [{ role: "user", content: "hi" }] }),
+          },
+          LOOPBACK_ENV,
+        );
+        expect(msgRes.status).toBe(200);
+      });
+
+      expect(seenAuths).toEqual(["Bearer up-test-b", "Bearer up-test-b"]);
+      expect(seenXApiKeys).toEqual([undefined, undefined]);
     });
   });
 });

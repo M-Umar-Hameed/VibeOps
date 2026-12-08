@@ -311,8 +311,8 @@ evaluated and is a feature-sized project on Windows, not a bounded change:
 
 Admin endpoints create and remove local-model worker lanes in `relay.json` without hand-editing JSON:
 
-- `POST /relay/agents/local` with `{ name, baseUrl, model, contextTokens? }` validates `name` (`^[A-Za-z0-9][A-Za-z0-9_-]{0,31}$`), an `http(s)` `baseUrl` without credentials, a non-empty `model`, and an optional positive-integer `contextTokens` (default `65536`). It creates `~/.vibeops/local-lanes/<name>/claude`, writes the agent via `writeRelayConfig`, and returns `201 { name, baseUrl, model }` (never returning the generated key).
-- `DELETE /relay/agents/local/:name` removes a lane with `local: true` (refusing non-local or legacy lanes without `local: true` with `400`), deletes its `~/.vibeops/local-lanes/<name>` directory, and returns `200 { name }`.
+- `POST /relay/agents/local` with `{ name, baseUrl, model, contextTokens?, upstreamKey? }` validates `name` (`^[A-Za-z0-9][A-Za-z0-9_-]{0,31}$`), an `http(s)` `baseUrl` without credentials, a non-empty `model`, an optional positive-integer `contextTokens` (default `65536`), and an optional `upstreamKey` (non-empty string up to 512 chars with no control characters). When `upstreamKey` is given, it is stored in setting `local-lane.<name>.upstreamKey` and referenced by `keySetting` on the agent (never written to `relay.json`). It creates `~/.vibeops/local-lanes/<name>/claude`, writes the agent via `writeRelayConfig`, and returns `201 { name, baseUrl, model }` (never returning the generated key or `upstreamKey`).
+- `DELETE /relay/agents/local/:name` removes a lane with `local: true` (refusing non-local or legacy lanes without `local: true` with `400`), deletes its `~/.vibeops/local-lanes/<name>` directory and its `local-lane.<name>.upstreamKey` setting if set, and returns `200 { name }`.
 - `GET /forge/agents` includes `local: true` and `baseUrl` for lanes flagged `local`, and never `env` or `cmd`.
 
 Generated agent shape:
@@ -337,13 +337,13 @@ Generated agent shape:
 }
 ```
 
-Note: The `/local-llm` adapter requires `x-api-key` to equal the lane's `env.ANTHROPIC_API_KEY`, on top of the loopback check. Lanes with no key are allowed. Local-lane workers start with inherited `CLAUDE*` and `ANTHROPIC*` env stripped.
+Note: The `/local-llm` adapter requires `x-api-key` to equal the lane's `env.ANTHROPIC_API_KEY`, on top of the loopback check. Lanes with no key are allowed. When `keySetting` is set on the agent, the adapter reads the secret from that setting and sends `Authorization: Bearer <secret>` to the model server on `/messages` and `/models` (never forwarding the client `x-api-key`). Local-lane workers (including legacy `deepseek` and `qwen` lanes, which `loadRelayConfig` flags `local: true` unless `local: false` is explicit) start with inherited `CLAUDE*` and `ANTHROPIC*` env stripped.
 
 ### Onboarding Check
 
 - `POST /relay/agents/local/:name/check` (admin only, refuses non-local agents with `400` and unknown names with `404`) runs four sequential checks and stops at the first failure, returning `200 { ok, steps: [{ name, ok, detail, ms }] }` (the route can take up to about 10 minutes more when step 4 runs):
-  1. `server`: `GET <baseUrl>/models` within 10 s, verifying the lane's `models[0].name` is listed in `data[].id` or `models[].name`.
-  2. `speed`: `POST <baseUrl>/chat/completions` (~300 tokens for a fixed short coding prompt) and checks generation speed from `timings.predicted_per_second` or `usage.completion_tokens / elapsedSeconds` against the 10 tok/s minimum (`MIN_TOK_PER_S = 10`).
+  1. `server`: `GET <baseUrl>/models` within 10 s, verifying the lane's `models[0].name` is listed in `data[].id` or `models[].name`. Sends `Authorization: Bearer <key>` when `keySetting` is set.
+  2. `speed`: `POST <baseUrl>/chat/completions` (~300 tokens for a fixed short coding prompt, with `Authorization: Bearer <key>` when `keySetting` is set) and checks generation speed from `timings.predicted_per_second` or `usage.completion_tokens / elapsedSeconds` against the 10 tok/s minimum (`MIN_TOK_PER_S = 10`). Reports `"model server busy or too slow: no reply within <N>s; another request may be queued, retry when the server is idle"` on timeout, and appends `(waited <N>s, queued behind another request)` when `predicted_per_second` passes but elapsed time far exceeds generation time.
   3. `tools`: `POST /local-llm/<name>/v1/messages` with the lane's `x-api-key` and a `Read` tool request (`"Read package.json"`), verifying a `Read` `tool_use` block with a string `file_path`.
   4. `task`: creates a throwaway TypeScript project in `os.tmpdir()` with a deliberate type error in `src/add.ts`, runs the lane's worker via `runAgent` (`write: true`, `--output-format json`, 10-minute `TASK_TIMEOUT_MS`), verifies `tsc --noEmit` exits 0 with the function signature unchanged, reports turn count and seconds in `detail`, and removes the folder afterwards.
 - The latest result is persisted in setting `forge.localCheck.<name>` as JSON (`{ ok, at, steps }`) and cleared by `DELETE /relay/agents/local/:name`.

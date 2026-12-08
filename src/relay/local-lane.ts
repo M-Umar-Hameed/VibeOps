@@ -13,9 +13,14 @@ export type LocalLaneInput = {
   baseUrl: string;
   model: string;
   contextTokens?: number;
+  upstreamKey?: string;
 };
 
-const ALLOWED_KEYS = new Set(["name", "baseUrl", "model", "contextTokens"]);
+const ALLOWED_KEYS = new Set(["name", "baseUrl", "model", "contextTokens", "upstreamKey"]);
+
+export function upstreamKeySetting(name: string): string {
+  return "local-lane." + name + ".upstreamKey";
+}
 
 export function localWorkerPromptPath(): string {
   const packaged = fileURLToPath(new URL("./prompts/local-worker-system.md", import.meta.url));
@@ -86,21 +91,42 @@ export function validateLocalLaneInput(
     contextTokens = obj.contextTokens;
   }
 
+  let upstreamKey: string | undefined;
+  if (obj.upstreamKey !== undefined) {
+    if (
+      typeof obj.upstreamKey !== "string" ||
+      obj.upstreamKey.length === 0 ||
+      obj.upstreamKey.length > 512 ||
+      /[\x00-\x1f\x7f]/.test(obj.upstreamKey)
+    ) {
+      return { ok: false, error: "upstreamKey must be a non-empty string without control characters" };
+    }
+    upstreamKey = obj.upstreamKey;
+  }
+
   return {
     ok: true,
-    value: { name: obj.name, baseUrl, model, ...(contextTokens !== undefined ? { contextTokens } : {}) },
+    value: {
+      name: obj.name,
+      baseUrl,
+      model,
+      ...(contextTokens !== undefined ? { contextTokens } : {}),
+      ...(upstreamKey !== undefined ? { upstreamKey } : {}),
+    },
   };
 }
 
 export function buildLocalLane(
-  input: Omit<LocalLaneInput, "name">,
+  input: Omit<LocalLaneInput, "name" | "upstreamKey">,
   name: string,
   serverUrl: string,
   apiKey: string,
+  keySetting?: string,
 ): RelayAgent {
   return {
     local: true,
     baseUrl: input.baseUrl,
+    ...(keySetting ? { keySetting } : {}),
     roles: ["work"],
     promptDelivery: "stdin",
     mcp: true,

@@ -8,7 +8,7 @@ import { db } from "../db/client.js";
 import { tickets, type Actor } from "../db/schema.js";
 import { loadRelayConfig } from "../relay/config.js";
 import { relayConfigPath, writeRelayConfig } from "../relay/bootstrap-config.js";
-import { buildLocalLane, localLaneConfigDir, localLanesRoot, localServerUrl, newLocalLaneKey, validateLocalLaneInput } from "../relay/local-lane.js";
+import { buildLocalLane, localLaneConfigDir, localLanesRoot, localServerUrl, newLocalLaneKey, upstreamKeySetting, validateLocalLaneInput } from "../relay/local-lane.js";
 import { runLocalCheck } from "../relay/local-check.js";
 import { runDoctor } from "../relay/doctor.js";
 import { parseVerdict } from "../relay/prompts.js";
@@ -815,7 +815,7 @@ export function registerForgeRoutes(app: Hono<AppEnv>): void {
     const body = await c.req.json().catch(() => null);
     const parsed = validateLocalLaneInput(body);
     if (!parsed.ok) return c.json({ error: parsed.error }, 400);
-    const { name, baseUrl, model, contextTokens } = parsed.value;
+    const { name, baseUrl, model, contextTokens, upstreamKey } = parsed.value;
 
     const configPath = relayConfigPath();
     let raw: string;
@@ -843,16 +843,23 @@ export function registerForgeRoutes(app: Hono<AppEnv>): void {
     const configDirExisted = existsSync(configDir);
     mkdirSync(configDir, { recursive: true });
 
+    const keySetting = upstreamKey !== undefined ? upstreamKeySetting(name) : undefined;
+    if (keySetting && upstreamKey !== undefined) {
+      await setSetting(keySetting, upstreamKey);
+    }
+
     cfg.agents[name] = buildLocalLane(
       { baseUrl, model, contextTokens },
       name,
       localServerUrl(),
       newLocalLaneKey(),
+      keySetting,
     );
 
     try {
       writeRelayConfig(cfg);
     } catch (e) {
+      if (keySetting) await deleteSetting(keySetting).catch(() => {});
       try {
         if (!laneDirExisted) rmSync(laneDir, { recursive: true, force: true });
         else if (!configDirExisted) rmSync(configDir, { recursive: true, force: true });
@@ -888,6 +895,7 @@ export function registerForgeRoutes(app: Hono<AppEnv>): void {
       return c.json({ error: "not a local lane" }, 400);
     }
 
+    const keySetting = cfg.agents[name]?.keySetting;
     delete cfg.agents[name];
 
     try {
@@ -895,6 +903,10 @@ export function registerForgeRoutes(app: Hono<AppEnv>): void {
     } catch (e) {
       if (e instanceof ConflictError) throw e;
       return c.json({ error: (e as Error).message }, 400);
+    }
+
+    if (keySetting === upstreamKeySetting(name)) {
+      await deleteSetting(keySetting);
     }
 
     const root = resolve(localLanesRoot());
@@ -919,10 +931,11 @@ export function registerForgeRoutes(app: Hono<AppEnv>): void {
     if (!agent) return c.json({ error: "agent not found" }, 404);
     if (agent.local !== true) return c.json({ error: "not a local lane" }, 400);
 
+    const upstreamKey = agent.keySetting ? (await getSetting(agent.keySetting)) ?? undefined : undefined;
     // ponytail: fakes the loopback env for in-process app.request; the upgrade is a real fetch to localServerUrl().
     const result = await runLocalCheck(name, agent, (p, init) =>
       app.request(p, init, { incoming: { socket: { remoteAddress: "127.0.0.1" } } }),
-    { projectDir: config.workdir });
+    { projectDir: config.workdir, upstreamKey });
     await setSetting(
       "forge.localCheck." + name,
       JSON.stringify({ ok: result.ok, at: new Date().toISOString(), steps: result.steps }),

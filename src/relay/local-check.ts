@@ -14,6 +14,8 @@ export const MIN_TOK_PER_S = 10;
 export const SERVER_TIMEOUT_MS = 10_000;
 export const SPEED_MAX_TOKENS = 300;
 export const SPEED_TIMEOUT_MS = 300_000;
+export const SPEED_BUSY_FACTOR = 3;
+export const SPEED_BUSY_SLACK_S = 30;
 export const TOOLS_TIMEOUT_MS = 300_000;
 export const TASK_TIMEOUT_MS = 600_000;
 export const SPEED_PROMPT =
@@ -42,8 +44,10 @@ async function runServerStep(
   baseUrl: string,
   model: string,
   timeoutMs: number,
+  upstreamKey?: string,
 ): Promise<{ ok: boolean; detail: string }> {
   const res = await fetch(`${baseUrl}/models`, {
+    headers: upstreamKey ? { Authorization: `Bearer ${upstreamKey}` } : undefined,
     signal: AbortSignal.timeout(timeoutMs),
   });
   if (!res.ok) {
@@ -79,19 +83,36 @@ async function runServerStep(
 async function runSpeedStep(
   baseUrl: string,
   model: string,
+  timeoutMs: number,
+  busySlackMs: number,
+  upstreamKey?: string,
 ): Promise<{ ok: boolean; detail: string }> {
   const t0 = Date.now();
-  const res = await fetch(`${baseUrl}/chat/completions`, {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({
-      model,
-      messages: [{ role: "user", content: SPEED_PROMPT }],
-      max_tokens: SPEED_MAX_TOKENS,
-      stream: false,
-    }),
-    signal: AbortSignal.timeout(SPEED_TIMEOUT_MS),
-  });
+  let res: Response;
+  try {
+    res = await fetch(`${baseUrl}/chat/completions`, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        ...(upstreamKey ? { Authorization: `Bearer ${upstreamKey}` } : {}),
+      },
+      body: JSON.stringify({
+        model,
+        messages: [{ role: "user", content: SPEED_PROMPT }],
+        max_tokens: SPEED_MAX_TOKENS,
+        stream: false,
+      }),
+      signal: AbortSignal.timeout(timeoutMs),
+    });
+  } catch (err) {
+    if (err instanceof Error && (err.name === "TimeoutError" || err.name === "AbortError")) {
+      return {
+        ok: false,
+        detail: `model server busy or too slow: no reply within ${Math.round(timeoutMs / 1000)}s; another request may be queued, retry when the server is idle`,
+      };
+    }
+    throw err;
+  }
   if (!res.ok) {
     const text = await res.text().catch(() => "");
     return { ok: false, detail: `HTTP ${res.status}${text ? `: ${text}` : ""}` };
@@ -107,9 +128,20 @@ async function runSpeedStep(
   const completionTokens = json?.usage?.completion_tokens;
 
   let tokPerSec: number | null = null;
+  let queued = false;
   if (typeof predicted === "number" && Number.isFinite(predicted) && predicted > 0) {
     tokPerSec = predicted;
+    if (
+      typeof completionTokens === "number" &&
+      Number.isFinite(completionTokens) &&
+      completionTokens > 0 &&
+      elapsedSeconds > (completionTokens / predicted) * SPEED_BUSY_FACTOR + busySlackMs / 1000
+    ) {
+      queued = true;
+    }
   } else if (typeof completionTokens === "number" && Number.isFinite(completionTokens) && completionTokens > 0) {
+    // ponytail: the fallback path (no timings, for example Ollama) cannot tell queue time from slowness.
+    // Ceiling: it may report a false "too slow". Upgrade path: retry once or probe /slots.
     tokPerSec = completionTokens / elapsedSeconds;
   }
 
@@ -122,7 +154,10 @@ async function runSpeedStep(
       detail: `too slow to finish a ticket: ${tokPerSec.toFixed(1)} tok/s (minimum ${MIN_TOK_PER_S})`,
     };
   }
-  return { ok: true, detail: `${tokPerSec.toFixed(1)} tok/s` };
+  const detail = queued
+    ? `${tokPerSec.toFixed(1)} tok/s (waited ${Math.round(elapsedSeconds)}s, queued behind another request)`
+    : `${tokPerSec.toFixed(1)} tok/s`;
+  return { ok: true, detail };
 }
 
 async function runToolsStep(
@@ -314,24 +349,36 @@ export async function runLocalCheck(
   name: string,
   agent: RelayAgent,
   callAdapter: CallAdapter,
-  opts?: { serverTimeoutMs?: number; taskTimeoutMs?: number; projectDir?: string },
+  opts?: {
+    serverTimeoutMs?: number;
+    speedTimeoutMs?: number;
+    speedBusySlackMs?: number;
+    taskTimeoutMs?: number;
+    projectDir?: string;
+    upstreamKey?: string;
+  },
 ): Promise<LocalCheckResult> {
   const baseUrl = (agent.baseUrl ?? "").replace(/\/+$/, "");
   const model = agent.models?.[0]?.name ?? "";
   const serverTimeoutMs = opts?.serverTimeoutMs ?? SERVER_TIMEOUT_MS;
+  const speedTimeoutMs = opts?.speedTimeoutMs ?? SPEED_TIMEOUT_MS;
+  const speedBusySlackMs = opts?.speedBusySlackMs ?? SPEED_BUSY_SLACK_S * 1000;
   const taskTimeoutMs = opts?.taskTimeoutMs ?? TASK_TIMEOUT_MS;
+  const upstreamKey = opts?.upstreamKey;
 
   const steps: CheckStep[] = [];
 
   const serverStep = await execStep("server", () => {
     if (!baseUrl) return Promise.resolve({ ok: false, detail: "missing baseUrl" });
     if (!model) return Promise.resolve({ ok: false, detail: "missing model name" });
-    return runServerStep(baseUrl, model, serverTimeoutMs);
+    return runServerStep(baseUrl, model, serverTimeoutMs, upstreamKey);
   });
   steps.push(serverStep);
   if (!serverStep.ok) return { ok: false, steps };
 
-  const speedStep = await execStep("speed", () => runSpeedStep(baseUrl, model));
+  const speedStep = await execStep("speed", () =>
+    runSpeedStep(baseUrl, model, speedTimeoutMs, speedBusySlackMs, upstreamKey),
+  );
   steps.push(speedStep);
   if (!speedStep.ok) return { ok: false, steps };
 

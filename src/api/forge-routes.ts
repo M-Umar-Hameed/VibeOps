@@ -184,7 +184,7 @@ export function registerForgeRoutes(app: Hono<AppEnv>): void {
           models = known.map((k) => ({ name: k.id || k.name, tier: k.tier, quality: k.quality }));
         }
       }
-      return { name, roles: a.roles, models, type: a.type ?? "cli" };
+      return { name, roles: a.roles, models, type: a.type ?? "cli", ...(a.local === true ? { local: true, baseUrl: a.baseUrl } : {}) };
     }));
   });
 

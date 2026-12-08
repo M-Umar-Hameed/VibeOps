@@ -313,6 +313,7 @@ Admin endpoints create and remove local-model worker lanes in `relay.json` witho
 
 - `POST /relay/agents/local` with `{ name, baseUrl, model, contextTokens? }` validates `name` (`^[A-Za-z0-9][A-Za-z0-9_-]{0,31}$`), an `http(s)` `baseUrl` without credentials, a non-empty `model`, and an optional positive-integer `contextTokens` (default `65536`). It creates `~/.vibeops/local-lanes/<name>/claude`, writes the agent via `writeRelayConfig`, and returns `201 { name, baseUrl, model }` (never returning the generated key).
 - `DELETE /relay/agents/local/:name` removes a lane with `local: true` (refusing non-local or legacy lanes without `local: true` with `400`), deletes its `~/.vibeops/local-lanes/<name>` directory, and returns `200 { name }`.
+- `GET /forge/agents` includes `local: true` and `baseUrl` for lanes flagged `local`, and never `env` or `cmd`.
 
 Generated agent shape:
 

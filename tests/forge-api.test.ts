@@ -19,6 +19,8 @@ import { resolveSyncActor } from "../src/sync/actor.js";
 import { addComment, listComments } from "../src/services/comments.js";
 import * as commentsSvc from "../src/services/comments.js";
 import { settleAll, reconcileMergedTickets, stopRun, awaitRun, activeStageForTicket, listRuns } from "../src/forge/runs.js";
+import { resetLessonsEndpointStatus } from "../src/forge/lessons.js";
+import { resetSizingEndpointStatus } from "../src/forge/sizing.js";
 import { withSetting } from "./helpers/settings.js";
 import * as sandbox from "../src/forge/sandbox.js";
 
@@ -78,6 +80,8 @@ beforeEach(() => {
 
 afterEach(async () => {
   await settleAll();
+  resetLessonsEndpointStatus();
+  resetSizingEndpointStatus();
   delete process.env.VIBEOPS_SANDBOX_ROOT;
   delete process.env.VIBEOPS_RELAY_CONFIG;
   delete process.env.FAKE_SCRIPT;
@@ -530,6 +534,34 @@ describe("forge API", () => {
     const body = await res.json();
     expect(body.find((a: any) => a.name === "fake").type).toBe("cli");
     expect(body.find((a: any) => a.name === "openrouter").type).toBe("http");
+  });
+
+  it("GET /forge/agents returns local and baseUrl only for local lanes and never leaks env or cmd", async () => {
+    writeFileSync(relayConfigPath, JSON.stringify({
+      workdir,
+      agents: {
+        fake: { cmd: [process.execPath, FAKE_AGENT, "{prompt}"], roles: ["plan", "work", "review"] },
+        "local-a": {
+          cmd: [process.execPath, FAKE_AGENT, "{prompt}"],
+          roles: ["work"],
+          local: true,
+          baseUrl: "http://127.0.0.1:8080/v1",
+          env: { ANTHROPIC_API_KEY: "secret-key" },
+        },
+      },
+    }));
+    const h = await adminHeaders();
+    const res = await app.request("/forge/agents", { headers: h });
+    const body = await res.json();
+    const localA = body.find((a: any) => a.name === "local-a");
+    const fake = body.find((a: any) => a.name === "fake");
+    expect(localA.local).toBe(true);
+    expect(localA.baseUrl).toBe("http://127.0.0.1:8080/v1");
+    expect(fake).not.toHaveProperty("local");
+    expect(fake).not.toHaveProperty("baseUrl");
+    const raw = JSON.stringify(body);
+    expect(raw).not.toContain("secret-key");
+    expect(raw).not.toContain("cmd");
   });
 
   it("POST /forge/pipeline returns 400 for a model unknown to the agent", async () => {

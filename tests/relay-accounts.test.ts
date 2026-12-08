@@ -1,8 +1,8 @@
 import { beforeAll, describe, expect, test } from "vitest";
-import { mkdtempSync, chmodSync, copyFileSync, rmdirSync } from "node:fs";
+import { mkdtempSync, chmodSync, copyFileSync, rmdirSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
-import { validateRelayConfig } from "../src/relay/config.js";
+import { loadRelayConfig, validateRelayConfig } from "../src/relay/config.js";
 import { laneKind, pickAccount, accountEnv } from "../src/relay/accounts.js";
 import { buildLocalBaseEnv, runAgent } from "../src/relay/invoke.js";
 import type { RelayAgent } from "../src/relay/config.js";
@@ -356,6 +356,47 @@ describe("relay-accounts", () => {
         expect(parsed3.key).toBe("inherited");
         expect(parsed3.cache).toBe("1");
       } finally {
+        if (prevOAuth === undefined) delete process.env.CLAUDE_CODE_OAUTH_TOKEN;
+        else process.env.CLAUDE_CODE_OAUTH_TOKEN = prevOAuth;
+        if (prevAuth === undefined) delete process.env.ANTHROPIC_AUTH_TOKEN;
+        else process.env.ANTHROPIC_AUTH_TOKEN = prevAuth;
+        if (prevKey === undefined) delete process.env.ANTHROPIC_API_KEY;
+        else process.env.ANTHROPIC_API_KEY = prevKey;
+      }
+    }, 60000);
+
+    test("runAgent on loaded legacy deepseek agent strips inherited CLAUDE* and ANTHROPIC* env", async () => {
+      const prevOAuth = process.env.CLAUDE_CODE_OAUTH_TOKEN;
+      const prevAuth = process.env.ANTHROPIC_AUTH_TOKEN;
+      const prevKey = process.env.ANTHROPIC_API_KEY;
+      process.env.CLAUDE_CODE_OAUTH_TOKEN = "inherited";
+      process.env.ANTHROPIC_AUTH_TOKEN = "inherited";
+      process.env.ANTHROPIC_API_KEY = "inherited";
+      const dir = mkdtempSync(join(tmpdir(), "acct-legacy-"));
+      try {
+        const script = "console.log(JSON.stringify({oauth:process.env.CLAUDE_CODE_OAUTH_TOKEN,auth:process.env.ANTHROPIC_AUTH_TOKEN,key:process.env.ANTHROPIC_API_KEY,cache:process.env.ENABLE_PROMPT_CACHING_1H}))";
+        const cfgPath = join(dir, "relay.json");
+        writeFileSync(
+          cfgPath,
+          JSON.stringify({
+            workdir,
+            agents: {
+              deepseek: { cmd: [bin, "-e", script], roles: [] },
+            },
+          }),
+          "utf-8",
+        );
+        const cfg = loadRelayConfig(cfgPath);
+        const r = await runAgent(cfg.agents.deepseek, "", workdir);
+        expect(r.ok).toBe(true);
+        expect(r.output).not.toContain("inherited");
+        const parsed = JSON.parse(r.output.trim());
+        expect(parsed.oauth).toBeUndefined();
+        expect(parsed.auth).toBeUndefined();
+        expect(parsed.key).toBeUndefined();
+        expect(parsed.cache).toBeUndefined();
+      } finally {
+        rmSync(dir, { recursive: true, force: true });
         if (prevOAuth === undefined) delete process.env.CLAUDE_CODE_OAUTH_TOKEN;
         else process.env.CLAUDE_CODE_OAUTH_TOKEN = prevOAuth;
         if (prevAuth === undefined) delete process.env.ANTHROPIC_AUTH_TOKEN;

@@ -656,6 +656,119 @@ describe("local model onboarding check", () => {
     expect(res.steps[3].detail).toContain("timed out");
     expect(existsSync(readFileSync(cwdOut, "utf-8"))).toBe(false);
   });
+
+  it("sends Authorization Bearer upstreamKey on server and speed steps", async () => {
+    const auths: Array<string | undefined> = [];
+    const baseUrl = await startMockServer((req, res, body) => {
+      auths.push(req.headers.authorization);
+      if (req.url === "/v1/models") {
+        res.writeHead(200, { "Content-Type": "application/json" });
+        res.end(JSON.stringify({ data: [{ id: "qwen-test" }] }));
+        return;
+      }
+      if (req.url === "/v1/chat/completions" && body?.stream === false) {
+        res.writeHead(200, { "Content-Type": "application/json" });
+        res.end(JSON.stringify({ timings: { predicted_per_second: 25 } }));
+        return;
+      }
+      res.writeHead(404);
+      res.end();
+    });
+
+    const res = await runLocalCheck(
+      "auth-lane",
+      {
+        local: true,
+        baseUrl,
+        models: [{ name: "qwen-test", tier: "free", quality: 1 }],
+        cmd: ["claude"],
+        roles: ["work"],
+      },
+      () => new Response("not found", { status: 404 }),
+      { upstreamKey: "sk-check-secret" },
+    );
+
+    expect(auths).toEqual(["Bearer sk-check-secret", "Bearer sk-check-secret"]);
+    expect(res.steps[0].ok).toBe(true);
+    expect(res.steps[1].ok).toBe(true);
+  });
+
+  it("speed step reports model server busy on timeout", async () => {
+    const baseUrl = await startMockServer((req, res, body) => {
+      if (req.url === "/v1/models") {
+        res.writeHead(200, { "Content-Type": "application/json" });
+        res.end(JSON.stringify({ data: [{ id: "qwen-test" }] }));
+        return;
+      }
+      if (req.url === "/v1/chat/completions" && body?.stream === false) {
+        setTimeout(() => {
+          if (!res.writableEnded) {
+            res.writeHead(200, { "Content-Type": "application/json" });
+            res.end(JSON.stringify({ timings: { predicted_per_second: 25 } }));
+          }
+        }, 1000);
+        return;
+      }
+      res.writeHead(404);
+      res.end();
+    });
+
+    const res = await runLocalCheck(
+      "busy-timeout-lane",
+      {
+        local: true,
+        baseUrl,
+        models: [{ name: "qwen-test", tier: "free", quality: 1 }],
+        cmd: ["claude"],
+        roles: ["work"],
+      },
+      () => new Response("not found", { status: 404 }),
+      { speedTimeoutMs: 200 },
+    );
+
+    expect(res.ok).toBe(false);
+    expect(res.steps).toHaveLength(2);
+    expect(res.steps[1].name).toBe("speed");
+    expect(res.steps[1].ok).toBe(false);
+    expect(res.steps[1].detail).toMatch(/^model server busy/);
+  });
+
+  it("speed step passes and notes queue wait when predicted_per_second is fast after delay", async () => {
+    const baseUrl = await startMockServer((req, res, body) => {
+      if (req.url === "/v1/models") {
+        res.writeHead(200, { "Content-Type": "application/json" });
+        res.end(JSON.stringify({ data: [{ id: "qwen-test" }] }));
+        return;
+      }
+      if (req.url === "/v1/chat/completions" && body?.stream === false) {
+        setTimeout(() => {
+          res.writeHead(200, { "Content-Type": "application/json" });
+          res.end(JSON.stringify({ timings: { predicted_per_second: 50 }, usage: { completion_tokens: 10 } }));
+        }, 1500);
+        return;
+      }
+      res.writeHead(404);
+      res.end();
+    });
+
+    const res = await runLocalCheck(
+      "queued-fast-lane",
+      {
+        local: true,
+        baseUrl,
+        models: [{ name: "qwen-test", tier: "free", quality: 1 }],
+        cmd: ["claude"],
+        roles: ["work"],
+      },
+      () => new Response("not found", { status: 404 }),
+      { speedBusySlackMs: 0 },
+    );
+
+    expect(res.steps[1].name).toBe("speed");
+    expect(res.steps[1].ok).toBe(true);
+    expect(res.steps[1].detail).toContain("50.0 tok/s");
+    expect(res.steps[1].detail).toContain("queued behind another request");
+  });
 });
 
 describe("findTsc", () => {

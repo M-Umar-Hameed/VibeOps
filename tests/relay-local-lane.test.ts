@@ -3,6 +3,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { createActor } from "../src/services/actors.js";
+import { deleteSetting, getSetting, setSetting } from "../src/services/settings.js";
 import { app } from "../src/api/app.js";
 import { loadRelayConfig, resolveCmd, validateRelayConfig } from "../src/relay/config.js";
 import { setRelayWriteGuard } from "../src/relay/bootstrap-config.js";
@@ -10,6 +11,7 @@ import {
   buildLocalLane,
   LOCAL_LANE_NAME_RE,
   localWorkerPromptPath,
+  upstreamKeySetting,
   validateLocalLaneInput,
 } from "../src/relay/local-lane.js";
 
@@ -291,5 +293,104 @@ describe("local model lanes", () => {
     const content = readFileSync(promptPath, "utf-8");
     expect(content).not.toContain("F:\\");
     expect(content).not.toContain("C:\\Users");
+  });
+
+  it("POST /relay/agents/local stores upstreamKey in settings without writing it to relay.json or response", async () => {
+    const h = await adminHeaders();
+    const secret = "upstream-test-secret-a";
+    const res = await app.request("/relay/agents/local", {
+      method: "POST",
+      headers: h,
+      body: JSON.stringify({
+        name: "vllm-lane",
+        baseUrl: "http://127.0.0.1:8000/v1",
+        model: "qwen3",
+        upstreamKey: secret,
+      }),
+    });
+    expect(res.status).toBe(201);
+    const body = await res.json();
+    expect(body).toEqual({
+      name: "vllm-lane",
+      baseUrl: "http://127.0.0.1:8000/v1",
+      model: "qwen3",
+    });
+    expect(JSON.stringify(body)).not.toContain(secret);
+
+    const rawCfg = readFileSync(relayConfigPath, "utf-8");
+    expect(rawCfg).not.toContain(secret);
+    const saved = JSON.parse(rawCfg);
+    expect(saved.agents["vllm-lane"].keySetting).toBe(upstreamKeySetting("vllm-lane"));
+    expect(await getSetting(upstreamKeySetting("vllm-lane"))).toBe(secret);
+
+    await deleteSetting(upstreamKeySetting("vllm-lane"));
+  });
+
+  it.each(["", 123, "bad\nkey", "a".repeat(513)])("POST /relay/agents/local rejects invalid upstreamKey (%p)", async (badKey) => {
+    const h = await adminHeaders();
+    const res = await app.request("/relay/agents/local", {
+      method: "POST",
+      headers: h,
+      body: JSON.stringify({
+        name: "bad-key-lane",
+        baseUrl: "http://127.0.0.1:8000/v1",
+        model: "qwen3",
+        upstreamKey: badKey,
+      }),
+    });
+    expect(res.status).toBe(400);
+  });
+
+  it("POST /relay/agents/local removes upstreamKey setting if writeRelayConfig fails", async () => {
+    const h = await adminHeaders();
+    setRelayWriteGuard(() => true);
+    const res = await app.request("/relay/agents/local", {
+      method: "POST",
+      headers: h,
+      body: JSON.stringify({
+        name: "fail-write-lane",
+        baseUrl: "http://127.0.0.1:8000/v1",
+        model: "qwen3",
+        upstreamKey: "sk-orphan-check",
+      }),
+    });
+    expect(res.status).toBe(409);
+    expect(await getSetting(upstreamKeySetting("fail-write-lane"))).toBeNull();
+  });
+
+  it("DELETE /relay/agents/local/:name removes managed upstreamKey setting but preserves hand-edited keySetting", async () => {
+    const h = await adminHeaders();
+    const createRes = await app.request("/relay/agents/local", {
+      method: "POST",
+      headers: h,
+      body: JSON.stringify({
+        name: "managed-key-lane",
+        baseUrl: "http://127.0.0.1:8000/v1",
+        model: "qwen3",
+        upstreamKey: "sk-managed",
+      }),
+    });
+    expect(createRes.status).toBe(201);
+    expect(await getSetting(upstreamKeySetting("managed-key-lane"))).toBe("sk-managed");
+
+    const delManaged = await app.request("/relay/agents/local/managed-key-lane", { method: "DELETE", headers: h });
+    expect(delManaged.status).toBe(200);
+    expect(await getSetting(upstreamKeySetting("managed-key-lane"))).toBeNull();
+
+    const customSetting = uniq("custom.key.setting");
+    await setSetting(customSetting, "keep-me");
+    seedRelayConfig({
+      "hand-edited-lane": {
+        local: true,
+        baseUrl: "http://127.0.0.1:8000/v1",
+        keySetting: customSetting,
+        cmd: ["claude", "-p"],
+        roles: ["work"],
+      },
+    });
+    const delCustom = await app.request("/relay/agents/local/hand-edited-lane", { method: "DELETE", headers: h });
+    expect(delCustom.status).toBe(200);
+    expect(await getSetting(customSetting)).toBe("keep-me");
+    await deleteSetting(customSetting);
   });
 });

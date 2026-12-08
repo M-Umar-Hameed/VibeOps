@@ -3,6 +3,7 @@ import type { Context, Hono, Next } from "hono";
 import { streamSSE } from "hono/streaming";
 import type { Actor } from "../db/schema.js";
 import { isLocalAgent, loadRelayConfig, type RelayAgent } from "../relay/config.js";
+import { getSetting } from "../services/settings.js";
 import {
   DEFAULT_MAX_TURN_TOKENS,
   LoopWatch,
@@ -100,8 +101,13 @@ function laneKeyGuard(c: Context, resolved: { agent: RelayAgent }): Response | n
   return c.json(anthropicError("authentication_error", "invalid x-api-key"), 401);
 }
 
-function upstreamHeaders(c: Context, resolved: { agent: RelayAgent }): Record<string, string> {
+async function upstreamHeaders(c: Context, resolved: { agent: RelayAgent }): Promise<Record<string, string>> {
   const headers: Record<string, string> = { "Content-Type": "application/json" };
+  if (resolved.agent.keySetting) {
+    const secret = await getSetting(resolved.agent.keySetting);
+    if (secret) headers.Authorization = `Bearer ${secret}`;
+    return headers;
+  }
   // ponytail: lanes without env.ANTHROPIC_API_KEY (older hand-written) skip the key check; loopback only.
   if (!resolved.agent.env?.ANTHROPIC_API_KEY) {
     const key = c.req.header("x-api-key");
@@ -157,7 +163,7 @@ export function registerLocalLlmRoutes(app: Hono<{ Variables: { actor: Actor } }
     try {
       res = await fetch(`${resolved.baseUrl}/chat/completions`, {
         method: "POST",
-        headers: upstreamHeaders(c, resolved),
+        headers: await upstreamHeaders(c, resolved),
         body: JSON.stringify(openAIBody),
         signal,
       });
@@ -286,7 +292,7 @@ export function registerLocalLlmRoutes(app: Hono<{ Variables: { actor: Actor } }
       const { signal, cleanup } = linkAbort(c.req.raw.signal, resolved.agent.timeoutMs ?? 600_000);
       try {
         const res = await fetch(`${resolved.baseUrl}/models`, {
-          headers: upstreamHeaders(c, resolved),
+          headers: await upstreamHeaders(c, resolved),
           signal,
         });
         if (res.ok) {

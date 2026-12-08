@@ -59,12 +59,21 @@ export function loadRelayConfig(path?: string): RelayConfig {
         const bakRaw = readFileSync(bak, "utf-8");
         const restored = validateRelayConfig(JSON.parse(bakRaw), configPath);
         writeFileSync(configPath, bakRaw, "utf-8");
-        return restored;
+        return flagLegacyLocal(restored);
       } catch {}
     }
     throw new Error(`relay config at ${configPath} is not valid JSON: ${(e as Error).message}`);
   }
-  return validateRelayConfig(parsed, configPath);
+  return flagLegacyLocal(validateRelayConfig(parsed, configPath));
+}
+
+// ponytail: autowire.ts round-trips the config, so a write there persists local: true.
+// DELETE /relay/agents/local/deepseek would then be allowed. Accepted. Remove it once the owner's lanes are recreated from the template.
+function flagLegacyLocal(cfg: RelayConfig): RelayConfig {
+  for (const [n, a] of Object.entries(cfg.agents)) {
+    if (a.local === undefined && isLocalAgent(n)) a.local = true;
+  }
+  return cfg;
 }
 
 // child is parent or inside it; case-insensitive on win32 like forge/sandbox.ts inside().

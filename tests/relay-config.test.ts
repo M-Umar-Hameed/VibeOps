@@ -1,7 +1,8 @@
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, it, expect } from "vitest";
-import { validateRelayConfig } from "../src/relay/config.js";
+import { loadRelayConfig, validateRelayConfig } from "../src/relay/config.js";
 
 function cfg(agent: Record<string, unknown>) {
   return { workdir: "D:/x", agents: { s: { type: "sdk", roles: ["work"], ...agent } } };
@@ -47,5 +48,45 @@ describe("relay config stallWindowMs", () => {
   });
   it.each([0, -1, 1.5, "8", Number.NaN])("rejects invalid stallWindowMs (%p)", (val) => {
     expect(() => validateRelayConfig(cfg({ stallWindowMs: val }), "p")).toThrow(/stallWindowMs must be a positive integer/);
+  });
+});
+
+describe("loadRelayConfig legacy local lanes", () => {
+  it("flags deepseek and qwen as local: true when local is omitted, respects local: false, and leaves others unflagged", () => {
+    const dir = mkdtempSync(join(tmpdir(), "relay-cfg-legacy-"));
+    try {
+      const cfgPath = join(dir, "relay.json");
+      writeFileSync(
+        cfgPath,
+        JSON.stringify({
+          workdir: "D:/x",
+          agents: {
+            deepseek: { cmd: ["claude", "-p"], roles: ["work"] },
+            qwen: { cmd: ["claude", "-p"], roles: ["work"] },
+            custom: { cmd: ["claude", "-p"], roles: ["work"] },
+          },
+        }),
+        "utf-8",
+      );
+      const loaded = loadRelayConfig(cfgPath);
+      expect(loaded.agents.deepseek.local).toBe(true);
+      expect(loaded.agents.qwen.local).toBe(true);
+      expect(loaded.agents.custom.local).toBeUndefined();
+
+      writeFileSync(
+        cfgPath,
+        JSON.stringify({
+          workdir: "D:/x",
+          agents: {
+            deepseek: { cmd: ["claude", "-p"], roles: ["work"], local: false },
+          },
+        }),
+        "utf-8",
+      );
+      const explicitFalse = loadRelayConfig(cfgPath);
+      expect(explicitFalse.agents.deepseek.local).toBe(false);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
   });
 });

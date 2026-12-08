@@ -69,8 +69,6 @@ function writeRelayConfig(): void {
 }
 
 beforeEach(() => {
-  resetLessonsEndpointStatus();
-  resetSizingEndpointStatus();
   workdir = initRepo();
   sandboxRoot = mkdtempSync(join(tmpdir(), "forge-api-sbx-"));
   relayConfigPath = join(mkdtempSync(join(tmpdir(), "forge-api-cfg-")), "relay.json");
@@ -1017,9 +1015,8 @@ describe("forge API", () => {
 });
 
 it("GET /forge/doctor returns per-agent probe/auth status for the configured relay agents", async () => {
-  await settleAll();
   const h = await adminHeaders();
-  const res = await app.request("/forge/doctor", { headers: h });
+    const res = await app.request("/forge/doctor", { headers: h });
   expect(res.status).toBe(200);
   const body = await res.json();
   expect(body).toEqual([{

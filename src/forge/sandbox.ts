@@ -385,14 +385,31 @@ export async function syncSandboxWithBase(workdir: string, ticketId: string, kee
   return { state: "conflict", files, base };
 }
 
-// Files whose ADDED lines start a conflict block. Scans a unified diff; "=======" alone is skipped (markdown setext headings).
+const TEST_FILE = /(^|\/)(tests?|__tests__)\/|\.(test|spec)\.[cm]?[jt]sx?$/;
+
+// Files whose ADDED lines contain an ordered conflict-marker triple (<<<<<<<, =======, >>>>>>>) in the same hunk.
+// Skips lines inside backtick template literals in test files.
+// ponytail: backtick parity is heuristic; backticks in comments or regexes can fool it.
 export function conflictMarkerFiles(diff: string): string[] {
   const files = new Set<string>();
   let file = "";
+  let step = 0;
+  let inTpl = false;
   for (const raw of diff.split("\n")) {
     const line = raw.replace(/\r$/, "");
-    if (line.startsWith("+++ ")) { file = line.slice(4).replace(/^b\//, ""); continue; }
-    if (/^\+(<<<<<<<|>>>>>>>)( |$)/.test(line)) files.add(file);
+    if (line.startsWith("+++ ")) { file = line.slice(4).replace(/^b\//, ""); step = 0; inTpl = false; continue; }
+    if (line.startsWith("@@")) { step = 0; inTpl = false; continue; }
+    if (!line.startsWith("+") && !line.startsWith(" ")) continue;
+    const text = line.slice(1);
+    if (TEST_FILE.test(file)) {
+      const wasIn = inTpl;
+      if ((text.replace(/\\`/g, "").match(/`/g)?.length ?? 0) % 2 === 1) inTpl = !inTpl;
+      if (wasIn) continue;
+    }
+    if (!line.startsWith("+")) continue;
+    if (step === 0 && /^<{7}( |$)/.test(text)) step = 1;
+    else if (step === 1 && /^={7}$/.test(text)) step = 2;
+    else if (step === 2 && /^>{7}( |$)/.test(text)) { files.add(file); step = 0; }
   }
   return [...files];
 }

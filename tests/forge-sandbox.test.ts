@@ -155,9 +155,48 @@ describe("forge sandbox", () => {
     expect(conflictMarkerFiles(diff)).toEqual([]);
   });
 
-  it("conflictMarkerFiles detects a CRLF marker line", () => {
-    const diff = "--- a/src/a.ts\r\n+++ b/src/a.ts\r\n@@ -0,0 +1 @@\r\n+>>>>>>> abc\r\n";
+  it("conflictMarkerFiles detects a CRLF marker triple", () => {
+    const L = "<".repeat(7), M = "=".repeat(7), R = ">".repeat(7);
+    const diff = ["--- a/src/a.ts", "+++ b/src/a.ts", "@@ -0,0 +1,3 @@", `+${L} HEAD`, `+${M}`, `+${R} abc`, ""].join("\r\n");
     expect(conflictMarkerFiles(diff)).toEqual(["src/a.ts"]);
+  });
+
+  it("conflictMarkerFiles ignores lone, partial, and out-of-order markers", () => {
+    const L = "<".repeat(7), M = "=".repeat(7), R = ">".repeat(7);
+    const mk = (body: string[]) => ["--- a/src/a.ts", "+++ b/src/a.ts", "@@ -0,0 +1,3 @@", ...body, ""].join("\n");
+    expect(conflictMarkerFiles(mk([`+${L} HEAD`]))).toEqual([]);
+    expect(conflictMarkerFiles(mk([`+${R} abc`]))).toEqual([]);
+    expect(conflictMarkerFiles(mk([`+${M}`, `+${R} abc`]))).toEqual([]);
+    expect(conflictMarkerFiles(mk([`+${R} abc`, `+${M}`, `+${L} HEAD`]))).toEqual([]);
+  });
+
+  it("conflictMarkerFiles flags a full triple in a source file and ignores one split across hunks", () => {
+    const L = "<".repeat(7), M = "=".repeat(7), R = ">".repeat(7);
+    const full = ["--- a/src/a.ts", "+++ b/src/a.ts", "@@ -0,0 +1,3 @@", `+${L} HEAD`, `+${M}`, `+${R} abc`, ""].join("\n");
+    expect(conflictMarkerFiles(full)).toEqual(["src/a.ts"]);
+    const split = ["--- a/src/a.ts", "+++ b/src/a.ts", "@@ -1,0 +1,2 @@", `+${L} HEAD`, `+${M}`, "@@ -10,0 +12,1 @@", `+${R} abc`, ""].join("\n");
+    expect(conflictMarkerFiles(split)).toEqual([]);
+  });
+
+  it("conflictMarkerFiles skips backtick template literals in test files only", () => {
+    const L = "<".repeat(7), M = "=".repeat(7), R = ">".repeat(7);
+    const tplBody = ["+const s = `", `+${L} HEAD`, `+${M}`, `+${R} abc`, "+`;"];
+    const inTest = ["--- a/tests/a.test.ts", "+++ b/tests/a.test.ts", "@@ -0,0 +1,5 @@", ...tplBody, ""].join("\n");
+    expect(conflictMarkerFiles(inTest)).toEqual([]);
+    const inSrc = ["--- a/src/a.ts", "+++ b/src/a.ts", "@@ -0,0 +1,5 @@", ...tplBody, ""].join("\n");
+    expect(conflictMarkerFiles(inSrc)).toEqual(["src/a.ts"]);
+    const realInTest = ["--- a/tests/a.test.ts", "+++ b/tests/a.test.ts", "@@ -0,0 +1,3 @@", `+${L} HEAD`, `+${M}`, `+${R} abc`, ""].join("\n");
+    expect(conflictMarkerFiles(realInTest)).toEqual(["tests/a.test.ts"]);
+  });
+
+  it("conflictMarkerFiles flags multiple source files in one diff", () => {
+    const L = "<".repeat(7), M = "=".repeat(7), R = ">".repeat(7);
+    const diff = [
+      "--- a/src/relay/config.ts", "+++ b/src/relay/config.ts", "@@ -0,0 +1,3 @@", `+${L} HEAD`, `+${M}`, `+${R} main`,
+      "--- a/src/relay/invoke-sdk.ts", "+++ b/src/relay/invoke-sdk.ts", "@@ -0,0 +1,3 @@", `+${L} HEAD`, `+${M}`, `+${R} main`,
+      ""
+    ].join("\n");
+    expect(conflictMarkerFiles(diff)).toEqual(["src/relay/config.ts", "src/relay/invoke-sdk.ts"]);
   });
 
   it("duplicateAddedTestTitles reports a title added twice in one file", () => {

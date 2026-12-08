@@ -19,6 +19,7 @@ const STEP_LABELS: Record<string, string> = {
   server: "server",
   speed: "speed",
   tools: "tool call",
+  task: "edit task",
 };
 
 const btnClass =
@@ -313,7 +314,7 @@ function LaneRow({
 
       {isChecking && (
         <div className="text-xs text-on-surface-variant">
-          Checking server, speed and tool call. The speed step can take several minutes on a slow or busy model.
+          Checking server, speed, tool call and an edit task. The speed and edit steps can take several minutes.
         </div>
       )}
 

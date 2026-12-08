@@ -1,15 +1,26 @@
-import type { RelayAgent } from "./config.js";
+import { execFile } from "node:child_process";
+import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { createRequire } from "node:module";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { promisify } from "node:util";
+import { resolveCmd, type RelayAgent } from "./config.js";
+import { runAgent } from "./invoke.js";
+
+const execFileAsync = promisify(execFile);
 
 export const MIN_TOK_PER_S = 10;
 export const SERVER_TIMEOUT_MS = 10_000;
 export const SPEED_MAX_TOKENS = 300;
 export const SPEED_TIMEOUT_MS = 300_000;
 export const TOOLS_TIMEOUT_MS = 300_000;
+export const TASK_TIMEOUT_MS = 600_000;
 export const SPEED_PROMPT =
   "Write a TypeScript function to parse a CSV string into an array of objects, handling quoted fields and escaped quotes. Keep it concise.";
+export const TASK_PROMPT = "Fix the type error in src/add.ts without changing the function signature.";
 
 export type CheckStep = {
-  name: "server" | "speed" | "tools";
+  name: "server" | "speed" | "tools" | "task";
   ok: boolean;
   detail: string;
   ms: number;
@@ -186,16 +197,121 @@ async function execStep(
   }
 }
 
-// ponytail: step 4 of the onboarding check (one tiny edit-and-typecheck task end to end) is the next slice; add it as a 4th step here.
+function parseTurns(output: string): number | null {
+  const lines = output.split(/\r?\n/);
+  for (let i = lines.length - 1; i >= 0; i--) {
+    const line = lines[i].trim();
+    if (!line.startsWith("{") || !line.endsWith("}")) continue;
+    try {
+      const parsed = JSON.parse(line) as { num_turns?: unknown };
+      if (typeof parsed.num_turns === "number" && Number.isFinite(parsed.num_turns)) {
+        return parsed.num_turns;
+      }
+    } catch {}
+  }
+  return null;
+}
+
+async function runTaskStep(
+  agent: RelayAgent,
+  timeoutMs: number,
+): Promise<{ ok: boolean; detail: string }> {
+  const req = createRequire(import.meta.url);
+  let tscPath: string;
+  try {
+    tscPath = req.resolve("typescript/bin/tsc");
+  } catch {
+    return { ok: false, detail: "typescript not found in base repo" };
+  }
+
+  const dir = await mkdtemp(join(tmpdir(), "vibeops-local-check-task-"));
+  const t0 = Date.now();
+  try {
+    await writeFile(
+      join(dir, "package.json"),
+      JSON.stringify({ name: "local-check-task", private: true, type: "module" }),
+      "utf-8",
+    );
+    await writeFile(
+      join(dir, "tsconfig.json"),
+      JSON.stringify({
+        compilerOptions: {
+          strict: true,
+          noEmit: true,
+          target: "ES2020",
+          module: "ES2020",
+          moduleResolution: "Bundler",
+          types: [],
+        },
+        include: ["src"],
+      }),
+      "utf-8",
+    );
+    await mkdir(join(dir, "src"), { recursive: true });
+    const addPath = join(dir, "src", "add.ts");
+    await writeFile(
+      addPath,
+      'export function add(a: number, b: number): number { return a + b + ""; }\n',
+      "utf-8",
+    );
+
+    const baseCmd = resolveCmd(agent);
+    const workerCmd = baseCmd.includes("--output-format")
+      ? baseCmd
+      : [...baseCmd, "--output-format", "json"];
+    const workerAgent: RelayAgent = {
+      ...agent,
+      cmd: workerCmd,
+      write: true,
+      timeoutMs,
+    };
+
+    const res = await runAgent(workerAgent, TASK_PROMPT, dir);
+    const turns = parseTurns(res.output);
+
+    if (!res.ok) {
+      if (res.output.includes("[forge: agent timed out after")) {
+        return {
+          ok: false,
+          detail: `timed out after ${Math.round(timeoutMs / 1000)}s; turns ${turns ?? "unknown"}`,
+        };
+      }
+      const tail = res.output.trim().slice(-200);
+      return { ok: false, detail: `worker failed: ${tail || "unknown error"}` };
+    }
+
+    try {
+      await execFileAsync(process.execPath, [tscPath, "--noEmit", "-p", dir], { timeout: 60_000 });
+    } catch (err: unknown) {
+      const e = err as { stdout?: string; stderr?: string; message?: string };
+      const msg = ((e.stdout ?? "") + (e.stderr ?? "") || e.message || "tsc failed")
+        .trim()
+        .slice(0, 200);
+      return { ok: false, detail: `tsc still failing: ${msg}` };
+    }
+
+    const src = await readFile(addPath, "utf-8");
+    if (!/export\s+function\s+add\s*\(\s*a:\s*number,\s*b:\s*number\s*\)\s*:\s*number/.test(src)) {
+      return { ok: false, detail: "signature changed" };
+    }
+
+    const secs = Math.round((Date.now() - t0) / 1000);
+    return { ok: true, detail: `fixed; turns ${turns ?? "unknown"}; ${secs}s` };
+  } finally {
+    await rm(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 }).catch(() => {});
+  }
+}
+
 export async function runLocalCheck(
   name: string,
   agent: RelayAgent,
   callAdapter: CallAdapter,
-  opts?: { serverTimeoutMs?: number },
+  opts?: { serverTimeoutMs?: number; taskTimeoutMs?: number },
 ): Promise<LocalCheckResult> {
   const baseUrl = (agent.baseUrl ?? "").replace(/\/+$/, "");
   const model = agent.models?.[0]?.name ?? "";
   const serverTimeoutMs = opts?.serverTimeoutMs ?? SERVER_TIMEOUT_MS;
+  const taskTimeoutMs = opts?.taskTimeoutMs ?? TASK_TIMEOUT_MS;
 
   const steps: CheckStep[] = [];
 
@@ -214,6 +330,10 @@ export async function runLocalCheck(
   const toolsStep = await execStep("tools", () => runToolsStep(name, agent, model, callAdapter));
   steps.push(toolsStep);
   if (!toolsStep.ok) return { ok: false, steps };
+
+  const taskStep = await execStep("task", () => runTaskStep(agent, taskTimeoutMs));
+  steps.push(taskStep);
+  if (!taskStep.ok) return { ok: false, steps };
 
   return { ok: true, steps };
 }

@@ -1,7 +1,8 @@
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { fileURLToPath } from "node:url";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { app } from "../src/api/app.js";
 import {
@@ -11,6 +12,8 @@ import {
   SPEED_MAX_TOKENS,
   SPEED_PROMPT,
   SPEED_TIMEOUT_MS,
+  TASK_PROMPT,
+  TASK_TIMEOUT_MS,
   TOOLS_TIMEOUT_MS,
 } from "../src/relay/local-check.js";
 import { setRelayWriteGuard } from "../src/relay/bootstrap-config.js";
@@ -104,6 +107,19 @@ async function createLane(
   expect(res.status).toBe(201);
 }
 
+const CHECK_TASK_FIXTURE = fileURLToPath(new URL("./fixtures/check-task-agent.mjs", import.meta.url));
+
+function useFakeWorker(name: string, env: Record<string, string>): void {
+  const cfg = JSON.parse(readFileSync(relayConfigPath, "utf-8")) as {
+    agents: Record<string, { cmd?: string[]; env?: Record<string, string> }>;
+  };
+  const agent = cfg.agents[name];
+  if (!agent) throw new Error(`missing agent ${name}`);
+  agent.cmd = [process.execPath, CHECK_TASK_FIXTURE];
+  agent.env = { ...(agent.env ?? {}), ...env };
+  writeFileSync(relayConfigPath, JSON.stringify(cfg, null, 2), "utf-8");
+}
+
 function okToolsStream(res: ServerResponse, argsJson = '{"file_path":"package.json"}'): void {
   res.writeHead(200, { "Content-Type": "text/event-stream" });
   res.write(
@@ -162,10 +178,12 @@ describe("local model onboarding check", () => {
     expect(SPEED_MAX_TOKENS).toBe(300);
     expect(SPEED_TIMEOUT_MS).toBeGreaterThan(0);
     expect(TOOLS_TIMEOUT_MS).toBeGreaterThan(0);
+    expect(TASK_TIMEOUT_MS).toBe(600_000);
     expect(SPEED_PROMPT.length).toBeGreaterThan(0);
+    expect(TASK_PROMPT.length).toBeGreaterThan(0);
   });
 
-  it("full pass with data[].id, predicted_per_second, and Read tool_use persists setting", async () => {
+  it("full pass with data[].id, predicted_per_second, Read tool_use, and task edit persists setting", async () => {
     const calls: string[] = [];
     const baseUrl = await startMockServer((req, res, body) => {
       calls.push(`${req.method} ${req.url} stream=${Boolean(body?.stream)}`);
@@ -191,6 +209,13 @@ describe("local model onboarding check", () => {
 
     const h = await adminHeaders();
     await createLane(h, "lane-full", baseUrl);
+    const cwdOut = join(tempRoot, "cwd-full.txt");
+    const promptOut = join(tempRoot, "prompt-full.txt");
+    useFakeWorker("lane-full", {
+      FAKE_TASK_MODE: "fix",
+      FAKE_CWD_OUT: cwdOut,
+      FAKE_PROMPT_OUT: promptOut,
+    });
 
     const res = await app.request("/relay/agents/local/lane-full/check", {
       method: "POST",
@@ -199,12 +224,16 @@ describe("local model onboarding check", () => {
     expect(res.status).toBe(200);
     const body = await res.json();
     expect(body.ok).toBe(true);
-    expect(body.steps).toHaveLength(3);
-    expect(body.steps.map((s: any) => s.name)).toEqual(["server", "speed", "tools"]);
+    expect(body.steps).toHaveLength(4);
+    expect(body.steps.map((s: any) => s.name)).toEqual(["server", "speed", "tools", "task"]);
     expect(body.steps.every((s: any) => s.ok === true && typeof s.ms === "number")).toBe(true);
     expect(body.steps[0].detail).toContain('model "qwen-test" listed (2 models)');
     expect(body.steps[1].detail).toBe("25.0 tok/s");
     expect(body.steps[2].detail).toContain("package.json");
+    expect(body.steps[3].detail).toContain("turns 3");
+
+    expect(readFileSync(promptOut, "utf-8")).toBe(TASK_PROMPT);
+    expect(existsSync(readFileSync(cwdOut, "utf-8"))).toBe(false);
 
     expect(calls).toEqual([
       "GET /v1/models stream=false",
@@ -240,6 +269,7 @@ describe("local model onboarding check", () => {
 
     const h = await adminHeaders();
     await createLane(h, "lane-fallback", baseUrl);
+    useFakeWorker("lane-fallback", { FAKE_TASK_MODE: "fix" });
 
     const res = await app.request("/relay/agents/local/lane-fallback/check", {
       method: "POST",
@@ -248,7 +278,7 @@ describe("local model onboarding check", () => {
     expect(res.status).toBe(200);
     const body = await res.json();
     expect(body.ok).toBe(true);
-    expect(body.steps).toHaveLength(3);
+    expect(body.steps).toHaveLength(4);
     expect(body.steps[0].detail).toContain('model "qwen-test" listed (1 models)');
     expect(body.steps[1].detail).toMatch(/^\d+\.\d tok\/s$/);
   });
@@ -340,6 +370,8 @@ describe("local model onboarding check", () => {
 
     const h = await adminHeaders();
     await createLane(h, "lane-slow", baseUrl);
+    const cwdOut = join(tempRoot, "cwd-slow.txt");
+    useFakeWorker("lane-slow", { FAKE_TASK_MODE: "fix", FAKE_CWD_OUT: cwdOut });
 
     const res = await app.request("/relay/agents/local/lane-slow/check", {
       method: "POST",
@@ -354,6 +386,7 @@ describe("local model onboarding check", () => {
     expect(body.steps[1].ok).toBe(false);
     expect(body.steps[1].detail).toContain("too slow to finish a ticket");
     expect(calls).toEqual(["GET /v1/models stream=false", "POST /v1/chat/completions stream=false"]);
+    expect(existsSync(cwdOut)).toBe(false);
   });
 
   it("speed fails when there is no token count in reply", async () => {
@@ -491,6 +524,7 @@ describe("local model onboarding check", () => {
 
     const h = await adminHeaders();
     await createLane(h, "lane-delete", baseUrl);
+    useFakeWorker("lane-delete", { FAKE_TASK_MODE: "fix" });
 
     const checkRes = await app.request("/relay/agents/local/lane-delete/check", {
       method: "POST",
@@ -507,5 +541,119 @@ describe("local model onboarding check", () => {
     expect(await getSetting("forge.localCheck.lane-delete")).toBeNull();
     const saved = JSON.parse(readFileSync(relayConfigPath, "utf-8"));
     expect(saved.agents["lane-delete"]).toBeUndefined();
+  });
+
+  it("task fails when worker leaves the type error, preserves steps 1-3, and removes temp folder", async () => {
+    const baseUrl = await startMockServer((req, res, body) => {
+      if (req.url === "/v1/models") {
+        res.writeHead(200, { "Content-Type": "application/json" });
+        res.end(JSON.stringify({ data: [{ id: "qwen-test" }] }));
+        return;
+      }
+      if (req.url === "/v1/chat/completions" && body?.stream === false) {
+        res.writeHead(200, { "Content-Type": "application/json" });
+        res.end(JSON.stringify({ timings: { predicted_per_second: 25 } }));
+        return;
+      }
+      if (req.url === "/v1/chat/completions" && body?.stream === true) {
+        okToolsStream(res);
+      }
+    });
+
+    const h = await adminHeaders();
+    await createLane(h, "lane-leave", baseUrl);
+    const cwdOut = join(tempRoot, "cwd-leave.txt");
+    useFakeWorker("lane-leave", { FAKE_TASK_MODE: "leave", FAKE_CWD_OUT: cwdOut });
+
+    const res = await app.request("/relay/agents/local/lane-leave/check", {
+      method: "POST",
+      headers: h,
+    });
+    expect(res.status).toBe(200);
+    const body = await res.json();
+    expect(body.ok).toBe(false);
+    expect(body.steps).toHaveLength(4);
+    expect(body.steps.slice(0, 3).every((s: any) => s.ok === true)).toBe(true);
+    expect(body.steps[3].name).toBe("task");
+    expect(body.steps[3].ok).toBe(false);
+    expect(body.steps[3].detail.startsWith("tsc still failing")).toBe(true);
+    expect(existsSync(readFileSync(cwdOut, "utf-8"))).toBe(false);
+
+    const rawSetting = await getSetting("forge.localCheck.lane-leave");
+    expect(rawSetting).not.toBeNull();
+    expect(JSON.parse(rawSetting!).steps).toEqual(body.steps);
+  });
+
+  it("task fails when worker changes the function signature and removes temp folder", async () => {
+    const baseUrl = await startMockServer((req, res, body) => {
+      if (req.url === "/v1/models") {
+        res.writeHead(200, { "Content-Type": "application/json" });
+        res.end(JSON.stringify({ data: [{ id: "qwen-test" }] }));
+        return;
+      }
+      if (req.url === "/v1/chat/completions" && body?.stream === false) {
+        res.writeHead(200, { "Content-Type": "application/json" });
+        res.end(JSON.stringify({ timings: { predicted_per_second: 25 } }));
+        return;
+      }
+      if (req.url === "/v1/chat/completions" && body?.stream === true) {
+        okToolsStream(res);
+      }
+    });
+
+    const h = await adminHeaders();
+    await createLane(h, "lane-sig", baseUrl);
+    const cwdOut = join(tempRoot, "cwd-sig.txt");
+    useFakeWorker("lane-sig", { FAKE_TASK_MODE: "sig", FAKE_CWD_OUT: cwdOut });
+
+    const res = await app.request("/relay/agents/local/lane-sig/check", {
+      method: "POST",
+      headers: h,
+    });
+    expect(res.status).toBe(200);
+    const body = await res.json();
+    expect(body.ok).toBe(false);
+    expect(body.steps).toHaveLength(4);
+    expect(body.steps[3].name).toBe("task");
+    expect(body.steps[3].ok).toBe(false);
+    expect(body.steps[3].detail).toBe("signature changed");
+    expect(existsSync(readFileSync(cwdOut, "utf-8"))).toBe(false);
+  });
+
+  it("task fails on timeout and removes temp folder", async () => {
+    const baseUrl = await startMockServer((req, res, body) => {
+      if (req.url === "/v1/models") {
+        res.writeHead(200, { "Content-Type": "application/json" });
+        res.end(JSON.stringify({ data: [{ id: "qwen-test" }] }));
+        return;
+      }
+      if (req.url === "/v1/chat/completions" && body?.stream === false) {
+        res.writeHead(200, { "Content-Type": "application/json" });
+        res.end(JSON.stringify({ timings: { predicted_per_second: 25 } }));
+        return;
+      }
+      if (req.url === "/v1/chat/completions" && body?.stream === true) {
+        okToolsStream(res);
+      }
+    });
+
+    const h = await adminHeaders();
+    await createLane(h, "lane-task-timeout", baseUrl);
+    const cwdOut = join(tempRoot, "cwd-timeout.txt");
+    useFakeWorker("lane-task-timeout", { FAKE_TASK_MODE: "hang", FAKE_CWD_OUT: cwdOut });
+    const laneAgent = JSON.parse(readFileSync(relayConfigPath, "utf-8")).agents["lane-task-timeout"];
+
+    const res = await runLocalCheck(
+      "lane-task-timeout",
+      laneAgent,
+      (p, init) => app.request(p, init, { incoming: { socket: { remoteAddress: "127.0.0.1" } } }),
+      { taskTimeoutMs: 1500 },
+    );
+    expect(res.ok).toBe(false);
+    expect(res.steps).toHaveLength(4);
+    expect(res.steps[3].name).toBe("task");
+    expect(res.steps[3].ok).toBe(false);
+    expect(res.steps[3].detail).toContain("timed out");
+    expect(existsSync(readFileSync(cwdOut, "utf-8"))).toBe(false);
   });
 });

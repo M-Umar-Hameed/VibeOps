@@ -206,13 +206,13 @@ test("while check is pending, progress text shows and check button is disabled; 
   fireEvent.click(checkBtn);
 
   await waitFor(() =>
-    expect(screen.getByText(/Checking server, speed and tool call/)).toBeInTheDocument(),
+    expect(screen.getByText(/Checking server, speed, tool call and an edit task/)).toBeInTheDocument(),
   );
   expect(checkBtn.disabled).toBe(true);
 
   resolveCheck({ ok: true, steps: [] });
   await waitFor(() =>
-    expect(screen.queryByText(/Checking server, speed and tool call/)).toBeNull(),
+    expect(screen.queryByText(/Checking server, speed, tool call and an edit task/)).toBeNull(),
   );
   expect(checkBtn.disabled).toBe(false);
 });
@@ -275,4 +275,33 @@ test("Remove requires confirmation; Cancel hides it; Confirm remove sends DELETE
     }),
   );
   await waitFor(() => expect(screen.getByText("cannot remove")).toBeInTheDocument());
+});
+
+test("renders task step with label edit task", async () => {
+  apiFetch.mockReset().mockImplementation((path: string) => {
+    if (path === "/forge/agents") {
+      return Promise.resolve([
+        { name: "local-a", roles: ["work"], models: [{ name: "qwen", tier: "free", quality: 1 }], local: true, baseUrl: "http://127.0.0.1:8080/v1" },
+      ]);
+    }
+    if (path === "/settings/forge.localCheck.local-a") {
+      return Promise.resolve({
+        value: JSON.stringify({
+          ok: true,
+          at: "2026-12-08T00:00:00.000Z",
+          steps: [
+            { name: "server", ok: true, detail: "ok", ms: 10 },
+            { name: "speed", ok: true, detail: "25.0 tok/s", ms: 20 },
+            { name: "tools", ok: true, detail: 'Read("package.json")', ms: 30 },
+            { name: "task", ok: true, detail: "fixed; turns 3; 2s", ms: 2000 },
+          ],
+        }),
+      });
+    }
+    return Promise.resolve({ value: "" });
+  });
+
+  render(wrap(<LocalModelsCard />));
+  expect(await screen.findByText("edit task")).toBeInTheDocument();
+  expect(screen.getByText("fixed; turns 3; 2s")).toBeInTheDocument();
 });

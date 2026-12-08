@@ -1,4 +1,5 @@
-import { statSync } from "node:fs";
+import { readdirSync, statSync } from "node:fs";
+import { homedir } from "node:os";
 import { join } from "node:path";
 import { execFile } from "node:child_process";
 import { treeCpuReader } from "../runtime/proc-tree-cpu.js";
@@ -9,9 +10,10 @@ import { listActors } from "../services/actors.js";
 import { getSetting } from "../services/settings.js";
 import { activeRuns, setCause, settle, bounce, append } from "./run-state.js";
 import { isLocalAgent, loadRelayConfig, type RelayAgent } from "../relay/config.js";
+import { laneKind } from "../relay/accounts.js";
 
 // Server-side stall detector. Silence in the log, in process-tree CPU and (work
-// stage) in the sandbox worktree is the signal. Tree CPU misses commands started
+// stage) in the sandbox worktree or the worker's Claude Code transcript is the signal. Tree CPU misses commands started
 // through Git Bash on Windows (its fork leaves a dead pid in the parent chain);
 // the worktree fingerprint covers edit-and-test loops. A run whose log file has not grown and whose process tree used no
 // CPU for its stall window is wedged (agent alive but blocked, typically on a child `npm
@@ -82,6 +84,51 @@ export const worktreeFingerprintReader = {
   },
 };
 
+export function claudeProjectDirName(cwd: string): string {
+  return cwd.replace(/[^A-Za-z0-9]/g, "-");
+}
+
+export function workerTranscriptDir(
+  run: { ticketId: string; accounts?: { work?: string }; agents: { work: string } },
+  agents?: Record<string, RelayAgent>,
+): string {
+  const name = run.agents.work;
+  const idx = name.indexOf(":");
+  const bare = idx >= 0 ? name.slice(0, idx) : name;
+  const agent = agents && Object.hasOwn(agents, bare) ? agents[bare] : undefined;
+  const kind = agent ? laneKind(agent) : undefined;
+  const acct = (kind === "claude" || kind === "claude-sdk") && run.accounts?.work
+    ? agent?.accounts?.find((a) => a.id === run.accounts?.work)?.configDir
+    : undefined;
+  const cwd = sandboxPath(run.ticketId);
+  const envDir = agent?.env?.CLAUDE_CONFIG_DIR?.replace(/\{workdir\}/g, cwd);
+  const configDir = acct || envDir || join(homedir(), ".claude");
+  return join(configDir, "projects", claudeProjectDirName(cwd));
+}
+
+// Fourth activity signal: Claude Code appends to *.jsonl in its project dir on every tool call.
+// ponytail: exact-name dir only, no Claude long-path hash truncation (sandbox paths are ~60 chars)
+// and no nested subagent dirs.
+export const transcriptReader = {
+  read(dir: string): { size: number; mtimeMs: number } | null {
+    let entries: string[];
+    try { entries = readdirSync(dir); } catch { return null; }
+    let size = 0;
+    let mtimeMs = 0;
+    let count = 0;
+    for (const name of entries) {
+      if (!name.endsWith(".jsonl")) continue;
+      try {
+        const st = statSync(join(dir, name));
+        size += st.size;
+        if (st.mtimeMs > mtimeMs) mtimeMs = st.mtimeMs;
+        count++;
+      } catch { /* deleted mid-sweep */ }
+    }
+    return count > 0 ? { size, mtimeMs } : null;
+  },
+};
+
 // At least 1s of tree CPU since the previous sweep (60s cadence in server.ts,
 // so about 1.7% of one core) counts as activity. An idle agent blocked on a
 // wedged child stays under it.
@@ -100,10 +147,14 @@ export async function sweepStalledRuns(now: number, windowMs: number, agents?: R
       const busy = cpu !== null && (run.lastCpuMs === undefined || cpu - run.lastCpuMs >= BUSY_CPU_MS);
       const fp = run.stage === "work" ? await worktreeFingerprintReader.read(run.ticketId).catch(() => null) : null;
       const edited = fp !== null && fp !== run.lastWorktreeFp;
+      const tr = run.stage === "work" ? transcriptReader.read(workerTranscriptDir(run, agents)) : null;
+      const talked = tr !== null && run.lastTranscriptSize !== undefined
+        && (tr.size > run.lastTranscriptSize || tr.mtimeMs > (run.lastTranscriptMtimeMs ?? 0));
       run.lastLogSize = size;
       if (cpu !== null) run.lastCpuMs = cpu;
       if (fp !== null) run.lastWorktreeFp = fp;
-      if (grew || busy || edited) { run.lastActivityAt = now; continue; }
+      if (tr !== null) { run.lastTranscriptSize = tr.size; run.lastTranscriptMtimeMs = tr.mtimeMs; }
+      if (grew || busy || edited || talked) { run.lastActivityAt = now; continue; }
       const since = run.lastActivityAt ?? now;
       const win = resolveRunStallWindowMs(run, windowMs, agents);
       if (now - since <= win) continue;

@@ -98,3 +98,8 @@ test("council context budget renders fetched value and patches on change", async
     expect(apiFetch).toHaveBeenCalledWith("/settings/council.contextTokenBudget", { method: "PATCH", body: { value: "0" } }),
   );
 });
+
+test("Local models heading renders", async () => {
+  render(wrap(<AIModelsTab />));
+  expect(await screen.findByRole("heading", { name: /Local models/ })).toBeInTheDocument();
+});

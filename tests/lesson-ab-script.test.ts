@@ -76,7 +76,7 @@ describe("scripts/lesson-ab.mjs", () => {
       expect(res.status).toBe(0);
       const callsLine = res.stdout.split(/\r?\n/).find((l) => l.startsWith("CALLS:"));
       expect(callsLine).toBeTruthy();
-      const calls = JSON.parse(callsLine.slice("CALLS:".length));
+      const calls = JSON.parse(callsLine!.slice("CALLS:".length));
       const firstPipelineIdx = calls.indexOf("POST /forge/pipeline");
       const firstResetPatchIdx = calls.indexOf("PATCH /tickets/ticket-1");
       expect(firstResetPatchIdx).toBeGreaterThan(-1);

@@ -22,7 +22,7 @@ export type RelayModel = { name: string; tier: ModelTier; quality: number };
 export type PromptDelivery = "argv" | "file" | "stdin";
 export const PROMPT_DELIVERIES: PromptDelivery[] = ["argv", "file", "stdin"];
 export type RelayAccount = { id: string; label: string; configDir: string; priority: number; disabled?: boolean };
-export type RelayAgent = { cmd: string[]; roles: string[]; timeoutMs?: number; models?: RelayModel[]; env?: Record<string, string>; type?: "cli" | "sdk" | "http"; mcp?: boolean; baseUrl?: string; keySetting?: string; write?: boolean; promptDelivery?: PromptDelivery; projectId?: string; addDirs?: string[]; liftedRules?: string[]; skillAllowlist?: string[]; accounts?: RelayAccount[]; usage?: "exact"; executable?: string };
+export type RelayAgent = { cmd: string[]; roles: string[]; timeoutMs?: number; maxTurnTokens?: number; stallWindowMs?: number; models?: RelayModel[]; env?: Record<string, string>; type?: "cli" | "sdk" | "http"; mcp?: boolean; local?: boolean; baseUrl?: string; keySetting?: string; write?: boolean; promptDelivery?: PromptDelivery; projectId?: string; addDirs?: string[]; liftedRules?: string[]; skillAllowlist?: string[]; accounts?: RelayAccount[]; usage?: "exact"; executable?: string };
 export type RelayConfig = {
   workdir: string; apiKey?: string; baseUrl?: string; pollMs?: number;
   agents: Record<string, RelayAgent>;
@@ -59,12 +59,21 @@ export function loadRelayConfig(path?: string): RelayConfig {
         const bakRaw = readFileSync(bak, "utf-8");
         const restored = validateRelayConfig(JSON.parse(bakRaw), configPath);
         writeFileSync(configPath, bakRaw, "utf-8");
-        return restored;
+        return flagLegacyLocal(restored);
       } catch {}
     }
     throw new Error(`relay config at ${configPath} is not valid JSON: ${(e as Error).message}`);
   }
-  return validateRelayConfig(parsed, configPath);
+  return flagLegacyLocal(validateRelayConfig(parsed, configPath));
+}
+
+// ponytail: autowire.ts round-trips the config, so a write there persists local: true.
+// DELETE /relay/agents/local/deepseek would then be allowed. Accepted. Remove it once the owner's lanes are recreated from the template.
+function flagLegacyLocal(cfg: RelayConfig): RelayConfig {
+  for (const [n, a] of Object.entries(cfg.agents)) {
+    if (a.local === undefined && isLocalAgent(n)) a.local = true;
+  }
+  return cfg;
 }
 
 // child is parent or inside it; case-insensitive on win32 like forge/sandbox.ts inside().
@@ -107,6 +116,15 @@ export function validateRelayConfig(parsed: unknown, configPath: string): RelayC
     }
     if (a.mcp !== undefined && typeof a.mcp !== "boolean") {
       throw new Error(`relay config agent "${name}" mcp must be a boolean`);
+    }
+    if (a.local !== undefined && typeof a.local !== "boolean") {
+      throw new Error(`relay config agent "${name}" local must be a boolean`);
+    }
+    if (a.maxTurnTokens !== undefined && (typeof a.maxTurnTokens !== "number" || !Number.isInteger(a.maxTurnTokens) || a.maxTurnTokens <= 0)) {
+      throw new Error(`relay config agent "${name}" maxTurnTokens must be a positive integer`);
+    }
+    if (a.stallWindowMs !== undefined && (typeof a.stallWindowMs !== "number" || !Number.isInteger(a.stallWindowMs) || a.stallWindowMs <= 0)) {
+      throw new Error(`relay config agent "${name}" stallWindowMs must be a positive integer`);
     }
     if (a.type !== "sdk" && a.type !== "http") {
       if (!Array.isArray(a.cmd) || a.cmd.length === 0 || !a.cmd.every((c) => typeof c === "string")) {
@@ -230,4 +248,17 @@ export function resolveCmd(agent: RelayAgent, model?: string): string[] {
     return substituteCmd(agent.cmd, { model: agent.models[0].name });
   }
   return agent.cmd;
+}
+
+// ponytail: covers existing installs whose relay.json has no `local` flag.
+// Upgrade path: the lane template in f860f177 writes `local: true`, after which this set and fallback can be deleted.
+const LEGACY_LOCAL_AGENTS = new Set(["deepseek", "qwen"]);
+
+export function isLocalAgent(name: string, agents?: Record<string, RelayAgent>): boolean {
+  const idx = name.indexOf(":");
+  const bare = idx >= 0 ? name.slice(0, idx) : name;
+  if (agents && Object.hasOwn(agents, bare) && agents[bare]?.local !== undefined) {
+    return agents[bare].local;
+  }
+  return LEGACY_LOCAL_AGENTS.has(bare.toLowerCase());
 }

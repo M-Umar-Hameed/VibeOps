@@ -956,6 +956,28 @@ test("composeReviewPrompt describes the read-only branch checkout, not a foreign
   expect(prompt).toContain("Do not raise one from counting braces or hunks");
 });
 
+test("composeReviewPrompt mentions ENVIRONMENT marker only when checksFailed is true", () => {
+  const failed = composeReviewPrompt({
+    ticket: { title: "t" },
+    plan: "p",
+    report: "r",
+    diff: "d",
+    checks: "$ npm run typecheck\nexit 1",
+    checksFailed: true,
+  });
+  expect(failed).toContain("ENVIRONMENT:");
+
+  const passed = composeReviewPrompt({
+    ticket: { title: "t" },
+    plan: "p",
+    report: "r",
+    diff: "d",
+    checks: "$ npm run typecheck\nexit 0",
+    checksFailed: false,
+  });
+  expect(passed).not.toContain("ENVIRONMENT:");
+});
+
 test("runAgent reports a binary that cannot be started in its output", async () => {
   const res = await runAgent({ cmd: ["vibeops-no-such-binary-xyz", "{prompt}"], roles: [] }, "hi", process.cwd());
   expect(res.ok).toBe(false);

@@ -4,10 +4,12 @@ import { randomUUID } from "node:crypto";
 import { createProject } from "../src/services/projects.js";
 import { saveNote } from "../src/services/notes.js";
 import { app } from "../src/api/app.js";
-import { FakeEmbedder } from "../src/knowledge/embedder.js";
+import { SharedVectorEmbedder, withRef } from "./helpers/shared-vector-embedder.js";
 import { createActor } from "../src/services/actors.js";
 
-const emb = new FakeEmbedder(1024);
+// Identical content is deduped across refs in searchKnowledge, so each ref gets
+// a distinct @@ref suffix while SharedVectorEmbedder hashes only the shared prefix.
+const emb = new SharedVectorEmbedder(1024);
 
 async function seed() {
   const k = randomUUID();
@@ -18,15 +20,17 @@ async function seed() {
   const sessA = `vis-sessA-${k}`;
   const sessB = `vis-sessB-${k}`;
   const sessNull = `vis-sessN-${k}`;
-  await upsertSourceDoc("session", sessA, shared, emb, undefined, A.id);
-  await upsertSourceDoc("session", sessB, shared, emb, undefined, B.id);
-  await upsertSourceDoc("session", sessNull, shared, emb, undefined, null);
-  const gNote = await saveNote(actor.id, { body: shared, scope: "global" }, emb);
-  await upsertSourceDoc("note", gNote.id, shared, emb);
-  const aNote = await saveNote(actor.id, { body: shared, scope: "project", refId: A.id }, emb);
-  await upsertSourceDoc("note", aNote.id, shared, emb);
+  await upsertSourceDoc("session", sessA, withRef(shared, sessA), emb, undefined, A.id);
+  await upsertSourceDoc("session", sessB, withRef(shared, sessB), emb, undefined, B.id);
+  await upsertSourceDoc("session", sessNull, withRef(shared, sessNull), emb, undefined, null);
+  const gNoteBody = withRef(shared, "gnote");
+  const gNote = await saveNote(actor.id, { body: gNoteBody, scope: "global" }, emb);
+  await upsertSourceDoc("note", gNote.id, gNoteBody, emb);
+  const aNoteBody = withRef(shared, "anote");
+  const aNote = await saveNote(actor.id, { body: aNoteBody, scope: "project", refId: A.id }, emb);
+  await upsertSourceDoc("note", aNote.id, aNoteBody, emb);
   const vault = `vis-vault-${k}.md`;
-  await upsertSourceDoc("vault", vault, shared, emb);
+  await upsertSourceDoc("vault", vault, withRef(shared, vault), emb);
   const refs = [sessA, sessB, sessNull, gNote.id, aNote.id, vault];
   return { shared, A, sessA, sessB, sessNull, gNote: gNote.id, aNote: aNote.id, vault, refs };
 }

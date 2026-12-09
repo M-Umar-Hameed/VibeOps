@@ -25,6 +25,7 @@ import {
   logSizeReader
 } from "../src/forge/runs.js";
 import * as checksMod from "../src/forge/checks.js";
+import * as reviewChunksMod from "../src/forge/review-chunks.js";
 import { lastVerdict } from "../src/api/forge-routes.js";
 import { sandboxExists, branchName, promoteSandbox, sandboxDiff, hasCommitsToPromote, ensureSandbox, forgeCommit, diskSpaceReader } from "../src/forge/sandbox.js";
 import { vibeopsHome } from "../src/runtime/home.js";
@@ -602,6 +603,118 @@ describe("forge run manager", () => {
 
       expect(getRunOutput(runId2, 0)?.status).toBe("rejected");
       expect((await getTicket(ticket.id)).status).toBe("planned");
+    });
+    spy.mockRestore();
+  });
+
+  it("check environment failure settles failed with cause environment and bounces without rework", async () => {
+    const tail = "'tsc' is not recognized as an internal or external command";
+    const spy = vi.spyOn(checksMod, "runChecks").mockImplementation(async (cmds) => cmds.map((command) => ({ command, code: 1, timedOut: false, tail })));
+    const { actorId, ticket } = await seedTicket("Env failure");
+    await withSetting("forge.checks", JSON.stringify(["npm run typecheck"]), async () => {
+      setScript("plan,work,review-pass", true);
+      const { runId } = await startPipeline(actorId, relayConfig(), {
+        ticketId: ticket.id, planAgent: "fake", workAgent: "fake", reviewAgent: "fake",
+      });
+      await awaitRun(runId);
+      const persisted = await waitForPersistedRun(runId);
+
+      expect(getRunOutput(runId, 0)?.status).toBe("failed");
+      expect(persisted.cause).toBe("environment");
+      expect((await getTicket(ticket.id)).status).toBe("review");
+
+      const comments = await listComments(ticket.id);
+      const review = comments.filter((c) => c.kind === "review").pop();
+      expect(review?.body).toContain("environment failure");
+      expect(review?.body).toMatch(/VERDICT:\s*FAIL\s*$/);
+
+      const report = comments.filter((c) => c.kind === "report").pop();
+      expect(report?.body).toContain(tail);
+
+      const out = getRunOutput(runId, 0)?.chunk ?? "";
+      expect(out.match(/=== FORGE work/g)?.length ?? 0).toBe(1);
+
+      const items = await listInterruptedRuns(relayConfig(), ticket.id);
+      expect(items[0]?.reason).toMatch(/^environment failure/);
+    });
+    spy.mockRestore();
+  });
+
+  it("real failing check still settles rejected with cause checks", async () => {
+    const { actorId, ticket } = await seedTicket("Real check fail");
+    await withSetting("forge.checks", JSON.stringify([`node "${join(__dirname, "fixtures", "check-fail.mjs")}"`]), async () => {
+      setScript("plan,work,review-pass", true);
+      const { runId } = await startPipeline(actorId, relayConfig(), {
+        ticketId: ticket.id, planAgent: "fake", workAgent: "fake", reviewAgent: "fake",
+      });
+      await awaitRun(runId);
+      const persisted = await waitForPersistedRun(runId);
+
+      expect(getRunOutput(runId, 0)?.status).toBe("rejected");
+      expect(persisted.cause).toBe("checks");
+      expect((await getTicket(ticket.id)).status).toBe("planned");
+    });
+  });
+
+  it("reviewer ENVIRONMENT marker with failing check settles failed with cause environment", async () => {
+    const checkSpy = vi.spyOn(checksMod, "runChecks").mockImplementation(async (cmds) => cmds.map((command) => ({ command, code: 1, timedOut: false, tail: "generic exit 1" })));
+    const mergeSpy = vi.spyOn(reviewChunksMod, "mergeReviewVerdicts").mockReturnValue({
+      pass: false,
+      raw: "ENVIRONMENT: sandbox deps wiped\nVERDICT: FAIL",
+    });
+    const { actorId, ticket } = await seedTicket("Reviewer env marker");
+    await withSetting("forge.checks", JSON.stringify(["chk-a"]), async () => {
+      setScript("plan,work,review-pass", true);
+      const { runId } = await startPipeline(actorId, relayConfig(), {
+        ticketId: ticket.id, planAgent: "fake", workAgent: "fake", reviewAgent: "fake",
+      });
+      await awaitRun(runId);
+      const persisted = await waitForPersistedRun(runId);
+
+      expect(getRunOutput(runId, 0)?.status).toBe("failed");
+      expect(persisted.cause).toBe("environment");
+      expect((await getTicket(ticket.id)).status).toBe("review");
+    });
+    mergeSpy.mockRestore();
+    checkSpy.mockRestore();
+  });
+
+  it("preflight missing requiredTools settles failed with cause environment before work", async () => {
+    const { actorId, ticket } = await seedTicket("Preflight missing tool");
+    await withSetting("forge.requiredTools", JSON.stringify(["node_modules/__missing__/bin/x"]), async () => {
+      setScript("plan,work,review-pass", true);
+      const { runId } = await startPipeline(actorId, relayConfig(), {
+        ticketId: ticket.id, planAgent: "fake", workAgent: "fake", reviewAgent: "fake",
+      });
+      await awaitRun(runId);
+      const persisted = await waitForPersistedRun(runId);
+
+      expect(getRunOutput(runId, 0)?.status).toBe("failed");
+      expect(persisted.cause).toBe("environment");
+      const out = getRunOutput(runId, 0)?.chunk ?? "";
+      expect(out).not.toContain("FORGE work step");
+      const workIdx = out.indexOf("=== FORGE work");
+      expect(workIdx).toBeGreaterThan(-1);
+      expect(out.slice(workIdx)).not.toContain("PROMPT:");
+    });
+  });
+
+  it("pre-review check environment failure skips worker retry", async () => {
+    const spy = vi.spyOn(checksMod, "runChecks").mockImplementation(async (cmds) => cmds.map((command) => ({ command, code: 1, timedOut: false, tail: "'tsc' is not recognized as an internal or external command" })));
+    const { actorId, ticket } = await seedTicket("Pre-review env fail");
+    await withSettings({ "forge.preReviewCheck": "true", "forge.checks": JSON.stringify(["npm run typecheck"]) }, async () => {
+      setScript("plan,work,review-pass", true);
+      const { runId } = await startPipeline(actorId, relayConfig(), {
+        ticketId: ticket.id, planAgent: "fake", workAgent: "fake", reviewAgent: "fake",
+      });
+      await awaitRun(runId);
+      const persisted = await waitForPersistedRun(runId);
+
+      expect(getRunOutput(runId, 0)?.status).toBe("failed");
+      expect(persisted.cause).toBe("environment");
+      const out = getRunOutput(runId, 0)?.chunk ?? "";
+      expect(out).toContain("skipping worker retry");
+      expect(out).not.toContain("(pre-review fix)");
     });
     spy.mockRestore();
   });

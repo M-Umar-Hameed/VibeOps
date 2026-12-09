@@ -8,13 +8,18 @@ type RelayAgent = {
   cmd: string[];
   roles: string[];
   timeoutMs?: number;
+  maxTurnTokens?: number; // per-turn max_tokens cap (positive integer); local lanes default to 8192
+  stallWindowMs?: number; // work-stage stall window in ms (positive integer); local lanes default to 1200000 (20 min), other lanes use forge.stallWindowMs
   models?: RelayModel[];
   env?: Record<string, string>;
   type?: "cli" | "sdk";
   mcp?: boolean; // written by auto-wiring as a record that the lane is registered; set false to opt out
+  local?: boolean; // marks a local-GPU lane: counts as a small-model worker and defaults to 1 active run per lane
   accounts?: RelayAccount[];
   executable?: string; // sdk lanes only: absolute path to a Claude Code executable
 };
+
+Note: `deepseek` and `qwen` are treated as local when `local` is absent. Local lanes default `maxTurnTokens` to 8192, and the built-in adapter cuts turns where thinking or reply repeats a 200-character span 3 times. A lane's `stallWindowMs` overrides, local lanes default to 20 minutes, and plan and review stages and hosted lanes use `forge.stallWindowMs`. For work stages the stall timer also counts growth of the worker's Claude Code transcript (`<CLAUDE_CONFIG_DIR>/projects/<encoded sandbox path>/*.jsonl`) as activity.
 
 type RelayModel = {
   name: string;
@@ -301,3 +306,44 @@ evaluated and is a feature-sized project on Windows, not a bounded change:
 - **Council context setting:** `council.contextTokenBudget` caps the repository briefing injected into council persona prompts. Empty/`unlimited` (default) = no token cap, structural caps only; `0` = no briefing, no repo scan; `N` = briefing truncated to ~N estimated tokens, lowest-priority sections dropped first.
 - **Node_modules leak guard:** the work stage snapshots top-level `node_modules` entries before running; additions through the shared junction are reverted and fail the run. In-place nested edits are not caught (ceiling documented in code).
 - **Promote conflict:** `promoteSandbox` aborts on merge conflict, names the conflicting files in the error, and leaves the sandbox and branch intact for rework.
+
+## Local Model Lanes
+
+Admin endpoints create and remove local-model worker lanes in `relay.json` without hand-editing JSON:
+
+- `POST /relay/agents/local` with `{ name, baseUrl, model, contextTokens?, upstreamKey? }` validates `name` (`^[A-Za-z0-9][A-Za-z0-9_-]{0,31}$`), an `http(s)` `baseUrl` without credentials, a non-empty `model`, an optional positive-integer `contextTokens` (default `65536`), and an optional `upstreamKey` (non-empty string up to 512 chars with no control characters). When `upstreamKey` is given, it is stored in setting `local-lane.<name>.upstreamKey` and referenced by `keySetting` on the agent (never written to `relay.json`). It creates `~/.vibeops/local-lanes/<name>/claude`, writes the agent via `writeRelayConfig`, and returns `201 { name, baseUrl, model }` (never returning the generated key or `upstreamKey`).
+- `DELETE /relay/agents/local/:name` removes a lane with `local: true` (refusing non-local or legacy lanes without `local: true` with `400`), deletes its `~/.vibeops/local-lanes/<name>` directory and its `local-lane.<name>.upstreamKey` setting if set, and returns `200 { name }`.
+- `GET /forge/agents` includes `local: true` and `baseUrl` for lanes flagged `local`, and never `env` or `cmd`.
+
+Generated agent shape:
+
+```json
+{
+  "local": true,
+  "baseUrl": "http://127.0.0.1:8080/v1",
+  "roles": ["work"],
+  "promptDelivery": "stdin",
+  "mcp": true,
+  "models": [{ "name": "qwen2.5-coder", "tier": "free", "quality": 1 }],
+  "cmd": ["claude", "--model", "{model}", "-p", "--disable-slash-commands", "--system-prompt-file", "<prompts/local-worker-system.md>"],
+  "env": {
+    "ANTHROPIC_BASE_URL": "http://127.0.0.1:8787/local-llm/<name>",
+    "ANTHROPIC_API_KEY": "vo-local-<random>",
+    "CLAUDE_CODE_MAX_CONTEXT_TOKENS": "65536",
+    "CLAUDE_CODE_MAX_OUTPUT_TOKENS": "8192",
+    "CLAUDE_CODE_DISABLE_AUTO_MEMORY": "1",
+    "CLAUDE_CONFIG_DIR": "<VIBEOPS_HOME>/.vibeops/local-lanes/<name>/claude"
+  }
+}
+```
+
+Note: The `/local-llm` adapter requires `x-api-key` to equal the lane's `env.ANTHROPIC_API_KEY`, on top of the loopback check. Lanes with no key are allowed. When `keySetting` is set on the agent, the adapter reads the secret from that setting and sends `Authorization: Bearer <secret>` to the model server on `/messages` and `/models` (never forwarding the client `x-api-key`). Local-lane workers (including legacy `deepseek` and `qwen` lanes, which `loadRelayConfig` flags `local: true` unless `local: false` is explicit) start with inherited `CLAUDE*` and `ANTHROPIC*` env stripped.
+
+### Onboarding Check
+
+- `POST /relay/agents/local/:name/check` (admin only, refuses non-local agents with `400` and unknown names with `404`) runs four sequential checks and stops at the first failure, returning `200 { ok, steps: [{ name, ok, detail, ms }] }` (the route can take up to about 10 minutes more when step 4 runs):
+  1. `server`: `GET <baseUrl>/models` within 10 s, verifying the lane's `models[0].name` is listed in `data[].id` or `models[].name`. Sends `Authorization: Bearer <key>` when `keySetting` is set.
+  2. `speed`: `POST <baseUrl>/chat/completions` (~300 tokens for a fixed short coding prompt, with `Authorization: Bearer <key>` when `keySetting` is set) and checks generation speed from `timings.predicted_per_second` or `usage.completion_tokens / elapsedSeconds` against the 10 tok/s minimum (`MIN_TOK_PER_S = 10`). Reports `"model server busy or too slow: no reply within <N>s; another request may be queued, retry when the server is idle"` on timeout, and appends `(waited <N>s, queued behind another request)` when `predicted_per_second` passes but elapsed time far exceeds generation time.
+  3. `tools`: `POST /local-llm/<name>/v1/messages` with the lane's `x-api-key` and a `Read` tool request (`"Read package.json"`), verifying a `Read` `tool_use` block with a string `file_path`.
+  4. `task`: creates a throwaway TypeScript project in `os.tmpdir()` with a deliberate type error in `src/add.ts`, runs the lane's worker via `runAgent` (`write: true`, `--output-format json`, 10-minute `TASK_TIMEOUT_MS`), verifies `tsc --noEmit` exits 0 with the function signature unchanged, reports turn count and seconds in `detail`, and removes the folder afterwards.
+- The latest result is persisted in setting `forge.localCheck.<name>` as JSON (`{ ok, at, steps }`) and cleared by `DELETE /relay/agents/local/:name`.

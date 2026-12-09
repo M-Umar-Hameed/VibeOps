@@ -24,7 +24,7 @@ import { StaleVersionError } from "../services/errors.js";
 import { listActors } from "../services/actors.js";
 import { captureMemory, reportTail } from "../services/memory-capture.js";
 import { type Ticket } from "../db/schema.js";
-import { resolveChecks, runChecks, formatChecks, selectChecks, filterCheckOutputToChanged } from "./checks.js";
+import { resolveChecks, runChecks, formatChecks, selectChecks, filterCheckOutputToChanged, environmentFailure, resolveRequiredTools, missingRequiredTools } from "./checks.js";
 import { declaredFullPaths, overlappingDeclared, plannedFiles, missingPlannedFiles } from "./gate.js";
 import { parseAcceptanceTest, checkAcceptance, runAcceptanceTest, withBaseSource, type AcceptanceSpec } from "./acceptance.js";
 import { type Run, type Stage, append, enterStage, recordSpawn, setCause, settle, bounce, setStatus, activeRuns } from "./run-state.js";
@@ -241,11 +241,11 @@ export async function pipeline(
     append(run, `=== FORGE plan (${run.agents.plan}) ===\n`);
     const knowledge = await getKnowledgeSafe(knowledgeQuery(ticket), ticket.projectId);
     const memory = await getMemorySafe(ticket.title, ticket.projectId);
-    const isSlm = isSlmWorker(run.agents.work, modelOf(run.agents.work));
+    const isSlm = isSlmWorker(run.agents.work, modelOf(run.agents.work), config.agents);
     let sizingClause = "";
     let sizingTooBig = false;
     if (isSlm) {
-      const sizing = await evaluateTaskSizing(ticket, priorPlan, run.agents.work, modelOf(run.agents.work));
+      const sizing = await evaluateTaskSizing(ticket, priorPlan, run.agents.work, modelOf(run.agents.work), config.agents);
       sizingTooBig = sizing.isTooBig;
       sizingClause = atomicDirective(sizing);
       if (sizing.isTooBig) {
@@ -364,6 +364,17 @@ export async function pipeline(
   // work — claim, then run inside the sandbox
   enterStage(run, "work");
   append(run, `\n=== FORGE work (${run.agents.work}) ===\n`);
+  const baseChecks = resolveChecks(await getSetting(`forge.checks.${ticket.projectId}`), workdir, await getSetting("forge.checks"));
+  const baseCheckCmds = baseChecks.map((c) => typeof c === "string" ? c : c.cmd);
+  const requiredTools = resolveRequiredTools(await getSetting("forge.requiredTools"), workdir, baseCheckCmds);
+  const missingTools = missingRequiredTools(workdir, requiredTools);
+  if (missingTools.length) {
+    const msg = `environment failure: base dependencies missing: ${missingTools.join(", ")}`;
+    append(run, `\nforge: ${msg}\n`);
+    await bounce(run, actorId, msg, "Run npm install in the base repo, then Resume.");
+    setCause(run, "environment", msg);
+    return settle(run, "failed");
+  }
   ticket = await setStatus(actorId, ticket.id, "in_progress");
   const { frontendDeps, depsDirs, minFreeBytes } = await depsConfig(ticket.projectId);
   const existed = sandboxExists(ticket.id);
@@ -543,7 +554,7 @@ export async function pipeline(
   };
 
   const stepModeSetting = await getSetting("forge.slmStepByStep");
-  const slmSteps = isSlmWorker(run.agents.work, modelOf(run.agents.work)) && !rework && stepModeSetting !== "false"
+  const slmSteps = isSlmWorker(run.agents.work, modelOf(run.agents.work), config.agents) && !rework && stepModeSetting !== "false"
     ? parsePlanSteps(plan)
     : [];
 
@@ -643,18 +654,22 @@ export async function pipeline(
       const results = await runChecks(preChecks, sandbox);
       const failed = results.filter((r) => r.code !== 0);
       if (failed.length > 0) {
-        append(run, `\nforge: pre-review check failed (${failed.length} check(s)); running local rework retry before review\n`);
-        const preCheckOutput = filterCheckOutputToChanged(formatChecks(results), changedBeforePre);
-        await retryWork("pre-review", composeWorkPrompt({
-          ticket, plan, knowledge, workdir: sandbox, memory,
-          skills: selectedSkills.bodies,
-          allowedCommands: (await loadWall(ticket.projectId, true, sandbox)).allowed,
-          checks: preChecks,
-          rework: {
-            findings: "Fix failing checks before supervisor review.",
-            failingCheckOutput: preCheckOutput,
-          },
-        }), `${ticket.title} (pre-review fix)`);
+        if (environmentFailure(failed)) {
+          append(run, `\nforge: pre-review check could not run (environment); skipping worker retry\n`);
+        } else {
+          append(run, `\nforge: pre-review check failed (${failed.length} check(s)); running local rework retry before review\n`);
+          const preCheckOutput = filterCheckOutputToChanged(formatChecks(results), changedBeforePre);
+          await retryWork("pre-review", composeWorkPrompt({
+            ticket, plan, knowledge, workdir: sandbox, memory,
+            skills: selectedSkills.bodies,
+            allowedCommands: (await loadWall(ticket.projectId, true, sandbox)).allowed,
+            checks: preChecks,
+            rework: {
+              findings: "Fix failing checks before supervisor review.",
+              failingCheckOutput: preCheckOutput,
+            },
+          }), `${ticket.title} (pre-review fix)`);
+        }
       }
     }
   }

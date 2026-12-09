@@ -1,13 +1,15 @@
-import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { randomUUID } from "node:crypto";
 import { homedir } from "node:os";
-import { join, resolve, sep } from "node:path";
+import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import type { Hono } from "hono";
 import { and, eq, ne } from "drizzle-orm";
 import { db } from "../db/client.js";
 import { tickets, type Actor } from "../db/schema.js";
 import { loadRelayConfig } from "../relay/config.js";
 import { relayConfigPath, writeRelayConfig } from "../relay/bootstrap-config.js";
+import { buildLocalLane, localLaneConfigDir, localLanesRoot, localServerUrl, newLocalLaneKey, upstreamKeySetting, validateLocalLaneInput } from "../relay/local-lane.js";
+import { runLocalCheck } from "../relay/local-check.js";
 import { runDoctor } from "../relay/doctor.js";
 import { parseVerdict } from "../relay/prompts.js";
 import { startPipeline, resolvePicks, composite, listRunsWithHistory, getRunOutput, getSettledRunOutput, stopRun, resolveWorkdir, hasActiveRun, latestRunStatus, reviewDiffPayload, activeStageForTicket, latestRunPolicy, markPolicyWaived, listInterruptedRuns, cleanupMergedSandboxes, parsePair, RUN_STATUSES, type RunListOpts, resolveMinFreeBytes } from "../forge/runs.js";
@@ -27,7 +29,7 @@ import { parseGateOverrides, parseExportTo } from "../forge/policy.js";
 import { addComment, listComments } from "../services/comments.js";
 import { listActors } from "../services/actors.js";
 import { ConflictError, NotFoundError } from "../services/errors.js";
-import { getSetting } from "../services/settings.js";
+import { deleteSetting, getSetting, setSetting } from "../services/settings.js";
 import { fetchCatalog } from "../chat/catalog.js";
 import { getKnownModelsForAgent } from "../relay/known-models.js";
 import { requireAdmin } from "./auth.js";
@@ -182,7 +184,7 @@ export function registerForgeRoutes(app: Hono<AppEnv>): void {
           models = known.map((k) => ({ name: k.id || k.name, tier: k.tier, quality: k.quality }));
         }
       }
-      return { name, roles: a.roles, models, type: a.type ?? "cli" };
+      return { name, roles: a.roles, models, type: a.type ?? "cli", ...(a.local === true ? { local: true, baseUrl: a.baseUrl } : {}) };
     }));
   });
 
@@ -807,6 +809,138 @@ export function registerForgeRoutes(app: Hono<AppEnv>): void {
     }
 
     return c.json({ name, roles: cfg.agents[name].roles, models: cfg.agents[name].models ?? [] });
+  });
+
+  app.post("/relay/agents/local", requireAdmin, async (c) => {
+    const body = await c.req.json().catch(() => null);
+    const parsed = validateLocalLaneInput(body);
+    if (!parsed.ok) return c.json({ error: parsed.error }, 400);
+    const { name, baseUrl, model, contextTokens, upstreamKey } = parsed.value;
+
+    const configPath = relayConfigPath();
+    let raw: string;
+    try {
+      raw = readFileSync(configPath, "utf-8");
+    } catch {
+      return c.json({ error: "relay.json not found" }, 404);
+    }
+
+    let cfg: Record<string, any>;
+    try {
+      cfg = JSON.parse(raw);
+    } catch {
+      return c.json({ error: "invalid relay.json" }, 500);
+    }
+
+    if (!cfg.agents || typeof cfg.agents !== "object") cfg.agents = {};
+    if (Object.prototype.hasOwnProperty.call(cfg.agents, name)) {
+      return c.json({ error: `agent "${name}" already exists` }, 409);
+    }
+
+    const configDir = localLaneConfigDir(name);
+    const laneDir = dirname(configDir);
+    const laneDirExisted = existsSync(laneDir);
+    const configDirExisted = existsSync(configDir);
+    mkdirSync(configDir, { recursive: true });
+
+    const keySetting = upstreamKey !== undefined ? upstreamKeySetting(name) : undefined;
+    if (keySetting && upstreamKey !== undefined) {
+      await setSetting(keySetting, upstreamKey);
+    }
+
+    cfg.agents[name] = buildLocalLane(
+      { baseUrl, model, contextTokens },
+      name,
+      localServerUrl(),
+      newLocalLaneKey(),
+      keySetting,
+    );
+
+    try {
+      writeRelayConfig(cfg);
+    } catch (e) {
+      if (keySetting) await deleteSetting(keySetting).catch(() => {});
+      try {
+        if (!laneDirExisted) rmSync(laneDir, { recursive: true, force: true });
+        else if (!configDirExisted) rmSync(configDir, { recursive: true, force: true });
+      } catch {}
+      if (e instanceof ConflictError) throw e;
+      return c.json({ error: (e as Error).message }, 400);
+    }
+
+    return c.json({ name, baseUrl, model }, 201);
+  });
+
+  app.delete("/relay/agents/local/:name", requireAdmin, async (c) => {
+    const name = c.req.param("name");
+    const configPath = relayConfigPath();
+    let raw: string;
+    try {
+      raw = readFileSync(configPath, "utf-8");
+    } catch {
+      return c.json({ error: "relay.json not found" }, 404);
+    }
+
+    let cfg: Record<string, any>;
+    try {
+      cfg = JSON.parse(raw);
+    } catch {
+      return c.json({ error: "invalid relay.json" }, 500);
+    }
+
+    if (!cfg.agents || !Object.prototype.hasOwnProperty.call(cfg.agents, name)) {
+      return c.json({ error: "agent not found" }, 404);
+    }
+    if (cfg.agents[name]?.local !== true) {
+      return c.json({ error: "not a local lane" }, 400);
+    }
+
+    const keySetting = cfg.agents[name]?.keySetting;
+    delete cfg.agents[name];
+
+    try {
+      writeRelayConfig(cfg);
+    } catch (e) {
+      if (e instanceof ConflictError) throw e;
+      return c.json({ error: (e as Error).message }, 400);
+    }
+
+    if (keySetting === upstreamKeySetting(name)) {
+      await deleteSetting(keySetting);
+    }
+
+    const root = resolve(localLanesRoot());
+    const laneDir = resolve(dirname(localLaneConfigDir(name)));
+    const norm = (p: string) => (process.platform === "win32" ? p.toLowerCase() : p);
+    const rel = relative(norm(root), norm(laneDir));
+    if (rel && !rel.startsWith("..") && !isAbsolute(rel)) {
+      try { rmSync(laneDir, { recursive: true, force: true }); } catch {}
+    }
+
+    await deleteSetting("forge.localCheck." + name);
+
+    return c.json({ name }, 200);
+  });
+
+  app.post("/relay/agents/local/:name/check", requireAdmin, async (c) => {
+    const name = c.req.param("name");
+    const config = forgeConfig();
+    const agent = Object.prototype.hasOwnProperty.call(config.agents, name)
+      ? config.agents[name]
+      : undefined;
+    if (!agent) return c.json({ error: "agent not found" }, 404);
+    if (agent.local !== true) return c.json({ error: "not a local lane" }, 400);
+
+    const upstreamKey = agent.keySetting ? (await getSetting(agent.keySetting)) ?? undefined : undefined;
+    // ponytail: fakes the loopback env for in-process app.request; the upgrade is a real fetch to localServerUrl().
+    const result = await runLocalCheck(name, agent, (p, init) =>
+      app.request(p, init, { incoming: { socket: { remoteAddress: "127.0.0.1" } } }),
+    { projectDir: config.workdir, upstreamKey });
+    await setSetting(
+      "forge.localCheck." + name,
+      JSON.stringify({ ok: result.ok, at: new Date().toISOString(), steps: result.steps }),
+    );
+    return c.json(result, 200);
   });
 
   app.get("/relay/agents/:name/catalog", requireAdmin, async (c) => {

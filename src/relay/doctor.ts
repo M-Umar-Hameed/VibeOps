@@ -198,10 +198,10 @@ export async function runDoctor(
     return status;
   }));
 
-  const endpointRows: AgentDoctorStatus[] = unreachableEndpoints().map(({ label, envVar, endpoint, at }) => ({
-    name: `${label} endpoint`,
+  const endpointRows: AgentDoctorStatus[] = unreachableEndpoints().map(({ label, envVar, kind = "endpoint", endpoint, at }) => ({
+    name: `${label} ${kind}`,
     binary: envVar,
-    probe: { ok: false, error: `${label} endpoint ${endpoint} unreachable since ${at}; set ${envVar}` },
+    probe: { ok: false, error: `${label} ${kind} ${endpoint} unreachable since ${at}; set ${envVar}` },
     auth: { known: false, connected: null },
     lastChecked: at ?? new Date(now).toISOString(),
   }));

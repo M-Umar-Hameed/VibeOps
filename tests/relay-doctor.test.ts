@@ -233,6 +233,8 @@ test("pipelineStartWarnings: agy-basename agent produces firewall warning, non-a
 test("runDoctor: appends warning rows for unreachable lessons and sizing endpoints", async () => {
   resetLessonsEndpointStatus();
   resetSizingEndpointStatus();
+  const prevCfg = process.env.VIBEOPS_RELAY_CONFIG;
+  process.env.VIBEOPS_RELAY_CONFIG = "/nonexistent/relay-config-path.json";
   vi.spyOn(globalThis, "fetch").mockRejectedValue(new Error("ECONNREFUSED"));
   vi.spyOn(console, "warn").mockImplementation(() => {});
 
@@ -244,7 +246,7 @@ test("runDoctor: appends warning rows for unreachable lessons and sizing endpoin
     expect(rows[0].probe.ok).toBe(true);
     const bad = rows.filter((r) => !r.probe.ok);
     expect(bad).toHaveLength(2);
-    expect(bad.some((r) => r.probe.error?.includes("VIBEOPS_LESSONS_ENDPOINT"))).toBe(true);
+    expect(bad.some((r) => r.probe.error?.includes("forge.lessons.agent"))).toBe(true);
     expect(bad.some((r) => r.probe.error?.includes("VIBEOPS_SIZING_ENDPOINT"))).toBe(true);
 
     resetLessonsEndpointStatus();
@@ -252,6 +254,8 @@ test("runDoctor: appends warning rows for unreachable lessons and sizing endpoin
     const cleanRows = await runDoctor(configWith(uniq("ok-agent"), EXIT0), { fresh: true });
     expect(cleanRows.filter((r) => !r.probe.ok)).toHaveLength(0);
   } finally {
+    if (prevCfg === undefined) delete process.env.VIBEOPS_RELAY_CONFIG;
+    else process.env.VIBEOPS_RELAY_CONFIG = prevCfg;
     vi.restoreAllMocks();
     resetLessonsEndpointStatus();
     resetSizingEndpointStatus();

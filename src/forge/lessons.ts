@@ -1,9 +1,16 @@
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { saveNote, updateNote, listNotes } from "../services/notes.js";
+import { getSetting } from "../services/settings.js";
 import { redactSecrets } from "./redact.js";
 import { StaleVersionError, NotFoundError, ConflictError } from "../services/errors.js";
 import { createEndpointTracker } from "./endpoint-status.js";
+import { loadRelayConfig, resolveCmd } from "../relay/config.js";
+import { runAgent } from "../relay/dispatch.js";
+import { fenceUntrusted, UNTRUSTED_CLAUSE } from "../relay/prompts.js";
 
-const tracker = createEndpointTracker("lesson harvester", "VIBEOPS_LESSONS_ENDPOINT");
+const tracker = createEndpointTracker("lesson writer", "forge.lessons.agent / forge.lessons.model", "agent");
 export const getLessonsEndpointStatus = tracker.status;
 export const resetLessonsEndpointStatus = tracker.reset;
 
@@ -82,57 +89,63 @@ export type HarvestContext = {
   verdict?: string;
   reviewFindings?: string;
   checkOutput?: string;
+  changedFiles?: string[];
 };
 
 export async function harvestLessons(actorId: string, ctx: HarvestContext): Promise<string | undefined> {
   if (!ctx.reviewFindings && !ctx.checkOutput) return undefined;
 
-  const endpoint = process.env.VIBEOPS_LESSONS_ENDPOINT || "http://127.0.0.1:8086/v1/completions";
-  const prompt = [
-    "Task: Fix unit tests for auth middleware",
-    "Findings: Critical: verifyToken not exported",
-    "Rule: Always export helper functions required by unit tests.",
-    "",
-    "Task: Support stream rollback in chat",
-    "Findings: Critical: missing message rollback on error",
-    "Rule: Always restore previous state on streaming failures.",
-    "",
-    `Task: ${ctx.ticketTitle}`,
-    ctx.reviewFindings ? `Findings: ${ctx.reviewFindings.slice(0, 300).replace(/\r?\n/g, " ")}` : "",
-    ctx.checkOutput ? `Failing checks: ${ctx.checkOutput.slice(0, 200).replace(/\r?\n/g, " ")}` : "",
-    "Rule:",
-  ].filter(Boolean).join("\n");
+  const agentName = (await getSetting("forge.lessons.agent")) || "agy";
+  const model = (await getSetting("forge.lessons.model")) || "gemini-4-hydrogen-low";
+  const target = `${agentName}:${model}`;
 
-  let res: Response;
+  let agent: ReturnType<typeof loadRelayConfig>["agents"][string];
   try {
-    res = await fetch(endpoint, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        prompt,
-        max_tokens: 30,
-        temperature: 0.1,
-        stop: ["\n", "Task:", "Findings:"],
-      }),
-      signal: AbortSignal.timeout(4000),
-    });
+    const config = loadRelayConfig(process.env.VIBEOPS_RELAY_CONFIG);
+    const agentDef = config.agents[agentName];
+    if (!agentDef) {
+      tracker.fail(target, "agent not in relay config");
+      return undefined;
+    }
+    agent = { ...agentDef, cmd: resolveCmd(agentDef, model), timeoutMs: 120_000 };
   } catch (e) {
-    tracker.fail(endpoint, (e as Error).message);
+    tracker.fail(target, (e as Error).message);
     return undefined;
+  }
+
+  const prompt = [
+    `Ticket: ${ctx.ticketTitle}`,
+    ctx.reviewFindings ? fenceUntrusted("review-findings", ctx.reviewFindings.slice(0, 4000)) : "",
+    ctx.checkOutput ? fenceUntrusted("failing-checks", ctx.checkOutput.slice(-1500)) : "",
+    ctx.changedFiles?.length ? fenceUntrusted("changed-files", ctx.changedFiles.join("\n")) : "",
+    UNTRUSTED_CLAUSE,
+    "Reply with exactly one line and nothing else: RULE: <one generalisable rule, max 200 chars>",
+  ].filter(Boolean).join("\n\n");
+
+  const cwd = mkdtempSync(join(tmpdir(), "vibeops-lessons-"));
+  let res: { ok: boolean; output: string };
+  try {
+    res = await runAgent(agent, prompt, cwd, undefined, undefined, undefined, model);
+  } catch (e) {
+    tracker.fail(target, (e as Error).message);
+    return undefined;
+  } finally {
+    rmSync(cwd, { recursive: true, force: true });
   }
 
   if (!res.ok) {
-    tracker.fail(endpoint, `HTTP ${res.status}`);
+    tracker.fail(target, res.output.slice(0, 200));
     return undefined;
   }
-  tracker.ok(endpoint);
+  tracker.ok(target);
+
+  const match = res.output.match(/^\s*RULE:\s*(.+?)\s*$/im);
+  if (!match) return undefined;
+
+  const cleanLesson = match[1].replace(/^[-*•\s]+/, "").trim().slice(0, 200).trim();
+  if (cleanLesson.length < 5 || cleanLesson.startsWith("<")) return undefined;
 
   try {
-    const data = await res.json() as { choices?: { text?: string }[] };
-    const text = (data.choices?.[0]?.text || "").trim();
-    if (!text || text.length < 5) return undefined;
-
-    const cleanLesson = text.replace(/^[-*•\s]+/, "").trim();
     const live = await getLessons(ctx.projectId);
     if (live.includes(cleanLesson)) return cleanLesson;
 

@@ -1,9 +1,23 @@
 import { describe, it, expect, vi } from "vitest";
 import { randomUUID } from "node:crypto";
+import { writeFileSync, unlinkSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { app } from "../src/api/app.js";
 import { createActor } from "../src/services/actors.js";
 import { createProject } from "../src/services/projects.js";
 import { harvestLessons, getLessons, getCandidates } from "../src/forge/lessons.js";
+
+const { runAgentStub } = vi.hoisted(() => ({
+  runAgentStub: { fn: undefined as ((...args: any[]) => Promise<{ ok: boolean; output: string }>) | undefined },
+}));
+vi.mock("../src/relay/dispatch.js", async (importOriginal) => {
+  const orig = await importOriginal<typeof import("../src/relay/dispatch.js")>();
+  return {
+    ...orig,
+    runAgent: (...args: any[]) => (runAgentStub.fn ? runAgentStub.fn(...args) : (orig.runAgent as any)(...args)),
+  };
+});
 
 const uniq = (p: string) => `${p}-${Date.now()}-${randomUUID().slice(0, 8)}`;
 
@@ -16,20 +30,33 @@ describe("forge lessons API", () => {
     const adminH = { Authorization: `Bearer ${adminKey}`, "Content-Type": "application/json" };
     const memberH = { Authorization: `Bearer ${memberKey}`, "Content-Type": "application/json" };
 
+    const cfgPath = join(tmpdir(), `relay-cfg-${Date.now()}-${randomUUID().slice(0, 6)}.json`);
+    writeFileSync(cfgPath, JSON.stringify({
+      workdir: ".",
+      agents: {
+        agy: {
+          cmd: ["agy", "-p", "--model", "{model}", "{prompt}"],
+          roles: ["plan"],
+          models: [{ name: "gemini-4-hydrogen-low", tier: "free", quality: 2 }],
+        },
+      },
+    }));
+    const prevCfg = process.env.VIBEOPS_RELAY_CONFIG;
+    process.env.VIBEOPS_RELAY_CONFIG = cfgPath;
+
     let n = 0;
-    const origFetch = globalThis.fetch;
-    vi.spyOn(globalThis, "fetch").mockImplementation(async (url, init) => {
-      if (String(url).includes("8086")) {
-        n++;
-        return { ok: true, json: async () => ({ choices: [{ text: n === 1 ? "Rule A" : "Rule B" }] }) } as Response;
-      }
-      return origFetch(url, init);
-    });
+    runAgentStub.fn = async () => {
+      n++;
+      return { ok: true, output: n === 1 ? "RULE: Rule A" : "RULE: Rule B" };
+    };
     try {
       await harvestLessons(admin.id, { projectId: project.id, ticketTitle: "T1", status: "rejected", reviewFindings: "x" });
       await harvestLessons(admin.id, { projectId: project.id, ticketTitle: "T2", status: "rejected", reviewFindings: "x" });
     } finally {
-      vi.restoreAllMocks();
+      runAgentStub.fn = undefined;
+      if (prevCfg === undefined) delete process.env.VIBEOPS_RELAY_CONFIG;
+      else process.env.VIBEOPS_RELAY_CONFIG = prevCfg;
+      try { unlinkSync(cfgPath); } catch {}
     }
 
     // Member gets 403 on all three routes

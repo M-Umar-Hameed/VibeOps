@@ -1,9 +1,12 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
-import { mkdtempSync, writeFileSync, rmSync, existsSync } from "node:fs";
+import { mkdtempSync, writeFileSync, appendFileSync, rmSync, existsSync } from "node:fs";
 import { treeCpuReader } from "../src/runtime/proc-tree-cpu.js";
-import { hasCommitsToPromote } from "../src/forge/sandbox.js";
-import { worktreeFingerprintReader } from "../src/forge/stall-sweep.js";
-import { tmpdir } from "node:os";
+import { hasCommitsToPromote, sandboxPath } from "../src/forge/sandbox.js";
+import {
+  worktreeFingerprintReader, resolveRunStallWindowMs,
+  transcriptReader, claudeProjectDirName, workerTranscriptDir,
+} from "../src/forge/stall-sweep.js";
+import { tmpdir, homedir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { execFileSync } from "node:child_process";
@@ -134,6 +137,102 @@ describe("forge stall detection", () => {
     expect(report!.body).toContain("uncommitted work was saved to the sandbox branch as a WIP commit");
     const item = (await listRunsWithHistory(ticket.id)).find((r) => r.id === runId);
     expect(item?.failureReason).toMatch(/^stopped by the stall timer after \d+ minutes without activity in work stage/);
+  }, 20_000);
+
+  describe("resolveRunStallWindowMs", () => {
+    const GLOBAL = 90 * 60_000;
+    const baseAgent = { cmd: ["node"], roles: ["work"] };
+
+    it("falls back to 20 minutes for legacy local agent names when agents config is absent", () => {
+      expect(resolveRunStallWindowMs({ stage: "work", agents: { work: "qwen:x" } }, GLOBAL)).toBe(1_200_000);
+    });
+
+    it("defaults local: true work lanes to 20 minutes", () => {
+      expect(resolveRunStallWindowMs({ stage: "work", agents: { work: "custom:m" } }, GLOBAL, { custom: { ...baseAgent, local: true } })).toBe(1_200_000);
+    });
+
+    it("uses per-agent stallWindowMs over the local default", () => {
+      expect(resolveRunStallWindowMs({ stage: "work", agents: { work: "custom:m" } }, GLOBAL, { custom: { ...baseAgent, local: true, stallWindowMs: 600_000 } })).toBe(600_000);
+    });
+
+    it("uses per-agent stallWindowMs on non-local lanes", () => {
+      expect(resolveRunStallWindowMs({ stage: "work", agents: { work: "claude:opus" } }, GLOBAL, { claude: { ...baseAgent, stallWindowMs: 300_000 } })).toBe(300_000);
+    });
+
+    it("keeps the global window for hosted work lanes", () => {
+      expect(resolveRunStallWindowMs({ stage: "work", agents: { work: "claude:opus" } }, GLOBAL, { claude: { ...baseAgent, local: false } })).toBe(GLOBAL);
+    });
+
+    it("keeps the global window for plan and review stages even on a local agent", () => {
+      const agents = { qwen: { ...baseAgent, local: true } };
+      expect(resolveRunStallWindowMs({ stage: "plan", agents: { work: "qwen:x" } }, GLOBAL, agents)).toBe(GLOBAL);
+      expect(resolveRunStallWindowMs({ stage: "review", agents: { work: "qwen:x" } }, GLOBAL, agents)).toBe(GLOBAL);
+    });
+  });
+
+  it("sweeps a local work run after 20 minutes even when the global window is 90 minutes", async () => {
+    const { actorId, ticket } = await seedTicket("local stall 20m");
+    setScript("plan,work-hang");
+    const cfg = relayConfig();
+    cfg.agents.fake.local = true;
+    const { runId } = await startPipeline(actorId, cfg, {
+      ticketId: ticket.id, planAgent: "fake", workAgent: "fake", reviewAgent: "fake",
+    });
+    await waitForStage(runId, "work");
+    await waitForPid(runId);
+    await waitForFile(join(sandboxRoot, ticket.id, "partial.txt"));
+
+    const origLog = logSizeReader.read;
+    const origCpu = treeCpuReader.read;
+    const origFp = worktreeFingerprintReader.read;
+    logSizeReader.read = () => 100;
+    treeCpuReader.read = () => 5;
+    worktreeFingerprintReader.read = async () => "1:5";
+    try {
+      const t0 = 1_700_000_000_000;
+      const GLOBAL = 90 * 60_000;
+      expect(await sweepStalledRuns(t0, GLOBAL, cfg.agents)).toEqual([]);
+      expect(await sweepStalledRuns(t0 + 20 * 60_000 + 60_000, GLOBAL, cfg.agents)).toEqual([runId]);
+    } finally {
+      logSizeReader.read = origLog;
+      treeCpuReader.read = origCpu;
+      worktreeFingerprintReader.read = origFp;
+    }
+
+    await awaitRun(runId);
+    expect(getRunOutput(runId, 0)?.status).toBe("failed");
+  }, 20_000);
+
+  it("does not sweep a hosted work run after 21 minutes when the global window is 90 minutes", async () => {
+    const { actorId, ticket } = await seedTicket("hosted stall 90m");
+    setScript("plan,work-hang");
+    const cfg = relayConfig();
+    cfg.agents.fake.local = false;
+    const { runId } = await startPipeline(actorId, cfg, {
+      ticketId: ticket.id, planAgent: "fake", workAgent: "fake", reviewAgent: "fake",
+    });
+    await waitForStage(runId, "work");
+    await waitForPid(runId);
+    await waitForFile(join(sandboxRoot, ticket.id, "partial.txt"));
+
+    const origLog = logSizeReader.read;
+    const origCpu = treeCpuReader.read;
+    const origFp = worktreeFingerprintReader.read;
+    logSizeReader.read = () => 100;
+    treeCpuReader.read = () => 5;
+    worktreeFingerprintReader.read = async () => "1:5";
+    try {
+      const t0 = 1_700_000_000_000;
+      const GLOBAL = 90 * 60_000;
+      expect(await sweepStalledRuns(t0, GLOBAL, cfg.agents)).toEqual([]);
+      expect(await sweepStalledRuns(t0 + 21 * 60_000, GLOBAL, cfg.agents)).toEqual([]);
+    } finally {
+      logSizeReader.read = origLog;
+      treeCpuReader.read = origCpu;
+      worktreeFingerprintReader.read = origFp;
+      await stopRun(runId);
+      await awaitRun(runId);
+    }
   }, 20_000);
 
   it("a work stage whose worktree keeps changing is not swept, even with a silent log and idle CPU", async () => {
@@ -356,4 +455,233 @@ describe("forge stall detection", () => {
     expect(await stopRun(runId)).toBe(true); // clean up the hung child
     await awaitRun(runId);
   }, 20_000);
+
+  it("a local work run whose transcript grows is not stalled past the window", async () => {
+    const { actorId, ticket } = await seedTicket("transcript growing");
+    setScript("plan,work-hang");
+    const cfgDir = mkdtempSync(join(tmpdir(), "forge-stall-tr-"));
+    const cfg = relayConfig();
+    cfg.agents.fake.local = true;
+    cfg.agents.fake.env = { CLAUDE_CONFIG_DIR: cfgDir };
+
+    const origLog = logSizeReader.read;
+    const origCpu = treeCpuReader.read;
+    const origFp = worktreeFingerprintReader.read;
+    const origTr = transcriptReader.read;
+    let runId = "";
+    try {
+      ({ runId } = await startPipeline(actorId, cfg, {
+        ticketId: ticket.id, planAgent: "fake", workAgent: "fake", reviewAgent: "fake",
+      }));
+      await waitForStage(runId, "work");
+      await waitForPid(runId);
+
+      logSizeReader.read = () => 100;
+      treeCpuReader.read = () => 5;
+      worktreeFingerprintReader.read = async () => "1:5";
+      let n = 0;
+      const seenDirs: string[] = [];
+      transcriptReader.read = (dir) => {
+        seenDirs.push(dir);
+        n += 100;
+        return { size: n, mtimeMs: n };
+      };
+
+      const t0 = 1_700_000_000_000;
+      expect(await sweepStalledRuns(t0, WINDOW, cfg.agents)).toEqual([]);
+      expect(await sweepStalledRuns(t0 + 21 * 60_000, WINDOW, cfg.agents)).toEqual([]);
+      expect(await sweepStalledRuns(t0 + 42 * 60_000, WINDOW, cfg.agents)).toEqual([]);
+      expect(getRunOutput(runId, 0)?.status).toBe("running");
+      expect(seenDirs[0]).toBe(join(cfgDir, "projects", claudeProjectDirName(sandboxPath(ticket.id))));
+    } finally {
+      logSizeReader.read = origLog;
+      treeCpuReader.read = origCpu;
+      worktreeFingerprintReader.read = origFp;
+      transcriptReader.read = origTr;
+      if (runId) {
+        await stopRun(runId);
+        await awaitRun(runId);
+      }
+      rmSync(cfgDir, { recursive: true, force: true });
+    }
+  }, 20_000);
+
+  it("a local work run whose transcript does not grow is stalled at the 20m window", async () => {
+    const { actorId, ticket } = await seedTicket("transcript constant");
+    setScript("plan,work-hang");
+    const cfgDir = mkdtempSync(join(tmpdir(), "forge-stall-tr-"));
+    const cfg = relayConfig();
+    cfg.agents.fake.local = true;
+    cfg.agents.fake.env = { CLAUDE_CONFIG_DIR: cfgDir };
+
+    const origLog = logSizeReader.read;
+    const origCpu = treeCpuReader.read;
+    const origFp = worktreeFingerprintReader.read;
+    const origTr = transcriptReader.read;
+    let runId = "";
+    try {
+      ({ runId } = await startPipeline(actorId, cfg, {
+        ticketId: ticket.id, planAgent: "fake", workAgent: "fake", reviewAgent: "fake",
+      }));
+      await waitForStage(runId, "work");
+      await waitForPid(runId);
+
+      logSizeReader.read = () => 100;
+      treeCpuReader.read = () => 5;
+      worktreeFingerprintReader.read = async () => "1:5";
+      transcriptReader.read = () => ({ size: 500, mtimeMs: 1 });
+
+      const t0 = 1_700_000_000_000;
+      expect(await sweepStalledRuns(t0, WINDOW, cfg.agents)).toEqual([]);
+      expect(await sweepStalledRuns(t0 + 21 * 60_000, WINDOW, cfg.agents)).toEqual([runId]);
+    } finally {
+      logSizeReader.read = origLog;
+      treeCpuReader.read = origCpu;
+      worktreeFingerprintReader.read = origFp;
+      transcriptReader.read = origTr;
+      rmSync(cfgDir, { recursive: true, force: true });
+    }
+    await awaitRun(runId);
+    expect(getRunOutput(runId, 0)?.status).toBe("failed");
+  }, 20_000);
+
+  it("a missing transcript folder changes nothing", async () => {
+    const { actorId, ticket } = await seedTicket("transcript missing");
+    setScript("plan,work-hang");
+    const cfgDir = mkdtempSync(join(tmpdir(), "forge-stall-tr-"));
+    const cfg = relayConfig();
+    cfg.agents.fake.local = true;
+    cfg.agents.fake.env = { CLAUDE_CONFIG_DIR: cfgDir };
+
+    const origLog = logSizeReader.read;
+    const origCpu = treeCpuReader.read;
+    const origFp = worktreeFingerprintReader.read;
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    let runId = "";
+    try {
+      ({ runId } = await startPipeline(actorId, cfg, {
+        ticketId: ticket.id, planAgent: "fake", workAgent: "fake", reviewAgent: "fake",
+      }));
+      await waitForStage(runId, "work");
+      await waitForPid(runId);
+
+      logSizeReader.read = () => 100;
+      treeCpuReader.read = () => 5;
+      worktreeFingerprintReader.read = async () => "1:5";
+
+      const t0 = 1_700_000_000_000;
+      expect(await sweepStalledRuns(t0, WINDOW, cfg.agents)).toEqual([]);
+      expect(await sweepStalledRuns(t0 + 21 * 60_000, WINDOW, cfg.agents)).toEqual([runId]);
+      expect(warn.mock.calls.some((c) => String(c[0]).includes("stall sweep skipped"))).toBe(false);
+    } finally {
+      logSizeReader.read = origLog;
+      treeCpuReader.read = origCpu;
+      worktreeFingerprintReader.read = origFp;
+      warn.mockRestore();
+      rmSync(cfgDir, { recursive: true, force: true });
+    }
+    await awaitRun(runId);
+    expect(getRunOutput(runId, 0)?.status).toBe("failed");
+  }, 20_000);
+
+  it("transcript is not consulted outside the work stage", async () => {
+    const { actorId, ticket } = await seedTicket("transcript plan stage");
+    setScript("plan-hang");
+    const cfgDir = mkdtempSync(join(tmpdir(), "forge-stall-tr-"));
+    const cfg = relayConfig();
+    cfg.agents.fake.local = true;
+    cfg.agents.fake.env = { CLAUDE_CONFIG_DIR: cfgDir };
+
+    const origLog = logSizeReader.read;
+    const origCpu = treeCpuReader.read;
+    const origFp = worktreeFingerprintReader.read;
+    const origTr = transcriptReader.read;
+    let runId = "";
+    try {
+      ({ runId } = await startPipeline(actorId, cfg, {
+        ticketId: ticket.id, planAgent: "fake", workAgent: "fake", reviewAgent: "fake",
+      }));
+      await waitForStage(runId, "plan");
+      await waitForPid(runId, 5000, "plan");
+
+      logSizeReader.read = () => 100;
+      treeCpuReader.read = () => 5;
+      worktreeFingerprintReader.read = async () => "1:5";
+      const trStub = vi.fn(() => ({ size: 999, mtimeMs: 999 }));
+      transcriptReader.read = trStub;
+
+      const t0 = 1_700_000_000_000;
+      expect(await sweepStalledRuns(t0, WINDOW, cfg.agents)).toEqual([]);
+      expect(await sweepStalledRuns(t0 + WINDOW + 60_000, WINDOW, cfg.agents)).toEqual([runId]);
+      expect(trStub).not.toHaveBeenCalled();
+    } finally {
+      logSizeReader.read = origLog;
+      treeCpuReader.read = origCpu;
+      worktreeFingerprintReader.read = origFp;
+      transcriptReader.read = origTr;
+      rmSync(cfgDir, { recursive: true, force: true });
+    }
+    await awaitRun(runId);
+    expect(getRunOutput(runId, 0)?.status).toBe("failed");
+  }, 20_000);
+
+  it("claudeProjectDirName and transcriptReader unit checks", () => {
+    expect(claudeProjectDirName("H:\\VibeOps\\.vibeops\\sandbox\\abc")).toBe("H--VibeOps--vibeops-sandbox-abc");
+    const dir = mkdtempSync(join(tmpdir(), "forge-tr-unit-"));
+    try {
+      expect(transcriptReader.read(dir)).toBeNull();
+      expect(transcriptReader.read(join(dir, "missing"))).toBeNull();
+
+      writeFileSync(join(dir, "a.jsonl"), "12345");
+      writeFileSync(join(dir, "b.jsonl"), "6789");
+      writeFileSync(join(dir, "ignore.txt"), "not counted");
+      const first = transcriptReader.read(dir);
+      expect(first).not.toBeNull();
+      expect(first!.size).toBe(9);
+
+      appendFileSync(join(dir, "a.jsonl"), "01");
+      const second = transcriptReader.read(dir);
+      expect(second).not.toBeNull();
+      expect(second!.size).toBe(11);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("workerTranscriptDir resolves account configDir, env CLAUDE_CONFIG_DIR with {workdir}, and ~/.claude fallback", () => {
+    const ticketId = "00000000-0000-0000-0000-000000000001";
+    const sbx = sandboxPath(ticketId);
+    const enc = claudeProjectDirName(sbx);
+
+    const acctDir = workerTranscriptDir(
+      { ticketId, accounts: { work: "a1" }, agents: { work: "claude:opus" } },
+      {
+        claude: {
+          cmd: ["claude"],
+          roles: ["work"],
+          env: { CLAUDE_CONFIG_DIR: "/env/dir" },
+          accounts: [{ id: "a1", label: "A1", configDir: "/acct/dir", priority: 1 }],
+        },
+      },
+    );
+    expect(acctDir).toBe(join("/acct/dir", "projects", enc));
+
+    const envDir = workerTranscriptDir(
+      { ticketId, agents: { work: "qwen:coder" } },
+      {
+        qwen: {
+          cmd: ["claude"],
+          roles: ["work"],
+          env: { CLAUDE_CONFIG_DIR: "{workdir}/.cfg" },
+        },
+      },
+    );
+    expect(envDir).toBe(join(`${sbx}/.cfg`, "projects", enc));
+
+    const fallbackDir = workerTranscriptDir(
+      { ticketId, agents: { work: "qwen:coder" } },
+      { qwen: { cmd: ["claude"], roles: ["work"] } },
+    );
+    expect(fallbackDir).toBe(join(homedir(), ".claude", "projects", enc));
+  });
 });

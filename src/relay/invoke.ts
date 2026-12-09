@@ -115,6 +115,15 @@ export function filterClaudeStderr(text: string): string {
   return kept.length > 0 ? kept.join("\n") + "\n" : "";
 }
 
+export function buildLocalBaseEnv(base: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
+  const out: NodeJS.ProcessEnv = {};
+  for (const [k, v] of Object.entries(base)) {
+    if (/^(CLAUDE|ANTHROPIC)/i.test(k)) continue;
+    out[k] = v;
+  }
+  return out;
+}
+
 export async function runAgent(
   agent: RelayAgent, prompt: string, workdir: string,
   onData?: (chunk: string) => void,
@@ -173,33 +182,34 @@ export async function runAgent(
     viaStdin = true;
   }
   const [cmd0, ...rest] = argv;
-
   // Merge agent.env over the inherited process env; only {workdir} is substituted.
   // {prompt}/{promptFile} intentionally excluded (secrets/size). ponytail: {model}
   // in env unsupported here — model isn't in scope; thread it via resolveCmd if a
   // provider ever needs model-dependent env tokens.
-  let childEnv: NodeJS.ProcessEnv | undefined;
+  const isLocal = agent.local === true;
+  const baseEnv = isLocal ? buildLocalBaseEnv(process.env) : process.env;
+  let childEnv: NodeJS.ProcessEnv | undefined = isLocal ? { ...baseEnv } : undefined;
   if (agent.env) {
     const keys = Object.keys(agent.env);
     const vals = substituteCmd(Object.values(agent.env), { workdir });
     registerEnvSecrets(Object.fromEntries(keys.map((k, i) => [k, vals[i]])));
-    childEnv = { ...process.env };
+    childEnv = { ...baseEnv };
     keys.forEach((k, i) => { childEnv![k] = vals[i]; });
   }
   // Subscription account (relay.json accounts): logins still at their usage limit are skipped; its provider env goes on top of agent.env.
   const acct = await chooseAccount(agent);
   if (acct.allExhaustedUntil) return allExhaustedResult(acct.allExhaustedUntil, onData);
-  if (acct.account) childEnv = { ...(childEnv ?? process.env), ...acct.env };
+  if (acct.account) childEnv = { ...(childEnv ?? baseEnv), ...acct.env };
   // forge stages routinely idle >5 min between plan and work, so the 1h cache
   // window is the one that matters. Only meaningful under API-key auth; a no-op
   // noise var under subscription auth, so set it only when ANTHROPIC_API_KEY is set.
-  if (process.env.ANTHROPIC_API_KEY) {
-    childEnv = { ...(childEnv ?? process.env), ENABLE_PROMPT_CACHING_1H: "1" };
+  if (!isLocal && process.env.ANTHROPIC_API_KEY) {
+    childEnv = { ...(childEnv ?? baseEnv), ENABLE_PROMPT_CACHING_1H: "1" };
   }
   const workerTestHome = join(tmpdir(), `vibeops-worker-home-${randomUUID()}`);
   mkdirSync(workerTestHome, { recursive: true });
   childEnv = {
-    ...(childEnv ?? process.env),
+    ...(childEnv ?? baseEnv),
     [ALLOW_COMMAND_ENV]: (agent.liftedRules ?? []).join(","),
     VIBEOPS_TEST_EMBEDDED: childEnv?.VIBEOPS_TEST_EMBEDDED ?? process.env.VIBEOPS_TEST_EMBEDDED ?? "1",
     VIBEOPS_HOME: childEnv?.VIBEOPS_HOME ?? workerTestHome,

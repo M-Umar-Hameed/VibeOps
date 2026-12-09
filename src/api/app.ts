@@ -45,6 +45,7 @@ import { registerChatRoutes } from "./chat-routes.js";
 import { armExport } from "../services/export-debounce.js";
 import { startJob } from "../services/jobs.js";
 import { registerJobRoutes, respondWithJob } from "./job-routes.js";
+import { registerLocalLlmRoutes } from "../local-llm/adapter.js";
 
 export const app = new Hono<{ Variables: { actor: Actor } }>();
 
@@ -108,7 +109,7 @@ app.use("*", async (c, next) => {
   await next();
 });
 
-app.use("*", auth);
+app.use("*", (c, next) => (c.req.path.startsWith("/local-llm/") ? next() : auth(c, next)));
 
 // Arm a debounced logical export after any successful durable mutation. The
 // boot / 6h / clean-shutdown exports miss writes made in the hours before an
@@ -612,3 +613,4 @@ registerExportRoutes(app);
 registerBrowserRoutes(app);
 registerChatRoutes(app);
 registerJobRoutes(app);
+registerLocalLlmRoutes(app);

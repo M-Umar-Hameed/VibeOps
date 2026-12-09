@@ -120,6 +120,18 @@ describe("resolveLaneMaxActive", () => {
     expect(resolveLaneMaxActive(null, "toString")).toBe(Infinity);
     expect(resolveLaneMaxActive('{"deepseek":1}', "toString")).toBe(Infinity);
   });
+
+  it("uses local flag on relay agents and allows setting overrides", () => {
+    const agents = {
+      mine: { cmd: ["x"], roles: ["work"], local: true },
+      hosted: { cmd: ["y"], roles: ["work"] },
+      deepseek: { cmd: ["z"], roles: ["work"], local: false },
+    };
+    expect(resolveLaneMaxActive(null, "mine", agents)).toBe(1);
+    expect(resolveLaneMaxActive(null, "hosted", agents)).toBe(Infinity);
+    expect(resolveLaneMaxActive(JSON.stringify({ mine: 3 }), "mine", agents)).toBe(3);
+    expect(resolveLaneMaxActive(null, "deepseek", agents)).toBe(Infinity);
+  });
 });
 
 describe("startPipeline per-lane concurrency cap", () => {

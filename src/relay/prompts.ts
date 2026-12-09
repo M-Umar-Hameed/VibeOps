@@ -132,7 +132,7 @@ export function composeReviewPrompt(
         `unless the ticket body explicitly waives that check.`
       : "",
     checks && checksFailed
-      ? `The verdict is already FAIL because of the check output above. List every other Critical or Major finding so the rework fixes everything in one pass.`
+      ? `The verdict is already FAIL because of the check output above. List every other Critical or Major finding so the rework fixes everything in one pass. If the checks failed only because a tool or package is missing from the sandbox, add a line \`ENVIRONMENT: <one sentence>\` and change no code.`
       : "",
     protectedViolation
       ? `\nPROTECTED-PATH POLICY (evaluated deterministically by the pipeline on the diff):\n` +

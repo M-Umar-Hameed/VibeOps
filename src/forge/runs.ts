@@ -4,7 +4,7 @@ import { existsSync, statSync, readdirSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { vibeopsHome } from "../runtime/home.js";
 import { startTimeReader } from "../runtime/proc-start.js";
-import { resolveCmd, loadRelayConfig, type RelayConfig, type RelayAgent } from "../relay/config.js";
+import { resolveCmd, loadRelayConfig, isLocalAgent, type RelayConfig, type RelayAgent } from "../relay/config.js";
 import { pipelineStartWarnings, pipelineStartBlockingError } from "../relay/doctor.js";
 import { parseVerdict } from "../relay/prompts.js";
 import { killTree, killPidTree } from "../relay/invoke.js";
@@ -25,6 +25,7 @@ import { forgeRuns, tickets } from "../db/schema.js";
 import { type Run, type Stage, type Status, type Effort, runs, append, activeRuns, setCause, settle, bounce, persistRun, trim } from "./run-state.js";
 import { getAgent, composite, parsePair, checkBudget } from "./run-agents.js";
 import { BASE_CONFLICT } from "./review-stage.js";
+import { parseFastPath, parseAllowFiles } from "./policy.js";
 import { pipeline, resolveMinFreeBytes } from "./run-pipeline.js";
 import { hasActiveRun, latestRunStatus } from "./run-queries.js";
 
@@ -45,11 +46,12 @@ export function resolveMaxActive(setting: string | null): number {
   return Number.isInteger(n) && n >= 1 ? n : DEFAULT_MAX_ACTIVE;
 }
 
-const DEFAULT_LANE_MAX_ACTIVE: Record<string, number> = { deepseek: 1, qwen: 1 };
-export function resolveLaneMaxActive(setting: string | null, workAgent: string): number {
-  const fallback = Object.hasOwn(DEFAULT_LANE_MAX_ACTIVE, workAgent)
-    ? DEFAULT_LANE_MAX_ACTIVE[workAgent]
-    : Infinity;
+export function resolveLaneMaxActive(
+  setting: string | null,
+  workAgent: string,
+  agents?: Record<string, RelayAgent>,
+): number {
+  const fallback = isLocalAgent(workAgent, agents) ? 1 : Infinity;
   if (!setting) return fallback;
   try {
     const parsed: unknown = JSON.parse(setting);
@@ -251,7 +253,8 @@ export async function startPipeline(
   }
 
   const styleSetting = await getSetting("agents.commProfile");
-  const lessons = lessonsClause(await getLessons());
+  const { projectId } = await getTicket(opts.ticketId);
+  const lessons = lessonsClause(await getLessons(projectId));
   const { planPick, workPick, reviewPick, escalated } = await resolvePicks(config, opts);
 
   // Cache-only doctor check: a spawn-level failure (binary renamed/missing)
@@ -286,7 +289,7 @@ export async function startPipeline(
       `Stop a run or wait for one to finish before starting another.`,
     );
   }
-  const laneCap = resolveLaneMaxActive(await getSetting("forge.maxActivePerLane"), workPick.agent);
+  const laneCap = resolveLaneMaxActive(await getSetting("forge.maxActivePerLane"), workPick.agent, config.agents);
   if (Number.isFinite(laneCap)) {
     const laneActive = active.filter((r) => parsePair(r.agents.work).agent === workPick.agent);
     if (laneActive.length >= laneCap) {
@@ -299,6 +302,10 @@ export async function startPipeline(
   }
 
   const ticket = await getTicket(opts.ticketId);
+  const fastPath = parseFastPath(ticket.body ?? "");
+  if (fastPath && !parseAllowFiles(ticket.body ?? "").length) {
+    throw new Error("FAST-PATH needs an ALLOW-FILES line in the ticket body listing the files the change may touch; add one (admin only) or remove FAST-PATH");
+  }
   const workdir = await resolveWorkdir(ticket.projectId, config);
   if (opts.resumeStage === "review") {
     // Resume-to-review skips plan+work and reviews the existing sandbox commit.
@@ -348,6 +355,7 @@ export async function startPipeline(
     agents: { plan: composite(planPick), work: composite(workPick), review: composite(reviewPick) },
     operatorNotes: opts.operatorNotes?.slice(0, MAX_OPERATOR_NOTES),
     effort: opts.effort,
+    ...(fastPath ? { fastPath: true } : {}),
     logPath, runToken,
     output: "", startedAt: new Date().toISOString(), stopped: false,
     done: Promise.resolve(),
@@ -515,6 +523,9 @@ export async function listInterruptedRuns(config: RelayConfig, ticketId?: string
         resumeMode = null; resumable = false;
         reason = "died during review but the committed sandbox is gone — nothing to review; start a new run instead";
       }
+    }
+    if (r.cause === "environment") {
+      reason = `environment failure (not a code failure): fix the sandbox dependencies, then resume. ${reason}`;
     }
     items.push({
       runId: r.id, ticketId: r.ticketId, ticketTitle: ticket.title, stage,

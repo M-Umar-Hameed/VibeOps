@@ -1,6 +1,7 @@
 import { expect, test } from "vitest";
 import { eq, sql } from "drizzle-orm";
 import { FakeEmbedder } from "../src/knowledge/embedder.js";
+import { SharedVectorEmbedder, withRef } from "./helpers/shared-vector-embedder.js";
 import { upsertVaultFile, upsertSourceDoc, searchKnowledge, MIN_SCORE } from "../src/services/knowledge.js";
 import { db } from "../src/db/client.js";
 import { embeddings } from "../src/db/schema.js";
@@ -57,33 +58,22 @@ test("secrets are redacted before indexing (vault and note)", async () => {
 });
 
 test("search results carry provenance and recency-decayed score", async () => {
-  // This file is serialized via vitest.workspace.ts (fileParallelism: false in the
-  // "vector" pool) because searchKnowledge queries the shared embeddings table via
-  // HNSW approximate search. Under parallel load, rows written by other files can
-  // crowd these two out of the ANN candidate pool — a structural constraint of
-  // approximate nearest-neighbor indexes, not a bug. The project-scoping below
-  // narrows the search but cannot fully isolate because searchKnowledge's projectId
-  // filter includes global rows; serialization is the primary fix.
+  // searchKnowledge dedupes identical content across refs, so the stale row uses
+  // withRef(content, "stale") to avoid deduping while SharedVectorEmbedder gives
+  // both rows the exact same vector (distance 0 to the query).
+  const sharedEmb = new SharedVectorEmbedder(1024);
   const uniq = `run-${Date.now()}-${Math.round(performance.now() * 1000)}`;
   const project = await createProject({ key: `ks-${uniq}`, name: "KS" });
   const content = `# Recency ${uniq}\nidentical content for decay comparison.`;
   const fresh = `${project.id}:fresh-${uniq}.md`;
   const stale = `${project.id}:stale-${uniq}.md`;
-  await upsertVaultFile(fresh, content, emb);
-  await upsertVaultFile(stale, `${content} (archived)`, emb);
-  await db.update(embeddings)
-    .set({ embedding: sql`(select embedding from embeddings where source_ref = ${fresh} limit 1)` })
-    .where(eq(embeddings.sourceRef, stale));
-  // 30 days, not 300. Decay is 1/(1 + age_days/90), so 300 days scores 0.23x and
-  // the stale row gets re-ranked out of the final top-20 by any fresher rows other
-  // test files write mid-run — that is what made this fail intermittently, on a
-  // fresh CI database too. 30 days gives 0.75x: comfortably inside the window and
-  // still strictly below the fresh copy, which is what the test is actually about.
+  await upsertVaultFile(fresh, content, sharedEmb);
+  await upsertVaultFile(stale, withRef(content, "stale"), sharedEmb);
   await db.update(embeddings)
     .set({ createdAt: new Date(Date.now() - 30 * 86400_000) })
     .where(eq(embeddings.sourceRef, stale));
 
-  const hits = await searchKnowledge(content, { limit: 20, projectId: project.id }, emb);
+  const hits = await searchKnowledge(content, { limit: 20, projectId: project.id }, sharedEmb);
   const freshHit = hits.find((h) => h.sourceRef === fresh);
   const staleHit = hits.find((h) => h.sourceRef === stale);
   expect(freshHit).toBeDefined();

@@ -67,6 +67,7 @@ export async function recall(
     .where(and(eq(notes.kind, "rule"), activeStatus, sourceConfidenceFilter, isNull(notes.deletedAt), scope, domainMatch))
     .orderBy(desc(notes.createdAt)).limit(MAX_RULES);
 
+  // Recall opts out of the relevance floor on purpose: it bounds output by limit and character budget.
   const hits = await searchKnowledge(query, { limit: opts.limit ?? 10, projectId: opts.projectId ?? undefined, caller: "recall", minScore: -1 }, embedder);
   // Note-kind hits may carry non-uuid refs (other indexers use "note" with
   // their own ref scheme); only real note ids can be joined back to notes.

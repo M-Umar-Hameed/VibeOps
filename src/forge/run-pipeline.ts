@@ -24,7 +24,7 @@ import { StaleVersionError } from "../services/errors.js";
 import { listActors } from "../services/actors.js";
 import { captureMemory, reportTail } from "../services/memory-capture.js";
 import { type Ticket } from "../db/schema.js";
-import { resolveChecks, runChecks, formatChecks, selectChecks, filterCheckOutputToChanged } from "./checks.js";
+import { resolveChecks, runChecks, formatChecks, selectChecks, filterCheckOutputToChanged, environmentFailure, resolveRequiredTools, missingRequiredTools } from "./checks.js";
 import { declaredFullPaths, overlappingDeclared, plannedFiles, missingPlannedFiles } from "./gate.js";
 import { type Run, type Stage, append, enterStage, recordSpawn, setCause, settle, bounce, setStatus, activeRuns } from "./run-state.js";
 import { track, noteAccount, modelOf, applyVerification } from "./run-agents.js";
@@ -183,7 +183,7 @@ export async function pipeline(
   if (resumeStage === "review") {
     run.stage = "review";
     const comments = await listComments(ticket.id);
-    const plan = [...comments].reverse().find(isAdminPlan)?.body ?? "";
+    const plan = run.fastPath ? (ticket.body ?? "") : ([...comments].reverse().find(isAdminPlan)?.body ?? "");
     const report = [...comments].reverse().find((c) => c.kind === "report")?.body ?? "";
     // ponytail: resume-to-review reuses the stale plan without passing
     // change-request comments as amendments (see reviewStage caller below).
@@ -194,10 +194,11 @@ export async function pipeline(
     append(run, `\n=== FORGE resume: straight to review (existing sandbox) ===\n`);
     const resumeSkills = selectSkills(plan, agents.review.skillAllowlist);
     if (resumeSkills.names.length) append(run, `\nforge: skills attached: ${resumeSkills.names.join(", ")}\n`);
-    return reviewStage(run, actorId, agents.review, workdir, sandbox, ticket, plan, report, styleSetting, config, undefined, resumeSkills.bodies, operatorEvidence);
+    return reviewStage(run, actorId, agents.review, workdir, sandbox, ticket, plan, report, styleSetting, config, undefined, resumeSkills.bodies, operatorEvidence, run.fastPath);
   }
 
   const allComments = await listComments(ticket.id);
+  const fastPath = run.fastPath === true;
   const planCommentIndex = allComments.map(isAdminPlan).lastIndexOf(true);
   const recentComments = planCommentIndex === -1 ? allComments : allComments.slice(planCommentIndex + 1);
   // Include ALL human comments (kind "comment") written since the last plan;
@@ -230,20 +231,20 @@ export async function pipeline(
   const priorPlan = planCommentIndex === -1 ? "" : allComments[planCommentIndex].body;
   // Rework (and interrupted-run resume) are scoped to review findings: resumeStage
   // "work" keeps the existing plan even if the spec changed since.
-  const specChanged = planCommentIndex !== -1 && !!priorPlan.trim() && ticket.status !== "open" && resumeStage !== "work"
+  const specChanged = !fastPath && planCommentIndex !== -1 && !!priorPlan.trim() && ticket.status !== "open" && resumeStage !== "work"
     && await specEditedSince(ticket.id, allComments[planCommentIndex].createdAt, stripGateDirectives(priorPlan));
   if (specChanged) append(run, `=== FORGE ticket title/body changed since the last plan: re-planning ===\n`);
-  const planRegenerated = ticket.status === "open" || !priorPlan.trim() || specChanged;
+  const planRegenerated = !fastPath && (ticket.status === "open" || !priorPlan.trim() || specChanged);
   if (planRegenerated) {
     enterStage(run, "plan");
     append(run, `=== FORGE plan (${run.agents.plan}) ===\n`);
     const knowledge = await getKnowledgeSafe(knowledgeQuery(ticket), ticket.projectId);
     const memory = await getMemorySafe(ticket.title, ticket.projectId);
-    const isSlm = isSlmWorker(run.agents.work, modelOf(run.agents.work));
+    const isSlm = isSlmWorker(run.agents.work, modelOf(run.agents.work), config.agents);
     let sizingClause = "";
     let sizingTooBig = false;
     if (isSlm) {
-      const sizing = await evaluateTaskSizing(ticket, priorPlan, run.agents.work, modelOf(run.agents.work));
+      const sizing = await evaluateTaskSizing(ticket, priorPlan, run.agents.work, modelOf(run.agents.work), config.agents);
       sizingTooBig = sizing.isTooBig;
       sizingClause = atomicDirective(sizing);
       if (sizing.isTooBig) {
@@ -311,7 +312,12 @@ export async function pipeline(
       }
     }
   } else {
-    plan = priorPlan;
+    if (fastPath) {
+      append(run, "=== FORGE fast path: plan stage skipped, ticket body is the plan ===\n");
+      plan = ticket.body ?? "";
+    } else {
+      plan = priorPlan;
+    }
   }
 
   // Bounce before the work stage when the plan names a protected path the ticket
@@ -347,6 +353,17 @@ export async function pipeline(
   // work — claim, then run inside the sandbox
   enterStage(run, "work");
   append(run, `\n=== FORGE work (${run.agents.work}) ===\n`);
+  const baseChecks = resolveChecks(await getSetting(`forge.checks.${ticket.projectId}`), workdir, await getSetting("forge.checks"));
+  const baseCheckCmds = baseChecks.map((c) => typeof c === "string" ? c : c.cmd);
+  const requiredTools = resolveRequiredTools(await getSetting("forge.requiredTools"), workdir, baseCheckCmds);
+  const missingTools = missingRequiredTools(workdir, requiredTools);
+  if (missingTools.length) {
+    const msg = `environment failure: base dependencies missing: ${missingTools.join(", ")}`;
+    append(run, `\nforge: ${msg}\n`);
+    await bounce(run, actorId, msg, "Run npm install in the base repo, then Resume.");
+    setCause(run, "environment", msg);
+    return settle(run, "failed");
+  }
   ticket = await setStatus(actorId, ticket.id, "in_progress");
   const { frontendDeps, depsDirs, minFreeBytes } = await depsConfig(ticket.projectId);
   const existed = sandboxExists(ticket.id);
@@ -526,7 +543,7 @@ export async function pipeline(
   };
 
   const stepModeSetting = await getSetting("forge.slmStepByStep");
-  const slmSteps = isSlmWorker(run.agents.work, modelOf(run.agents.work)) && !rework && stepModeSetting !== "false"
+  const slmSteps = isSlmWorker(run.agents.work, modelOf(run.agents.work), config.agents) && !rework && stepModeSetting !== "false"
     ? parsePlanSteps(plan)
     : [];
 
@@ -626,18 +643,22 @@ export async function pipeline(
       const results = await runChecks(preChecks, sandbox);
       const failed = results.filter((r) => r.code !== 0);
       if (failed.length > 0) {
-        append(run, `\nforge: pre-review check failed (${failed.length} check(s)); running local rework retry before review\n`);
-        const preCheckOutput = filterCheckOutputToChanged(formatChecks(results), changedBeforePre);
-        await retryWork("pre-review", composeWorkPrompt({
-          ticket, plan, knowledge, workdir: sandbox, memory,
-          skills: selectedSkills.bodies,
-          allowedCommands: (await loadWall(ticket.projectId, true, sandbox)).allowed,
-          checks: preChecks,
-          rework: {
-            findings: "Fix failing checks before supervisor review.",
-            failingCheckOutput: preCheckOutput,
-          },
-        }), `${ticket.title} (pre-review fix)`);
+        if (environmentFailure(failed)) {
+          append(run, `\nforge: pre-review check could not run (environment); skipping worker retry\n`);
+        } else {
+          append(run, `\nforge: pre-review check failed (${failed.length} check(s)); running local rework retry before review\n`);
+          const preCheckOutput = filterCheckOutputToChanged(formatChecks(results), changedBeforePre);
+          await retryWork("pre-review", composeWorkPrompt({
+            ticket, plan, knowledge, workdir: sandbox, memory,
+            skills: selectedSkills.bodies,
+            allowedCommands: (await loadWall(ticket.projectId, true, sandbox)).allowed,
+            checks: preChecks,
+            rework: {
+              findings: "Fix failing checks before supervisor review.",
+              failingCheckOutput: preCheckOutput,
+            },
+          }), `${ticket.title} (pre-review fix)`);
+        }
       }
     }
   }
@@ -653,7 +674,7 @@ export async function pipeline(
   const report = crashed
     ? `WORKER CRASHED before finishing (${crashed}). The diff may be incomplete: check every plan step and acceptance criterion against the diff, not against the report; FAIL if any step is missing.\n\n${workReport}`
     : workReport;
-  return reviewStage(run, actorId, agents.review, workdir, sandbox, ticket, plan, report, styleSetting, config, amendments, selectSkills(plan, agents.review.skillAllowlist).bodies, operatorEvidence);
+  return reviewStage(run, actorId, agents.review, workdir, sandbox, ticket, plan, report, styleSetting, config, amendments, selectSkills(plan, agents.review.skillAllowlist).bodies, operatorEvidence, fastPath);
 }
 
 // Known-benign SDK worker errors: matched only on the supervisor marker lines from invoke-sdk.ts, never worker text.

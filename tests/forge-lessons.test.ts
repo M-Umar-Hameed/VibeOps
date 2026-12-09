@@ -4,7 +4,8 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { execFileSync } from "node:child_process";
-import { getLessons, setLessons, lessonsClause, harvestLessons, getLessonsEndpointStatus, resetLessonsEndpointStatus, LESSONS_CAP, capLessons } from "../src/forge/lessons.js";
+import { getLessons, setLessons, getCandidates, promoteCandidate, rejectCandidate, lessonsClause, harvestLessons, getLessonsEndpointStatus, resetLessonsEndpointStatus, LESSONS_CAP, capLessons } from "../src/forge/lessons.js";
+import { NotFoundError, ConflictError } from "../src/services/errors.js";
 import { startPipeline, awaitRun } from "../src/forge/runs.js";
 import { createActor } from "../src/services/actors.js";
 import { createProject } from "../src/services/projects.js";
@@ -94,7 +95,7 @@ describe("harvestLessons", () => {
     expect(res).toBeUndefined();
   });
 
-  it("distills a lesson from review findings and appends to prompt-lessons note", async () => {
+  it("distills a lesson from review findings and appends to prompt-lessons-candidates note", async () => {
     const { actor } = await createActor({ name: uniq("lessons-actor"), kind: "human" });
     const project = await mkProject();
     const res = await harvestLessons(actor.id, {
@@ -103,10 +104,11 @@ describe("harvestLessons", () => {
       status: "rejected",
       reviewFindings: "Critical: filterClaudeStderr was not exported for unit tests",
     });
-    const lessons = await getLessons(project.id);
+    const candidates = await getCandidates(project.id);
     if (res) {
-      expect(lessons).toContain(res);
+      expect(candidates.some((c) => c.includes(res))).toBe(true);
     }
+    expect(await getLessons(project.id)).toBe("");
   });
 
   it("isolates harvested lessons to the target project", async () => {
@@ -126,8 +128,112 @@ describe("harvestLessons", () => {
         reviewFindings: "Critical: x",
       });
       expect(res).toBe(uniqueLesson);
-      expect(await getLessons(projA.id)).toContain(uniqueLesson);
-      expect(await getLessons(projB.id)).not.toContain(uniqueLesson);
+      expect((await getCandidates(projA.id)).some((c) => c.includes(uniqueLesson))).toBe(true);
+      expect(await getCandidates(projB.id)).toEqual([]);
+      expect(await getLessons(projA.id)).toBe("");
+    } finally {
+      vi.restoreAllMocks();
+    }
+  });
+
+  it("harvest writes to candidates, not live, and dedupes against live", async () => {
+    const { actor } = await createActor({ name: uniq("lessons-actor"), kind: "human" });
+    const project = await mkProject();
+    const liveLesson = `Already live ${uniq("lesson")}`;
+    await setLessons(actor.id, project.id, `- ${liveLesson}`);
+
+    vi.spyOn(globalThis, "fetch").mockResolvedValue({
+      ok: true,
+      json: async () => ({ choices: [{ text: liveLesson }] }),
+    } as Response);
+    try {
+      const res = await harvestLessons(actor.id, {
+        projectId: project.id,
+        ticketTitle: "T",
+        status: "rejected",
+        reviewFindings: "Critical: x",
+      });
+      expect(res).toBe(liveLesson);
+      expect(await getCandidates(project.id)).toEqual([]);
+      expect(await getLessons(project.id)).toBe(`- ${liveLesson}`);
+    } finally {
+      vi.restoreAllMocks();
+    }
+  });
+
+  it("lessonsClause stays empty while only candidates exist", async () => {
+    const { actor } = await createActor({ name: uniq("lessons-actor"), kind: "human" });
+    const project = await mkProject();
+    vi.spyOn(globalThis, "fetch").mockResolvedValue({
+      ok: true,
+      json: async () => ({ choices: [{ text: "Candidate only rule" }] }),
+    } as Response);
+    try {
+      await harvestLessons(actor.id, {
+        projectId: project.id,
+        ticketTitle: "T",
+        status: "rejected",
+        reviewFindings: "Critical: x",
+      });
+      expect((await getCandidates(project.id)).length).toBe(1);
+      expect(lessonsClause(await getLessons(project.id))).toBe("");
+    } finally {
+      vi.restoreAllMocks();
+    }
+  });
+
+  it("promoteCandidate moves the line to live and preserves remaining candidate order", async () => {
+    const { actor } = await createActor({ name: uniq("lessons-actor"), kind: "human" });
+    const project = await mkProject();
+    vi.spyOn(globalThis, "fetch")
+      .mockResolvedValueOnce({ ok: true, json: async () => ({ choices: [{ text: "First rule" }] }) } as Response)
+      .mockResolvedValueOnce({ ok: true, json: async () => ({ choices: [{ text: "Second rule" }] }) } as Response)
+      .mockResolvedValueOnce({ ok: true, json: async () => ({ choices: [{ text: "Third rule" }] }) } as Response);
+    try {
+      await harvestLessons(actor.id, { projectId: project.id, ticketTitle: "T1", status: "rejected", reviewFindings: "x" });
+      await harvestLessons(actor.id, { projectId: project.id, ticketTitle: "T2", status: "rejected", reviewFindings: "x" });
+      await harvestLessons(actor.id, { projectId: project.id, ticketTitle: "T3", status: "rejected", reviewFindings: "x" });
+
+      const result = await promoteCandidate(actor.id, project.id, 1, "- Second rule");
+      expect(result.line).toBe("- Second rule");
+      expect(await getLessons(project.id)).toBe("- Second rule");
+      expect(await getCandidates(project.id)).toEqual(["- First rule", "- Third rule"]);
+    } finally {
+      vi.restoreAllMocks();
+    }
+  });
+
+  it("rejectCandidate removes the line and leaves live empty", async () => {
+    const { actor } = await createActor({ name: uniq("lessons-actor"), kind: "human" });
+    const project = await mkProject();
+    vi.spyOn(globalThis, "fetch").mockResolvedValue({
+      ok: true,
+      json: async () => ({ choices: [{ text: "Bad rule" }] }),
+    } as Response);
+    try {
+      await harvestLessons(actor.id, { projectId: project.id, ticketTitle: "T", status: "rejected", reviewFindings: "x" });
+      const result = await rejectCandidate(actor.id, project.id, 0);
+      expect(result.line).toBe("- Bad rule");
+      expect(await getCandidates(project.id)).toEqual([]);
+      expect(await getLessons(project.id)).toBe("");
+    } finally {
+      vi.restoreAllMocks();
+    }
+  });
+
+  it("promoteCandidate and rejectCandidate throw NotFoundError on out-of-range index and ConflictError on line mismatch", async () => {
+    const { actor } = await createActor({ name: uniq("lessons-actor"), kind: "human" });
+    const project = await mkProject();
+    vi.spyOn(globalThis, "fetch").mockResolvedValue({
+      ok: true,
+      json: async () => ({ choices: [{ text: "Only rule" }] }),
+    } as Response);
+    try {
+      await harvestLessons(actor.id, { projectId: project.id, ticketTitle: "T", status: "rejected", reviewFindings: "x" });
+      await expect(promoteCandidate(actor.id, project.id, 5)).rejects.toThrow(NotFoundError);
+      await expect(rejectCandidate(actor.id, project.id, -1)).rejects.toThrow(NotFoundError);
+      await expect(promoteCandidate(actor.id, project.id, 0, "- Wrong rule")).rejects.toThrow(ConflictError);
+      await expect(rejectCandidate(actor.id, project.id, 0, "- Wrong rule")).rejects.toThrow(ConflictError);
     } finally {
       vi.restoreAllMocks();
     }

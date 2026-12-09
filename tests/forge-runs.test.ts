@@ -1949,9 +1949,14 @@ const file2 = "run2-output.txt";
     expect(sandboxExists(t2.id)).toBe(true);
   });
 
+  function seedPkgs(dir: string, n = 5): void {
+    mkdirSync(dir, { recursive: true });
+    for (let i = 0; i < n; i++) mkdirSync(join(dir, `pkg-${i}`), { recursive: true });
+  }
+
   it("deps leak through shared node_modules fails the run and reverts the base", async () => {
     // Create node_modules in the base workdir so linkDeps will link it
-    mkdirSync(join(workdir, "node_modules"), { recursive: true });
+    seedPkgs(join(workdir, "node_modules"));
     writeFileSync(join(workdir, "node_modules", "marker.txt"), "base\n");
 
     const { actorId, ticket } = await seedTicket("Deps leak test");
@@ -1990,6 +1995,7 @@ const file2 = "run2-output.txt";
   }, 20_000);
 
   it("write to node_modules/<package>/index.js during work still fails the run", async () => {
+    seedPkgs(join(workdir, "node_modules"));
     mkdirSync(join(workdir, "node_modules", ".vite"), { recursive: true });
     const pkg = join(workdir, "node_modules", "some-pkg");
     mkdirSync(pkg, { recursive: true });
@@ -2014,7 +2020,7 @@ const file2 = "run2-output.txt";
   }, 20_000);
 
   it("deps leak in app/node_modules without frontendDeps prints the setting hint", async () => {
-    mkdirSync(join(workdir, "app", "node_modules"), { recursive: true });
+    seedPkgs(join(workdir, "app", "node_modules"));
     writeFileSync(join(workdir, "app", "node_modules", "marker.txt"), "base\n");
 
     const { actorId, ticket } = await seedTicket("Deps leak test app deps");
@@ -2033,7 +2039,7 @@ const file2 = "run2-output.txt";
   });
 
   it("deps leak in app/node_modules WITH frontendDeps omits the setting hint", async () => {
-    mkdirSync(join(workdir, "app", "node_modules"), { recursive: true });
+    seedPkgs(join(workdir, "app", "node_modules"));
     writeFileSync(join(workdir, "app", "node_modules", "marker.txt"), "base\n");
 
     const { actorId, ticket } = await seedTicket("Deps leak test app deps enabled");
@@ -2055,7 +2061,7 @@ const file2 = "run2-output.txt";
 
   it("deps leak in ROOT node_modules without frontendDeps does NOT print the hint", async () => {
     // ROOT leak with frontendDeps unset
-    mkdirSync(join(workdir, "node_modules"), { recursive: true });
+    seedPkgs(join(workdir, "node_modules"));
     writeFileSync(join(workdir, "node_modules", "marker.txt"), "base\n");
 
     const { actorId, ticket } = await seedTicket("Deps leak test root");
@@ -2074,7 +2080,7 @@ const file2 = "run2-output.txt";
   });
 
   it("per-project forge.depsDirs: deps leak in site/node_modules fails the run", async () => {
-    mkdirSync(join(workdir, "site", "node_modules"), { recursive: true });
+    seedPkgs(join(workdir, "site", "node_modules"));
     writeFileSync(join(workdir, "site", "node_modules", "marker.txt"), "base\n");
 
     const { actorId, ticket } = await seedTicket("Deps leak site");
@@ -2115,8 +2121,23 @@ const file2 = "run2-output.txt";
     expect(await hasCommitsToPromote(workdir, ticket.id)).toBe(true);
   }, 20_000);
 
-  it("deps leak WIP-commits the sandbox edits before failing", async () => {
+  it("empty base node_modules at work start fails with deps_missing", async () => {
     mkdirSync(join(workdir, "node_modules"), { recursive: true });
+    const { actorId, ticket } = await seedTicket("Empty base node_modules");
+    setScript("plan,work,review-pass", true);
+    const { runId } = await startPipeline(actorId, relayConfig(), {
+      ticketId: ticket.id, planAgent: "fake", workAgent: "fake", reviewAgent: "fake",
+    });
+    await awaitRun(runId);
+
+    const output = getRunOutput(runId, 0);
+    expect(output?.status).toBe("failed");
+    expect((await waitForPersistedRun(runId)).cause).toBe("deps_missing");
+    expect(sandboxExists(ticket.id)).toBe(false);
+  });
+
+  it("deps leak WIP-commits the sandbox edits before failing", async () => {
+    seedPkgs(join(workdir, "node_modules"));
     writeFileSync(join(workdir, "node_modules", "marker.txt"), "base\n");
 
     const { actorId, ticket } = await seedTicket("Deps leak WIP commit");

@@ -1,0 +1,81 @@
+import { describe, it, expect, vi } from "vitest";
+import { randomUUID } from "node:crypto";
+import { app } from "../src/api/app.js";
+import { createActor } from "../src/services/actors.js";
+import { createProject } from "../src/services/projects.js";
+import { harvestLessons, getLessons, getCandidates } from "../src/forge/lessons.js";
+
+const uniq = (p: string) => `${p}-${Date.now()}-${randomUUID().slice(0, 8)}`;
+
+describe("forge lessons API", () => {
+  it("GET lists candidates, POST promote moves line, POST reject deletes it, and validates inputs", async () => {
+    const { actor: admin, apiKey: adminKey } = await createActor({ name: uniq("fl-admin"), kind: "human", role: "admin" });
+    const { apiKey: memberKey } = await createActor({ name: uniq("fl-member"), kind: "human", role: "member" });
+    const project = await createProject({ key: uniq("fl-proj"), name: "FL" });
+
+    const adminH = { Authorization: `Bearer ${adminKey}`, "Content-Type": "application/json" };
+    const memberH = { Authorization: `Bearer ${memberKey}`, "Content-Type": "application/json" };
+
+    let n = 0;
+    const origFetch = globalThis.fetch;
+    vi.spyOn(globalThis, "fetch").mockImplementation(async (url, init) => {
+      if (String(url).includes("8086")) {
+        n++;
+        return { ok: true, json: async () => ({ choices: [{ text: n === 1 ? "Rule A" : "Rule B" }] }) } as Response;
+      }
+      return origFetch(url, init);
+    });
+    try {
+      await harvestLessons(admin.id, { projectId: project.id, ticketTitle: "T1", status: "rejected", reviewFindings: "x" });
+      await harvestLessons(admin.id, { projectId: project.id, ticketTitle: "T2", status: "rejected", reviewFindings: "x" });
+    } finally {
+      vi.restoreAllMocks();
+    }
+
+    // Member gets 403 on all three routes
+    for (const [path, init] of [
+      [`/forge/lessons/candidates?projectId=${project.id}`, { headers: memberH }],
+      ["/forge/lessons/promote", { method: "POST", headers: memberH, body: JSON.stringify({ projectId: project.id, index: 0 }) }],
+      ["/forge/lessons/reject", { method: "POST", headers: memberH, body: JSON.stringify({ projectId: project.id, index: 0 }) }],
+    ] as const) {
+      const res = await app.request(path, init);
+      expect(res.status).toBe(403);
+      expect(await res.json()).toEqual({ error: "forbidden" });
+    }
+
+    // GET lists candidates
+    const listRes = await app.request(`/forge/lessons/candidates?projectId=${project.id}`, { headers: adminH });
+    expect(listRes.status).toBe(200);
+    expect(await listRes.json()).toEqual({ candidates: ["- Rule A", "- Rule B"], live: "" });
+
+    // Bad UUID / index -> 400
+    expect((await app.request("/forge/lessons/candidates?projectId=not-a-uuid", { headers: adminH })).status).toBe(400);
+    expect((await app.request("/forge/lessons/promote", { method: "POST", headers: adminH, body: JSON.stringify({ projectId: "bad", index: 0 }) })).status).toBe(400);
+    expect((await app.request("/forge/lessons/promote", { method: "POST", headers: adminH, body: JSON.stringify({ projectId: project.id, index: -1 }) })).status).toBe(400);
+    expect((await app.request("/forge/lessons/reject", { method: "POST", headers: adminH, body: JSON.stringify({ projectId: project.id, index: 1.5 }) })).status).toBe(400);
+
+    // Out-of-range index -> 404
+    expect((await app.request("/forge/lessons/promote", { method: "POST", headers: adminH, body: JSON.stringify({ projectId: project.id, index: 99 }) })).status).toBe(404);
+    expect((await app.request("/forge/lessons/reject", { method: "POST", headers: adminH, body: JSON.stringify({ projectId: project.id, index: 99 }) })).status).toBe(404);
+
+    // Promote moves line 0
+    const promoteRes = await app.request("/forge/lessons/promote", {
+      method: "POST",
+      headers: adminH,
+      body: JSON.stringify({ projectId: project.id, index: 0, line: "- Rule A" }),
+    });
+    expect(promoteRes.status).toBe(200);
+    expect(await getLessons(project.id)).toBe("- Rule A");
+    expect(await getCandidates(project.id)).toEqual(["- Rule B"]);
+
+    // Reject deletes remaining line
+    const rejectRes = await app.request("/forge/lessons/reject", {
+      method: "POST",
+      headers: adminH,
+      body: JSON.stringify({ projectId: project.id, index: 0 }),
+    });
+    expect(rejectRes.status).toBe(200);
+    expect(await getCandidates(project.id)).toEqual([]);
+    expect(await getLessons(project.id)).toBe("- Rule A");
+  });
+});

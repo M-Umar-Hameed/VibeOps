@@ -506,17 +506,21 @@ export function projectVisibleWhere(projectId: string) {
   return dsql`(${projectScopeWhere(projectId)} OR ${globalScopeWhere()})`;
 }
 
+// ponytail: fixed floor, not per-embedder (unmeasured for both all-MiniLM-L6-v2 and voyage-code-3; tune on real data). Ceiling: a different embedder shifts the scale. Upgrade: calibrate per embedder.model and store it in settings.
+export const MIN_SCORE = 0.35;
+
 export async function searchKnowledge(
   query: string,
-  opts: { limit?: number; projectId?: string; caller?: string } = {},
+  opts: { limit?: number; projectId?: string; caller?: string; minScore?: number } = {},
   embedder: Embedder = getEmbedder(),
 ): Promise<{ content: string; sourceKind: string; sourceRef: string; score: number; citation: string; createdAt: string }[]> {
   const [qv] = await embedder.embed([query]);
   const limit = opts.limit ?? 5;
+  const minScore = opts.minScore ?? MIN_SCORE;
   const lit = vecLiteral(qv);
   const scope = opts.projectId
     ? dsql`AND ${projectVisibleWhere(opts.projectId)}`
-    : dsql``;
+    : dsql`AND (project_id IS NULL OR project_id NOT IN (select id from projects where left(key, 7) = 'replay-'))`;
   // Cosine distance; filter to active dim so mixed-dim rows never compare.
   // SET LOCAL needs the same connection as the query, hence the transaction.
   // ef_search 100 (default 40): the dim filter runs AFTER the ANN scan, so
@@ -539,6 +543,7 @@ export async function searchKnowledge(
       order by embedding <=> ${lit}::vector
       limit ${limit * 4}
     ) candidates
+    where 1 - cosine_distance >= ${minScore}
     order by score desc
     limit ${limit * 2}`);
   });

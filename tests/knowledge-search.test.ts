@@ -1,8 +1,8 @@
 import { expect, test } from "vitest";
-import { eq } from "drizzle-orm";
+import { eq, sql } from "drizzle-orm";
 import { FakeEmbedder } from "../src/knowledge/embedder.js";
 import { SharedVectorEmbedder, withRef } from "./helpers/shared-vector-embedder.js";
-import { upsertVaultFile, upsertSourceDoc, searchKnowledge } from "../src/services/knowledge.js";
+import { upsertVaultFile, upsertSourceDoc, searchKnowledge, MIN_SCORE } from "../src/services/knowledge.js";
 import { db } from "../src/db/client.js";
 import { embeddings } from "../src/db/schema.js";
 import { createActor } from "../src/services/actors.js";
@@ -100,4 +100,18 @@ test("searchKnowledge dedupes identical content across refs", async () => {
   const hits = await searchKnowledge(content, { limit: 20 }, emb);
   const matching = hits.filter((h) => h.content.includes(marker));
   expect(matching).toHaveLength(1);
+});
+
+test("results below MIN_SCORE are dropped", async () => {
+  expect(MIN_SCORE).toBe(0.35);
+  const uniq = `floor-${Date.now()}-${Math.random()}`;
+  const contentA = `Alpha document ${uniq}`;
+  const refA = `floor-ref-${uniq}`;
+  await upsertSourceDoc("session", refA, contentA, emb);
+
+  const unrelated = await searchKnowledge(`Completely unrelated query ${uniq}`, { limit: 20 }, emb);
+  expect(unrelated.some((h) => h.sourceRef === refA)).toBe(false);
+
+  const matched = await searchKnowledge(contentA, { limit: 20 }, emb);
+  expect(matched.some((h) => h.sourceRef === refA)).toBe(true);
 });

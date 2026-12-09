@@ -6,6 +6,8 @@ import { saveNote } from "../src/services/notes.js";
 import { app } from "../src/api/app.js";
 import { SharedVectorEmbedder, withRef } from "./helpers/shared-vector-embedder.js";
 import { createActor } from "../src/services/actors.js";
+import { db } from "../src/db/client.js";
+import { sql as dsql } from "drizzle-orm";
 
 // Identical content is deduped across refs in searchKnowledge, so each ref gets
 // a distinct @@ref suffix while SharedVectorEmbedder hashes only the shared prefix.
@@ -32,6 +34,11 @@ async function seed() {
   const vault = `vis-vault-${k}.md`;
   await upsertSourceDoc("vault", vault, withRef(shared, vault), emb);
   const refs = [sessA, sessB, sessNull, gNote.id, aNote.id, vault];
+  const [sharedVec] = await emb.embed([shared]);
+  const lit = `[${sharedVec.join(",")}]`;
+  for (const ref of refs) {
+    await db.execute(dsql`update embeddings set embedding = ${lit}::vector where source_ref = ${ref}`);
+  }
   return { shared, A, sessA, sessB, sessNull, gNote: gNote.id, aNote: aNote.id, vault, refs };
 }
 
@@ -87,4 +94,26 @@ test("GET /knowledge/sessions with and without project", async () => {
   expect(allRes.status).toBe(200);
   const all = (await allRes.json() as { ref: string }[]).map(d => d.ref);
   for (const r of [s.sessA, s.sessB, s.sessNull]) expect(all).toContain(r);
+});
+
+test("unscoped search excludes replay-* projects; scoped search keeps them", async () => {
+  const k = randomUUID();
+  const content = `# ReplayExclusion ${k}\nunique content for replay exclusion`;
+  const replay = await createProject({ key: `replay-${k}`, name: "Replay" });
+  const real = await createProject({ key: `real-${k}`, name: "Real" });
+  const replayRef = `replay-sess-${k}`;
+  const realRef = `real-sess-${k}`;
+  await upsertSourceDoc("session", replayRef, content, emb, undefined, replay.id);
+  await upsertSourceDoc("session", realRef, content, emb, undefined, real.id);
+
+  const unscoped = (await searchKnowledge(content, { limit: 20 }, emb)).map((h) => h.sourceRef);
+  expect(unscoped).toContain(realRef);
+  expect(unscoped).not.toContain(replayRef);
+
+  const scopedReplay = (await searchKnowledge(content, { limit: 20, projectId: replay.id }, emb)).map((h) => h.sourceRef);
+  expect(scopedReplay).toContain(replayRef);
+
+  const scopedReal = (await searchKnowledge(content, { limit: 20, projectId: real.id }, emb)).map((h) => h.sourceRef);
+  expect(scopedReal).toContain(realRef);
+  expect(scopedReal).not.toContain(replayRef);
 });

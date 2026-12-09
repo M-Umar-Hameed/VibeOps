@@ -1,12 +1,12 @@
 import { expect, test } from "vitest";
-import { eq } from "drizzle-orm";
+import { eq, sql } from "drizzle-orm";
 import { FakeEmbedder } from "../src/knowledge/embedder.js";
 import { SharedVectorEmbedder, withRef } from "./helpers/shared-vector-embedder.js";
-import { upsertVaultFile, upsertSourceDoc, searchKnowledge } from "../src/services/knowledge.js";
+import { upsertVaultFile, upsertSourceDoc, searchKnowledge, MIN_SCORE } from "../src/services/knowledge.js";
 import { db } from "../src/db/client.js";
 import { embeddings } from "../src/db/schema.js";
 import { createActor } from "../src/services/actors.js";
-import { saveNote } from "../src/services/notes.js";
+import { saveNote, noteIndexText } from "../src/services/notes.js";
 import { createProject } from "../src/services/projects.js";
 
 const emb = new FakeEmbedder(1024);
@@ -100,4 +100,74 @@ test("searchKnowledge dedupes identical content across refs", async () => {
   const hits = await searchKnowledge(content, { limit: 20 }, emb);
   const matching = hits.filter((h) => h.content.includes(marker));
   expect(matching).toHaveLength(1);
+});
+
+test("results below MIN_SCORE are dropped", async () => {
+  expect(MIN_SCORE).toBe(0.35);
+  const uniq = `floor-${Date.now()}-${Math.random()}`;
+  const contentA = `Alpha document ${uniq}`;
+  const refA = `floor-ref-${uniq}`;
+  await upsertSourceDoc("session", refA, contentA, emb);
+
+  const unrelated = await searchKnowledge(`Completely unrelated query ${uniq}`, { limit: 20 }, emb);
+  expect(unrelated.some((h) => h.sourceRef === refA)).toBe(false);
+
+  const matched = await searchKnowledge(contentA, { limit: 20 }, emb);
+  expect(matched.some((h) => h.sourceRef === refA)).toBe(true);
+});
+
+test("owner decision ranks above session chunk with equal raw score", async () => {
+  const sharedEmb = new SharedVectorEmbedder(1024);
+  const uniq = `prov-sess-${Date.now()}-${Math.random()}`;
+  const { actor: human } = await createActor({ name: `human-${uniq}`, kind: "human" });
+  const note = await saveNote(
+    human.id,
+    { body: `Owner decision ${uniq}`, scope: "global", kind: "decision" },
+    sharedEmb,
+  );
+  const sessionRef = `sess-ref-${uniq}`;
+  await upsertSourceDoc("session", sessionRef, withRef(noteIndexText(note), "s"), sharedEmb);
+
+  const hits = await searchKnowledge(noteIndexText(note), { limit: 20 }, sharedEmb);
+  const noteIdx = hits.findIndex((h) => h.sourceKind === "note" && h.sourceRef === note.id);
+  const sessIdx = hits.findIndex((h) => h.sourceKind === "session" && h.sourceRef === sessionRef);
+  expect(noteIdx).toBeGreaterThanOrEqual(0);
+  expect(sessIdx).toBeGreaterThanOrEqual(0);
+  expect(noteIdx).toBeLessThan(sessIdx);
+  expect(hits[noteIdx].score).toBeGreaterThan(hits[sessIdx].score);
+});
+
+test("provenance weights rank owner > agent > auto for equal raw score", async () => {
+  const sharedEmb = new SharedVectorEmbedder(1024);
+  const uniq = `prov-weights-${Date.now()}-${Math.random()}`;
+  const { actor: human } = await createActor({ name: `human-${uniq}`, kind: "human" });
+  const { actor: agent } = await createActor({ name: `agent-${uniq}`, kind: "agent" });
+
+  const ownerNote = await saveNote(
+    human.id,
+    { body: withRef(`Same decision ${uniq}`, "owner"), scope: "global", kind: "decision" },
+    sharedEmb,
+  );
+  const agentNote = await saveNote(
+    agent.id,
+    { body: withRef(`Same decision ${uniq}`, "agent"), scope: "global", kind: "decision" },
+    sharedEmb,
+  );
+  const autoNote = await saveNote(
+    human.id,
+    { body: withRef(`Same decision ${uniq}`, "auto"), scope: "global", kind: "decision", source: "auto" },
+    sharedEmb,
+  );
+
+  const hits = await searchKnowledge(`Same decision ${uniq}`, { limit: 20 }, sharedEmb);
+  const ownerIdx = hits.findIndex((h) => h.sourceRef === ownerNote.id);
+  const agentIdx = hits.findIndex((h) => h.sourceRef === agentNote.id);
+  const autoIdx = hits.findIndex((h) => h.sourceRef === autoNote.id);
+  expect(ownerIdx).toBeGreaterThanOrEqual(0);
+  expect(agentIdx).toBeGreaterThanOrEqual(0);
+  expect(autoIdx).toBeGreaterThanOrEqual(0);
+  expect(ownerIdx).toBeLessThan(agentIdx);
+  expect(agentIdx).toBeLessThan(autoIdx);
+  expect(hits[ownerIdx].score).toBeGreaterThan(hits[agentIdx].score);
+  expect(hits[agentIdx].score).toBeGreaterThan(hits[autoIdx].score);
 });

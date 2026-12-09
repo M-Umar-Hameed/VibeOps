@@ -67,7 +67,8 @@ export async function recall(
     .where(and(eq(notes.kind, "rule"), activeStatus, sourceConfidenceFilter, isNull(notes.deletedAt), scope, domainMatch))
     .orderBy(desc(notes.createdAt)).limit(MAX_RULES);
 
-  const hits = await searchKnowledge(query, { limit: opts.limit ?? 10, projectId: opts.projectId ?? undefined, caller: "recall" }, embedder);
+  // Recall opts out of the relevance floor on purpose: it bounds output by limit and character budget.
+  const hits = await searchKnowledge(query, { limit: opts.limit ?? 10, projectId: opts.projectId ?? undefined, caller: "recall", minScore: -1 }, embedder);
   // Note-kind hits may carry non-uuid refs (other indexers use "note" with
   // their own ref scheme); only real note ids can be joined back to notes.
   const noteIds = hits.filter((h) => h.sourceKind === "note" && UUID_RE.test(h.sourceRef)).map((h) => h.sourceRef);
@@ -112,12 +113,14 @@ function line(prefix: string, body: string): string {
 // Rules are never cut; knowledge is cut first, then decisions, until the block
 // fits. A truncated rule would be a wrong rule: once knowledge and decisions
 // are both exhausted, an over-long rules section is returned whole, uncut,
-// even past maxChars.
+// even past maxChars. Rules and decisions carry an optional (owner) or (auto)
+// provenance tag.
 export function formatRecall(r: Recall, maxChars = RECALL_MAX_CHARS): string {
   if (!r.rules.length && !r.decisions.length && !r.knowledge.length) return "";
   const head = `Memory (rules fire for: ${r.domains.length ? r.domains.join(", ") : "global only"}): evidence from prior work, verify against live state before acting;`;
-  const rules = r.rules.map((n) => line(n.domain ?? "global", n.body));
-  const decisions = r.decisions.map((n) => line(n.domain ?? "global", n.rationale ? `${n.body}. Rationale: ${n.rationale}` : n.body));
+  const tag = (n: Note) => (n.provenance === "owner" || n.provenance === "auto") ? ` (${n.provenance})` : "";
+  const rules = r.rules.map((n) => line(n.domain ?? "global", n.body) + tag(n));
+  const decisions = r.decisions.map((n) => line(n.domain ?? "global", n.rationale ? `${n.body}. Rationale: ${n.rationale}` : n.body) + tag(n));
   const knowledge = r.knowledge.map((h) => line(`${h.sourceKind} ${h.score.toFixed(2)} ${h.createdAt.slice(0, 10)}`, h.content.slice(0, 400)));
   const render = (d: string[], k: string[]) => [
     head,

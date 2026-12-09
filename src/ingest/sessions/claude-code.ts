@@ -15,6 +15,9 @@ import {
   isForgeAgentTranscript,
 } from "./session-project.js";
 
+const SYSTEM_REMINDER = /<system-reminder>[\s\S]*?(?:<\/system-reminder>|$)/g;
+function stripReminders(s: string): string { return s.replace(SYSTEM_REMINDER, "").trim(); }
+
 function extractText(raw: string): string {
   const out: string[] = [];
   for (const line of raw.split("\n")) {
@@ -22,13 +25,24 @@ function extractText(raw: string): string {
     try { d = JSON.parse(line); } catch { continue; }
     if (d?.type !== "user" && d?.type !== "assistant") continue;
     const content = d.message?.content;
-    if (typeof content === "string") { if (content.trim()) out.push(content.trim()); continue; }
+    if (typeof content === "string") {
+      const t = stripReminders(content);
+      if (t) out.push(t);
+      continue;
+    }
     if (!Array.isArray(content)) continue;
     for (const block of content) {
       // Bare-string array elements: no current format emits these; kept defensively.
       // Do NOT extend this to structured blocks — only {type:"text"} may pass below.
-      if (typeof block === "string") { if (block.trim()) out.push(block.trim()); continue; }
-      if (block?.type === "text" && typeof block.text === "string" && block.text.trim()) out.push(block.text.trim());
+      if (typeof block === "string") {
+        const t = stripReminders(block);
+        if (t) out.push(t);
+        continue;
+      }
+      if (block?.type === "text" && typeof block.text === "string") {
+        const t = stripReminders(block.text);
+        if (t) out.push(t);
+      }
     }
   }
   return out.join("\n\n");

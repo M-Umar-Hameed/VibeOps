@@ -201,3 +201,48 @@ test("recallBlock returns '' when nothing matches", async () => {
   // contract under test is the empty case, so assert shape not emptiness here:
   expect(typeof block).toBe("string");
 });
+
+test("saveNote derives provenance from actor kind, source, and explicit override", async () => {
+  const { actor: human } = await createActor({ name: uniq("human"), kind: "human" });
+  const { actor: agent } = await createActor({ name: uniq("agent"), kind: "agent" });
+
+  const ownerNote = await saveNote(human.id, { body: uniq("owner"), scope: "global" }, emb);
+  expect(ownerNote.provenance).toBe("owner");
+
+  const agentNote = await saveNote(agent.id, { body: uniq("agent"), scope: "global" }, emb);
+  expect(agentNote.provenance).toBe("agent");
+
+  const autoNote = await saveNote(human.id, { body: uniq("auto"), scope: "global", source: "auto" }, emb);
+  expect(autoNote.provenance).toBe("auto");
+
+  const explicitNote = await saveNote(human.id, { body: uniq("explicit"), scope: "global", provenance: "agent" }, emb);
+  expect(explicitNote.provenance).toBe("agent");
+});
+
+test("formatRecall appends (owner) and (auto) tags to rules and decisions, omitting agent and null", () => {
+  const r = {
+    domains: ["ops"],
+    rules: [
+      { body: "Owner rule", domain: "ops", provenance: "owner" },
+      { body: "Auto rule", domain: "ops", provenance: "auto" },
+      { body: "Agent rule", domain: "ops", provenance: "agent" },
+      { body: "Null rule", domain: "ops", provenance: null },
+    ],
+    decisions: [
+      { body: "Owner dec", domain: "ops", provenance: "owner" },
+      { body: "Auto dec", domain: "ops", provenance: "auto" },
+      { body: "Agent dec", domain: "ops", provenance: "agent" },
+      { body: "Null dec", domain: "ops", provenance: null },
+    ],
+    knowledge: [],
+  } as any;
+  const out = formatRecall(r);
+  expect(out).toContain("- [ops] Owner rule (owner)\n");
+  expect(out).toContain("- [ops] Auto rule (auto)\n");
+  expect(out).toContain("- [ops] Agent rule\n");
+  expect(out).toContain("- [ops] Null rule\n");
+  expect(out).toContain("- [ops] Owner dec (owner)\n");
+  expect(out).toContain("- [ops] Auto dec (auto)\n");
+  expect(out).toContain("- [ops] Agent dec\n");
+  expect(out.endsWith("- [ops] Null dec")).toBe(true);
+});

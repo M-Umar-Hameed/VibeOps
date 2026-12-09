@@ -85,6 +85,7 @@ export const notes = pgTable("notes", {
   refId: uuid("ref_id"),
   status: text("status").notNull().default("active"),
   confidence: real("confidence").notNull().default(0.7),
+  provenance: text("provenance"), // owner|agent|auto, null reads as agent
   indexed: boolean("indexed").notNull().default(false),
   version: integer("version").notNull().default(1),
   deletedAt: timestamp("deleted_at", { withTimezone: true }),

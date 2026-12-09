@@ -52,3 +52,36 @@ test("transcript reader skips sessions answered by a proxied local model", async
   expect(docs.map((d) => d.text)).toEqual([expect.stringContaining("answer from claude-opus-5-5")]);
   rmSync(dir, { recursive: true, force: true });
 });
+
+test("transcript reader drops system-reminder blocks and tool-result payloads", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "ccode-rem-"));
+  const proj = join(dir, "D--Some-Proj");
+  mkdirSync(proj);
+  const lines = [
+    JSON.stringify({ type: "user", message: { role: "user", content: "before <system-reminder>CHROME-BOILERPLATE</system-reminder> after" } }),
+    JSON.stringify({ type: "user", message: { role: "user", content: [
+      { type: "text", text: "<system-reminder>ONLY-REMINDER</system-reminder>" },
+      { type: "tool_result", content: "TOOL-PAYLOAD" },
+    ] } }),
+    JSON.stringify({ type: "assistant", message: { role: "assistant", content: [
+      { type: "text", text: "real answer" },
+    ] } }),
+    JSON.stringify({ type: "user", message: { role: "user", content: "keep <system-reminder>UNTERMINATED-REMINDER" } }),
+  ].join("\n");
+  writeFileSync(join(proj, "session-rem.jsonl"), lines);
+
+  const src = makeClaudeCodeSource(dir);
+  const docs = await src.listSessionDocs(30);
+  expect(docs).toHaveLength(1);
+  const t = docs[0].text;
+  expect(t).toContain("before");
+  expect(t).toContain("after");
+  expect(t).toContain("real answer");
+  expect(t).toContain("keep");
+  expect(t).not.toContain("CHROME-BOILERPLATE");
+  expect(t).not.toContain("ONLY-REMINDER");
+  expect(t).not.toContain("TOOL-PAYLOAD");
+  expect(t).not.toContain("UNTERMINATED-REMINDER");
+
+  rmSync(dir, { recursive: true, force: true });
+});

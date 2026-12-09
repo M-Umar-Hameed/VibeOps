@@ -182,7 +182,11 @@ if (mode === "echo-prompt") {
     try { names = readdirSync(join(process.cwd(), ".forge", "evidence")); } catch {}
     writeFileSync(process.env.FAKE_REVIEW_LS, names.join("\n"));
   }
-  console.log(`PROMPT:${prompt}\nACCEPTANCE-TEST: none (fixture)`);
+  if (prompt.includes("Write an implementation plan")) {
+    console.log(`PROMPT:${prompt}\nACCEPTANCE-TEST: none (fixture)`);
+  } else {
+    console.log(`PROMPT:${prompt}`);
+  }
   process.exit(0);
 }
 if (mode === "explain-diff") {

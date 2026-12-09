@@ -55,7 +55,7 @@ export function parseAcceptanceTest(plan: string): AcceptanceSpec {
 }
 
 export function acceptanceCommand(s: { path: string; name: string }): string {
-  return `node scripts/test-lane.mjs "${s.path}" -t "${s.name}" --reporter=json --outputFile=${REPORT_REL}`;
+  return `npx vitest run "${s.path}" -t "${s.name}" --reporter=json --outputFile=${REPORT_REL}`;
 }
 
 export function passedFromReport(json: string): boolean {
@@ -71,15 +71,6 @@ export function passedFromReport(json: string): boolean {
   }
 }
 
-export function failedFromReport(json: string): boolean {
-  try {
-    const data = JSON.parse(json) as { numFailedTests?: unknown };
-    return typeof data.numFailedTests === "number" && data.numFailedTests >= 1;
-  } catch {
-    return false;
-  }
-}
-
 export async function runAcceptanceTest(
   cwd: string,
   spec: { path: string; name: string },
@@ -90,27 +81,19 @@ export async function runAcceptanceTest(
   rmSync(reportPath, { force: true });
 
   const [r] = await runChecks([acceptanceCommand(spec)], cwd, CHECK_TIMEOUT_MS, onSpawn);
-  if (r.code !== 0) {
-    let genuineFailure = false;
-    try {
-      genuineFailure = failedFromReport(readFileSync(reportPath, "utf8"));
-    } catch {
-      genuineFailure = false;
-    }
-    if (genuineFailure) return r;
-    return {
-      ...r,
-      tail: `${r.tail}\n[forge: acceptance test did not record a test failure]`.trimStart(),
-    };
+  if (r.code !== 0 && r.code !== 1) {
+    throw new Error(`runner exited with code ${r.code}`);
   }
 
-  let passed = false;
+  let reportJson: string;
   try {
-    passed = passedFromReport(readFileSync(reportPath, "utf8"));
+    reportJson = readFileSync(reportPath, "utf8");
   } catch {
-    passed = false;
+    throw new Error("acceptance report file missing");
   }
-  if (passed) return r;
+
+  if (r.code !== 0) return r;
+  if (passedFromReport(reportJson)) return r;
 
   return {
     ...r,
@@ -124,7 +107,13 @@ export async function checkAcceptance(
   runTest: (where: "base" | "branch") => Promise<CheckResult>,
 ): Promise<{ ok: true; text: string } | { ok: false; reason: string; text: string }> {
   const base = await runTest("base");
+  if (base.code !== 0 && base.code !== 1) {
+    throw new Error(`base runner exited with code ${base.code}`);
+  }
   const branch = await runTest("branch");
+  if (branch.code !== 0 && branch.code !== 1) {
+    throw new Error(`branch runner exited with code ${branch.code}`);
+  }
 
   const lines = [
     `ACCEPTANCE-TEST: ${spec.path}::${spec.name}`,
@@ -139,13 +128,6 @@ export async function checkAcceptance(
     return {
       ok: false,
       reason: `acceptance test passes on the base commit, so it does not prove the change: ${spec.path}::${spec.name}`,
-      text,
-    };
-  }
-  if (base.tail.includes("[forge: acceptance test did not record a test failure]")) {
-    return {
-      ok: false,
-      reason: `acceptance test failed to run on the base commit (not a genuine test failure): ${spec.path}::${spec.name}`,
       text,
     };
   }

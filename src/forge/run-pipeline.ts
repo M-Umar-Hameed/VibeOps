@@ -706,7 +706,7 @@ export async function pipeline(
       acceptanceText = out.text;
     } catch (e) {
       run.child = undefined;
-      append(run, `\n[forge: acceptance gate skipped: ${e instanceof Error ? e.message : String(e)}]\n`);
+      append(run, `\n[forge: acceptance gate skipped (${e instanceof Error ? e.message : String(e)})]\n`);
     }
   } else if (accSpec.kind === "none") {
     acceptanceText = `ACCEPTANCE-TEST: none (${accSpec.reason})`;

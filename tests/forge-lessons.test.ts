@@ -523,6 +523,23 @@ describe("harvestLessons endpoint status", () => {
     expect(capturedPrompt).not.toContain("TAIL_CUT_OFF");
   });
 
+  it("installs the agy firewall hook in the temp dir for an agy command", async () => {
+    let hookExistedDuringCall = false;
+    runAgentStub.fn = async (_agent, _prompt, cwd) => {
+      hookExistedDuringCall = existsSync(join(cwd, ".agents", "hooks.json"));
+      return { ok: true, output: "RULE: Always validate inputs" };
+    };
+    const { actor } = await createActor({ name: uniq("lessons-actor"), kind: "human" });
+    const project = await mkProject();
+    await harvestLessons(actor.id, {
+      projectId: project.id,
+      ticketTitle: "Hook Test",
+      status: "rejected",
+      reviewFindings: "some finding",
+    });
+    expect(hookExistedDuringCall).toBe(true);
+  });
+
   it("finds the lessons note even after 250 newer project notes", async () => {
     const { actor } = await createActor({ name: uniq("lessons-actor"), kind: "human" });
     const project = await mkProject();

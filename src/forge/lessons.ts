@@ -9,6 +9,8 @@ import { createEndpointTracker } from "./endpoint-status.js";
 import { loadRelayConfig, resolveCmd } from "../relay/config.js";
 import { runAgent } from "../relay/dispatch.js";
 import { fenceUntrusted, UNTRUSTED_CLAUSE } from "../relay/prompts.js";
+import { agyFirewallHookCommand } from "../relay/wall.js";
+import { withAgyHook } from "./agy-hook.js";
 
 const tracker = createEndpointTracker("lesson writer", "forge.lessons.agent / forge.lessons.model", "agent");
 export const getLessonsEndpointStatus = tracker.status;
@@ -125,7 +127,9 @@ export async function harvestLessons(actorId: string, ctx: HarvestContext): Prom
   const cwd = mkdtempSync(join(tmpdir(), "vibeops-lessons-"));
   let res: { ok: boolean; output: string };
   try {
-    res = await runAgent(agent, prompt, cwd, undefined, undefined, undefined, model);
+    res = await withAgyHook(agent.cmd ?? [], cwd, agyFirewallHookCommand, () =>
+      runAgent(agent, prompt, cwd, undefined, undefined, undefined, model),
+    );
   } catch (e) {
     tracker.fail(target, (e as Error).message);
     return undefined;

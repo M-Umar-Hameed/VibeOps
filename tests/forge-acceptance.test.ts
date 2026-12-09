@@ -61,6 +61,11 @@ describe("parseAcceptanceTest", () => {
     expect(cmd).toContain('"does the thing"');
     expect(cmd).toContain("--reporter=json");
   });
+
+  it("acceptanceCommand escapes regex metacharacters in the test name", () => {
+    const cmd = acceptanceCommand({ path: "tests/a.test.ts", name: "handles foo (bar)" });
+    expect(cmd).toContain("handles foo \\(bar\\)");
+  });
 });
 
 describe("checkAcceptance", () => {

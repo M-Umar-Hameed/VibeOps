@@ -55,7 +55,8 @@ export function parseAcceptanceTest(plan: string): AcceptanceSpec {
 }
 
 export function acceptanceCommand(s: { path: string; name: string }): string {
-  return `npx vitest run "${s.path}" -t "${s.name}" --reporter=json --outputFile=${REPORT_REL}`;
+  const escaped = s.name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  return `npx vitest run "${s.path}" -t "${escaped}" --reporter=json --outputFile=${REPORT_REL}`;
 }
 
 export function passedFromReport(json: string): boolean {

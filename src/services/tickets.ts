@@ -8,7 +8,7 @@ import { emitEvent } from "../api/events.js";
 
 type Executor = typeof db | Parameters<Parameters<typeof db.transaction>[0]>[0];
 
-// Gate directives in a body (GATE-OVERRIDE, ALLOW-PROTECTED, ALLOW-FILES, EXPORT-TO) switch
+// Gate directives in a body (GATE-OVERRIDE, ALLOW-PROTECTED, ALLOW-FILES, EXPORT-TO, FAST-PATH) switch
 // review gates off. Members and inbound sync write bodies too, so a directive
 // the current body does not already carry needs an admin actor. REST, MCP and
 // sync all come through here, so this is the one place to check.
@@ -18,7 +18,10 @@ async function assertDirectivesAllowed(tx: Executor, actorId: string, before: st
   if (!added.length) return;
   const [actor] = await tx.select({ role: actors.role }).from(actors).where(eq(actors.id, actorId)).limit(1);
   if (actor?.role === "admin") return;
-  const names = [...new Set(added.map((l) => l.slice(0, l.indexOf(":")).toUpperCase()))].join(", ");
+  const names = [...new Set(added.map((l) => {
+    const i = l.indexOf(":");
+    return (i < 0 ? l : l.slice(0, i)).toUpperCase();
+  }))].join(", ");
   throw new ForbiddenError(`gate directives (${names}) in a ticket body require an admin actor`);
 }
 

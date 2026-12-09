@@ -1,9 +1,11 @@
 import { expect, test } from "vitest";
 import { randomUUID } from "node:crypto";
-import { FakeEmbedder } from "../src/knowledge/embedder.js";
+import { SharedVectorEmbedder, withRef } from "./helpers/shared-vector-embedder.js";
 import { upsertSourceDoc, searchKnowledge } from "../src/services/knowledge.js";
 
-const emb = new FakeEmbedder(1024);
+// Identical content is deduped across refs in searchKnowledge, so each ref gets
+// a distinct @@ref suffix while SharedVectorEmbedder hashes only the shared prefix.
+const emb = new SharedVectorEmbedder(1024);
 
 function seed() {
   const uniq = `chatscope-${Date.now()}-${Math.round(performance.now() * 1000)}`;
@@ -23,9 +25,9 @@ function seed() {
 
 test("project chat is scoped to its project; other project's chat excluded; global chat still returns", async () => {
   const s = seed();
-  await upsertSourceDoc("chat", s.aRef, s.shared, emb);
-  await upsertSourceDoc("chat", s.bRef, s.shared, emb);
-  await upsertSourceDoc("chat", s.gRef, s.shared, emb);
+  await upsertSourceDoc("chat", s.aRef, withRef(s.shared, s.aRef), emb);
+  await upsertSourceDoc("chat", s.bRef, withRef(s.shared, s.bRef), emb);
+  await upsertSourceDoc("chat", s.gRef, withRef(s.shared, s.gRef), emb);
 
   const refs = (await searchKnowledge(s.shared, { limit: 20, projectId: s.projA }, emb)).map((h) => h.sourceRef);
   expect(refs).toContain(s.aRef);      // own project chat returns
@@ -35,9 +37,9 @@ test("project chat is scoped to its project; other project's chat excluded; glob
 
 test("project-less search still returns all chat (global guard, must not regress)", async () => {
   const s = seed();
-  await upsertSourceDoc("chat", s.aRef, s.shared, emb);
-  await upsertSourceDoc("chat", s.bRef, s.shared, emb);
-  await upsertSourceDoc("chat", s.gRef, s.shared, emb);
+  await upsertSourceDoc("chat", s.aRef, withRef(s.shared, s.aRef), emb);
+  await upsertSourceDoc("chat", s.bRef, withRef(s.shared, s.bRef), emb);
+  await upsertSourceDoc("chat", s.gRef, withRef(s.shared, s.gRef), emb);
 
   const refs = (await searchKnowledge(s.shared, { limit: 20 }, emb)).map((h) => h.sourceRef);
   expect(refs).toContain(s.aRef);

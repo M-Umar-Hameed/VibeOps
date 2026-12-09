@@ -79,15 +79,23 @@ export function parseGateOverrides(body: string): Set<string> {
 // members, MCP agents and inbound sync can write too, so the service layer only
 // lets an admin add one (src/services/tickets.ts) and the forge strips them from
 // model output before it becomes a spec.
-// (GATE-OVERRIDE, ALLOW-PROTECTED, ALLOW-FILES, ALLOW-COMMAND, EXPORT-TO, EVIDENCE).
+// (GATE-OVERRIDE, ALLOW-PROTECTED, ALLOW-FILES, ALLOW-COMMAND, EXPORT-TO, EVIDENCE, FAST-PATH).
 const DIRECTIVE_RE = /^\s*(GATE-OVERRIDE|ALLOW-PROTECTED|ALLOW-FILES|ALLOW-COMMAND|EXPORT-TO|EVIDENCE):\s*.*$/gim;
+const FAST_PATH_LINE = /^[^\S\r\n]*FAST-PATH[^\S\r\n]*$/gim;
+
+export function parseFastPath(body: string): boolean {
+  return /^[^\S\r\n]*FAST-PATH[^\S\r\n]*$/im.test(body);
+}
 
 export function gateDirectiveLines(text: string): string[] {
-  return [...text.matchAll(DIRECTIVE_RE)].map((m) => m[0].trim());
+  return [
+    ...[...text.matchAll(DIRECTIVE_RE)].map((m) => m[0].trim()),
+    ...[...text.matchAll(FAST_PATH_LINE)].map((m) => m[0].trim()),
+  ];
 }
 
 export function stripGateDirectives(text: string): string {
-  return text.replace(DIRECTIVE_RE, "");
+  return text.replace(DIRECTIVE_RE, "").replace(FAST_PATH_LINE, "");
 }
 
 // EXPORT-TO: <absolute path> — admin-only (same trust rules as ALLOW-FILES). Work outputs

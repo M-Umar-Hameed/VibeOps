@@ -1,7 +1,7 @@
 import { describe, it, expect, vi } from "vitest";
 import {
   DEFAULT_PROTECTED_GLOBS, resolveProtectedPaths, parseAllowProtected, evaluateProtectedPaths,
-  gateDirectiveLines, parseAllowCommand, stripGateDirectives, parseExportTo, parseEvidence,
+  gateDirectiveLines, parseAllowCommand, stripGateDirectives, parseExportTo, parseEvidence, parseFastPath,
 } from "../src/forge/policy.js";
 
 describe("forge protected-path policy", () => {
@@ -96,5 +96,27 @@ describe("parseAllowCommand", () => {
   });
   it("empty body", () => {
     expect(parseAllowCommand("")).toEqual([]);
+  });
+});
+
+describe("parseFastPath", () => {
+  it("matches bare FAST-PATH line case-insensitively with horizontal whitespace", () => {
+    expect(parseFastPath("FAST-PATH")).toBe(true);
+    expect(parseFastPath("  fast-path  ")).toBe(true);
+    expect(parseFastPath("do x\r\nFAST-PATH\r\nALLOW-FILES: x")).toBe(true);
+  });
+
+  it("rejects non-bare or partial matches", () => {
+    expect(parseFastPath("FAST-PATHS")).toBe(false);
+    expect(parseFastPath("use FAST-PATH here")).toBe(false);
+    expect(parseFastPath("FAST-PATH: x")).toBe(false);
+  });
+
+  it("gateDirectiveLines and stripGateDirectives include FAST-PATH", () => {
+    expect(gateDirectiveLines("a\nFAST-PATH\nALLOW-FILES: x")).toContain("FAST-PATH");
+    const stripped = stripGateDirectives("header\nFAST-PATH\nfooter");
+    expect(stripped).not.toContain("FAST-PATH");
+    expect(stripped).toContain("header");
+    expect(stripped).toContain("footer");
   });
 });

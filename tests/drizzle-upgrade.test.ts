@@ -5,6 +5,11 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 
 const FULL = fileURLToPath(new URL("../drizzle", import.meta.url));
+const JOURNAL = JSON.parse(readFileSync(join(FULL, "meta", "_journal.json"), "utf8")) as {
+  entries: { tag: string }[];
+};
+const TOTAL = JOURNAL.entries.length;
+const OLD = JOURNAL.entries.findIndex((e) => e.tag.startsWith("0027"));
 
 async function open() {
   const { PGlite } = await import("@electric-sql/pglite");
@@ -29,7 +34,7 @@ test("fresh bootstrap applies every migration", { timeout: 60_000 }, async () =>
   const { client, dir, run, count, notesCols } = await open();
   try {
     await run(FULL);
-    expect(await count()).toBe(28);
+    expect(await count()).toBe(TOTAL);
     const cols = await notesCols();
     expect(cols).toContain("status");
     expect(cols).toContain("confidence");
@@ -39,30 +44,30 @@ test("fresh bootstrap applies every migration", { timeout: 60_000 }, async () =>
   }
 });
 
-test("existing 27-migration database migrates to 28 and is idempotent", { timeout: 60_000 }, async () => {
+test("existing pre-0027 database migrates to the latest migration and is idempotent", { timeout: 60_000 }, async () => {
   const { client, dir, run, count, notesCols } = await open();
   const old = mkdtempSync(join(tmpdir(), "vibeops-drizzle-old-"));
   try {
     mkdirSync(join(old, "meta"));
+    const kept = JOURNAL.entries.slice(0, OLD);
+    const keptTags = new Set(kept.map((e) => e.tag));
     for (const f of readdirSync(FULL)) {
-      if (f.endsWith(".sql") && !f.startsWith("0027")) cpSync(join(FULL, f), join(old, f));
+      if (f.endsWith(".sql") && keptTags.has(f.slice(0, -4))) cpSync(join(FULL, f), join(old, f));
     }
-    const journal = JSON.parse(readFileSync(join(FULL, "meta", "_journal.json"), "utf8"));
-    journal.entries = journal.entries.slice(0, 27);
-    writeFileSync(join(old, "meta", "_journal.json"), JSON.stringify(journal));
+    writeFileSync(join(old, "meta", "_journal.json"), JSON.stringify({ ...JOURNAL, entries: kept }));
 
     await run(old);
-    expect(await count()).toBe(27);
+    expect(await count()).toBe(OLD);
     expect(await notesCols()).not.toContain("confidence");
 
     await run(FULL);
-    expect(await count()).toBe(28);
+    expect(await count()).toBe(TOTAL);
     const cols = await notesCols();
     expect(cols).toContain("status");
     expect(cols).toContain("confidence");
 
     await run(FULL);
-    expect(await count()).toBe(28);
+    expect(await count()).toBe(TOTAL);
   } finally {
     await client.close();
     rmSync(dir, { recursive: true, force: true });

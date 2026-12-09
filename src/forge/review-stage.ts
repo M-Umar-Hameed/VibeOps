@@ -15,7 +15,7 @@ import { getSetting } from "../services/settings.js";
 import { desc, eq, and, ne } from "drizzle-orm";
 import { db } from "../db/client.js";
 import { forgeRuns, type Ticket } from "../db/schema.js";
-import { resolveChecks, runChecks, formatChecks, selectChecks, CHECK_TIMEOUT_MS, type CheckResult } from "./checks.js";
+import { resolveChecks, runChecks, formatChecks, selectChecks, CHECK_TIMEOUT_MS, environmentFailure, reviewerSaysEnvironment, type CheckResult } from "./checks.js";
 import { runGate, resolveMutationCmd } from "./gate.js";
 import { type Run, append, enterStage, recordSpawn, setCause, settle, bounce, setStatus } from "./run-state.js";
 import { track, noteAccount, modelOf, applyVerification } from "./run-agents.js";
@@ -100,7 +100,7 @@ export async function reviewStage(
   run: Run, actorId: string, reviewAgent: RelayAgent, workdir: string,
   sandbox: string, ticket: Ticket, plan: string, reportOutput: string,
   styleSetting: string, config: RelayConfig, amendments?: string, skills?: string,
-  operatorEvidence?: OperatorEvidence,
+  operatorEvidence?: OperatorEvidence, fastPath?: boolean,
 ): Promise<void> {
   enterStage(run, "review");
   append(run, `\n=== FORGE review (${run.agents.review}) ===\n`);
@@ -186,7 +186,8 @@ export async function reviewStage(
   const gate = await runGate({
     workdir,
     ticketId: ticket.id,
-    planText: plan,
+    // fast path: the body is the plan; the file-set gate must use ALLOW-FILES only
+    planText: fastPath ? "" : plan,
     ticketBody: ticket.body ?? "",
     maxSourceFiles: parseInt((await getSetting("forge.mutationProbe.maxSourceFiles")) ?? "", 10) || 3,
     mutationCmd: resolveMutationCmd(await getSetting("forge.mutationProbe.command"), sandbox),
@@ -303,6 +304,15 @@ export async function reviewStage(
 
   for (const res of reviewResults) applyVerification(res, run.agents.review, run, config);
   const verdict = mergeReviewVerdicts(chunks, reviewResults.map((r) => r.output));
+
+  const envCheck = checksFailed ? environmentFailure(checkResults) : undefined;
+  const envWhy = envCheck ? `check could not run: ${envCheck.command}` : (checksFailed ? reviewerSaysEnvironment(verdict.raw) : undefined);
+  if (envWhy) {
+    await addComment(actorId, ticket.id, redactSecrets(`${verdict.raw}\n\n[forge: environment failure - not a code failure; fix the sandbox, then Resume. No rework started]\n${checksText}\nVERDICT: FAIL`), "review");
+    await bounce(run, actorId, `environment failure: ${envWhy}`, checksText ?? "");
+    setCause(run, "environment", envWhy);
+    return settle(run, "failed");
+  }
 
   const failedChecks = checkResults.filter((r) => r.code !== 0);
   const checksTimedOutOnly = checksFailed && failedChecks.every((r) => r.timedOut);

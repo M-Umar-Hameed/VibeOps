@@ -43,6 +43,7 @@ await build({
 cpSync("node_modules/@electric-sql/pglite", join(outDir, "node_modules", "@electric-sql", "pglite"), { recursive: true });
 cpSync("node_modules/@anthropic-ai/claude-agent-sdk", join(outDir, "node_modules", "@anthropic-ai", "claude-agent-sdk"), { recursive: true });
 cpSync("drizzle", join(outDir, "drizzle"), { recursive: true });
+cpSync("prompts", join(outDir, "prompts"), { recursive: true });
 
 // node-target -> npm platform-override flags. Matches prune-platform.mjs KEEP and
 // the release matrix node-target vocabulary. Default target is the host so

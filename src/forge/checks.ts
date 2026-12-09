@@ -1,6 +1,6 @@
 import { spawn, type ChildProcess } from "node:child_process";
-import { readFileSync } from "node:fs";
-import { join } from "node:path";
+import { existsSync, readFileSync } from "node:fs";
+import { isAbsolute, join, normalize } from "node:path";
 import { killTree } from "../relay/invoke.js";
 import { matchAny } from "./policy.js";
 
@@ -157,4 +157,66 @@ export function filterCheckOutputToChanged(output: string, changed: readonly str
       return (matched ? [...header, ...kept] : lines).join("\n");
     })
     .join("\n\n");
+}
+
+const ENV_PATTERNS = [
+  /is not recognized as an internal or external command/i,
+  /(^|[\s:])command not found\b/im,
+  /Cannot find package '[^']+' imported from/,
+];
+
+export function isEnvironmentFailure(r: CheckResult): boolean {
+  if (r.code === 0 || r.timedOut) return false;
+  if (ENV_PATTERNS.some((re) => re.test(r.tail))) return true;
+  return r.tail.split(/\r?\n/).some((line) => {
+    if (/\bTS\d{3,5}\b/.test(line)) return false;
+    const spec = line.match(/Cannot find module '([^']+)'/)?.[1];
+    return spec !== undefined && isDependencySpecifier(spec);
+  });
+}
+
+// A missing package or a path inside node_modules is the sandbox's deps; a missing
+// relative or absolute source path is the worker's own broken import.
+function isDependencySpecifier(spec: string): boolean {
+  if (/[\\/]node_modules[\\/]/.test(spec)) return true;
+  return !(spec.startsWith(".") || spec.startsWith("/") || spec.startsWith("\\") || /^[A-Za-z]:/.test(spec) || spec.startsWith("file:"));
+}
+
+export function environmentFailure(results: CheckResult[]): CheckResult | undefined {
+  return results.find(isEnvironmentFailure);
+}
+
+export function reviewerSaysEnvironment(raw: string): string | undefined {
+  let last: string | undefined;
+  for (const m of raw.matchAll(/^\s*ENVIRONMENT:\s*(.+?)\s*$/gim)) {
+    if (m[1]) last = m[1].trim();
+  }
+  return last;
+}
+
+export function resolveRequiredTools(setting: string | null, workdir: string, checkCmds: string[]): string[] {
+  if (setting !== null) {
+    try {
+      const parsed: unknown = JSON.parse(setting);
+      if (Array.isArray(parsed)) {
+        const tools = parsed.map((d) => typeof d === "string" ? normalize(d).replace(/[\\/]+$/, "") : "");
+        if (tools.every((d) => d && d !== "." && !d.includes(":") && !isAbsolute(d) && !d.split(/[\\/]/).includes(".."))) {
+          return tools;
+        }
+      }
+    } catch { /* fall through */ }
+  }
+  if (checkCmds.length > 0) {
+    try {
+      const pkg = JSON.parse(readFileSync(join(workdir, "package.json"), "utf-8"));
+      if (pkg?.dependencies?.typescript || pkg?.devDependencies?.typescript) {
+        return ["node_modules/typescript/bin/tsc"];
+      }
+    } catch { /* no package.json */ }
+  }
+  return [];
+}
+
+export function missingRequiredTools(workdir: string, tools: string[]): string[] {
+  return tools.filter((t) => !existsSync(join(workdir, t)));
 }

@@ -50,6 +50,7 @@ const creds = JSON.parse(readFileSync(credPath, "utf8"));
 const baseUrl = String(creds.baseUrl || "").replace(/\/+$/, "");
 const apiKey = String(creds.apiKey || "");
 const pollMs = Number(process.env.LESSON_AB_POLL_MS || 5000);
+const MAX_POLL_WAIT_MS = 90 * 60 * 1000;
 
 async function api(path, init = {}) {
   const res = await fetch(`${baseUrl}${path}`, {
@@ -100,7 +101,8 @@ async function runArm(ticketId, extraPrompt) {
   const { runId } = await res.json();
   if (!runId) return "error";
 
-  while (true) {
+  const deadline = Date.now() + MAX_POLL_WAIT_MS;
+  while (Date.now() < deadline) {
     await sleep(pollMs);
     const runsRes = await api(`/forge/runs?ticketId=${encodeURIComponent(ticketId)}`);
     if (!runsRes.ok) continue;
@@ -108,6 +110,7 @@ async function runArm(ticketId, extraPrompt) {
     const run = Array.isArray(runs) ? runs.find((r) => r.id === runId) : null;
     if (run && run.status !== "running") return run.status;
   }
+  return "error";
 }
 
 const candRes = await api(`/forge/lessons/candidates?projectId=${encodeURIComponent(projectId)}`);
@@ -134,6 +137,7 @@ for (let i = 0; i < ticketIds.length; i++) {
   let baseline = "error";
   let candidate = "error";
 
+  await resetTicket(ticketId);
   if (candidateFirst) {
     candidate = await runArm(ticketId, extraPrompt);
     await resetTicket(ticketId);

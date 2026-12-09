@@ -1,8 +1,8 @@
 import { and, desc, eq, isNull } from "drizzle-orm";
 import { db } from "../db/client.js";
-import { notes, events, tickets, projects, embeddings, type Note } from "../db/schema.js";
+import { notes, events, tickets, projects, embeddings, actors, type Note } from "../db/schema.js";
 import { NotFoundError, StaleVersionError } from "./errors.js";
-import { insertNoteEmbedding } from "./knowledge.js";
+import { insertNoteEmbedding, type Provenance } from "./knowledge.js";
 import { getEmbedder, type Embedder } from "../knowledge/embedder.js";
 export { noteIndexText } from "./note-index-text.js";
 import { noteIndexText } from "./note-index-text.js";
@@ -17,7 +17,7 @@ export async function saveNote(
   input: {
     body: string; scope: "global" | "project" | "ticket"; refId?: string; title?: string;
     kind?: NoteKind; domain?: string; rationale?: string; source?: NoteSource;
-    status?: NoteStatus; confidence?: number; supersedesId?: string;
+    status?: NoteStatus; confidence?: number; provenance?: Provenance; supersedesId?: string;
   },
   embedder: Embedder = getEmbedder(),
 ): Promise<Note> {
@@ -27,6 +27,10 @@ export async function saveNote(
     const [row] = await db.select({ id: tbl.id }).from(tbl).where(eq(tbl.id, input.refId)).limit(1);
     if (!row) throw new NotFoundError(`${input.scope} ${input.refId}`);
   }
+
+  const provenance = input.provenance
+    ?? (input.source === "auto" ? "auto"
+      : ((await db.select({ kind: actors.kind }).from(actors).where(eq(actors.id, actorId)).limit(1))[0]?.kind === "human" ? "owner" : "agent"));
 
   const note = await db.transaction(async (tx) => {
     if (input.supersedesId) {
@@ -46,6 +50,7 @@ export async function saveNote(
       source: input.source ?? "manual",
       status: input.status ?? "active",
       confidence: input.confidence ?? (input.source === "auto" ? 0.5 : 1.0),
+      provenance,
     }).returning();
     await tx.insert(events).values({ actorId, noteId: n.id, action: "note.saved" });
     return n;

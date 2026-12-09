@@ -169,7 +169,7 @@ export async function captureMemory(input: {
     let saved = 0;
     for (const it of items) {
       if (await exists(it.kind, scope, refId, it.body)) continue;
-      await saveNote(input.actorId, { body: it.body, scope, refId, kind: it.kind, domain: it.domain, rationale: it.rationale, source: "auto" });
+      await saveNote(input.actorId, { body: it.body, scope, refId, kind: it.kind, domain: it.domain, rationale: it.rationale, source: "auto", provenance: "auto" });
       saved++;
     }
     return saved;

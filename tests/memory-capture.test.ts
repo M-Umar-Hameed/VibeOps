@@ -60,6 +60,7 @@ describe("captureMemory", () => {
     const rows = await db.select().from(notes).where(and(eq(notes.refId, project.id), eq(notes.source, "auto")));
     expect(rows.length).toBe(4);
     expect(rows.every((r) => r.kind === "decision" && r.domain === "ops")).toBe(true);
+    expect(rows.every((r) => r.provenance === "auto")).toBe(true);
     const ruleRows = await db.select().from(notes).where(eq(notes.body, `${marker} rule A`));
     expect(ruleRows.length).toBe(0);
 

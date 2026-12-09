@@ -502,6 +502,16 @@ function globalScopeWhere() {
 
 // Rows visible in project P. searchKnowledge uses it; knowledgeGraph budgets its two
 // halves (projectScopeWhere, globalScopeWhere) as separate groups.
+export type Provenance = "owner" | "agent" | "auto";
+
+export const PROVENANCE_WEIGHT: Record<Provenance, number> = {
+  owner: 1.2,
+  agent: 1.0,
+  auto: 0.8,
+};
+
+export const SESSION_WEIGHT = 0.7;
+
 export function projectVisibleWhere(projectId: string) {
   return dsql`(${projectScopeWhere(projectId)} OR ${globalScopeWhere()})`;
 }
@@ -532,8 +542,16 @@ export async function searchKnowledge(
   const res: unknown = await db.transaction(async (tx) => {
     await tx.execute(dsql`set local hnsw.ef_search = 200`);
     return tx.execute(dsql`
-    select source_kind, source_ref, content, created_at,
-           (1 - cosine_distance) * (1.0 / (1.0 + extract(epoch from (now() - created_at)) / (86400.0 * 90))) as score
+    select c.source_kind, c.source_ref, c.content, c.created_at,
+           (1 - c.cosine_distance)
+           * (1.0 / (1.0 + extract(epoch from (now() - c.created_at)) / (86400.0 * 90)))
+           * (case
+                when c.source_kind = 'session' then ${SESSION_WEIGHT}::float8
+                when c.source_kind = 'note' then (case n.provenance
+                  when 'owner' then ${PROVENANCE_WEIGHT.owner}::float8
+                  when 'auto'  then ${PROVENANCE_WEIGHT.auto}::float8
+                  else ${PROVENANCE_WEIGHT.agent}::float8 end)
+                else 1.0::float8 end) as score
     from (
       select source_kind, source_ref, content, created_at,
              embedding <=> ${lit}::vector as cosine_distance
@@ -542,8 +560,9 @@ export async function searchKnowledge(
       ${scope}
       order by embedding <=> ${lit}::vector
       limit ${limit * 4}
-    ) candidates
-    where 1 - cosine_distance >= ${minScore}
+    ) c
+    left join notes n on c.source_kind = 'note' and n.id::text = c.source_ref
+    where 1 - c.cosine_distance >= ${minScore}
     order by score desc
     limit ${limit * 2}`);
   });

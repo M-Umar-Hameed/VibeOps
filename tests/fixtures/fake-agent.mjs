@@ -7,8 +7,7 @@ import { readFileSync, writeFileSync, existsSync, mkdirSync, rmdirSync, appendFi
 import { join, dirname } from "node:path";
 import { spawn } from "node:child_process";
 
-const prompt = process.argv[2] ?? "";
-void prompt;
+let prompt = process.argv[2] ?? "";
 
 // S2-A1 test hook: record the VIBEOPS_RUN_TOKEN this child was spawned with, so a
 // test can assert the persisted run_token reached the child env.
@@ -79,6 +78,12 @@ function selectMode() {
 }
 
 let mode = selectMode();
+
+if (mode !== "echo-stdin" && (prompt === "--model" || !prompt)) {
+  let data = "";
+  for await (const chunk of process.stdin) data += chunk;
+  if (data) prompt = data;
+}
 
 // Test hook: record which directory each stage ran in.
 if (process.env.FAKE_CWD_OUT) {

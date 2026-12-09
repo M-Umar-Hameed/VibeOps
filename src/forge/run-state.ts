@@ -1,5 +1,7 @@
 import { readFileSync, writeFileSync } from "node:fs";
 import { harvestLessons } from "./lessons.js";
+import { sandboxExists, sandboxDiffNames } from "./sandbox.js";
+import { loadRelayConfig } from "../relay/config.js";
 import { startTimeReader } from "../runtime/proc-start.js";
 import { type ChildProcess } from "node:child_process";
 import { killTree } from "../relay/invoke.js";
@@ -160,11 +162,31 @@ async function harvestRunLessons(run: Run, status: Status): Promise<void> {
   const actorsList = await listActors();
   const actorId = actorsList[0]?.id;
   if (!actorId) return;
+  const checkIdx = [
+    reviewBody.indexOf("[forge: check(s) failed"),
+    reviewBody.indexOf("[forge: check(s) timed out"),
+  ].filter((i) => i >= 0).sort((a, b) => a - b)[0];
+  const checkOutput = checkIdx !== undefined ? reviewBody.slice(checkIdx) : undefined;
+
+  let changedFiles: string[] = [];
+  try {
+    const { resolveWorkdir } = await import("./runs.js");
+    const config = loadRelayConfig(process.env.VIBEOPS_RELAY_CONFIG);
+    const workdir = await resolveWorkdir(ticket.projectId, config);
+    if (sandboxExists(run.ticketId)) {
+      changedFiles = await sandboxDiffNames(workdir, run.ticketId);
+    }
+  } catch {
+    changedFiles = [];
+  }
+
   await harvestLessons(actorId, {
     projectId: ticket.projectId,
     ticketTitle: ticket.title,
     status,
     reviewFindings: reviewBody,
+    checkOutput,
+    changedFiles,
   });
 }
 

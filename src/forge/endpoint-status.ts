@@ -1,8 +1,11 @@
 export type EndpointOutcome = "ok" | "unreachable" | "never-called";
 
+export type EndpointKind = "endpoint" | "agent";
+
 export type EndpointStatus = {
   label: string;
   envVar: string;
+  kind: EndpointKind;
   outcome: EndpointOutcome;
   at?: string;
   endpoint?: string;
@@ -17,7 +20,11 @@ type EndpointTracker = {
 
 const trackers: EndpointTracker[] = [];
 
-export function createEndpointTracker(label: string, envVar: string): EndpointTracker {
+export function createEndpointTracker(
+  label: string,
+  envVar: string,
+  kind: EndpointKind = "endpoint",
+): EndpointTracker {
   let outcome: EndpointOutcome = "never-called";
   let at: string | undefined;
   let lastEndpoint: string | undefined;
@@ -28,6 +35,7 @@ export function createEndpointTracker(label: string, envVar: string): EndpointTr
       return {
         label,
         envVar,
+        kind,
         outcome,
         ...(at ? { at } : {}),
         ...(lastEndpoint ? { endpoint: lastEndpoint } : {}),
@@ -44,7 +52,11 @@ export function createEndpointTracker(label: string, envVar: string): EndpointTr
       lastEndpoint = endpoint;
       if (!warned) {
         warned = true;
-        console.warn(`forge: ${label} endpoint ${endpoint} failed (${reason}); set ${envVar} to a reachable model server`);
+        if (kind === "agent") {
+          console.warn(`forge: ${label} agent ${endpoint} failed (${reason}); check relay config and settings ${envVar}`);
+        } else {
+          console.warn(`forge: ${label} endpoint ${endpoint} failed (${reason}); set ${envVar} to a reachable model server`);
+        }
       }
     },
     reset(): void {

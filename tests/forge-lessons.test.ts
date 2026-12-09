@@ -1,5 +1,5 @@
 import { describe, it, expect, beforeAll, afterAll, beforeEach, afterEach, vi } from "vitest";
-import { mkdtempSync, writeFileSync, readFileSync, rmSync } from "node:fs";
+import { mkdtempSync, writeFileSync, readFileSync, rmSync, existsSync, unlinkSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -13,6 +13,19 @@ import { createTicket } from "../src/services/tickets.js";
 import { saveNote } from "../src/services/notes.js";
 import { randomUUID } from "node:crypto";
 import type { RelayConfig } from "../src/relay/config.js";
+import { UNTRUSTED_CLAUSE } from "../src/relay/prompts.js";
+import { withSetting } from "./helpers/settings.js";
+
+const { runAgentStub } = vi.hoisted(() => ({
+  runAgentStub: { fn: undefined as ((...args: any[]) => Promise<{ ok: boolean; output: string }>) | undefined },
+}));
+vi.mock("../src/relay/dispatch.js", async (importOriginal) => {
+  const orig = await importOriginal<typeof import("../src/relay/dispatch.js")>();
+  return {
+    ...orig,
+    runAgent: (...args: any[]) => (runAgentStub.fn ? runAgentStub.fn(...args) : (orig.runAgent as any)(...args)),
+  };
+});
 
 const uniq = (p: string) => `${p}-${Date.now()}-${randomUUID().slice(0, 8)}`;
 const mkProject = () => createProject({ key: uniq("lessons-proj"), name: "L" });
@@ -112,14 +125,25 @@ describe("harvestLessons", () => {
   });
 
   it("isolates harvested lessons to the target project", async () => {
+    const cfgPath = join(tmpdir(), `relay-cfg-${Date.now()}-${randomUUID().slice(0, 6)}.json`);
+    writeFileSync(cfgPath, JSON.stringify({
+      workdir: ".",
+      agents: {
+        agy: {
+          cmd: ["agy", "-p", "--model", "{model}", "{prompt}"],
+          roles: ["plan"],
+          models: [{ name: "gemini-4-hydrogen-low", tier: "free", quality: 2 }],
+        },
+      },
+    }));
+    const prevCfg = process.env.VIBEOPS_RELAY_CONFIG;
+    process.env.VIBEOPS_RELAY_CONFIG = cfgPath;
+
     const { actor } = await createActor({ name: uniq("lessons-actor"), kind: "human" });
     const projA = await mkProject();
     const projB = await mkProject();
     const uniqueLesson = `Always isolate ${uniq("lesson")}`;
-    vi.spyOn(globalThis, "fetch").mockResolvedValue({
-      ok: true,
-      json: async () => ({ choices: [{ text: ` ${uniqueLesson}` }] }),
-    } as Response);
+    runAgentStub.fn = async () => ({ ok: true, output: `RULE: ${uniqueLesson}` });
     try {
       const res = await harvestLessons(actor.id, {
         projectId: projA.id,
@@ -132,20 +156,34 @@ describe("harvestLessons", () => {
       expect(await getCandidates(projB.id)).toEqual([]);
       expect(await getLessons(projA.id)).toBe("");
     } finally {
-      vi.restoreAllMocks();
+      runAgentStub.fn = undefined;
+      if (prevCfg === undefined) delete process.env.VIBEOPS_RELAY_CONFIG;
+      else process.env.VIBEOPS_RELAY_CONFIG = prevCfg;
+      try { unlinkSync(cfgPath); } catch {}
     }
   });
 
   it("harvest writes to candidates, not live, and dedupes against live", async () => {
+    const cfgPath = join(tmpdir(), `relay-cfg-${Date.now()}-${randomUUID().slice(0, 6)}.json`);
+    writeFileSync(cfgPath, JSON.stringify({
+      workdir: ".",
+      agents: {
+        agy: {
+          cmd: ["agy", "-p", "--model", "{model}", "{prompt}"],
+          roles: ["plan"],
+          models: [{ name: "gemini-4-hydrogen-low", tier: "free", quality: 2 }],
+        },
+      },
+    }));
+    const prevCfg = process.env.VIBEOPS_RELAY_CONFIG;
+    process.env.VIBEOPS_RELAY_CONFIG = cfgPath;
+
     const { actor } = await createActor({ name: uniq("lessons-actor"), kind: "human" });
     const project = await mkProject();
     const liveLesson = `Already live ${uniq("lesson")}`;
     await setLessons(actor.id, project.id, `- ${liveLesson}`);
 
-    vi.spyOn(globalThis, "fetch").mockResolvedValue({
-      ok: true,
-      json: async () => ({ choices: [{ text: liveLesson }] }),
-    } as Response);
+    runAgentStub.fn = async () => ({ ok: true, output: `RULE: ${liveLesson}` });
     try {
       const res = await harvestLessons(actor.id, {
         projectId: project.id,
@@ -157,17 +195,31 @@ describe("harvestLessons", () => {
       expect(await getCandidates(project.id)).toEqual([]);
       expect(await getLessons(project.id)).toBe(`- ${liveLesson}`);
     } finally {
-      vi.restoreAllMocks();
+      runAgentStub.fn = undefined;
+      if (prevCfg === undefined) delete process.env.VIBEOPS_RELAY_CONFIG;
+      else process.env.VIBEOPS_RELAY_CONFIG = prevCfg;
+      try { unlinkSync(cfgPath); } catch {}
     }
   });
 
   it("lessonsClause stays empty while only candidates exist", async () => {
+    const cfgPath = join(tmpdir(), `relay-cfg-${Date.now()}-${randomUUID().slice(0, 6)}.json`);
+    writeFileSync(cfgPath, JSON.stringify({
+      workdir: ".",
+      agents: {
+        agy: {
+          cmd: ["agy", "-p", "--model", "{model}", "{prompt}"],
+          roles: ["plan"],
+          models: [{ name: "gemini-4-hydrogen-low", tier: "free", quality: 2 }],
+        },
+      },
+    }));
+    const prevCfg = process.env.VIBEOPS_RELAY_CONFIG;
+    process.env.VIBEOPS_RELAY_CONFIG = cfgPath;
+
     const { actor } = await createActor({ name: uniq("lessons-actor"), kind: "human" });
     const project = await mkProject();
-    vi.spyOn(globalThis, "fetch").mockResolvedValue({
-      ok: true,
-      json: async () => ({ choices: [{ text: "Candidate only rule" }] }),
-    } as Response);
+    runAgentStub.fn = async () => ({ ok: true, output: "RULE: Candidate only rule" });
     try {
       await harvestLessons(actor.id, {
         projectId: project.id,
@@ -178,17 +230,33 @@ describe("harvestLessons", () => {
       expect((await getCandidates(project.id)).length).toBe(1);
       expect(lessonsClause(await getLessons(project.id))).toBe("");
     } finally {
-      vi.restoreAllMocks();
+      runAgentStub.fn = undefined;
+      if (prevCfg === undefined) delete process.env.VIBEOPS_RELAY_CONFIG;
+      else process.env.VIBEOPS_RELAY_CONFIG = prevCfg;
+      try { unlinkSync(cfgPath); } catch {}
     }
   });
 
   it("promoteCandidate moves the line to live and preserves remaining candidate order", async () => {
+    const cfgPath = join(tmpdir(), `relay-cfg-${Date.now()}-${randomUUID().slice(0, 6)}.json`);
+    writeFileSync(cfgPath, JSON.stringify({
+      workdir: ".",
+      agents: {
+        agy: {
+          cmd: ["agy", "-p", "--model", "{model}", "{prompt}"],
+          roles: ["plan"],
+          models: [{ name: "gemini-4-hydrogen-low", tier: "free", quality: 2 }],
+        },
+      },
+    }));
+    const prevCfg = process.env.VIBEOPS_RELAY_CONFIG;
+    process.env.VIBEOPS_RELAY_CONFIG = cfgPath;
+
     const { actor } = await createActor({ name: uniq("lessons-actor"), kind: "human" });
     const project = await mkProject();
-    vi.spyOn(globalThis, "fetch")
-      .mockResolvedValueOnce({ ok: true, json: async () => ({ choices: [{ text: "First rule" }] }) } as Response)
-      .mockResolvedValueOnce({ ok: true, json: async () => ({ choices: [{ text: "Second rule" }] }) } as Response)
-      .mockResolvedValueOnce({ ok: true, json: async () => ({ choices: [{ text: "Third rule" }] }) } as Response);
+    let n = 0;
+    const rules = ["First rule", "Second rule", "Third rule"];
+    runAgentStub.fn = async () => ({ ok: true, output: `RULE: ${rules[n++]}` });
     try {
       await harvestLessons(actor.id, { projectId: project.id, ticketTitle: "T1", status: "rejected", reviewFindings: "x" });
       await harvestLessons(actor.id, { projectId: project.id, ticketTitle: "T2", status: "rejected", reviewFindings: "x" });
@@ -199,17 +267,31 @@ describe("harvestLessons", () => {
       expect(await getLessons(project.id)).toBe("- Second rule");
       expect(await getCandidates(project.id)).toEqual(["- First rule", "- Third rule"]);
     } finally {
-      vi.restoreAllMocks();
+      runAgentStub.fn = undefined;
+      if (prevCfg === undefined) delete process.env.VIBEOPS_RELAY_CONFIG;
+      else process.env.VIBEOPS_RELAY_CONFIG = prevCfg;
+      try { unlinkSync(cfgPath); } catch {}
     }
   });
 
   it("rejectCandidate removes the line and leaves live empty", async () => {
+    const cfgPath = join(tmpdir(), `relay-cfg-${Date.now()}-${randomUUID().slice(0, 6)}.json`);
+    writeFileSync(cfgPath, JSON.stringify({
+      workdir: ".",
+      agents: {
+        agy: {
+          cmd: ["agy", "-p", "--model", "{model}", "{prompt}"],
+          roles: ["plan"],
+          models: [{ name: "gemini-4-hydrogen-low", tier: "free", quality: 2 }],
+        },
+      },
+    }));
+    const prevCfg = process.env.VIBEOPS_RELAY_CONFIG;
+    process.env.VIBEOPS_RELAY_CONFIG = cfgPath;
+
     const { actor } = await createActor({ name: uniq("lessons-actor"), kind: "human" });
     const project = await mkProject();
-    vi.spyOn(globalThis, "fetch").mockResolvedValue({
-      ok: true,
-      json: async () => ({ choices: [{ text: "Bad rule" }] }),
-    } as Response);
+    runAgentStub.fn = async () => ({ ok: true, output: "RULE: Bad rule" });
     try {
       await harvestLessons(actor.id, { projectId: project.id, ticketTitle: "T", status: "rejected", reviewFindings: "x" });
       const result = await rejectCandidate(actor.id, project.id, 0);
@@ -217,17 +299,31 @@ describe("harvestLessons", () => {
       expect(await getCandidates(project.id)).toEqual([]);
       expect(await getLessons(project.id)).toBe("");
     } finally {
-      vi.restoreAllMocks();
+      runAgentStub.fn = undefined;
+      if (prevCfg === undefined) delete process.env.VIBEOPS_RELAY_CONFIG;
+      else process.env.VIBEOPS_RELAY_CONFIG = prevCfg;
+      try { unlinkSync(cfgPath); } catch {}
     }
   });
 
   it("promoteCandidate and rejectCandidate throw NotFoundError on out-of-range index and ConflictError on line mismatch", async () => {
+    const cfgPath = join(tmpdir(), `relay-cfg-${Date.now()}-${randomUUID().slice(0, 6)}.json`);
+    writeFileSync(cfgPath, JSON.stringify({
+      workdir: ".",
+      agents: {
+        agy: {
+          cmd: ["agy", "-p", "--model", "{model}", "{prompt}"],
+          roles: ["plan"],
+          models: [{ name: "gemini-4-hydrogen-low", tier: "free", quality: 2 }],
+        },
+      },
+    }));
+    const prevCfg = process.env.VIBEOPS_RELAY_CONFIG;
+    process.env.VIBEOPS_RELAY_CONFIG = cfgPath;
+
     const { actor } = await createActor({ name: uniq("lessons-actor"), kind: "human" });
     const project = await mkProject();
-    vi.spyOn(globalThis, "fetch").mockResolvedValue({
-      ok: true,
-      json: async () => ({ choices: [{ text: "Only rule" }] }),
-    } as Response);
+    runAgentStub.fn = async () => ({ ok: true, output: "RULE: Only rule" });
     try {
       await harvestLessons(actor.id, { projectId: project.id, ticketTitle: "T", status: "rejected", reviewFindings: "x" });
       await expect(promoteCandidate(actor.id, project.id, 5)).rejects.toThrow(NotFoundError);
@@ -235,31 +331,61 @@ describe("harvestLessons", () => {
       await expect(promoteCandidate(actor.id, project.id, 0, "- Wrong rule")).rejects.toThrow(ConflictError);
       await expect(rejectCandidate(actor.id, project.id, 0, "- Wrong rule")).rejects.toThrow(ConflictError);
     } finally {
-      vi.restoreAllMocks();
+      runAgentStub.fn = undefined;
+      if (prevCfg === undefined) delete process.env.VIBEOPS_RELAY_CONFIG;
+      else process.env.VIBEOPS_RELAY_CONFIG = prevCfg;
+      try { unlinkSync(cfgPath); } catch {}
     }
   });
 });
 
 describe("harvestLessons endpoint status", () => {
-  const prevEnv = process.env.VIBEOPS_LESSONS_ENDPOINT;
+  let cfgPath = "";
+  const prevCfg = process.env.VIBEOPS_RELAY_CONFIG;
+
+  beforeAll(() => {
+    cfgPath = join(tmpdir(), `relay-cfg-status-${Date.now()}-${randomUUID().slice(0, 6)}.json`);
+    writeFileSync(cfgPath, JSON.stringify({
+      workdir: ".",
+      agents: {
+        agy: {
+          cmd: ["agy", "-p", "--model", "{model}", "{prompt}"],
+          roles: ["plan"],
+          models: [{ name: "gemini-4-hydrogen-low", tier: "free", quality: 2 }],
+        },
+        other: {
+          cmd: ["other", "--m", "{model}", "{prompt}"],
+          roles: ["plan"],
+          models: [{ name: "custom-model", tier: "free", quality: 2 }],
+        },
+      },
+    }));
+  });
+
+  afterAll(() => {
+    if (prevCfg === undefined) delete process.env.VIBEOPS_RELAY_CONFIG;
+    else process.env.VIBEOPS_RELAY_CONFIG = prevCfg;
+    try { unlinkSync(cfgPath); } catch {}
+  });
 
   beforeEach(() => {
     resetLessonsEndpointStatus();
+    process.env.VIBEOPS_RELAY_CONFIG = cfgPath;
   });
 
   afterEach(() => {
+    runAgentStub.fn = undefined;
     vi.restoreAllMocks();
-    if (prevEnv === undefined) delete process.env.VIBEOPS_LESSONS_ENDPOINT;
-    else process.env.VIBEOPS_LESSONS_ENDPOINT = prevEnv;
+    if (prevCfg === undefined) delete process.env.VIBEOPS_RELAY_CONFIG;
+    else process.env.VIBEOPS_RELAY_CONFIG = prevCfg;
   });
 
   it("reports never-called before any call", () => {
     expect(getLessonsEndpointStatus().outcome).toBe("never-called");
   });
 
-  it("warns once across two failed fetches and marks unreachable", async () => {
-    process.env.VIBEOPS_LESSONS_ENDPOINT = "http://127.0.0.1:59998/x";
-    vi.spyOn(globalThis, "fetch").mockRejectedValue(new Error("ECONNREFUSED"));
+  it("warns once across two failed agent calls and marks unreachable", async () => {
+    runAgentStub.fn = async () => ({ ok: false, output: "timed out" });
     const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
     const { actor } = await createActor({ name: uniq("lessons-actor"), kind: "human" });
     const project = await mkProject();
@@ -269,32 +395,42 @@ describe("harvestLessons endpoint status", () => {
     expect(await harvestLessons(actor.id, ctx)).toBeUndefined();
 
     expect(warn).toHaveBeenCalledTimes(1);
-    expect(warn.mock.calls[0][0]).toContain("http://127.0.0.1:59998/x");
-    expect(warn.mock.calls[0][0]).toContain("VIBEOPS_LESSONS_ENDPOINT");
+    expect(warn.mock.calls[0][0]).toContain("agy:gemini-4-hydrogen-low");
+    expect(warn.mock.calls[0][0]).toContain("forge.lessons.agent");
 
     const status = getLessonsEndpointStatus();
     expect(status.outcome).toBe("unreachable");
     expect(typeof status.at).toBe("string");
+    expect(await getCandidates(project.id)).toEqual([]);
   });
 
-  it("marks unreachable and warns once on non-2xx response", async () => {
-    process.env.VIBEOPS_LESSONS_ENDPOINT = "http://127.0.0.1:59998/x";
-    vi.spyOn(globalThis, "fetch").mockResolvedValue({ ok: false, status: 503 } as Response);
-    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+  it("marks unreachable on thrown stub, missing agent, and unknown model", async () => {
+    vi.spyOn(console, "warn").mockImplementation(() => {});
     const { actor } = await createActor({ name: uniq("lessons-actor"), kind: "human" });
     const project = await mkProject();
+    const ctx = { projectId: project.id, ticketTitle: "T", status: "rejected", reviewFindings: "Critical: x" };
 
-    expect(await harvestLessons(actor.id, { projectId: project.id, ticketTitle: "T", status: "rejected", reviewFindings: "Critical: x" })).toBeUndefined();
-    expect(warn).toHaveBeenCalledTimes(1);
+    runAgentStub.fn = async () => { throw new Error("spawn failed"); };
+    expect(await harvestLessons(actor.id, ctx)).toBeUndefined();
     expect(getLessonsEndpointStatus().outcome).toBe("unreachable");
+
+    resetLessonsEndpointStatus();
+    runAgentStub.fn = async () => ({ ok: true, output: "RULE: Should not run" });
+    await withSetting("forge.lessons.agent", "nope", async () => {
+      expect(await harvestLessons(actor.id, ctx)).toBeUndefined();
+      expect(getLessonsEndpointStatus().outcome).toBe("unreachable");
+    });
+
+    resetLessonsEndpointStatus();
+    await withSetting("forge.lessons.model", "unknown-model", async () => {
+      expect(await harvestLessons(actor.id, ctx)).toBeUndefined();
+      expect(getLessonsEndpointStatus().outcome).toBe("unreachable");
+    });
   });
 
   it("returns trimmed lesson and sets outcome ok on success without warning", async () => {
     const uniqueLesson = `Always validate ${uniq("lesson")}`;
-    vi.spyOn(globalThis, "fetch").mockResolvedValue({
-      ok: true,
-      json: async () => ({ choices: [{ text: ` ${uniqueLesson}` }] }),
-    } as Response);
+    runAgentStub.fn = async () => ({ ok: true, output: `RULE: ${uniqueLesson}` });
     const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
     const { actor } = await createActor({ name: uniq("lessons-actor"), kind: "human" });
     const project = await mkProject();
@@ -302,7 +438,106 @@ describe("harvestLessons endpoint status", () => {
     const res = await harvestLessons(actor.id, { projectId: project.id, ticketTitle: "T", status: "rejected", reviewFindings: "Critical: x" });
     expect(res).toBe(uniqueLesson);
     expect(getLessonsEndpointStatus().outcome).toBe("ok");
-    expect(warn).not.toHaveBeenCalledWith(expect.stringContaining("lesson harvester endpoint"));
+    expect(warn).not.toHaveBeenCalledWith(expect.stringContaining("lesson writer agent"));
+  });
+
+  it("returns undefined and saves nothing when output has no RULE: line, while tracker is ok", async () => {
+    runAgentStub.fn = async () => ({ ok: true, output: "No rule found here." });
+    const { actor } = await createActor({ name: uniq("lessons-actor"), kind: "human" });
+    const project = await mkProject();
+
+    const res = await harvestLessons(actor.id, { projectId: project.id, ticketTitle: "T", status: "rejected", reviewFindings: "Critical: x" });
+    expect(res).toBeUndefined();
+    expect(getLessonsEndpointStatus().outcome).toBe("ok");
+    expect(await getCandidates(project.id)).toEqual([]);
+  });
+
+  it("honours forge.lessons.agent and forge.lessons.model settings", async () => {
+    let seenAgent: any;
+    let seenModel: any;
+    runAgentStub.fn = async (agent, _prompt, _cwd, _onData, _onSpawn, _onAbort, model) => {
+      seenAgent = agent;
+      seenModel = model;
+      return { ok: true, output: "RULE: Custom setting rule" };
+    };
+    const { actor } = await createActor({ name: uniq("lessons-actor"), kind: "human" });
+    const project = await mkProject();
+
+    await withSetting("forge.lessons.agent", "other", async () => {
+      await withSetting("forge.lessons.model", "custom-model", async () => {
+        const res = await harvestLessons(actor.id, { projectId: project.id, ticketTitle: "T", status: "rejected", reviewFindings: "Critical: x" });
+        expect(res).toBe("Custom setting rule");
+      });
+    });
+    expect(seenAgent.cmd).toEqual(["other", "--m", "custom-model", "{prompt}"]);
+    expect(seenModel).toBe("custom-model");
+  });
+
+  it("passes full findings inside untrusted fence, caps inputs, and runs in a temp dir", async () => {
+    let capturedPrompt = "";
+    let capturedCwd = "";
+    let cwdExistedDuringCall = false;
+    runAgentStub.fn = async (_agent, prompt, cwd) => {
+      capturedPrompt = prompt;
+      capturedCwd = cwd;
+      cwdExistedDuringCall = existsSync(cwd);
+      return { ok: true, output: `RULE: ${"X".repeat(250)}` };
+    };
+    const { actor } = await createActor({ name: uniq("lessons-actor"), kind: "human" });
+    const project = await mkProject();
+
+    const findings3500 = `START_3500_${"a".repeat(3470)}_END_3500`;
+    const checks2000 = `CHECK_HEAD_${"b".repeat(1970)}_CHECK_TAIL`;
+    const res = await harvestLessons(actor.id, {
+      projectId: project.id,
+      ticketTitle: "My Ticket",
+      status: "rejected",
+      reviewFindings: findings3500,
+      checkOutput: checks2000,
+      changedFiles: ["src/a.ts", "src/b.ts"],
+    });
+
+    expect(res).toHaveLength(200);
+    expect(capturedPrompt).toContain('<UNTRUSTED label="review-findings">');
+    expect(capturedPrompt).toContain(findings3500);
+    expect(capturedPrompt).toContain("</UNTRUSTED>");
+    expect(capturedPrompt).toContain(UNTRUSTED_CLAUSE);
+    expect(capturedPrompt).toContain('<UNTRUSTED label="failing-checks">');
+    expect(capturedPrompt).toContain("_CHECK_TAIL");
+    expect(capturedPrompt).not.toContain("CHECK_HEAD_");
+    expect(capturedPrompt).toContain('<UNTRUSTED label="changed-files">');
+    expect(capturedPrompt).toContain("src/a.ts\nsrc/b.ts");
+
+    expect(capturedCwd.startsWith(tmpdir())).toBe(true);
+    expect(capturedCwd).not.toBe(process.cwd());
+    expect(cwdExistedDuringCall).toBe(true);
+    expect(existsSync(capturedCwd)).toBe(false);
+
+    const findings5000 = `${"c".repeat(4000)}TAIL_CUT_OFF`;
+    await harvestLessons(actor.id, {
+      projectId: project.id,
+      ticketTitle: "T2",
+      status: "rejected",
+      reviewFindings: findings5000,
+    });
+    expect(capturedPrompt).not.toContain("TAIL_CUT_OFF");
+  });
+
+  it("installs the agy firewall hook in the temp dir for an agy command", async () => {
+    let hookExistedDuringCall = false;
+    runAgentStub.fn = async (_agent, _prompt, cwd) => {
+      hookExistedDuringCall = existsSync(join(cwd, ".agents", "hooks.json"));
+      return { ok: true, output: "RULE: Always validate inputs" };
+    };
+    const { actor } = await createActor({ name: uniq("lessons-actor"), kind: "human" });
+    const project = await mkProject();
+    await harvestLessons(actor.id, {
+      projectId: project.id,
+      ticketTitle: "Hook Test",
+      status: "rejected",
+      reviewFindings: "some finding",
+    });
+    expect(hookExistedDuringCall).toBe(true);
   });
 
   it("finds the lessons note even after 250 newer project notes", async () => {

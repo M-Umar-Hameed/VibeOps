@@ -15,6 +15,12 @@ import { parseUsageJson } from "./usage-json.js";
 
 const OUTPUT_CAP = 100_000;
 const DEFAULT_TIMEOUT_MS = 30 * 60_000;
+// Local models read prompts at a few hundred tokens/s, so one step can run past 30 minutes; the stall sweep still kills a silent one.
+const LOCAL_TIMEOUT_MS = 2 * 60 * 60_000;
+
+export function agentTimeoutMs(agent: RelayAgent): number {
+  return agent.timeoutMs ?? (agent.local ? LOCAL_TIMEOUT_MS : DEFAULT_TIMEOUT_MS);
+}
 const KILL_TIMEOUT_MS = 10_000;
 const EXIT_DRAIN_MS = 2_000;
 // Windows caps a full command line near 32767 chars; a {prompt} arg past that
@@ -286,7 +292,7 @@ export async function runAgent(
         if (!exact) onData?.(s);
       };
 
-      const timeoutMs = agent.timeoutMs ?? DEFAULT_TIMEOUT_MS;
+      const timeoutMs = agentTimeoutMs(agent);
       const timer = setTimeout(() => {
         push(`\n[forge: agent timed out after ${Math.round(timeoutMs / 1000)}s; killed]\n`);
         void killTree(child);

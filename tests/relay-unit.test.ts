@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { expect, test, describe, it, vi } from "vitest";
 import { composePlanPrompt, composeWorkPrompt, composeReviewPrompt, parseVerdict, parseReason, fenceUntrusted } from "../src/relay/prompts.js";
 import { loadRelayConfig, resolveCmd } from "../src/relay/config.js";
-import { substituteCmd, runAgent, killTree, filterClaudeStderr } from "../src/relay/invoke.js";
+import { substituteCmd, runAgent, killTree, filterClaudeStderr, agentTimeoutMs } from "../src/relay/invoke.js";
 import { spawn } from "node:child_process";
 
 test("parseVerdict: PASS/FAIL/missing/garbage are fail-closed", () => {
@@ -992,3 +992,9 @@ test("runAgent names a missing working folder instead of a spawn ENOENT", async 
   expect(res.output).not.toContain("ENOENT");
 });
 
+
+test("local lanes default to a 2-hour step timeout; explicit timeoutMs wins", () => {
+  expect(agentTimeoutMs({ cmd: ["x"], roles: [], local: true })).toBe(2 * 60 * 60_000);
+  expect(agentTimeoutMs({ cmd: ["x"], roles: [] })).toBe(30 * 60_000);
+  expect(agentTimeoutMs({ cmd: ["x"], roles: [], local: true, timeoutMs: 1000 })).toBe(1000);
+});

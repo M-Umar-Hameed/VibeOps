@@ -399,23 +399,27 @@ describe("forge API", () => {
 
       rmSync(counterFile, { force: true });
       setScript("echo-prompt,review-pass", true);
+      // echo-prompt only edits a file when FAKE_WRITE_PATH is set; without a commit the run fails.
+      // The path must be in the plan's declared file set or the file-set gate blocks the run.
+      process.env.FAKE_WRITE_PATH = "forge-made.txt";
       const res = await sendBack(h, ticket.id, { findings: "- Critical: SENDBACK-XYZZY broken", planAgent: "fake", workAgent: "fake", reviewAgent: "fake" });
       expect(res.status).toBe(201);
       const { runId } = await res.json();
       expect(runId).toBeTruthy();
-      await pollUntilDone(h, runId);
+      const final = await pollUntilDone(h, runId);
 
       const out = await (await app.request(`/forge/runs/${runId}/output?after=0`, { headers: h })).json();
+      expect(final.status).toBe("passed");
       expect(out.chunk).toContain("=== FORGE work");
       expect(out.chunk).not.toContain("=== FORGE plan");
       expect(out.chunk).toContain("SENDBACK-XYZZY");
       expect(out.chunk).toContain("supersedes any earlier PASS");
 
       const reviews = (await listComments(ticket.id)).filter((c) => c.kind === "review");
-      const newest = reviews[reviews.length - 1];
-      expect(newest.authorId).toBe(admin.id);
-      expect(newest.body).toContain("SENDBACK-XYZZY");
-      expect(newest.body.endsWith("VERDICT: FAIL")).toBe(true);
+      // The run's own review PASS lands after the FAIL, so locate the FAIL by its findings.
+      const fail = reviews.find((c) => c.body.includes("SENDBACK-XYZZY"));
+      expect(fail?.authorId).toBe(admin.id);
+      expect(fail?.body.endsWith("VERDICT: FAIL")).toBe(true);
       expect(["in_progress", "review"]).toContain((await getTicket(ticket.id)).status);
     });
 

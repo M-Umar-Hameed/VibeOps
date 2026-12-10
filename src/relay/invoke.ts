@@ -45,7 +45,8 @@ const CONSOLE_HOST_JS =
   `c.on("exit",(code)=>setTimeout(()=>process.exit(code??1),${EXIT_DRAIN_MS}).unref());` +
   `c.on("close",(code)=>process.exit(code??1));`;
 
-export type AgentResult = { ok: boolean; output: string; usage?: { tokens: number; cost: number }; account?: string; limit?: { until: string } };
+// exitCode/signal/stderrTail say WHY a failed stage died; ok and output are unchanged.
+export type AgentResult = { ok: boolean; output: string; usage?: { tokens: number; cost: number }; account?: string; limit?: { until: string }; exitCode?: number | null; signal?: string | null; stderrTail?: string };
 
 // Pure: only replaces placeholders present as keys in `vars`; anything else
 // in the cmd array passes through untouched.
@@ -277,6 +278,8 @@ export async function runAgent(
       let exitTimer: NodeJS.Timeout | undefined;
       let pollTimer: NodeJS.Timeout | undefined;
       let tailPos = tailStart;
+      // Raw piped stderr, unfiltered, last 2000 chars. Fd mode has no separate stderr.
+      let stderrRaw = "";
 
       const push = (s: string) => {
         if (output.length < (exact ? OUTPUT_CAP * 4 : OUTPUT_CAP)) output += s;
@@ -329,14 +332,12 @@ export async function runAgent(
       } else {
         const capture = (chunk: Buffer) => push(chunk.toString("utf-8"));
         child.stdout?.on("data", capture);
-        if (kind === "claude") {
-          child.stderr?.on("data", (chunk: Buffer) => {
-            const filtered = filterClaudeStderr(chunk.toString("utf-8"));
-            if (filtered) push(filtered);
-          });
-        } else {
-          child.stderr?.on("data", capture);
-        }
+        child.stderr?.on("data", (chunk: Buffer) => {
+          const text = chunk.toString("utf-8");
+          stderrRaw = (stderrRaw + text).slice(-2000);
+          const shown = kind === "claude" ? filterClaudeStderr(text) : text;
+          if (shown) push(shown);
+        });
       }
 
       const finish = (ok: boolean) => {
@@ -346,14 +347,17 @@ export async function runAgent(
         if (exitTimer) clearTimeout(exitTimer);
         if (pollTimer) clearInterval(pollTimer);
         drainTail();
+        // ponytail: fd mode merges stderr into the log, so the log tail stands in for stderr.
+        const stderrTail = outFd !== undefined ? output.slice(-2000) : stderrRaw;
+        const exitInfo = { exitCode: child.exitCode, signal: child.signalCode, ...(stderrTail && { stderrTail }) };
         if (exact) {
           // ponytail: the raw run log file keeps the JSON; only the parsed text reaches onData and output
           const parsed = parseUsageJson(output);
           onData?.(parsed ? parsed.text : output);
-          resolve({ ok, output: (parsed ? parsed.text : output).slice(0, OUTPUT_CAP), ...(parsed && { usage: parsed.usage }) });
+          resolve({ ok, output: (parsed ? parsed.text : output).slice(0, OUTPUT_CAP), ...(parsed && { usage: parsed.usage }), ...exitInfo });
           return;
         }
-        resolve({ ok, output: output.slice(0, OUTPUT_CAP) });
+        resolve({ ok, output: output.slice(0, OUTPUT_CAP), ...exitInfo });
       };
       child.on("close", (code) => finish(code === 0));
       // A spawn failure (binary renamed or missing) used to settle with an empty

@@ -22,6 +22,7 @@ const MULTI_STEP_PLAN = [
   "### Step 2: Create module B",
   "Create `src/b.ts` exporting `b`.",
   "",
+  "ACCEPTANCE-TEST: none (fixture)",
   "Files: src/a.ts, src/b.ts",
 ].join("\n");
 

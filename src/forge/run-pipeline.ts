@@ -4,14 +4,14 @@ import { join } from "node:path";
 import { execFileSync } from "node:child_process";
 import { type RelayConfig, type RelayAgent } from "../relay/config.js";
 import { roleStyle } from "../relay/style.js";
-import { composePlanPrompt, composeWorkPrompt, fenceUntrusted, type ReworkContext } from "../relay/prompts.js";
+import { composePlanPrompt, composeWorkPrompt, fenceUntrusted, parseVerdict, type ReworkContext } from "../relay/prompts.js";
 import { loadWall, agyFirewallHookCommand } from "../relay/wall.js";
 import { withAgyHook } from "./agy-hook.js";
 import { listSkills, formatSkillIndex, formatSkillBodies, parseOperatorSkills, parsePlanSkills, parseSkillAllowlist, skillsForAgent, type SkillMeta } from "./skills.js";
 import { type AgentResult } from "../relay/invoke.js";
 import { runAgent } from "../relay/dispatch.js";
 import { redactSecrets } from "./redact.js";
-import { ensureSandbox, forgeCommit, sandboxDiffNamesNoRenames, sandboxExists, snapshotDeps, emptyDepsDirs, detectDepsLeak, withReadOnlyView, resolveDepsDirs, resolveFrontendDeps, listExportOutputs, attachmentsDir, EVIDENCE_MAX_BYTES, stageOperatorEvidence, mirrorOperatorEvidence, OPERATOR_EVIDENCE_MAX_FILES, OPERATOR_EVIDENCE_MAX_TOTAL, sandboxHeadHash, syncSandboxWithBase, sandboxDiffNames } from "./sandbox.js";
+import { ensureSandbox, forgeCommit, sandboxDiffNamesNoRenames, sandboxExists, snapshotDeps, emptyDepsDirs, detectDepsLeak, withReadOnlyView, resolveDepsDirs, resolveFrontendDeps, listExportOutputs, attachmentsDir, EVIDENCE_MAX_BYTES, stageOperatorEvidence, mirrorOperatorEvidence, OPERATOR_EVIDENCE_MAX_FILES, OPERATOR_EVIDENCE_MAX_TOTAL, sandboxHeadHash, sandboxHeadCommitTime, hasCommitsToPromote, syncSandboxWithBase, sandboxDiffNames } from "./sandbox.js";
 import { resolveSensitivePaths, snapshotSensitive, detectAndRestore } from "./sentinel.js";
 import { stripGateDirectives, parseExportTo, parseEvidence, parseAllowCommand, resolveProtectedPaths, parseAllowProtected, evaluateProtectedPaths } from "./policy.js";
 import { RISK_IDS } from "../relay/risk.js";
@@ -569,6 +569,17 @@ export async function pipeline(
 
   let workReport = "";
   let crashed: string | undefined;
+  // Work stage left HEAD unchanged: settle no_changes unless the branch holds unreviewed work (then fall through to review).
+  const settleNoChange = async (report: string): Promise<boolean> => {
+    if (await hasUnreviewedBranchWork(workdir, ticket.id)) {
+      append(run, `\n=== FORGE work made no new change; reviewing the existing branch work ===\n`);
+      return false;
+    }
+    run.cause = "no_changes";
+    await bounce(run, actorId, await noChangesWhy(workdir, ticket.id), redactSecrets(report));
+    settle(run, "failed");
+    return true;
+  };
 
   if (slmSteps.length >= 2) {
     const completedSteps: string[] = [];
@@ -602,9 +613,7 @@ export async function pipeline(
     workReport = stepOutputs.join("\n\n");
     if (!crashed && (await sandboxHeadHash(workdir, ticket.id)) === headBefore
       && !(hasExportTo && listExportOutputs(ticket.id).length)) {
-      run.cause = "no_changes";
-      await bounce(run, actorId, await noChangesWhy(workdir, ticket.id), redactSecrets(workReport));
-      return settle(run, "failed");
+      if (await settleNoChange(workReport)) return;
     }
   } else {
     const workPrompt = composeWorkPrompt({
@@ -633,9 +642,7 @@ export async function pipeline(
       const committed = await forgeCommit(ticket.id, ticket.title);
       if (!committed && (await sandboxHeadHash(workdir, ticket.id)) === headBefore
         && !(hasExportTo && listExportOutputs(ticket.id).length)) {
-        run.cause = "no_changes";
-        await bounce(run, actorId, await noChangesWhy(workdir, ticket.id), redactSecrets(workReport));
-        return settle(run, "failed");
+        if (await settleNoChange(workReport)) return;
       }
     }
   }
@@ -740,4 +747,15 @@ async function noChangesWhy(workdir: string, ticketId: string): Promise<string> 
   const prior = await sandboxDiffNames(workdir, ticketId).catch(() => [] as string[]);
   if (!prior.length) return base;
   return `${base}, but the ticket branch already changes ${prior.length} file(s) from earlier runs (${prior.slice(0, 10).join(", ")}). If that earlier work is complete, use Resume on the ticket to send it to review.`;
+}
+
+// Branch has commits ahead of base that no admin PASS covers at their HEAD commit time: review them instead of settling no_changes.
+async function hasUnreviewedBranchWork(workdir: string, ticketId: string): Promise<boolean> {
+  if (!(await hasCommitsToPromote(workdir, ticketId))) return false;
+  const headAt = await sandboxHeadCommitTime(workdir, ticketId);
+  if (headAt === null) return false;
+  const admins = new Set((await listActors()).filter((a) => a.role === "admin").map((a) => a.id));
+  const last = [...(await listComments(ticketId))].reverse().find((c) => c.kind === "review" && admins.has(c.authorId));
+  if (last && parseVerdict(last.body).pass && new Date(last.createdAt).getTime() >= headAt) return false;
+  return true;
 }

@@ -2674,15 +2674,36 @@ describe("read-only stage views", () => {
     }
   });
 
-  it("rework on a branch with an earlier commit short-circuits when the worker adds nothing", async () => {
-    const { actorId, ticket } = await seedTicket("Rework no change");
+  // Seeds a planned ticket whose sandbox branch already holds one unreviewed commit (result.txt).
+  async function seedReworkBranch(title: string) {
+    const { actorId, ticket } = await seedTicket(title);
     await ensureSandbox(workdir, ticket.id);
     writeFileSync(join(sandboxRoot, ticket.id, "result.txt"), "first pass");
     await forgeCommit(ticket.id, "first work");
-
     const t = await getTicket(ticket.id);
     await addComment(actorId, ticket.id, "The plan\nFiles: result.txt", "plan");
     await updateTicket(actorId, ticket.id, t.version, { status: "planned" });
+    return { actorId, ticket };
+  }
+
+  it("rework on a branch with an unreviewed commit and an empty work stage reaches review", async () => {
+    const { actorId, ticket } = await seedReworkBranch("Rework unreviewed commit");
+
+    setScript("work,review-pass");
+    const { runId } = await startPipeline(actorId, relayConfig(), {
+      ticketId: ticket.id, planAgent: "fake", workAgent: "fake", reviewAgent: "fake",
+    });
+    await awaitRun(runId);
+
+    const chunk = getRunOutput(runId, 0)?.chunk ?? "";
+    expect(chunk).toContain("=== FORGE work made no new change; reviewing the existing branch work ===");
+    expect(chunk).toContain("=== FORGE review");
+    expect((await waitForPersistedRun(runId)).cause).not.toBe("no_changes");
+  });
+
+  it("rework on a branch whose HEAD already has a later admin PASS settles no_changes", async () => {
+    const { actorId, ticket } = await seedReworkBranch("Rework already passed");
+    await addComment(actorId, ticket.id, "ok\nVERDICT: PASS", "review");
 
     setScript("work,review-pass");
     const { runId } = await startPipeline(actorId, relayConfig(), {
@@ -2693,10 +2714,32 @@ describe("read-only stage views", () => {
     expect(getRunOutput(runId, 0)?.status).toBe("failed");
     const chunk = getRunOutput(runId, 0)?.chunk ?? "";
     expect(chunk).not.toContain("=== FORGE review");
-    const persisted = await waitForPersistedRun(runId);
-    expect(persisted.cause).toBe("no_changes");
-    const reports = (await listComments(ticket.id)).filter((c) => c.kind === "report");
-    expect(reports.some((c) => c.body.includes("already changes 1 file(s)") && c.body.includes("result.txt") && c.body.includes("Resume"))).toBe(true);
+    expect(chunk).not.toContain("reviewing the existing branch work");
+    expect((await waitForPersistedRun(runId)).cause).toBe("no_changes");
+  });
+
+  it("rework where the latest admin PASS predates the HEAD commit reaches review", async () => {
+    const { actorId, ticket } = await seedReworkBranch("Rework stale pass");
+    // PASS first, then a commit whose committer date is an hour ahead: the PASS is older than HEAD.
+    await addComment(actorId, ticket.id, "ok\nVERDICT: PASS", "review");
+    writeFileSync(join(sandboxRoot, ticket.id, "result.txt"), "second pass");
+    const sbx = join(sandboxRoot, ticket.id);
+    execFileSync("git", ["add", "-A"], { cwd: sbx });
+    execFileSync("git", ["-c", "user.email=forge@vibeops.local", "-c", "user.name=VibeOps Forge",
+      "commit", "-m", "second work"], {
+      cwd: sbx,
+      env: { ...process.env, GIT_COMMITTER_DATE: `${Math.floor(Date.now() / 1000) + 3600} +0000` },
+    });
+
+    setScript("work,review-pass");
+    const { runId } = await startPipeline(actorId, relayConfig(), {
+      ticketId: ticket.id, planAgent: "fake", workAgent: "fake", reviewAgent: "fake",
+    });
+    await awaitRun(runId);
+
+    const chunk = getRunOutput(runId, 0)?.chunk ?? "";
+    expect(chunk).toContain("=== FORGE review");
+    expect((await waitForPersistedRun(runId)).cause).not.toBe("no_changes");
   });
 });
 

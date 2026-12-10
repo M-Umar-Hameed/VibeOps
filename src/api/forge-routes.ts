@@ -60,6 +60,10 @@ function forgeConfig() {
   return loadRelayConfig(process.env.VIBEOPS_RELAY_CONFIG);
 }
 
+const REWORK_INSTRUCTION =
+  "This is a rework pass on an existing sandbox with prior commits. Address ONLY the review " +
+  "findings shown above; do not add scope, refactor unrelated code, or re-architect. Keep the diff minimal.";
+
 // Optional agent/model picks for rework/resume. Omitted agents stay "auto" (today's
 // behaviour); supplied values get the same shape checks as /forge/pipeline, and
 // unknown agent/model names are rejected by startPipeline (caught -> 400).
@@ -722,16 +726,53 @@ export function registerForgeRoutes(app: Hono<AppEnv>): void {
     const body = (await c.req.json().catch(() => null)) ?? {};
     const picks = agentPicks(await inheritPicks(ticketId, body, ["rejected"]));
     if ("error" in picks) return c.json({ error: picks.error }, 400);
-    const reworkInstruction =
-      "This is a rework pass on an existing sandbox with prior commits. Address ONLY the review " +
-      "findings shown above; do not add scope, refactor unrelated code, or re-architect. Keep the diff minimal.";
     try {
       const { runId, doctorWarnings } = await startPipeline(c.get("actor").id, forgeConfig(), {
         ticketId, ...picks,
-        resumeStage: "work", extraPrompt: reworkInstruction,
+        resumeStage: "work", extraPrompt: REWORK_INSTRUCTION,
       });
       return c.json({ runId, doctorWarnings }, 201);
     } catch (e) {
+      if (e instanceof ConflictError || e instanceof NotFoundError) throw e;
+      return c.json({ error: (e as Error).message }, 400);
+    }
+  });
+
+  // Send a PASSED ticket back to work with checkpoint findings (a human or the
+  // controller found a defect after review passed). The findings are posted as a
+  // review comment ending in VERDICT: FAIL, which is the newest review, so the
+  // worker sees it instead of the older PASS. startPipeline's resumeStage "work"
+  // needs the ticket in_progress, so it is moved there first and reverted if the
+  // start fails.
+  app.post("/forge/tickets/:id/send-back", requireAdmin, async (c) => {
+    const ticketId = c.req.param("id");
+    const actor = c.get("actor");
+    const body = (await c.req.json().catch(() => null)) ?? {};
+    const findings = body.findings;
+    if (typeof findings !== "string" || !findings.trim() || findings.length > 8000) {
+      return c.json({ error: "findings must be a non-empty string of at most 8000 characters" }, 400);
+    }
+    const picks = agentPicks(await inheritPicks(ticketId, body, ["rejected", "passed"]));
+    if ("error" in picks) return c.json({ error: picks.error }, 400);
+    if (await hasActiveRun(ticketId)) return c.json({ error: "run in progress for this ticket" }, 409);
+    if (!sandboxExists(ticketId)) {
+      return c.json({ error: "no sandbox to rework: the rejected run's sandbox is gone; start a new run instead" }, 409);
+    }
+    const lastLine = findings.trimEnd().split("\n").pop() ?? "";
+    const text = /^\s*VERDICT:\s*FAIL\s*$/i.test(lastLine) ? findings : `${findings}\n\nVERDICT: FAIL`;
+    await addComment(actor.id, ticketId, text, "review");
+    let ticket = await getTicket(ticketId);
+    const prevStatus = ticket.status;
+    if (prevStatus !== "in_progress") ticket = await updateTicket(actor.id, ticketId, ticket.version, { status: "in_progress" });
+    try {
+      const { runId, doctorWarnings } = await startPipeline(actor.id, forgeConfig(), {
+        ticketId, ...picks,
+        resumeStage: "work",
+        extraPrompt: `${REWORK_INSTRUCTION}\nThe newest review is a checkpoint FAIL that supersedes any earlier PASS.`,
+      });
+      return c.json({ runId, doctorWarnings }, 201);
+    } catch (e) {
+      if (prevStatus !== "in_progress") await updateTicket(actor.id, ticketId, ticket.version, { status: prevStatus }).catch(() => {});
       if (e instanceof ConflictError || e instanceof NotFoundError) throw e;
       return c.json({ error: (e as Error).message }, 400);
     }

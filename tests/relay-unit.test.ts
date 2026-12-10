@@ -928,6 +928,15 @@ test("composePlanPrompt requires an ACCEPTANCE-TEST line or none (<reason>)", ()
   expect(prompt).toContain("ACCEPTANCE-TEST: none (");
 });
 
+test("composePlanPrompt requires reading a function before naming it in a step", () => {
+  const prompt = composePlanPrompt({ ticket: { title: "Fix the widget" }, knowledge: [] });
+  expect(prompt).toContain("read that function's definition first");
+  expect(prompt).toContain("its file and what it returns in the case the step relies on");
+  expect(prompt).toContain("If you did not read the function, do not name it in the plan.");
+  const withOptions = composePlanPrompt({ ticket: { title: "t" }, knowledge: [], memory: "m", skillIndex: "Available skills:\n- a: b", operatorEvidence: ["e.txt"] });
+  expect(withOptions).toContain("If you did not read the function, do not name it in the plan.");
+});
+
 test("composeWorkPrompt names the gate rules and asks for targeted tests only", () => {
   const prompt = composeWorkPrompt({ ticket: { title: "Fix the widget" }, plan: "do it", knowledge: [], workdir: "/w" });
   expect(prompt).toContain("Change only the files the plan names.");

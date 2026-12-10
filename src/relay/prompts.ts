@@ -44,6 +44,7 @@ export function composePlanPrompt(
     `Also write one plain-text line "ACCEPTANCE-TEST: <path>::<test name>" naming exactly ONE test (repository-relative path, then the test title) that fails on HEAD and must pass once the work is done; the pipeline runs it on the base commit and on the work branch. Characters allowed in the title: letters, digits, space and . , : ( ) / - _ . Doc-only, config-only and EXPORT-TO tickets write "ACCEPTANCE-TEST: none (<reason>)" instead.`,
     `Follow the repository's CLAUDE.md and AGENTS.md and any guideline document they name for the paths you touch. ` +
     `Every number in the plan (test counts, line numbers, baselines, sizes) must come from something you ran or read in this session; write "unmeasured" instead of guessing.`,
+    `Before a step tells the worker to call or assert on an existing function, read that function's definition first, then state in the step its file and what it returns in the case the step relies on (for example "src/x.ts: getRunOutput returns undefined after the run settles; use getSettledRunOutput"). If you did not read the function, do not name it in the plan.`,
     UNTRUSTED_CLAUSE,
   ].filter(Boolean).join("\n");
 }

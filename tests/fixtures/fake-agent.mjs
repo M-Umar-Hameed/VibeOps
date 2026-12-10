@@ -79,9 +79,15 @@ function selectMode() {
 
 let mode = selectMode();
 
-if (mode !== "echo-stdin" && (prompt === "--model" || !prompt)) {
+if (mode !== "echo-stdin" && (prompt === "--model" || !prompt) && !process.stdin.isTTY) {
   let data = "";
-  for await (const chunk of process.stdin) data += chunk;
+  await new Promise((resolve) => {
+    const timer = setTimeout(resolve, 2000);
+    process.stdin.on("data", (chunk) => { data += chunk; });
+    process.stdin.on("end", () => { clearTimeout(timer); resolve(); });
+    process.stdin.on("error", () => { clearTimeout(timer); resolve(); });
+  });
+  process.stdin.destroy();
   if (data) prompt = data;
 }
 
@@ -187,11 +193,7 @@ if (mode === "echo-prompt") {
     try { names = readdirSync(join(process.cwd(), ".forge", "evidence")); } catch {}
     writeFileSync(process.env.FAKE_REVIEW_LS, names.join("\n"));
   }
-  if (prompt.includes("Write an implementation plan")) {
-    console.log(`PROMPT:${prompt}\nACCEPTANCE-TEST: none (fixture)`);
-  } else {
-    console.log(`PROMPT:${prompt}`);
-  }
+  console.log(`PROMPT:${prompt}`);
   process.exit(0);
 }
 if (mode === "explain-diff") {

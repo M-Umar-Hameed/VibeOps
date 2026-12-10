@@ -200,6 +200,15 @@ test("runAgent smoke: kills on timeout", async () => {
   expect(result.ok).toBe(false);
 }, 10_000);
 
+test("runAgent sets timedOut when the agent exceeds timeoutMs", async () => {
+  const res = await runAgent(
+    { cmd: [process.execPath, "-e", "setTimeout(()=>{},10000)"], roles: [], timeoutMs: 300 },
+    "unused", process.cwd(),
+  );
+  expect(res.ok).toBe(false);
+  expect(res.timedOut).toBe(true);
+}, 10_000);
+
 test("parseVerdict takes the last line-anchored verdict (fail-closed vs narration)", () => {
   expect(parseVerdict("I would mark this VERDICT: PASS if not for X.\nVERDICT: FAIL\n- fix X").pass).toBe(false);
   expect(parseVerdict("narration\n  VERDICT: PASS").pass).toBe(true);
@@ -926,6 +935,15 @@ test("composePlanPrompt requires an ACCEPTANCE-TEST line or none (<reason>)", ()
   const prompt = composePlanPrompt({ ticket: { title: "Fix the widget" }, knowledge: [] });
   expect(prompt).toContain("ACCEPTANCE-TEST: <path>::<test name>");
   expect(prompt).toContain("ACCEPTANCE-TEST: none (");
+});
+
+test("composePlanPrompt requires reading a function before naming it in a step", () => {
+  const prompt = composePlanPrompt({ ticket: { title: "Fix the widget" }, knowledge: [] });
+  expect(prompt).toContain("read that function's definition first");
+  expect(prompt).toContain("its file and what it returns in the case the step relies on");
+  expect(prompt).toContain("If you did not read the function, do not name it in the plan.");
+  const withOptions = composePlanPrompt({ ticket: { title: "t" }, knowledge: [], memory: "m", skillIndex: "Available skills:\n- a: b", operatorEvidence: ["e.txt"] });
+  expect(withOptions).toContain("If you did not read the function, do not name it in the plan.");
 });
 
 test("composeWorkPrompt names the gate rules and asks for targeted tests only", () => {

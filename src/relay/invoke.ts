@@ -52,7 +52,7 @@ const CONSOLE_HOST_JS =
   `c.on("close",(code)=>process.exit(code??1));`;
 
 // exitCode/signal/stderrTail say WHY a failed stage died; ok and output are unchanged.
-export type AgentResult = { ok: boolean; output: string; usage?: { tokens: number; cost: number }; account?: string; limit?: { until: string }; exitCode?: number | null; signal?: string | null; stderrTail?: string };
+export type AgentResult = { ok: boolean; output: string; usage?: { tokens: number; cost: number }; account?: string; limit?: { until: string }; exitCode?: number | null; signal?: string | null; stderrTail?: string; timedOut?: boolean };
 
 // Pure: only replaces placeholders present as keys in `vars`; anything else
 // in the cmd array passes through untouched.
@@ -286,6 +286,7 @@ export async function runAgent(
       }
       let output = "";
       let settled = false;
+      let timedOut = false;
       let exitTimer: NodeJS.Timeout | undefined;
       let pollTimer: NodeJS.Timeout | undefined;
       let tailPos = tailStart;
@@ -299,6 +300,8 @@ export async function runAgent(
 
       const timeoutMs = agentTimeoutMs(agent);
       const timer = setTimeout(() => {
+        // ponytail: only the CLI lane sets timedOut; SDK/http lanes fall through to handleWorkerFailure.
+        timedOut = true;
         push(`\n[forge: agent timed out after ${Math.round(timeoutMs / 1000)}s; killed]\n`);
         void killTree(child);
       }, timeoutMs);
@@ -360,7 +363,7 @@ export async function runAgent(
         drainTail();
         // ponytail: fd mode merges stderr into the log, so the log tail stands in for stderr.
         const stderrTail = outFd !== undefined ? output.slice(-2000) : stderrRaw;
-        const exitInfo = { exitCode: child.exitCode, signal: child.signalCode, ...(stderrTail && { stderrTail }) };
+        const exitInfo = { exitCode: child.exitCode, signal: child.signalCode, ...(stderrTail && { stderrTail }), ...(timedOut && { timedOut: true }) };
         if (exact) {
           // ponytail: the raw run log file keeps the JSON; only the parsed text reaches onData and output
           const parsed = parseUsageJson(output);

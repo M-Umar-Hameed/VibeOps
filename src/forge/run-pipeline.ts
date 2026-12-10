@@ -8,7 +8,7 @@ import { composePlanPrompt, composeWorkPrompt, fenceUntrusted, parseVerdict, typ
 import { loadWall, agyFirewallHookCommand } from "../relay/wall.js";
 import { withAgyHook } from "./agy-hook.js";
 import { listSkills, formatSkillIndex, formatSkillBodies, parseOperatorSkills, parsePlanSkills, parseSkillAllowlist, skillsForAgent, type SkillMeta } from "./skills.js";
-import { type AgentResult } from "../relay/invoke.js";
+import { agentTimeoutMs, type AgentResult } from "../relay/invoke.js";
 import { runAgent } from "../relay/dispatch.js";
 import { redactSecrets } from "./redact.js";
 import { ensureSandbox, forgeCommit, sandboxDiffNamesNoRenames, sandboxExists, snapshotDeps, emptyDepsDirs, detectDepsLeak, withReadOnlyView, resolveDepsDirs, resolveFrontendDeps, listExportOutputs, attachmentsDir, EVIDENCE_MAX_BYTES, stageOperatorEvidence, mirrorOperatorEvidence, OPERATOR_EVIDENCE_MAX_FILES, OPERATOR_EVIDENCE_MAX_TOTAL, sandboxHeadHash, sandboxHeadCommitTime, hasCommitsToPromote, syncSandboxWithBase, sandboxDiffNames } from "./sandbox.js";
@@ -36,6 +36,13 @@ const DEFAULT_MIN_FREE_MB = 2048;
 export function resolveMinFreeBytes(setting: string | null): number {
   const n = Number(setting);
   return (Number.isFinite(n) && n > 0 ? n : DEFAULT_MIN_FREE_MB) * 1024 * 1024;
+}
+
+export const DEFAULT_SLM_STEP_TIMEOUT_MS = 30 * 60_000;
+export function slmStepTimeoutMs(raw: string | null | undefined, agentTimeout: number): number {
+  const n = Number(raw);
+  const budget = raw && Number.isFinite(n) && n > 0 ? n : DEFAULT_SLM_STEP_TIMEOUT_MS;
+  return Math.min(agentTimeout, budget);
 }
 
 // Was 2000 and shared across all requests, which was smaller than a single
@@ -70,6 +77,23 @@ const PLAN_ONLY =
   "\n\nOutput the plan as text only. Do NOT create, modify, or delete any files; " +
   "implementation happens later in an isolated workspace. Refer to every file " +
   "with repository-relative paths only (src/..., tests/...), never absolute paths.";
+
+export const SLM_NO_RED_STEP_RULE =
+  "Pair any new test with the code that makes it pass inside the SAME step. " +
+  "Every step must end with its own verify command passing; no step may expect a failing test. " +
+  "Never split 'add failing tests' and 'implement the fix' into separate steps.";
+
+export function slmStepDirective(isSlm: boolean): string {
+  if (!isSlm) return "";
+  return (
+    "\n\nFormat the implementation plan as numbered steps (1. ..., 2. ...) where each step touches 1-2 files and ends with `Files: path/a.ts`. Do NOT implement or edit files. " +
+    SLM_NO_RED_STEP_RULE
+  );
+}
+
+export function slmCorrection(violation: string): string {
+  return `\n\n[CORRECTION: Your previous response ${violation}. Do NOT create, modify, or delete any files. Output ONLY a numbered step-by-step plan (1. ..., 2. ...) where each step touches 1-2 files and ends with \`Files: ...\`. ${SLM_NO_RED_STEP_RULE}]`;
+}
 
 export function slmPlanViolation(
   isSlm: boolean,
@@ -252,16 +276,14 @@ export async function pipeline(
         append(run, `[forge: task sizing -> too broad for ${run.agents.work} (${sizing.reason}); injecting atomic directive]\n`);
       }
     }
-    const slmStepDirective = isSlm
-      ? "\n\nFormat the implementation plan as numbered steps (1. ..., 2. ...) where each step touches 1-2 files and ends with `Files: path/a.ts`. Do NOT implement or edit files."
-      : "";
+    const slmDirective = slmStepDirective(isSlm);
     const runPlanAttempt = (correction = "") => withReadOnlyView(workdir, ticket.id, "plan", "HEAD", (view) => {
       const opEv = operatorEvidence ? mirrorOperatorEvidence(operatorEvidence.dir, view, operatorEvidence.files) : [];
       const planPrompt = composePlanPrompt({
         ticket, knowledge, memory,
         skillIndex: formatSkillIndex(skillsForAgent(catalogue, agents.plan.skillAllowlist)),
         operatorEvidence: opEv.length ? opEv : undefined,
-      }) + PLAN_ONLY + slmStepDirective + lessons + sizingClause + roleStyle("plan", styleSetting) + extra + correction;
+      }) + PLAN_ONLY + slmDirective + lessons + sizingClause + roleStyle("plan", styleSetting) + extra + correction;
       return withAgyHook(agents.plan.cmd, view, agyFirewallHookCommand, () => track(actorId, ticket.id, "plan", run.agents.plan, planPrompt.length, () => runAgent(
         { ...agents.plan, projectId: ticket.projectId, ...evidenceDirs }, planPrompt, view, onData,
         (child) => recordSpawn(run, child),
@@ -281,7 +303,7 @@ export async function pipeline(
     const firstViolation = slmPlanViolation(isSlm, sizingTooBig, res.output, planStray);
     if (firstViolation) {
       append(run, `\n[forge: ${firstViolation}; retrying plan once with strict step-plan directive]\n`);
-      const correction = `\n\n[CORRECTION: Your previous response ${firstViolation}. Do NOT create, modify, or delete any files. Output ONLY a numbered step-by-step plan (1. ..., 2. ...) where each step touches 1-2 files and ends with \`Files: ...\`.]`;
+      const correction = slmCorrection(firstViolation);
       ({ result: res, strayPaths: planStray } = await runPlanAttempt(correction));
       if (planStray.length) append(run, `\n[forge: planner changed files in its read-only copy; discarded: ${planStray.join(", ")}]\n`);
       run.child = undefined;
@@ -479,10 +501,10 @@ export async function pipeline(
     return false;
   };
 
-  const runSingleWorkSession = async (promptText: string, wipPrefix: string): Promise<AgentResult | null> => {
+  const runSingleWorkSession = async (promptText: string, wipPrefix: string, timeoutMs?: number): Promise<AgentResult | null> => {
     const res: AgentResult = await withAgyHook(agents.work.cmd, sandbox, agyFirewallHookCommand, () =>
       track(actorId, ticket.id, "work", run.agents.work, promptText.length, () =>
-        runAgent({ ...agents.work, write: true, projectId: ticket.projectId, liftedRules, ...evidenceDirs }, promptText, sandbox, onData,
+        runAgent({ ...agents.work, ...(timeoutMs !== undefined && { timeoutMs }), write: true, projectId: ticket.projectId, liftedRules, ...evidenceDirs }, promptText, sandbox, onData,
           (child) => recordSpawn(run, child), (abort) => { run.abort = abort; },
           modelOf(run.agents.work), run.logPath).then((r) => noteAccount(run, "work", r))),
       () => append(run, "\nforge: agy firewall hook installed (.agents/hooks.json, removed before commit)\n"));
@@ -582,6 +604,7 @@ export async function pipeline(
   };
 
   if (slmSteps.length >= 2) {
+    const stepBudgetRaw = await getSetting("forge.slmStepTimeoutMs");
     const completedSteps: string[] = [];
     const stepOutputs: string[] = [];
     for (const step of slmSteps) {
@@ -597,8 +620,19 @@ export async function pipeline(
         checks: workCheckCmds,
       }) + NARRATION + (hasExportTo ? EXPORT_NARRATION : "") + "\n\nDo NOT run git commit; the supervisor commits for you." + roleStyle("work", styleSetting) + extra;
       append(run, `\n=== FORGE work step ${step.index}/${slmSteps.length}: ${step.title} ===\n`);
-      const res = await runSingleWorkSession(stepPrompt, wipPrefix);
+      const budget = slmStepTimeoutMs(stepBudgetRaw, agentTimeoutMs(agents.work));
+      const res = await runSingleWorkSession(stepPrompt, wipPrefix, budget);
       if (!res) return;
+      if (res.timedOut) {
+        const why = `step ${step.index}/${slmSteps.length} exceeded its ${Math.round(budget / 1000)}s time budget (forge.slmStepTimeoutMs); later steps not run`;
+        append(run, `\nforge: ${why}\n`);
+        const saved = await forgeCommit(ticket.id, `${wipPrefix} (timed out) ${ticket.title}`);
+        const note = saved ? "\n\n[forge: uncommitted work was saved to the sandbox branch as a WIP commit; promote or discard after review]" : "";
+        await bounce(run, actorId, why, res.output + note);
+        setCause(run, "step_timeout", why);
+        settle(run, "failed");
+        return;
+      }
       if (!res.ok) {
         const fail = await handleWorkerFailure(res);
         if (fail.settled) return;

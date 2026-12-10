@@ -384,6 +384,110 @@ describe("forge API", () => {
   });
 
 
+  describe("POST /forge/tickets/:id/send-back", () => {
+    async function sendBack(h: Record<string, string>, ticketId: string, body: unknown) {
+      return app.request(`/forge/tickets/${ticketId}/send-back`, { method: "POST", headers: h, body: JSON.stringify(body) });
+    }
+
+    it("passed ticket starts a work-stage run and posts the FAIL review", async () => {
+      const { actor: admin, apiKey } = await createActor({ name: uniq("sendback-admin"), kind: "human", role: "admin" });
+      const h = { Authorization: `Bearer ${apiKey}`, "Content-Type": "application/json" };
+      const ticket = await seedTicket();
+      setScript("plan,work,review-pass", true);
+      await runToPassed(h, ticket.id);
+      expect((await getTicket(ticket.id)).status).toBe("review");
+
+      rmSync(counterFile, { force: true });
+      setScript("echo-prompt,review-pass", true);
+      const res = await sendBack(h, ticket.id, { findings: "- Critical: SENDBACK-XYZZY broken", planAgent: "fake", workAgent: "fake", reviewAgent: "fake" });
+      expect(res.status).toBe(201);
+      const { runId } = await res.json();
+      expect(runId).toBeTruthy();
+      await pollUntilDone(h, runId);
+
+      const out = await (await app.request(`/forge/runs/${runId}/output?after=0`, { headers: h })).json();
+      expect(out.chunk).toContain("=== FORGE work");
+      expect(out.chunk).not.toContain("=== FORGE plan");
+      expect(out.chunk).toContain("SENDBACK-XYZZY");
+      expect(out.chunk).toContain("supersedes any earlier PASS");
+
+      const reviews = (await listComments(ticket.id)).filter((c) => c.kind === "review");
+      const newest = reviews[reviews.length - 1];
+      expect(newest.authorId).toBe(admin.id);
+      expect(newest.body).toContain("SENDBACK-XYZZY");
+      expect(newest.body.endsWith("VERDICT: FAIL")).toBe(true);
+      expect(["in_progress", "review"]).toContain((await getTicket(ticket.id)).status);
+    });
+
+    it("findings already ending in VERDICT: FAIL are not given a second one", async () => {
+      const h = await adminHeaders();
+      const ticket = await seedTicket();
+      setScript("plan,work,review-pass", true);
+      await runToPassed(h, ticket.id);
+
+      rmSync(counterFile, { force: true });
+      setScript("echo-prompt,review-pass", true);
+      const res = await sendBack(h, ticket.id, { findings: "- Critical: y\nVERDICT: FAIL" });
+      expect(res.status).toBe(201);
+      await pollUntilDone(h, (await res.json()).runId);
+
+      const reviews = (await listComments(ticket.id)).filter((c) => c.kind === "review");
+      const newest = reviews[reviews.length - 1];
+      expect(newest.body).toBe("- Critical: y\nVERDICT: FAIL");
+    });
+
+    it("empty, missing, non-string or oversized findings return 400 and write nothing", async () => {
+      const h = await adminHeaders();
+      const ticket = await seedTicket();
+      setScript("plan,work,review-pass", true);
+      await runToPassed(h, ticket.id);
+      const before = (await listComments(ticket.id)).length;
+
+      for (const body of [{ findings: "" }, { findings: "  \n " }, {}, { findings: 5 }, { findings: "x".repeat(8001) }]) {
+        expect((await sendBack(h, ticket.id, body)).status).toBe(400);
+      }
+      expect((await listComments(ticket.id)).length).toBe(before);
+      expect((await getTicket(ticket.id)).status).toBe("review");
+    });
+
+    it("active run returns 409", async () => {
+      const h = await adminHeaders();
+      const ticket = await seedTicket();
+      setScript("plan,slow");
+      const startRes = await app.request("/forge/pipeline", {
+        method: "POST", headers: h,
+        body: JSON.stringify({ ticketId: ticket.id, planAgent: "fake", workAgent: "fake", reviewAgent: "fake" }),
+      });
+      const { runId } = await startRes.json();
+
+      const res = await sendBack(h, ticket.id, { findings: "- Critical: x" });
+      expect(res.status).toBe(409);
+      expect((await res.json()).error).toBe("run in progress for this ticket");
+
+      await app.request(`/forge/runs/${runId}/stop`, { method: "POST", headers: h });
+      await pollUntilDone(h, runId);
+    });
+
+    it("missing sandbox returns 409 with the rework message", async () => {
+      const h = await adminHeaders();
+      const ticket = await seedTicket();
+      setScript("plan,work,review-pass", true);
+      await runToPassed(h, ticket.id);
+      expect((await app.request(`/forge/tickets/${ticket.id}/discard`, { method: "POST", headers: h })).status).toBe(200);
+
+      const res = await sendBack(h, ticket.id, { findings: "- Critical: x" });
+      expect(res.status).toBe(409);
+      expect((await res.json()).error).toContain("no sandbox to rework");
+    });
+
+    it("member actor returns 403", async () => {
+      const { apiKey: memberKey } = await createActor({ name: uniq("sendback-member"), kind: "agent" });
+      const ticket = await seedTicket();
+      const res = await sendBack({ Authorization: `Bearer ${memberKey}`, "Content-Type": "application/json" }, ticket.id, { findings: "- Critical: x" });
+      expect(res.status).toBe(403);
+    });
+  });
+
   it("discard removes the sandbox and bounces a review-status ticket to planned", async () => {
     const h = await adminHeaders();
     const ticket = await seedTicket();

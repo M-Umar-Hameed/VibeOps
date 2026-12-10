@@ -1,4 +1,4 @@
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it, vi } from "vitest";
@@ -6,6 +6,7 @@ import {
   AcceptanceReportMissing,
   acceptanceCommand,
   checkAcceptance,
+  failureDetailFromReport,
   parseAcceptanceTest,
   passedFromReport,
   runAcceptanceTest,
@@ -219,6 +220,74 @@ describe("runAcceptanceTest", () => {
       rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
     }
   });
+
+  it("appends the failing assertion from the JSON report to the tail", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "forge-acc-"));
+    try {
+      vi.spyOn(checks, "runChecks").mockImplementationOnce(async () => {
+        mkdirSync(join(dir, ".forge", "tmp"), { recursive: true });
+        writeFileSync(
+          join(dir, ".forge", "tmp", "acceptance.json"),
+          JSON.stringify({
+            numFailedTests: 1,
+            numPassedTests: 0,
+            testResults: [
+              {
+                message: "",
+                assertionResults: [
+                  {
+                    status: "failed",
+                    fullName: "suite does the thing",
+                    failureMessages: ["AssertionError: expected 'x y' to be 'x'"],
+                  },
+                ],
+              },
+            ],
+          }),
+        );
+        return [
+          {
+            command: "vitest",
+            code: 1,
+            tail: "JSON report written to .forge/tmp/acceptance.json",
+            timedOut: false,
+          },
+        ];
+      });
+      const r = await runAcceptanceTest(dir, spec);
+      expect(r.code).toBe(1);
+      expect(r.tail).toContain("expected 'x y' to be 'x'");
+      expect(r.tail).toContain("suite does the thing");
+      expect(r.tail).toContain("JSON report written");
+    } finally {
+      vi.restoreAllMocks();
+      rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
+    }
+  });
+
+  it("keeps tail unchanged on code 1 when report is unparseable", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "forge-acc-"));
+    try {
+      vi.spyOn(checks, "runChecks").mockImplementationOnce(async () => {
+        mkdirSync(join(dir, ".forge", "tmp"), { recursive: true });
+        writeFileSync(join(dir, ".forge", "tmp", "acceptance.json"), "not json");
+        return [
+          {
+            command: "vitest",
+            code: 1,
+            tail: "JSON report written to .forge/tmp/acceptance.json",
+            timedOut: false,
+          },
+        ];
+      });
+      const r = await runAcceptanceTest(dir, spec);
+      expect(r.code).toBe(1);
+      expect(r.tail).toBe("JSON report written to .forge/tmp/acceptance.json");
+    } finally {
+      vi.restoreAllMocks();
+      rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
+    }
+  });
 });
 
 describe("withBaseSource", () => {
@@ -280,5 +349,74 @@ describe("passedFromReport", () => {
     expect(passedFromReport(JSON.stringify({ numPassedTests: 0, numFailedTests: 0 }))).toBe(false);
     expect(passedFromReport(JSON.stringify({ numPassedTests: 1, numFailedTests: 1 }))).toBe(false);
     expect(passedFromReport("not json")).toBe(false);
+  });
+});
+
+describe("failureDetailFromReport", () => {
+  it("includes file-level message and strips ANSI codes", () => {
+    const detail = failureDetailFromReport(
+      JSON.stringify({
+        testResults: [
+          {
+            message: "\u001b[31mboom\u001b[39m",
+            assertionResults: [],
+          },
+        ],
+      }),
+    );
+    expect(detail).toContain("boom");
+    expect(detail).not.toContain("\u001b[");
+  });
+
+  it("skips passed assertions", () => {
+    const detail = failureDetailFromReport(
+      JSON.stringify({
+        testResults: [
+          {
+            message: "",
+            assertionResults: [
+              { status: "passed", fullName: "passing test", failureMessages: [] },
+              { status: "failed", fullName: "failing test", failureMessages: ["bad"] },
+            ],
+          },
+        ],
+      }),
+    );
+    expect(detail).not.toContain("passing test");
+    expect(detail).toContain("failing test");
+    expect(detail).toContain("bad");
+  });
+
+  it("caps output at around 3000 characters with a truncation marker", () => {
+    const detail = failureDetailFromReport(
+      JSON.stringify({
+        testResults: [
+          {
+            message: "",
+            assertionResults: [
+              { status: "failed", fullName: "long test", failureMessages: ["x".repeat(10000)] },
+            ],
+          },
+        ],
+      }),
+    );
+    expect(detail.length).toBeLessThanOrEqual(3100);
+    expect(detail).toContain("[forge: failure detail truncated]");
+  });
+
+  it("returns empty string for unparseable JSON or reports with no failures", () => {
+    expect(failureDetailFromReport("not json")).toBe("");
+    expect(
+      failureDetailFromReport(
+        JSON.stringify({
+          testResults: [
+            {
+              message: "   ",
+              assertionResults: [{ status: "passed", fullName: "ok", failureMessages: [] }],
+            },
+          ],
+        }),
+      ),
+    ).toBe("");
   });
 });

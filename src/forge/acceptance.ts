@@ -15,6 +15,8 @@ const ACCEPTANCE_LINE = /^\s*\*{0,2}ACCEPTANCE-TEST\*{0,2}:\*{0,2}\s*(.+)$/;
 const PATH_RE = /^[\w@.\/-]+$/;
 const NAME_RE = /^[\w .,:()\/-]{1,200}$/;
 const REPORT_REL = ".forge/tmp/acceptance.json";
+const FAILURE_DETAIL_CAP = 3000;
+const ANSI_RE = /\u001b\[[0-9;]*m/g;
 
 export class AcceptanceReportMissing extends Error {
   constructor() {
@@ -78,6 +80,59 @@ export function passedFromReport(json: string): boolean {
   }
 }
 
+export function failureDetailFromReport(json: string, cap = FAILURE_DETAIL_CAP): string {
+  let data: unknown;
+  try {
+    data = JSON.parse(json);
+  } catch {
+    return "";
+  }
+  if (!data || typeof data !== "object") return "";
+
+  const results = (data as { testResults?: unknown }).testResults;
+  if (!Array.isArray(results)) return "";
+
+  const pieces: string[] = [];
+  for (const entry of results) {
+    if (!entry || typeof entry !== "object") continue;
+    const { message, assertionResults } = entry as {
+      message?: unknown;
+      assertionResults?: unknown;
+    };
+    if (typeof message === "string" && message.trim()) {
+      pieces.push(message.replace(ANSI_RE, ""));
+    }
+    if (!Array.isArray(assertionResults)) continue;
+    for (const a of assertionResults) {
+      if (!a || typeof a !== "object") continue;
+      const { status, fullName, title, failureMessages } = a as {
+        status?: unknown;
+        fullName?: unknown;
+        title?: unknown;
+        failureMessages?: unknown;
+      };
+      if (status !== "failed") continue;
+      const name =
+        typeof fullName === "string" && fullName
+          ? fullName
+          : typeof title === "string" && title
+            ? title
+            : "(unnamed test)";
+      const msgs = Array.isArray(failureMessages)
+        ? failureMessages.filter((m): m is string => typeof m === "string")
+        : [];
+      pieces.push(`${name}\n${msgs.join("\n")}`.replace(ANSI_RE, ""));
+    }
+  }
+
+  if (pieces.length === 0) return "";
+  const text = `[forge: acceptance failure detail]\n${pieces.join("\n")}`;
+  if (text.length > cap) {
+    return `${text.slice(0, cap)}\n[forge: failure detail truncated]`;
+  }
+  return text;
+}
+
 export async function runAcceptanceTest(
   cwd: string,
   spec: { path: string; name: string },
@@ -100,7 +155,10 @@ export async function runAcceptanceTest(
     throw new AcceptanceReportMissing();
   }
 
-  if (r.code !== 0) return r;
+  if (r.code !== 0) {
+    const detail = failureDetailFromReport(reportJson);
+    return detail ? { ...r, tail: `${r.tail}\n${detail}`.trimStart() } : r;
+  }
   if (passedFromReport(reportJson)) return r;
 
   return {

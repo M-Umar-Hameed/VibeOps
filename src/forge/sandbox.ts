@@ -546,6 +546,13 @@ export async function sandboxHeadHash(workdir: string, ticketId: string): Promis
   return out.trim();
 }
 
+// HEAD commit time in epoch ms (one-second precision from git). null if unreadable.
+export async function sandboxHeadCommitTime(workdir: string, ticketId: string): Promise<number | null> {
+  const { code, out } = await git(workdir, "log", "-1", "--format=%ct", branchName(ticketId));
+  const s = parseInt(out.trim(), 10);
+  return code === 0 && Number.isFinite(s) ? s * 1000 : null;
+}
+
 export async function hasCommitsToPromote(workdir: string, ticketId: string): Promise<boolean> {
   const { out } = await git(workdir, "rev-list", "--count", `HEAD..${branchName(ticketId)}`);
   return parseInt(out.trim(), 10) > 0;

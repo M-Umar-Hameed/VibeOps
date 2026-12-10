@@ -134,9 +134,9 @@ afterEach(() => {
   delete process.env.FAKE_SCRIPT;
   delete process.env.FAKE_COUNTER_FILE;
   delete process.env.CLAUDE_CODE_OAUTH_TOKEN;
-  rmSync(workdir, { recursive: true, force: true });
-  rmSync(sandboxRoot, { recursive: true, force: true });
-  rmSync(counterDir, { recursive: true, force: true });
+  rmSync(workdir, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
+  rmSync(sandboxRoot, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
+  rmSync(counterDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
 });
 
 // Pass FAKE_SCRIPT via agent.env to avoid env-var contamination from parallel

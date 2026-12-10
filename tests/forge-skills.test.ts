@@ -25,8 +25,8 @@ beforeEach(() => {
 afterEach(() => {
   if (prevHome === undefined) delete process.env.HOME; else process.env.HOME = prevHome;
   if (prevProfile === undefined) delete process.env.USERPROFILE; else process.env.USERPROFILE = prevProfile;
-  rmSync(home, { recursive: true, force: true });
-  rmSync(workdir, { recursive: true, force: true });
+  rmSync(home, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
+  rmSync(workdir, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
 });
 
 test("listSkills reads both roots, workdir wins on a name clash, frontmatter falls back to dir name", () => {

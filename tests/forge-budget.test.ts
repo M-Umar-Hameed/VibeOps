@@ -59,9 +59,9 @@ afterEach(() => {
   delete process.env.VIBEOPS_SANDBOX_ROOT;
   delete process.env.FAKE_SCRIPT;
   delete process.env.FAKE_COUNTER_FILE;
-  rmSync(workdir, { recursive: true, force: true });
-  rmSync(sandboxRoot, { recursive: true, force: true });
-  rmSync(counterDir, { recursive: true, force: true });
+  rmSync(workdir, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
+  rmSync(sandboxRoot, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
+  rmSync(counterDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
 });
 
 function relayConfig(): RelayConfig {

@@ -56,9 +56,9 @@ beforeEach(() => {
 afterEach(() => {
   delete process.env.VIBEOPS_SANDBOX_ROOT;
   delete process.env.FAKE_SCRIPT; delete process.env.FAKE_COUNTER_FILE; delete process.env.FAKE_WRITE;
-  rmSync(workdir, { recursive: true, force: true });
-  rmSync(sandboxRoot, { recursive: true, force: true });
-  rmSync(counterDir, { recursive: true, force: true });
+  rmSync(workdir, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
+  rmSync(sandboxRoot, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
+  rmSync(counterDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
 });
 
 function relayConfig(): RelayConfig {
@@ -502,7 +502,7 @@ describe("forge stall detection", () => {
         await stopRun(runId);
         await awaitRun(runId);
       }
-      rmSync(cfgDir, { recursive: true, force: true });
+      rmSync(cfgDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
     }
   }, 20_000);
 
@@ -539,7 +539,7 @@ describe("forge stall detection", () => {
       treeCpuReader.read = origCpu;
       worktreeFingerprintReader.read = origFp;
       transcriptReader.read = origTr;
-      rmSync(cfgDir, { recursive: true, force: true });
+      rmSync(cfgDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
     }
     await awaitRun(runId);
     expect(getRunOutput(runId, 0)?.status).toBe("failed");
@@ -578,7 +578,7 @@ describe("forge stall detection", () => {
       treeCpuReader.read = origCpu;
       worktreeFingerprintReader.read = origFp;
       warn.mockRestore();
-      rmSync(cfgDir, { recursive: true, force: true });
+      rmSync(cfgDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
     }
     await awaitRun(runId);
     expect(getRunOutput(runId, 0)?.status).toBe("failed");
@@ -619,7 +619,7 @@ describe("forge stall detection", () => {
       treeCpuReader.read = origCpu;
       worktreeFingerprintReader.read = origFp;
       transcriptReader.read = origTr;
-      rmSync(cfgDir, { recursive: true, force: true });
+      rmSync(cfgDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
     }
     await awaitRun(runId);
     expect(getRunOutput(runId, 0)?.status).toBe("failed");
@@ -644,7 +644,7 @@ describe("forge stall detection", () => {
       expect(second).not.toBeNull();
       expect(second!.size).toBe(11);
     } finally {
-      rmSync(dir, { recursive: true, force: true });
+      rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
     }
   });
 

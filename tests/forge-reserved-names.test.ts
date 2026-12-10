@@ -27,7 +27,7 @@ describe("dropReservedNames", () => {
       expect(existsSync(join(dir, "keep.ts"))).toBe(true);
       execFileSync("git", ["add", "-A"], { cwd: dir });
     } finally {
-      rmSync(dir, { recursive: true, force: true });
+      rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
     }
   });
 });

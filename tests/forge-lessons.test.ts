@@ -605,7 +605,7 @@ describe("forge pipeline agent invocations", () => {
     delete process.env.FAKE_SCRIPT;
     delete process.env.FAKE_COUNTER_FILE;
     delete process.env.FAKE_WRITE;
-    for (const d of [workdir, counterDir, sandboxRoot]) rmSync(d, { recursive: true, force: true });
+    for (const d of [workdir, counterDir, sandboxRoot]) rmSync(d, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
   });
 
   // Kept from the deleted analyzer suite as its regression guard. The

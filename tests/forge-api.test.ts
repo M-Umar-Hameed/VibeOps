@@ -101,10 +101,10 @@ afterEach(async () => {
     if (resolve(wt) === resolve(workdir)) continue;
     execFileSync("git", ["worktree", "remove", "--force", wt], { cwd: workdir });
   }
-  rmSync(sandboxRoot, { recursive: true, force: true });
-  rmSync(workdir, { recursive: true, force: true });
-  rmSync(dirname(relayConfigPath), { recursive: true, force: true });
-  rmSync(dirname(counterFile), { recursive: true, force: true });
+  rmSync(sandboxRoot, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
+  rmSync(workdir, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
+  rmSync(dirname(relayConfigPath), { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
+  rmSync(dirname(counterFile), { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
 });
 
 function setScript(script: string, write?: boolean): void {
@@ -869,7 +869,7 @@ describe("forge API", () => {
     }
     expect(hit).toBe(true);
 
-    rmSync(repo, { recursive: true, force: true });
+    rmSync(repo, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
   });
 
   it("a failing repo re-index does not fail or block the promote", async () => {
@@ -900,7 +900,7 @@ describe("forge API", () => {
 
     spy.mockRestore();
     warn.mockRestore();
-    rmSync(repo, { recursive: true, force: true });
+    rmSync(repo, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
   });
 
   it("first pipeline start indexes a never-indexed project's repo docs", async () => {
@@ -925,7 +925,7 @@ describe("forge API", () => {
     while (Date.now() < deadline && !(await repoIndexed(project.id))) await new Promise((r) => setTimeout(r, 200));
     expect(await repoIndexed(project.id)).toBe(true);
 
-    rmSync(repo, { recursive: true, force: true });
+    rmSync(repo, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
   });
   it("promote with forge.discardOnPromote=false keeps the sandbox", async () => {
     const h = await adminHeaders();
@@ -1646,7 +1646,7 @@ it("boot reconcile does NOT touch a review ticket whose last run failed", async 
     expect(captured).toContain("Skills to follow (installed by the operator");
     expect(captured).toContain("### Skill: demo");
     expect(captured).toContain("DEMO-SKILL-BODY-MARKER");
-    rmSync(dirname(promptOut), { recursive: true, force: true });
+    rmSync(dirname(promptOut), { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
   });
 
   describe("forge EXPORT-TO and export route", () => {
@@ -1683,7 +1683,7 @@ it("boot reconcile does NOT touch a review ticket whose last run failed", async 
         expect(existsSync(join(exportDest, "post.txt"))).toBe(true);
         expect(readFileSync(join(exportDest, "post.txt"), "utf-8")).toBe("hello from post\n");
       } finally {
-        rmSync(exportDest, { recursive: true, force: true });
+        rmSync(exportDest, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
       }
     });
 
@@ -1788,7 +1788,7 @@ it("boot reconcile does NOT touch a review ticket whose last run failed", async 
         expect(goodBody.exported).toBe(1);
         expect(existsSync(join(exportDest, "artifact.png"))).toBe(true);
       } finally {
-        rmSync(exportDest, { recursive: true, force: true });
+        rmSync(exportDest, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
       }
     });
 

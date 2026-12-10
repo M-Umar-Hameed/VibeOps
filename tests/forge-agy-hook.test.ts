@@ -32,8 +32,8 @@ beforeEach(() => {
 
 afterEach(() => {
   delete process.env.VIBEOPS_SANDBOX_ROOT;
-  rmSync(workdir, { recursive: true, force: true });
-  rmSync(sandboxRoot, { recursive: true, force: true });
+  rmSync(workdir, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
+  rmSync(sandboxRoot, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
 });
 
 describe("forge agy-hook install and restore", () => {

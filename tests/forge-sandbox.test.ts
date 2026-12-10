@@ -51,8 +51,8 @@ beforeEach(() => {
 
 afterEach(() => {
   delete process.env.VIBEOPS_SANDBOX_ROOT;
-  rmSync(workdir, { recursive: true, force: true });
-  rmSync(sandboxRoot, { recursive: true, force: true });
+  rmSync(workdir, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
+  rmSync(sandboxRoot, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
 });
 
 describe("forge sandbox", () => {
@@ -307,7 +307,7 @@ describe("forge sandbox", () => {
 
     // Break the worktree so `git worktree remove` fails and leaves the directory,
     // which is required to trigger the `existsSync(path)` guard in cleanup.
-    rmSync(join(sp, ".git"), { recursive: true, force: true });
+    rmSync(join(sp, ".git"), { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
 
     // Start discardSandbox. It synchronously calls unlinkDeps, which removes the junction,
     // then it yields the event loop at `await git(...)`.
@@ -588,7 +588,7 @@ describe("deps leak guard", () => {
 
   it("empty baseline plus 200 added: nothing deleted, all reported", () => {
     const nm = join(workdir, "node_modules");
-    rmSync(nm, { recursive: true, force: true });
+    rmSync(nm, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
     mkdirSync(nm, { recursive: true });
     const baseline = snapshotDeps(workdir);
     seedDeps(nm, 200);
@@ -620,7 +620,7 @@ describe("deps leak guard", () => {
 
   it("baseline of 4 plus 1 added: nothing deleted, entry reported", () => {
     const nm = join(workdir, "node_modules");
-    rmSync(nm, { recursive: true, force: true });
+    rmSync(nm, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
     seedDeps(nm, 4);
     const baseline = snapshotDeps(workdir);
     const extra = join(nm, "extra-one");
@@ -652,7 +652,7 @@ describe("deps leak guard", () => {
   it("emptyDepsDirs flags existing empty dir and ignores populated or missing dirs", () => {
     const nm = join(workdir, "node_modules");
     expect(emptyDepsDirs(workdir)).toEqual([]);
-    rmSync(nm, { recursive: true, force: true });
+    rmSync(nm, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
     mkdirSync(nm, { recursive: true });
     expect(emptyDepsDirs(workdir)).toEqual(["node_modules"]);
   });
@@ -865,7 +865,7 @@ describe("withReadOnlyView", () => {
       });
       expect(readFileSync(join(outside, "keep.txt"), "utf-8")).toBe("keep\n");
     } finally {
-      rmSync(outside, { recursive: true, force: true });
+      rmSync(outside, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
     }
   });
 
@@ -884,7 +884,7 @@ describe("withReadOnlyView", () => {
       const valid = validateExportPath(outside, workdir);
       expect(valid).toBe(outside);
     } finally {
-      rmSync(outside, { recursive: true, force: true });
+      rmSync(outside, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
     }
   });
 
@@ -918,8 +918,8 @@ describe("withReadOnlyView", () => {
         expect(existsSync(join(dest, "link"))).toBe(false);
       }
     } finally {
-      rmSync(outside, { recursive: true, force: true });
-      rmSync(dest, { recursive: true, force: true });
+      rmSync(outside, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
+      rmSync(dest, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
     }
   });
 
@@ -1115,8 +1115,8 @@ describe("operator evidence", () => {
       }
       expect(existsSync(join(destDir, "2-qa", "e.exe"))).toBe(false);
     } finally {
-      rmSync(srcDir, { recursive: true, force: true });
-      rmSync(destDir, { recursive: true, force: true });
+      rmSync(srcDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
+      rmSync(destDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
     }
   });
 
@@ -1142,12 +1142,12 @@ describe("operator evidence", () => {
         expect(bigRes.files).toEqual([]);
         expect(bigRes.skipped).toBe(1);
       } finally {
-        rmSync(bigDir, { recursive: true, force: true });
-        rmSync(destDir2, { recursive: true, force: true });
+        rmSync(bigDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
+        rmSync(destDir2, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
       }
     } finally {
-      rmSync(srcDir, { recursive: true, force: true });
-      rmSync(destDir, { recursive: true, force: true });
+      rmSync(srcDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
+      rmSync(destDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
     }
   });
 
@@ -1180,8 +1180,8 @@ describe("operator evidence", () => {
       expect(existsSync(destDir)).toBe(true);
       expect(readdirSync(destDir)).toEqual([]);
     } finally {
-      rmSync(destDir, { recursive: true, force: true });
-      rmSync(dirname(workdirFile), { recursive: true, force: true });
+      rmSync(destDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
+      rmSync(dirname(workdirFile), { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
     }
   });
 
@@ -1196,9 +1196,9 @@ describe("operator evidence", () => {
       expect(res.files).toEqual([]);
       expect(existsSync(join(destDir, "1-forge-op-qa", "linked", "secret.txt"))).toBe(false);
     } finally {
-      rmSync(outside, { recursive: true, force: true });
-      rmSync(qaDir, { recursive: true, force: true });
-      rmSync(destDir, { recursive: true, force: true });
+      rmSync(outside, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
+      rmSync(qaDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
+      rmSync(destDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
     }
   });
 
@@ -1222,8 +1222,8 @@ describe("operator evidence", () => {
       expect(result).toEqual([`${OPERATOR_EVIDENCE_DIR}/1-doc.md`]);
       expect(strayPaths).toEqual([]);
     } finally {
-      rmSync(srcDir, { recursive: true, force: true });
-      rmSync(stagedDest, { recursive: true, force: true });
+      rmSync(srcDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
+      rmSync(stagedDest, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
     }
   });
 });

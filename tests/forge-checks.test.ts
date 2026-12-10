@@ -23,7 +23,7 @@ describe("forge checks", () => {
       writeFileSync(join(dir, "package.json"), JSON.stringify({ scripts: { typecheck: "node typecheck.js" } }));
       expect(resolveChecks(null, dir, null)).toEqual(["npm run typecheck"]);
     } finally {
-      rmSync(dir, { recursive: true, force: true });
+      rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
     }
   });
 
@@ -33,7 +33,7 @@ describe("forge checks", () => {
       writeFileSync(join(dir, "package.json"), JSON.stringify({ scripts: { typecheck: "node typecheck.js" } }));
       expect(resolveChecks("not json", dir)).toEqual(["npm run typecheck"]);
     } finally {
-      rmSync(dir, { recursive: true, force: true });
+      rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
     }
   });
 
@@ -45,7 +45,7 @@ describe("forge checks", () => {
       writeFileSync(join(dir, "package.json"), JSON.stringify({ scripts: { typecheck: "node typecheck.js" } }));
       expect(resolveChecks(null, dir)).toEqual(["npm run typecheck"]);
     } finally {
-      rmSync(dir, { recursive: true, force: true });
+      rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
     }
   });
 
@@ -60,7 +60,7 @@ describe("forge checks", () => {
       expect(lines[0]).toBe("line-51");
       expect(lines[lines.length - 1]).toBe("line-150");
     } finally {
-      rmSync(tmp, { recursive: true, force: true });
+      rmSync(tmp, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
     }
   });
 
@@ -73,7 +73,7 @@ describe("forge checks", () => {
       expect(results[0].tail).toContain("TSCHECK-ERROR");
       expect(results[0].tail).toContain(`cwd=${tmp}`);
     } finally {
-      rmSync(tmp, { recursive: true, force: true });
+      rmSync(tmp, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
     }
   });
 
@@ -93,7 +93,7 @@ describe("forge checks", () => {
       for (const [k, v] of [["VIBEOPS_HOME", saved.home], ["DATABASE_URL", saved.db], ["VIBEOPS_TEST_EMBEDDED", saved.emb]] as const) {
         if (v === undefined) delete process.env[k]; else process.env[k] = v;
       }
-      rmSync(tmp, { recursive: true, force: true });
+      rmSync(tmp, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
     }
   });
 
@@ -106,7 +106,7 @@ describe("forge checks", () => {
       expect(results[0].tail).toContain("check timed out");
       expect(results[0].timedOut).toBe(true);
     } finally {
-      rmSync(tmp, { recursive: true, force: true });
+      rmSync(tmp, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
     }
   });
 
@@ -119,7 +119,7 @@ describe("forge checks", () => {
       expect(results[0].timedOut).toBe(false);
       expect(results[0].tail).toContain("SUMMARY-LINE");
     } finally {
-      rmSync(tmp, { recursive: true, force: true });
+      rmSync(tmp, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
     }
   });
 
@@ -131,7 +131,7 @@ describe("forge checks", () => {
       expect(results[0].code).toBe(1);
       expect(results[0].timedOut).toBe(false);
     } finally {
-      rmSync(tmp, { recursive: true, force: true });
+      rmSync(tmp, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
     }
   });
 
@@ -347,7 +347,7 @@ describe("environment failure detection and required tools", () => {
       expect(resolveRequiredTools('["/abs/path"]', dir, ["npm run typecheck"])).toEqual(["node_modules/typescript/bin/tsc"]);
       expect(resolveRequiredTools('["C:\\\\bad"]', dir, ["npm run typecheck"])).toEqual(["node_modules/typescript/bin/tsc"]);
     } finally {
-      rmSync(dir, { recursive: true, force: true });
+      rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
     }
   });
 
@@ -358,7 +358,7 @@ describe("environment failure detection and required tools", () => {
       writeFileSync(join(dir, "node_modules", "typescript", "bin", "tsc"), "");
       expect(missingRequiredTools(dir, ["node_modules/typescript/bin/tsc", "node_modules/missing/bin/x"])).toEqual(["node_modules/missing/bin/x"]);
     } finally {
-      rmSync(dir, { recursive: true, force: true });
+      rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
     }
   });
 });

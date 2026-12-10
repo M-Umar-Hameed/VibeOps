@@ -40,8 +40,8 @@ beforeEach(() => {
 
 afterEach(() => {
   delete process.env.VIBEOPS_SANDBOX_ROOT;
-  rmSync(workdir, { recursive: true, force: true });
-  rmSync(sandboxRoot, { recursive: true, force: true });
+  rmSync(workdir, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
+  rmSync(sandboxRoot, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
 });
 
 function relayConfig(): any {
@@ -201,7 +201,7 @@ describe("forge cleanup", () => {
     await promoteSandbox(workdir, ticket.id, ticket.title, false); // merged into HEAD; branch + dir kept
     await updateTicket(actor.id, ticket.id, (await getTicket(ticket.id)).version, { status: "closed" });
     // remove the sandbox dir behind git's back -> dangling registration, branch survives
-    rmSync(sandboxPath(ticket.id), { recursive: true, force: true });
+    rmSync(sandboxPath(ticket.id), { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
     expect(branchExists(workdir, `forge/${ticket.id}`)).toBe(true); // precondition
 
     const res = await cleanupMergedSandboxes(relayConfig());
@@ -220,7 +220,7 @@ describe("forge cleanup", () => {
     writeFileSync(join(sp, "b.txt"), "x\n");
     await forgeCommit(ticket.id, "work"); // committed, NOT promoted -> branch ahead of HEAD (unmerged)
     await updateTicket(actor.id, ticket.id, (await getTicket(ticket.id)).version, { status: "closed" });
-    rmSync(sandboxPath(ticket.id), { recursive: true, force: true }); // dir gone -> branch not checked out after prune
+    rmSync(sandboxPath(ticket.id), { recursive: true, force: true, maxRetries: 5, retryDelay: 200 }); // dir gone -> branch not checked out after prune
 
     const res = await cleanupMergedSandboxes(relayConfig());
 
@@ -258,7 +258,7 @@ describe("forge cleanup", () => {
       expect(existsSync(old)).toBe(false);
       expect(readFileSync(join(outside, "keep.txt"), "utf-8")).toBe("keep\n");
     } finally {
-      rmSync(outside, { recursive: true, force: true });
+      rmSync(outside, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
     }
   });
 });

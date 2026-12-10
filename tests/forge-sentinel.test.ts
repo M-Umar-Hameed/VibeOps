@@ -28,7 +28,7 @@ describe("sentinel default sensitive paths", () => {
     } finally {
       if (prev === undefined) delete process.env.VIBEOPS_HOME;
       else process.env.VIBEOPS_HOME = prev;
-      rmSync(home, { recursive: true, force: true });
+      rmSync(home, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
     }
   });
 });
@@ -52,6 +52,6 @@ describe("sentinel snapshot / detectAndRestore", () => {
     expect(tampered).toEqual([target]);
     expect(readFileSync(target, "utf-8")).toBe("GOOD PAYLOAD\n"); // restored
 
-    rmSync(dir, { recursive: true, force: true });
+    rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
   });
 });

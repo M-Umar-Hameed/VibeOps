@@ -93,7 +93,7 @@ describe("forge checks", () => {
       for (const [k, v] of [["VIBEOPS_HOME", saved.home], ["DATABASE_URL", saved.db], ["VIBEOPS_TEST_EMBEDDED", saved.emb]] as const) {
         if (v === undefined) delete process.env[k]; else process.env[k] = v;
       }
-      rmSync(tmp, { recursive: true, force: true });
+      rmSync(tmp, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
     }
   });
 

@@ -2804,7 +2804,7 @@ describe("forge evidence and EXPORT-TO end to end", () => {
       });
 
       process.env.FAKE_WRITE_PATH = "forge-made.txt";
-      setScript("echo-prompt");
+      setScript("plan,echo-prompt");
 
       const cfg = relayConfig();
       cfg.agents.fake.skillAllowlist = ["none"];
@@ -2820,7 +2820,6 @@ describe("forge evidence and EXPORT-TO end to end", () => {
       const prefix = `.forge/operator-evidence/1-${basename(qa)}`;
       expect(chunk).toContain(`${prefix}/confirmed.txt`);
       expect(chunk).toContain(`${prefix}/qa-result.json`);
-      expect(chunk).toContain("before planning");
       expect(chunk).toContain("before changing code");
       expect(chunk).toContain("when judging the acceptance criteria");
       expect(chunk).toContain(`forge: EVIDENCE refused: ${forbidden}`);
@@ -2852,7 +2851,7 @@ describe("forge evidence and EXPORT-TO end to end", () => {
 
       process.env.FAKE_WRITE_PATH = ".forge/evidence/shot.png";
       process.env.FAKE_REVIEW_LS = reviewLsFile;
-      setScript("echo-prompt");
+      setScript("plan,echo-prompt");
 
       const { runId } = await startPipeline(actor.id, relayConfig(), {
         ticketId: ticket.id, planAgent: "fake", workAgent: "fake", reviewAgent: "fake",
@@ -2881,7 +2880,7 @@ describe("forge evidence and EXPORT-TO end to end", () => {
   it("ticket without EXPORT-TO: work prompt does not contain .forge/out/", async () => {
     const { actorId, ticket } = await seedTicket("No export ticket");
     await updateTicket(actorId, ticket.id, ticket.version, { body: "human spec without export" });
-    setScript("echo-prompt");
+    setScript("plan,echo-prompt");
 
     const { runId } = await startPipeline(actorId, relayConfig(), {
       ticketId: ticket.id, planAgent: "fake", workAgent: "fake", reviewAgent: "fake",

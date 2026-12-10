@@ -37,6 +37,23 @@ export function noteAccount(run: Run, role: "plan" | "work" | "review", res: Age
   return res;
 }
 
+// Pure. why = the cause; text = the bounce body, never empty. Used when a planner result is not ok.
+export function plannerFailure(res: AgentResult): { why: string; text: string } {
+  const TAIL = 2000;
+  const code = res.exitCode;
+  const sig = res.signal;
+  const where = sig ? `(signal ${sig})` : `(exit ${code ?? "unknown"})`;
+  const why = sig ? `planner failed (signal ${sig})` : code != null ? `planner failed (exit ${code})` : "planner failed";
+  const stderr = (res.stderrTail ?? "").trim();
+  const stdout = res.output.slice(-TAIL).trim();
+  const parts: string[] = [];
+  // fd mode: stderrTail is already the tail of output, so it is shown once via stdout.
+  if (stderr && !res.output.trim().endsWith(stderr)) parts.push(`stderr (last ${TAIL} chars):\n${stderr.slice(-TAIL)}`);
+  if (stdout) parts.push(`stdout:\n${stdout}`);
+  if (!parts.length) return { why, text: `planner exited with no output ${where}` };
+  return { why, text: [`planner exited ${where}`, ...parts].join("\n") };
+}
+
 export function getAgent(config: RelayConfig, name: string, role: Stage): RelayAgent {
   const a = config.agents[name];
   if (!a) throw new Error(`relay config has no agent "${name}"`);

@@ -28,7 +28,7 @@ import { resolveChecks, runChecks, formatChecks, selectChecks, filterCheckOutput
 import { declaredFullPaths, overlappingDeclared, plannedFiles, missingPlannedFiles } from "./gate.js";
 import { parseAcceptanceTest, checkAcceptance, runAcceptanceTest, withBaseSource, type AcceptanceSpec } from "./acceptance.js";
 import { type Run, type Stage, append, enterStage, recordSpawn, setCause, settle, bounce, setStatus, activeRuns } from "./run-state.js";
-import { track, noteAccount, modelOf, applyVerification } from "./run-agents.js";
+import { track, noteAccount, modelOf, applyVerification, plannerFailure } from "./run-agents.js";
 import { knowledgeQuery, getKnowledgeSafe, getMemorySafe } from "./run-knowledge.js";
 import { reviewStage, baseSyncLine, type OperatorEvidence } from "./review-stage.js";
 
@@ -275,7 +275,7 @@ export async function pipeline(
     if (run.stopped) { setCause(run, "stopped"); return settle(run, "stopped"); }
     if (run.stallReason) { await bounce(run, actorId, run.stallReason, ""); setCause(run, "stall", run.stallReason); return settle(run, "failed"); }
     applyVerification(res, run.agents.plan, run, config);
-    if (!res.ok) { await bounce(run, actorId, "planner failed", res.output); setCause(run, "planner", "planner failed"); return settle(run, "failed"); }
+    if (!res.ok) { const f = plannerFailure(res); await bounce(run, actorId, f.why, f.text); setCause(run, "planner", f.why); return settle(run, "failed"); }
     if (!res.output.trim()) { await bounce(run, actorId, "planner returned an empty plan", ""); setCause(run, "planner", "planner returned an empty plan"); return settle(run, "failed"); }
 
     const firstViolation = slmPlanViolation(isSlm, sizingTooBig, res.output, planStray);
@@ -288,7 +288,7 @@ export async function pipeline(
       if (run.stopped) { setCause(run, "stopped"); return settle(run, "stopped"); }
       if (run.stallReason) { await bounce(run, actorId, run.stallReason, ""); setCause(run, "stall", run.stallReason); return settle(run, "failed"); }
       applyVerification(res, run.agents.plan, run, config);
-      if (!res.ok) { await bounce(run, actorId, "planner failed", res.output); setCause(run, "planner", "planner failed"); return settle(run, "failed"); }
+      if (!res.ok) { const f = plannerFailure(res); await bounce(run, actorId, f.why, f.text); setCause(run, "planner", f.why); return settle(run, "failed"); }
       if (!res.output.trim()) { await bounce(run, actorId, "planner returned an empty plan", ""); setCause(run, "planner", "planner returned an empty plan"); return settle(run, "failed"); }
       const retryViolation = slmPlanViolation(isSlm, sizingTooBig, res.output, planStray);
       if (retryViolation) {

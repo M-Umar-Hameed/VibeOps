@@ -128,6 +128,9 @@ export function buildLocalBaseEnv(base: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
     if (/^(CLAUDE|ANTHROPIC)/i.test(k)) continue;
     out[k] = v;
   }
+  // Small models ignore "read only what you need" and pull 100 KB files whole, which thrashes autocompact.
+  // Over this cap Claude Code's Read refuses and tells the model to use offset/limit; a lane's own env can override it.
+  out.CLAUDE_CODE_FILE_READ_MAX_OUTPUT_TOKENS = "8000";
   return out;
 }
 

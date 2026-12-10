@@ -305,6 +305,10 @@ describe("relay-accounts", () => {
       expect(input.ANTHROPIC_FOO).toBe("bar");
     });
 
+    test("buildLocalBaseEnv caps a single file read at 8000 tokens, replacing any inherited cap", () => {
+      expect(buildLocalBaseEnv({ CLAUDE_CODE_FILE_READ_MAX_OUTPUT_TOKENS: "99999" }).CLAUDE_CODE_FILE_READ_MAX_OUTPUT_TOKENS).toBe("8000");
+    });
+
     test("local agent strips inherited CLAUDE* and ANTHROPIC* env and skips ENABLE_PROMPT_CACHING_1H", async () => {
       const prevOAuth = process.env.CLAUDE_CODE_OAUTH_TOKEN;
       const prevAuth = process.env.ANTHROPIC_AUTH_TOKEN;

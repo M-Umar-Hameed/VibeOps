@@ -3,6 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it, vi } from "vitest";
 import {
+  AcceptanceReportMissing,
   acceptanceCommand,
   checkAcceptance,
   parseAcceptanceTest,
@@ -120,6 +121,67 @@ describe("checkAcceptance", () => {
       })),
     ).rejects.toThrow("exited with code 2");
   });
+
+  it("treats a base run with no report as red", async () => {
+    const res = await checkAcceptance(spec, async (where) => {
+      if (where === "base") throw new AcceptanceReportMissing();
+      return { command: "vitest", code: 0, tail: "", timedOut: false };
+    });
+    expect(res.ok).toBe(true);
+    expect(res.text).toContain("base: exit 1");
+    expect(res.text).toContain("branch: exit 0");
+  });
+
+  it("base with no report and branch failing is rejected as acceptance_test", async () => {
+    const res = await checkAcceptance(spec, async (where) => {
+      if (where === "base") throw new AcceptanceReportMissing();
+      return { command: "vitest", code: 1, tail: "fail", timedOut: false };
+    });
+    expect(res.ok).toBe(false);
+    if (!res.ok) {
+      expect(res.reason).toContain("fails on the work branch");
+      expect(res.cause).toBeUndefined();
+    }
+  });
+
+  it("rethrows a non-report error from the base run", async () => {
+    await expect(
+      checkAcceptance(spec, async (where) => {
+        if (where === "base") throw new Error("spawn failed");
+        return { command: "vitest", code: 0, tail: "", timedOut: false };
+      }),
+    ).rejects.toThrow("spawn failed");
+  });
+
+  it("branch with no report still throws (skipped by the pipeline)", async () => {
+    await expect(
+      checkAcceptance(spec, async (where) => {
+        if (where === "branch") throw new AcceptanceReportMissing();
+        return { command: "vitest", code: 1, tail: "", timedOut: false };
+      }),
+    ).rejects.toBeInstanceOf(AcceptanceReportMissing);
+  });
+
+  it("branch timeout is rejected with cause acceptance_timeout", async () => {
+    const res = await checkAcceptance(spec, async (where) => ({
+      command: "vitest",
+      code: where === "base" ? 1 : 124,
+      tail: "[forge: check timed out after 300s]",
+      timedOut: where === "branch",
+    }));
+    expect(res.ok).toBe(false);
+    if (!res.ok) {
+      expect(res.cause).toBe("acceptance_timeout");
+      expect(res.reason).toBe("acceptance test timed out on the work branch");
+      expect(res.text).toContain("branch: timed out");
+    }
+  });
+
+  it("base timeout throws so the pipeline skips the gate", async () => {
+    await expect(
+      checkAcceptance(spec, async () => ({ command: "vitest", code: 124, tail: "", timedOut: true })),
+    ).rejects.toThrow("timed out");
+  });
 });
 
 describe("runAcceptanceTest", () => {
@@ -136,7 +198,22 @@ describe("runAcceptanceTest", () => {
       vi.spyOn(checks, "runChecks").mockResolvedValueOnce([
         { command: "vitest", code: 1, tail: "err", timedOut: false },
       ]);
-      await expect(runAcceptanceTest(dir, spec)).rejects.toThrow("report file missing");
+      await expect(runAcceptanceTest(dir, spec)).rejects.toBeInstanceOf(AcceptanceReportMissing);
+    } finally {
+      vi.restoreAllMocks();
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("returns a timed-out run without reading the report", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "forge-acc-"));
+    try {
+      vi.spyOn(checks, "runChecks").mockResolvedValueOnce([
+        { command: "vitest", code: 124, tail: "[forge: check timed out after 300s]", timedOut: true },
+      ]);
+      const r = await runAcceptanceTest(dir, spec);
+      expect(r.timedOut).toBe(true);
+      expect(r.code).toBe(124);
     } finally {
       vi.restoreAllMocks();
       rmSync(dir, { recursive: true, force: true });

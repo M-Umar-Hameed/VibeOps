@@ -16,6 +16,12 @@ const PATH_RE = /^[\w@.\/-]+$/;
 const NAME_RE = /^[\w .,:()\/-]{1,200}$/;
 const REPORT_REL = ".forge/tmp/acceptance.json";
 
+export class AcceptanceReportMissing extends Error {
+  constructor() {
+    super("acceptance report file missing");
+  }
+}
+
 export function parseAcceptanceTest(plan: string): AcceptanceSpec {
   let raw: string | undefined;
   for (const line of plan.split(/\r?\n/)) {
@@ -82,6 +88,7 @@ export async function runAcceptanceTest(
   rmSync(reportPath, { force: true });
 
   const [r] = await runChecks([acceptanceCommand(spec)], cwd, CHECK_TIMEOUT_MS, onSpawn);
+  if (r.timedOut) return r;
   if (r.code !== 0 && r.code !== 1) {
     throw new Error(`runner exited with code ${r.code}`);
   }
@@ -90,7 +97,7 @@ export async function runAcceptanceTest(
   try {
     reportJson = readFileSync(reportPath, "utf8");
   } catch {
-    throw new Error("acceptance report file missing");
+    throw new AcceptanceReportMissing();
   }
 
   if (r.code !== 0) return r;
@@ -103,23 +110,34 @@ export async function runAcceptanceTest(
   };
 }
 
+export type AcceptanceOutcome =
+  | { ok: true; text: string }
+  | { ok: false; reason: string; text: string; cause?: "acceptance_test" | "acceptance_timeout" };
+
 export async function checkAcceptance(
   spec: { path: string; name: string },
   runTest: (where: "base" | "branch") => Promise<CheckResult>,
-): Promise<{ ok: true; text: string } | { ok: false; reason: string; text: string }> {
-  const base = await runTest("base");
+): Promise<AcceptanceOutcome> {
+  let base: CheckResult;
+  try {
+    base = await runTest("base");
+  } catch (e) {
+    if (!(e instanceof AcceptanceReportMissing)) throw e;
+    base = { command: "", code: 1, tail: "[forge: no report on base run; treated as red]", timedOut: false };
+  }
+  if (base.timedOut) throw new Error("base acceptance run timed out");
   if (base.code !== 0 && base.code !== 1) {
     throw new Error(`base runner exited with code ${base.code}`);
   }
   const branch = await runTest("branch");
-  if (branch.code !== 0 && branch.code !== 1) {
+  if (!branch.timedOut && branch.code !== 0 && branch.code !== 1) {
     throw new Error(`branch runner exited with code ${branch.code}`);
   }
 
   const lines = [
     `ACCEPTANCE-TEST: ${spec.path}::${spec.name}`,
     `base: exit ${base.code} (red expected)`,
-    `branch: exit ${branch.code} (green expected)`,
+    `branch: ${branch.timedOut ? "timed out" : `exit ${branch.code}`} (green expected)`,
   ];
   if (base.code === 0 && base.tail) lines.push(`base tail:\n${base.tail}`);
   if (branch.code !== 0 && branch.tail) lines.push(`branch tail:\n${branch.tail}`);
@@ -129,6 +147,14 @@ export async function checkAcceptance(
     return {
       ok: false,
       reason: `acceptance test passes on the base commit, so it does not prove the change: ${spec.path}::${spec.name}`,
+      text,
+    };
+  }
+  if (branch.timedOut) {
+    return {
+      ok: false,
+      cause: "acceptance_timeout",
+      reason: "acceptance test timed out on the work branch",
       text,
     };
   }

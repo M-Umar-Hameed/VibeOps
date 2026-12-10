@@ -700,7 +700,7 @@ export async function pipeline(
         append(run, out.text);
         await addComment(actorId, ticket.id, redactSecrets(`forge: ${out.reason}\n\n${out.text}\nVERDICT: FAIL`), "review");
         await setStatus(actorId, ticket.id, "planned");
-        setCause(run, "acceptance_test", out.reason);
+        setCause(run, out.cause ?? "acceptance_test", out.reason);
         return settle(run, "rejected");
       }
       acceptanceText = out.text;

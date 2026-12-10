@@ -77,6 +77,26 @@ describe("forge checks", () => {
     }
   });
 
+  it("runChecks never hands a check the server's VIBEOPS_HOME or DATABASE_URL", async () => {
+    const saved = { home: process.env.VIBEOPS_HOME, db: process.env.DATABASE_URL, emb: process.env.VIBEOPS_TEST_EMBEDDED };
+    process.env.VIBEOPS_HOME = "LIVE-HOME-X";
+    process.env.DATABASE_URL = "postgres://live-db-x";
+    delete process.env.VIBEOPS_TEST_EMBEDDED;
+    const tmp = mkdtempSync(join(tmpdir(), "forge-checks-env-"));
+    try {
+      const [r] = await runChecks([`node -e "console.log('home=' + process.env.VIBEOPS_HOME + ' db=' + process.env.DATABASE_URL + ' emb=' + process.env.VIBEOPS_TEST_EMBEDDED)"`], tmp);
+      expect(r.tail).toContain("vibeops-check-home-");
+      expect(r.tail).not.toContain("LIVE-HOME-X");
+      expect(r.tail).toContain("db=undefined");
+      expect(r.tail).toContain("emb=1");
+    } finally {
+      for (const [k, v] of [["VIBEOPS_HOME", saved.home], ["DATABASE_URL", saved.db], ["VIBEOPS_TEST_EMBEDDED", saved.emb]] as const) {
+        if (v === undefined) delete process.env[k]; else process.env[k] = v;
+      }
+      rmSync(tmp, { recursive: true, force: true });
+    }
+  });
+
   it("runChecks kills hanging process and reports timeout", async () => {
     const tmp = mkdtempSync(join(tmpdir(), "forge-checks-test-"));
     try {

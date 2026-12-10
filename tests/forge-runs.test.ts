@@ -3099,6 +3099,110 @@ describe("protected paths named in the plan", () => {
     }
   });
 
+  it("base red (no report) and branch green reaches review with both results in CHECKS", async () => {
+    const { actorId, ticket } = await seedTicket("Acceptance base red branch green");
+    await addComment(actorId, ticket.id, "1. do the thing\nTouches: forge-made.txt\nACCEPTANCE-TEST: tests/a.test.ts::does the thing", "plan");
+    await updateTicket(actorId, ticket.id, ticket.version, { status: "planned" });
+    const spy = vi.spyOn(acceptanceMod, "runAcceptanceTest")
+      .mockRejectedValueOnce(new acceptanceMod.AcceptanceReportMissing())
+      .mockResolvedValueOnce({ command: "npx vitest run", code: 0, tail: "", timedOut: false });
+    setScript("work,echo-prompt", true);
+
+    try {
+      const { runId } = await startPipeline(actorId, relayConfig(), {
+        ticketId: ticket.id, planAgent: "fake", workAgent: "fake", reviewAgent: "fake",
+      });
+      await awaitRun(runId);
+
+      const chunk = getRunOutput(runId, 0)?.chunk ?? "";
+      expect(chunk).toContain("PROMPT:");
+      expect(chunk).toContain("CHECKS (project check commands");
+      expect(chunk).toContain("base: exit 1");
+      expect(chunk).toContain("branch: exit 0");
+      const persisted = await waitForPersistedRun(runId);
+      expect(persisted.cause).not.toBe("acceptance_test");
+      expect(persisted.cause).not.toBe("acceptance_timeout");
+    } finally {
+      spy.mockRestore();
+    }
+  });
+
+  it("branch fails gives cause acceptance_test", async () => {
+    const { actorId, ticket } = await seedTicket("Acceptance branch fails");
+    await addComment(actorId, ticket.id, "1. do the thing\nTouches: forge-made.txt\nACCEPTANCE-TEST: tests/a.test.ts::does the thing", "plan");
+    await updateTicket(actorId, ticket.id, ticket.version, { status: "planned" });
+    const spy = vi.spyOn(acceptanceMod, "runAcceptanceTest")
+      .mockResolvedValueOnce({ command: "npx vitest run", code: 1, tail: "", timedOut: false })
+      .mockResolvedValueOnce({ command: "npx vitest run", code: 1, tail: "boom", timedOut: false });
+    setScript("work,review-pass", true);
+
+    try {
+      const { runId } = await startPipeline(actorId, relayConfig(), {
+        ticketId: ticket.id, planAgent: "fake", workAgent: "fake", reviewAgent: "fake",
+      });
+      const persisted = await waitForPersistedRun(runId);
+      expect(persisted.status).toBe("rejected");
+      expect(persisted.cause).toBe("acceptance_test");
+      expect(modes()).toEqual(["work"]);
+      const reviewComments = (await listComments(ticket.id)).filter((c) => c.kind === "review");
+      expect(reviewComments).toHaveLength(1);
+      expect(reviewComments[0].body).toMatch(/VERDICT: FAIL$/);
+    } finally {
+      spy.mockRestore();
+    }
+  });
+
+  it("branch timeout gives cause acceptance_timeout without a review round", async () => {
+    const { actorId, ticket } = await seedTicket("Acceptance branch times out");
+    await addComment(actorId, ticket.id, "1. do the thing\nTouches: forge-made.txt\nACCEPTANCE-TEST: tests/a.test.ts::does the thing", "plan");
+    await updateTicket(actorId, ticket.id, ticket.version, { status: "planned" });
+    const spy = vi.spyOn(acceptanceMod, "runAcceptanceTest")
+      .mockResolvedValueOnce({ command: "npx vitest run", code: 1, tail: "", timedOut: false })
+      .mockResolvedValueOnce({ command: "npx vitest run", code: 124, tail: "[forge: check timed out after 300s]", timedOut: true });
+    setScript("work,review-pass", true);
+
+    try {
+      const { runId } = await startPipeline(actorId, relayConfig(), {
+        ticketId: ticket.id, planAgent: "fake", workAgent: "fake", reviewAgent: "fake",
+      });
+      const persisted = await waitForPersistedRun(runId);
+      expect(persisted.status).toBe("rejected");
+      expect(persisted.cause).toBe("acceptance_timeout");
+      expect(persisted.causeDetail).toBe("acceptance test timed out on the work branch");
+      expect(modes()).toEqual(["work"]);
+      const reviewComments = (await listComments(ticket.id)).filter((c) => c.kind === "review");
+      expect(reviewComments).toHaveLength(1);
+      expect(reviewComments[0].body).toMatch(/VERDICT: FAIL$/);
+    } finally {
+      spy.mockRestore();
+    }
+  });
+
+  it("runner exit 2 logs the skip line and still reaches review", async () => {
+    const { actorId, ticket } = await seedTicket("Acceptance exit 2 skipped");
+    await addComment(actorId, ticket.id, "1. do the thing\nTouches: forge-made.txt\nACCEPTANCE-TEST: tests/a.test.ts::does the thing", "plan");
+    await updateTicket(actorId, ticket.id, ticket.version, { status: "planned" });
+    const spy = vi.spyOn(acceptanceMod, "runAcceptanceTest")
+      .mockRejectedValueOnce(new Error("runner exited with code 2"));
+    setScript("work,echo-prompt", true);
+
+    try {
+      const { runId } = await startPipeline(actorId, relayConfig(), {
+        ticketId: ticket.id, planAgent: "fake", workAgent: "fake", reviewAgent: "fake",
+      });
+      await awaitRun(runId);
+
+      const chunk = getRunOutput(runId, 0)?.chunk ?? "";
+      expect(chunk).toContain("[forge: acceptance gate skipped (runner exited with code 2)]");
+      expect(chunk).toContain("PROMPT:");
+      const persisted = await waitForPersistedRun(runId);
+      expect(persisted.cause).not.toBe("acceptance_test");
+      expect(persisted.cause).not.toBe("acceptance_timeout");
+    } finally {
+      spy.mockRestore();
+    }
+  });
+
   it("ALLOW-PROTECTED in the ticket body lets the planned protected path proceed to work", async () => {
     const { actorId, ticket } = await seedTicket("Protected path in plan allowed");
     await updateTicket(actorId, ticket.id, ticket.version, { body: "x\nALLOW-PROTECTED: package.json" });

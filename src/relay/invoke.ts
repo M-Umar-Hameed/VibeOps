@@ -219,8 +219,10 @@ export async function runAgent(
     ...(childEnv ?? baseEnv),
     [ALLOW_COMMAND_ENV]: (agent.liftedRules ?? []).join(","),
     VIBEOPS_TEST_EMBEDDED: childEnv?.VIBEOPS_TEST_EMBEDDED ?? process.env.VIBEOPS_TEST_EMBEDDED ?? "1",
-    VIBEOPS_HOME: childEnv?.VIBEOPS_HOME ?? workerTestHome,
+    // Only the lane's own env may point a worker at a real home or database; the server's must never leak in.
+    VIBEOPS_HOME: (agent.env?.VIBEOPS_HOME ? childEnv?.VIBEOPS_HOME : undefined) ?? workerTestHome,
   };
+  if (!agent.env?.DATABASE_URL) delete childEnv.DATABASE_URL;
 
   // S2-A2: with a run logPath, the stage child writes stdout+stderr straight to
   // that file (fd stdio) and is spawned detached+unref'd, so an API restart

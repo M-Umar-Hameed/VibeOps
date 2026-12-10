@@ -80,7 +80,9 @@ export function sdkEnv(agent: RelayAgent, workdir: string, acctEnv: Record<strin
     laneEnv = Object.fromEntries(keys.map((k, i) => [k, vals[i]]));
     registerEnvSecrets(laneEnv);
   }
-  const env = Object.fromEntries(Object.entries({ ...process.env, ...laneEnv, ...acctEnv })
+  // Only the lane or account may point a worker at a real home or database; the server's must never leak in.
+  const { VIBEOPS_HOME: _home, DATABASE_URL: _db, ...serverEnv } = process.env;
+  const env = Object.fromEntries(Object.entries({ ...serverEnv, ...laneEnv, ...acctEnv })
     .filter((e): e is [string, string] => e[1] !== undefined));
   env.BASH_DEFAULT_TIMEOUT_MS ??= BASH_TIMEOUT_MS;
   env.BASH_MAX_TIMEOUT_MS ??= BASH_TIMEOUT_MS;

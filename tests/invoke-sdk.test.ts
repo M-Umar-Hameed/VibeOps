@@ -167,4 +167,21 @@ describe("sdkEnv", () => {
     const env = sdkEnv({ type: "sdk", roles: ["work"], cmd: [], env: { CLAUDE_CONFIG_DIR: "/lane" } }, "/w", { CLAUDE_CONFIG_DIR: "/acct" });
     expect(env.CLAUDE_CONFIG_DIR).toBe("/acct");
   });
+
+  it("never inherits the server's VIBEOPS_HOME or DATABASE_URL; the lane's own wins", () => {
+    const saved = { home: process.env.VIBEOPS_HOME, db: process.env.DATABASE_URL };
+    process.env.VIBEOPS_HOME = "LIVE-HOME-X";
+    process.env.DATABASE_URL = "postgres://live-db-x";
+    try {
+      const env = sdkEnv({ type: "sdk", roles: ["work"], cmd: [] }, "/w", {});
+      expect(env.VIBEOPS_HOME).toContain("vibeops-worker-home-");
+      expect(env.DATABASE_URL).toBeUndefined();
+      const own = sdkEnv({ type: "sdk", roles: ["work"], cmd: [], env: { VIBEOPS_HOME: "{workdir}/h", DATABASE_URL: "postgres://lane" } }, "/w", {});
+      expect(own.VIBEOPS_HOME).toBe("/w/h");
+      expect(own.DATABASE_URL).toBe("postgres://lane");
+    } finally {
+      if (saved.home === undefined) delete process.env.VIBEOPS_HOME; else process.env.VIBEOPS_HOME = saved.home;
+      if (saved.db === undefined) delete process.env.DATABASE_URL; else process.env.DATABASE_URL = saved.db;
+    }
+  });
 });

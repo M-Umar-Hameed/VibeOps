@@ -26,8 +26,9 @@ import { captureMemory, reportTail } from "../services/memory-capture.js";
 import { type Ticket } from "../db/schema.js";
 import { resolveChecks, runChecks, formatChecks, selectChecks, filterCheckOutputToChanged, environmentFailure, resolveRequiredTools, missingRequiredTools } from "./checks.js";
 import { declaredFullPaths, overlappingDeclared, plannedFiles, missingPlannedFiles } from "./gate.js";
+import { parseAcceptanceTest, checkAcceptance, runAcceptanceTest, withBaseSource, type AcceptanceSpec } from "./acceptance.js";
 import { type Run, type Stage, append, enterStage, recordSpawn, setCause, settle, bounce, setStatus, activeRuns } from "./run-state.js";
-import { track, noteAccount, modelOf, applyVerification } from "./run-agents.js";
+import { track, noteAccount, modelOf, applyVerification, plannerFailure } from "./run-agents.js";
 import { knowledgeQuery, getKnowledgeSafe, getMemorySafe } from "./run-knowledge.js";
 import { reviewStage, baseSyncLine, type OperatorEvidence } from "./review-stage.js";
 
@@ -194,7 +195,7 @@ export async function pipeline(
     append(run, `\n=== FORGE resume: straight to review (existing sandbox) ===\n`);
     const resumeSkills = selectSkills(plan, agents.review.skillAllowlist);
     if (resumeSkills.names.length) append(run, `\nforge: skills attached: ${resumeSkills.names.join(", ")}\n`);
-    return reviewStage(run, actorId, agents.review, workdir, sandbox, ticket, plan, report, styleSetting, config, undefined, resumeSkills.bodies, operatorEvidence, run.fastPath);
+    return reviewStage(run, actorId, agents.review, workdir, sandbox, ticket, plan, report, styleSetting, config, undefined, resumeSkills.bodies, operatorEvidence, undefined, run.fastPath);
   }
 
   const allComments = await listComments(ticket.id);
@@ -274,7 +275,7 @@ export async function pipeline(
     if (run.stopped) { setCause(run, "stopped"); return settle(run, "stopped"); }
     if (run.stallReason) { await bounce(run, actorId, run.stallReason, ""); setCause(run, "stall", run.stallReason); return settle(run, "failed"); }
     applyVerification(res, run.agents.plan, run, config);
-    if (!res.ok) { await bounce(run, actorId, "planner failed", res.output); setCause(run, "planner", "planner failed"); return settle(run, "failed"); }
+    if (!res.ok) { const f = plannerFailure(res); await bounce(run, actorId, f.why, f.text); setCause(run, "planner", f.why); return settle(run, "failed"); }
     if (!res.output.trim()) { await bounce(run, actorId, "planner returned an empty plan", ""); setCause(run, "planner", "planner returned an empty plan"); return settle(run, "failed"); }
 
     const firstViolation = slmPlanViolation(isSlm, sizingTooBig, res.output, planStray);
@@ -287,7 +288,7 @@ export async function pipeline(
       if (run.stopped) { setCause(run, "stopped"); return settle(run, "stopped"); }
       if (run.stallReason) { await bounce(run, actorId, run.stallReason, ""); setCause(run, "stall", run.stallReason); return settle(run, "failed"); }
       applyVerification(res, run.agents.plan, run, config);
-      if (!res.ok) { await bounce(run, actorId, "planner failed", res.output); setCause(run, "planner", "planner failed"); return settle(run, "failed"); }
+      if (!res.ok) { const f = plannerFailure(res); await bounce(run, actorId, f.why, f.text); setCause(run, "planner", f.why); return settle(run, "failed"); }
       if (!res.output.trim()) { await bounce(run, actorId, "planner returned an empty plan", ""); setCause(run, "planner", "planner returned an empty plan"); return settle(run, "failed"); }
       const retryViolation = slmPlanViolation(isSlm, sizingTooBig, res.output, planStray);
       if (retryViolation) {
@@ -295,6 +296,13 @@ export async function pipeline(
         setCause(run, "planner", retryViolation);
         return settle(run, "failed");
       }
+    }
+    const acc = parseAcceptanceTest(res.output);
+    if (acc.kind === "missing" || acc.kind === "invalid") {
+      const why = acc.kind === "missing" ? "plan has no ACCEPTANCE-TEST line" : `plan ACCEPTANCE-TEST line is invalid: ${acc.why}`;
+      await bounce(run, actorId, why, res.output);
+      setCause(run, "no_acceptance_test", why);
+      return settle(run, "failed");
     }
     // Comments are the DURABLE record — redact them too, not just the console.
     await addComment(actorId, ticket.id, redactSecrets(res.output), "plan");
@@ -317,6 +325,9 @@ export async function pipeline(
       plan = ticket.body ?? "";
     } else {
       plan = priorPlan;
+    }
+    if (parseAcceptanceTest(plan).kind === "missing") {
+      append(run, `\n[forge: plan has no ACCEPTANCE-TEST line (older plan); acceptance gate skipped]\n`);
     }
   }
 
@@ -673,6 +684,34 @@ export async function pipeline(
   }
   await addComment(actorId, ticket.id, redactSecrets(workReport), "report");
   void captureMemory({ actorId, text: redactSecrets(reportTail(workReport)), projectId: ticket.projectId ?? undefined });
+
+  const accSpec: AcceptanceSpec = parseAcceptanceTest(plan);
+  let acceptanceText: string | undefined;
+  if (!crashed && accSpec.kind === "test") {
+    append(run, `\n=== FORGE acceptance test ===\n`);
+    try {
+      const onSpawn = (c: Parameters<typeof recordSpawn>[1]) => recordSpawn(run, c);
+      const out = await checkAcceptance(accSpec, (where) => where === "base"
+        ? withBaseSource(workdir, ticket.id, () => runAcceptanceTest(sandbox, accSpec, onSpawn))
+        : runAcceptanceTest(sandbox, accSpec, onSpawn));
+      run.child = undefined;
+      if (await settleIfInterrupted("WIP")) return;
+      if (!out.ok) {
+        append(run, out.text);
+        await addComment(actorId, ticket.id, redactSecrets(`forge: ${out.reason}\n\n${out.text}\nVERDICT: FAIL`), "review");
+        await setStatus(actorId, ticket.id, "planned");
+        setCause(run, "acceptance_test", out.reason);
+        return settle(run, "rejected");
+      }
+      acceptanceText = out.text;
+    } catch (e) {
+      run.child = undefined;
+      append(run, `\n[forge: acceptance gate skipped (${e instanceof Error ? e.message : String(e)})]\n`);
+    }
+  } else if (accSpec.kind === "none") {
+    acceptanceText = `ACCEPTANCE-TEST: none (${accSpec.reason})`;
+  }
+
   ticket = await setStatus(actorId, ticket.id, "review");
 
   // review — against the sandbox branch diff. On a rework the plan stage was
@@ -683,7 +722,7 @@ export async function pipeline(
   const report = crashed
     ? `WORKER CRASHED before finishing (${crashed}). The diff may be incomplete: check every plan step and acceptance criterion against the diff, not against the report; FAIL if any step is missing.\n\n${workReport}`
     : workReport;
-  return reviewStage(run, actorId, agents.review, workdir, sandbox, ticket, plan, report, styleSetting, config, amendments, selectSkills(plan, agents.review.skillAllowlist).bodies, operatorEvidence, fastPath);
+  return reviewStage(run, actorId, agents.review, workdir, sandbox, ticket, plan, report, styleSetting, config, amendments, selectSkills(plan, agents.review.skillAllowlist).bodies, operatorEvidence, acceptanceText, fastPath);
 }
 
 // Known-benign SDK worker errors: matched only on the supervisor marker lines from invoke-sdk.ts, never worker text.

@@ -25,6 +25,7 @@ import {
   logSizeReader
 } from "../src/forge/runs.js";
 import * as checksMod from "../src/forge/checks.js";
+import * as acceptanceMod from "../src/forge/acceptance.js";
 import * as reviewChunksMod from "../src/forge/review-chunks.js";
 import { lastVerdict } from "../src/api/forge-routes.js";
 import { sandboxExists, branchName, promoteSandbox, sandboxDiff, hasCommitsToPromote, ensureSandbox, forgeCommit, diskSpaceReader } from "../src/forge/sandbox.js";
@@ -296,7 +297,8 @@ describe("forge run manager", () => {
     expect(output?.chunk).toContain("=== FORGE plan");
     expect(output?.chunk).toContain("=== FORGE work");
     expect(output?.chunk).toContain("=== FORGE review");
-    expect(output?.chunk).not.toContain("=== FORGE checks ===");
+    expect(output?.chunk).toContain("=== FORGE checks ===");
+    expect(output?.chunk).toContain("ACCEPTANCE-TEST: none (fixture)");
 
     const persisted = await waitForPersistedRun(runId);
     expect(persisted.status).toBe("passed");
@@ -3004,6 +3006,55 @@ describe("protected paths named in the plan", () => {
     expect(modes()).not.toContain("work");
     const report = [...(await listComments(ticket.id))].reverse().find((c) => c.kind === "report");
     expect(report?.body).toContain("ALLOW-PROTECTED: package.json");
+  });
+
+  it("bounces at plan time with cause no_acceptance_test when plan has no ACCEPTANCE-TEST line", async () => {
+    const { actorId, ticket } = await seedTicket("No acceptance test in plan");
+    setScript("plan-no-acceptance,work,review-pass", true);
+    const { runId } = await startPipeline(actorId, relayConfig(), {
+      ticketId: ticket.id, planAgent: "fake", workAgent: "fake", reviewAgent: "fake",
+    });
+    const persisted = await waitForPersistedRun(runId);
+    expect(persisted.status).toBe("failed");
+    expect(persisted.cause).toBe("no_acceptance_test");
+    expect(modes()).not.toContain("work");
+    const comments = await listComments(ticket.id);
+    expect(comments.filter((c) => c.kind === "plan")).toHaveLength(0);
+    expect((await getTicket(ticket.id)).status).toBe("open");
+  });
+
+  it("rejects with cause acceptance_test when the acceptance test passes on base", async () => {
+    const { actorId, ticket } = await seedTicket("Acceptance test passes on base");
+    await addComment(
+      actorId,
+      ticket.id,
+      "1. do the thing\nTouches: forge-made.txt\nACCEPTANCE-TEST: tests/a.test.ts::does the thing",
+      "plan",
+    );
+    await updateTicket(actorId, ticket.id, ticket.version, { status: "planned" });
+    const spy = vi.spyOn(acceptanceMod, "runAcceptanceTest").mockResolvedValue({
+      command: "npx vitest run",
+      code: 0,
+      tail: "",
+      timedOut: false,
+    });
+    setScript("work,review-pass", true);
+
+    try {
+      const { runId } = await startPipeline(actorId, relayConfig(), {
+        ticketId: ticket.id, planAgent: "fake", workAgent: "fake", reviewAgent: "fake",
+      });
+      const persisted = await waitForPersistedRun(runId);
+
+      expect(persisted.status).toBe("rejected");
+      expect(persisted.cause).toBe("acceptance_test");
+      expect(modes()).toEqual(["work"]);
+      const reviewComments = (await listComments(ticket.id)).filter((c) => c.kind === "review");
+      expect(reviewComments).toHaveLength(1);
+      expect(reviewComments[0].body).toMatch(/VERDICT: FAIL$/);
+    } finally {
+      spy.mockRestore();
+    }
   });
 
   it("ALLOW-PROTECTED in the ticket body lets the planned protected path proceed to work", async () => {

@@ -100,7 +100,7 @@ export async function reviewStage(
   run: Run, actorId: string, reviewAgent: RelayAgent, workdir: string,
   sandbox: string, ticket: Ticket, plan: string, reportOutput: string,
   styleSetting: string, config: RelayConfig, amendments?: string, skills?: string,
-  operatorEvidence?: OperatorEvidence, fastPath?: boolean,
+  operatorEvidence?: OperatorEvidence, acceptance?: string, fastPath?: boolean,
 ): Promise<void> {
   enterStage(run, "review");
   append(run, `\n=== FORGE review (${run.agents.review}) ===\n`);
@@ -237,6 +237,7 @@ export async function reviewStage(
     checksText = redactSecrets(formatChecks(checkResults));
     checksFailed = checkResults.some((r) => r.code !== 0);
   }
+  if (acceptance) checksText = [checksText, acceptance].filter(Boolean).join("\n\n");
   const checksLog = [checksText, skippedText].filter(Boolean).join("\n\n");
   if (checksLog) append(run, `\n=== FORGE checks ===\n${checksLog}\n`);
 

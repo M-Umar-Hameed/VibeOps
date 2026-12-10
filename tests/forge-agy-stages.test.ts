@@ -24,7 +24,7 @@ vi.mock("../src/relay/dispatch.js", async () => {
         fs.writeFileSync(path.join(workdir, "forge-made.txt"), `v${h.workCount}\n`);
         return { ok: true, output: "done" };
       }
-      return { ok: true, output: "1. do the thing\nFiles: forge-made.txt\nlooks good\nVERDICT: PASS" };
+      return { ok: true, output: "1. do the thing\nFiles: forge-made.txt\nACCEPTANCE-TEST: none (fixture)\nlooks good\nVERDICT: PASS" };
     },
   };
 });

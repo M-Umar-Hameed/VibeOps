@@ -4,7 +4,12 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { execFileSync } from "node:child_process";
 import { startPipeline, awaitRun, getRunOutput } from "../src/forge/runs.js";
-import { slmPlanViolation } from "../src/forge/run-pipeline.js";
+import {
+  slmPlanViolation,
+  slmStepDirective,
+  slmCorrection,
+  SLM_NO_RED_STEP_RULE,
+} from "../src/forge/run-pipeline.js";
 import { branchName, ensureSandbox, forgeCommit, diskSpaceReader } from "../src/forge/sandbox.js";
 import { createActor } from "../src/services/actors.js";
 import { createProject } from "../src/services/projects.js";
@@ -27,7 +32,7 @@ const MULTI_STEP_PLAN = [
 ].join("\n");
 
 const STUB_SOURCE = `
-import { appendFileSync, mkdirSync, writeFileSync } from "node:fs";
+import { appendFileSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 
 if (process.argv.includes("--version")) {
@@ -35,7 +40,7 @@ if (process.argv.includes("--version")) {
   process.exit(0);
 }
 
-const prompt = process.argv[2] ?? "";
+const prompt = process.argv[2] === "--model" ? readFileSync(0, "utf-8") : (process.argv[2] ?? "");
 const logPath = process.env.STEP_CALLS_LOG;
 const record = (role) => {
   if (logPath) appendFileSync(logPath, JSON.stringify({ role, prompt, cwd: process.cwd() }) + "\\n");
@@ -289,5 +294,47 @@ describe("forge SLM step-by-step runner", () => {
     expect(slmPlanViolation(true, false, MULTI_STEP_PLAN, ["src/a.ts"])).toContain("modified files in its read-only view");
     expect(slmPlanViolation(true, true, "Summary without numbered steps\nFiles: src/a.ts, src/b.ts, src/c.ts", [])).toContain("did not output numbered steps");
     expect(slmPlanViolation(true, true, MULTI_STEP_PLAN, [])).toBeNull();
+  });
+
+  it("SLM plan prompt forbids steps that end on a failing test", async () => {
+    const { actorId, ticket } = await seedTicket("SLM no red step");
+    const { runId } = await startPipeline(actorId, relayConfig(), {
+      ticketId: ticket.id,
+      planAgent: "fake",
+      workAgent: "deepseek",
+      reviewAgent: "fake",
+    });
+    await awaitRun(runId);
+
+    const planCall = readCalls().find((c) => c.role === "plan");
+    expect(planCall).toBeDefined();
+    expect(planCall!.prompt).toContain(SLM_NO_RED_STEP_RULE);
+    expect(planCall!.prompt.toLowerCase()).toContain("same step");
+    expect(planCall!.prompt).toContain("no step may expect a failing test");
+  });
+
+  it("non-SLM plan prompt omits the no-failing-step rule", async () => {
+    const { actorId, ticket } = await seedTicket("Non-SLM omits red step rule");
+    const { runId } = await startPipeline(actorId, relayConfig(), {
+      ticketId: ticket.id,
+      planAgent: "fake",
+      workAgent: "fake",
+      workModel: "smart",
+      reviewAgent: "fake",
+    });
+    await awaitRun(runId);
+
+    const planCall = readCalls().find((c) => c.role === "plan");
+    expect(planCall).toBeDefined();
+    expect(planCall!.prompt).not.toContain(SLM_NO_RED_STEP_RULE);
+  });
+
+  it("SLM correction text carries the no-failing-step rule", () => {
+    const correction = slmCorrection("x");
+    expect(correction).toContain(SLM_NO_RED_STEP_RULE);
+    expect(correction).toContain("Files: ...");
+    expect(correction).toContain("[CORRECTION:");
+    expect(slmStepDirective(false)).toBe("");
+    expect(slmStepDirective(true)).toContain(SLM_NO_RED_STEP_RULE);
   });
 });

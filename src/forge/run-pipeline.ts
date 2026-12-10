@@ -71,6 +71,23 @@ const PLAN_ONLY =
   "implementation happens later in an isolated workspace. Refer to every file " +
   "with repository-relative paths only (src/..., tests/...), never absolute paths.";
 
+export const SLM_NO_RED_STEP_RULE =
+  "Pair any new test with the code that makes it pass inside the SAME step. " +
+  "Every step must end with its own verify command passing; no step may expect a failing test. " +
+  "Never split 'add failing tests' and 'implement the fix' into separate steps.";
+
+export function slmStepDirective(isSlm: boolean): string {
+  if (!isSlm) return "";
+  return (
+    "\n\nFormat the implementation plan as numbered steps (1. ..., 2. ...) where each step touches 1-2 files and ends with `Files: path/a.ts`. Do NOT implement or edit files. " +
+    SLM_NO_RED_STEP_RULE
+  );
+}
+
+export function slmCorrection(violation: string): string {
+  return `\n\n[CORRECTION: Your previous response ${violation}. Do NOT create, modify, or delete any files. Output ONLY a numbered step-by-step plan (1. ..., 2. ...) where each step touches 1-2 files and ends with \`Files: ...\`. ${SLM_NO_RED_STEP_RULE}]`;
+}
+
 export function slmPlanViolation(
   isSlm: boolean,
   isTooBig: boolean,
@@ -252,16 +269,14 @@ export async function pipeline(
         append(run, `[forge: task sizing -> too broad for ${run.agents.work} (${sizing.reason}); injecting atomic directive]\n`);
       }
     }
-    const slmStepDirective = isSlm
-      ? "\n\nFormat the implementation plan as numbered steps (1. ..., 2. ...) where each step touches 1-2 files and ends with `Files: path/a.ts`. Do NOT implement or edit files."
-      : "";
+    const slmDirective = slmStepDirective(isSlm);
     const runPlanAttempt = (correction = "") => withReadOnlyView(workdir, ticket.id, "plan", "HEAD", (view) => {
       const opEv = operatorEvidence ? mirrorOperatorEvidence(operatorEvidence.dir, view, operatorEvidence.files) : [];
       const planPrompt = composePlanPrompt({
         ticket, knowledge, memory,
         skillIndex: formatSkillIndex(skillsForAgent(catalogue, agents.plan.skillAllowlist)),
         operatorEvidence: opEv.length ? opEv : undefined,
-      }) + PLAN_ONLY + slmStepDirective + lessons + sizingClause + roleStyle("plan", styleSetting) + extra + correction;
+      }) + PLAN_ONLY + slmDirective + lessons + sizingClause + roleStyle("plan", styleSetting) + extra + correction;
       return withAgyHook(agents.plan.cmd, view, agyFirewallHookCommand, () => track(actorId, ticket.id, "plan", run.agents.plan, planPrompt.length, () => runAgent(
         { ...agents.plan, projectId: ticket.projectId, ...evidenceDirs }, planPrompt, view, onData,
         (child) => recordSpawn(run, child),
@@ -281,7 +296,7 @@ export async function pipeline(
     const firstViolation = slmPlanViolation(isSlm, sizingTooBig, res.output, planStray);
     if (firstViolation) {
       append(run, `\n[forge: ${firstViolation}; retrying plan once with strict step-plan directive]\n`);
-      const correction = `\n\n[CORRECTION: Your previous response ${firstViolation}. Do NOT create, modify, or delete any files. Output ONLY a numbered step-by-step plan (1. ..., 2. ...) where each step touches 1-2 files and ends with \`Files: ...\`.]`;
+      const correction = slmCorrection(firstViolation);
       ({ result: res, strayPaths: planStray } = await runPlanAttempt(correction));
       if (planStray.length) append(run, `\n[forge: planner changed files in its read-only copy; discarded: ${planStray.join(", ")}]\n`);
       run.child = undefined;

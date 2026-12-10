@@ -30,7 +30,7 @@ vi.mock("../src/relay/dispatch.js", async () => {
 });
 vi.mock("../src/relay/wall.js", async (orig) => {
   const real = await orig<typeof import("../src/relay/wall.js")>();
-  return { ...real, agyFirewallHookCommand: () => { if (h.failHook) throw new Error("hook script missing"); return real.agyFirewallHookCommand(); } };
+  return { ...real, agyFirewallHookCommand: () => { if (h.failHook) throw new Error("hook script missing", { cause: new Error("ENOENT hook.mjs") }); return real.agyFirewallHookCommand(); } };
 });
 
 import { startPipeline, awaitRun, getRunOutput } from "../src/forge/runs.js";
@@ -115,6 +115,7 @@ describe("forge agy stages always carry the firewall hook", () => {
     const out = getRunOutput(runId, 0);
     expect(out?.status).toBe("failed");
     expect(out?.chunk ?? "").toContain("pipeline error: hook script missing");
+    expect(out?.chunk ?? "").toContain("cause: ENOENT hook.mjs");
     expect(h.calls.length).toBe(0);
   });
 });

@@ -365,7 +365,8 @@ export async function startPipeline(
   if (escalated) append(run, escalated);
   await persistRun(run);
   run.done = pipeline(run, actorId, agents, workdir, styleSetting ?? "", lessons, config, opts.extraPrompt, opts.resumeStage).catch(async (e) => {
-    append(run, `\nforge: pipeline error: ${(e as Error).message}\n`);
+    const cause = (e as Error & { cause?: Error }).cause?.message;
+    append(run, `\nforge: pipeline error: ${(e as Error).message}${cause ? `\ncause: ${cause}` : ""}\n`);
     // Uphold the never-stuck-in_progress invariant even for unexpected throws
     // (forgeCommit/addComment failures land here, after the claim).
     await bounce(run, actorId, `pipeline error: ${(e as Error).message}`, "");

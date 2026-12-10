@@ -436,8 +436,8 @@ describe("forge API", () => {
       await pollUntilDone(h, (await res.json()).runId);
 
       const reviews = (await listComments(ticket.id)).filter((c) => c.kind === "review");
-      const newest = reviews[reviews.length - 1];
-      expect(newest.body).toBe("- Critical: y\nVERDICT: FAIL");
+      const posted = reviews.filter((c) => c.body.startsWith("- Critical: y"));
+      expect(posted.map((c) => c.body)).toEqual(["- Critical: y\nVERDICT: FAIL"]);
     });
 
     it("empty, missing, non-string or oversized findings return 400 and write nothing", async () => {

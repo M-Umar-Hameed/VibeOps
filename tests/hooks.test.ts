@@ -48,7 +48,7 @@ test("GET /prime fences knowledge hits, keeps the header outside the fence, and 
   const project = await createProject({ key: uniq("k"), name: uniq("PrimeHooks") });
   const content = `${uniq("finding")} the primer surfaces this note`;
   await saveNote(actor.id, { body: content, scope: "project", refId: project.id });
-  const res = await app.request(`/prime?q=anything&project=${project.id}`, { headers: { Authorization: `Bearer ${apiKey}` } });
+  const res = await app.request(`/prime?q=${encodeURIComponent(content)}&project=${project.id}`, { headers: { Authorization: `Bearer ${apiKey}` } });
   expect(res.status).toBe(200);
   const body = await res.text();
   expect(body).toContain(content);

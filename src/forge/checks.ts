@@ -1,5 +1,6 @@
 import { spawn, type ChildProcess } from "node:child_process";
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, readFileSync, mkdtempSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { isAbsolute, join, normalize } from "node:path";
 import { killTree } from "../relay/invoke.js";
 import { matchAny } from "./policy.js";
@@ -64,7 +65,10 @@ function runOne(
 ): Promise<CheckResult> {
   return new Promise((resolve) => {
     // shell:true — commands are operator-authored strings like "npm run typecheck".
-    const child = spawn(command, { cwd, shell: true, stdio: ["ignore", "pipe", "pipe"], windowsHide: true });
+    // A check runs project tests; it must never reach the server's own home or database.
+    const { DATABASE_URL: _db, ...serverEnv } = process.env;
+    const env = { ...serverEnv, VIBEOPS_HOME: mkdtempSync(join(tmpdir(), "vibeops-check-home-")), VIBEOPS_TEST_EMBEDDED: process.env.VIBEOPS_TEST_EMBEDDED ?? "1" };
+    const child = spawn(command, { cwd, env, shell: true, stdio: ["ignore", "pipe", "pipe"], windowsHide: true });
     onSpawn?.(child);
     let out = "";
     let timedOut = false;

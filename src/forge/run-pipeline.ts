@@ -83,16 +83,23 @@ export const SLM_NO_RED_STEP_RULE =
   "Every step must end with its own verify command passing; no step may expect a failing test. " +
   "Never split 'add failing tests' and 'implement the fix' into separate steps.";
 
+export const SLM_NO_TEST_ONLY_STEP_RULE =
+  "Every step changes files. Its verify command is limited to that step's own test file (one test file, or one -t filter). " +
+  "No step may exist only to run the full test suite, the test lane or a typecheck; " +
+  "the forge pre-review checks run the whole suite after the work stage.";
+
 export function slmStepDirective(isSlm: boolean): string {
   if (!isSlm) return "";
   return (
     "\n\nFormat the implementation plan as numbered steps (1. ..., 2. ...) where each step touches 1-2 files and ends with `Files: path/a.ts`. Do NOT implement or edit files. " +
-    SLM_NO_RED_STEP_RULE
+    SLM_NO_RED_STEP_RULE +
+    " " +
+    SLM_NO_TEST_ONLY_STEP_RULE
   );
 }
 
 export function slmCorrection(violation: string): string {
-  return `\n\n[CORRECTION: Your previous response ${violation}. Do NOT create, modify, or delete any files. Output ONLY a numbered step-by-step plan (1. ..., 2. ...) where each step touches 1-2 files and ends with \`Files: ...\`. ${SLM_NO_RED_STEP_RULE}]`;
+  return `\n\n[CORRECTION: Your previous response ${violation}. Do NOT create, modify, or delete any files. Output ONLY a numbered step-by-step plan (1. ..., 2. ...) where each step touches 1-2 files and ends with \`Files: ...\`. ${SLM_NO_RED_STEP_RULE} ${SLM_NO_TEST_ONLY_STEP_RULE}]`;
 }
 
 export function slmPlanViolation(

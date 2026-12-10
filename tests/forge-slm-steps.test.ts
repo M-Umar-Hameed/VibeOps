@@ -10,6 +10,7 @@ import {
   slmStepDirective,
   slmCorrection,
   SLM_NO_RED_STEP_RULE,
+  SLM_NO_TEST_ONLY_STEP_RULE,
 } from "../src/forge/run-pipeline.js";
 import { branchName, ensureSandbox, forgeCommit, diskSpaceReader } from "../src/forge/sandbox.js";
 import { createActor } from "../src/services/actors.js";
@@ -394,6 +395,24 @@ describe("forge SLM step-by-step runner", () => {
     expect(planCall!.prompt).toContain("no step may expect a failing test");
   });
 
+  it("SLM plan prompt forbids steps that only run the test suite", async () => {
+    const { actorId, ticket } = await seedTicket("SLM no test-only step");
+    const { runId } = await startPipeline(actorId, relayConfig(), {
+      ticketId: ticket.id,
+      planAgent: "fake",
+      workAgent: "deepseek",
+      reviewAgent: "fake",
+    });
+    await awaitRun(runId);
+
+    const planCall = readCalls().find((c) => c.role === "plan");
+    expect(planCall).toBeDefined();
+    expect(planCall!.prompt).toContain(SLM_NO_TEST_ONLY_STEP_RULE);
+    expect(planCall!.prompt).toContain("Every step changes files");
+    expect(planCall!.prompt).toContain("that step's own test file");
+    expect(planCall!.prompt).toContain("No step may exist only to run the full test suite, the test lane or a typecheck");
+  });
+
   it("non-SLM plan prompt omits the no-failing-step rule", async () => {
     const { actorId, ticket } = await seedTicket("Non-SLM omits red step rule");
     const { runId } = await startPipeline(actorId, relayConfig(), {
@@ -410,12 +429,30 @@ describe("forge SLM step-by-step runner", () => {
     expect(planCall!.prompt).not.toContain(SLM_NO_RED_STEP_RULE);
   });
 
+  it("non-SLM plan prompt omits the test-only-step rule", async () => {
+    const { actorId, ticket } = await seedTicket("Non-SLM omits test-only step rule");
+    const { runId } = await startPipeline(actorId, relayConfig(), {
+      ticketId: ticket.id,
+      planAgent: "fake",
+      workAgent: "fake",
+      workModel: "smart",
+      reviewAgent: "fake",
+    });
+    await awaitRun(runId);
+
+    const planCall = readCalls().find((c) => c.role === "plan");
+    expect(planCall).toBeDefined();
+    expect(planCall!.prompt).not.toContain("No step may exist only to run the full test suite");
+  });
+
   it("SLM correction text carries the no-failing-step rule", () => {
     const correction = slmCorrection("x");
     expect(correction).toContain(SLM_NO_RED_STEP_RULE);
+    expect(correction).toContain(SLM_NO_TEST_ONLY_STEP_RULE);
     expect(correction).toContain("Files: ...");
     expect(correction).toContain("[CORRECTION:");
     expect(slmStepDirective(false)).toBe("");
     expect(slmStepDirective(true)).toContain(SLM_NO_RED_STEP_RULE);
+    expect(slmStepDirective(true)).toContain(SLM_NO_TEST_ONLY_STEP_RULE);
   });
 });

@@ -46,7 +46,7 @@ beforeEach(() => {
 });
 afterEach(() => {
   delete process.env.VIBEOPS_SANDBOX_ROOT;
-  for (const d of [workdir, sandboxRoot, scratch]) rmSync(d, { recursive: true, force: true });
+  for (const d of [workdir, sandboxRoot, scratch]) rmSync(d, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
 });
 
 function config(accounts?: RelayAccount[], extraEnv: Record<string, string> = {}): RelayConfig {

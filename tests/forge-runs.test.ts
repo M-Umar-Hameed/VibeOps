@@ -130,9 +130,9 @@ afterEach(() => {
   delete process.env.FAKE_TOKEN_OUT;
   delete process.env.FAKE_REVIEW_LS;
   diskSpaceReader.read = realDiskRead;
-  rmSync(workdir, { recursive: true, force: true });
-  rmSync(sandboxRoot, { recursive: true, force: true });
-  rmSync(counterDir, { recursive: true, force: true });
+  rmSync(workdir, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
+  rmSync(sandboxRoot, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
+  rmSync(counterDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
 });
 
 function relayConfig(): RelayConfig {
@@ -1476,7 +1476,7 @@ describe("forge run manager", () => {
     expect(existsSync(join(projectRepo, "forge-made.txt"))).toBe(true);
     expect(sandboxExists(ticket.id)).toBe(false);
 
-    rmSync(projectRepo, { recursive: true, force: true });
+    rmSync(projectRepo, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
   });
 
   it("pipeline 409s when the project's repoPath is set but not a git repo", async () => {
@@ -1493,7 +1493,7 @@ describe("forge run manager", () => {
       ticketId: ticket.id, planAgent: "fake", workAgent: "fake", reviewAgent: "fake",
     })).rejects.toThrow(ConflictError);
 
-    rmSync(nonGitDir, { recursive: true, force: true });
+    rmSync(nonGitDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
   });
 
   it("pipeline prompt includes a CHANGE REQUEST comment when present", async () => {
@@ -2670,7 +2670,7 @@ describe("read-only stage views", () => {
       const persisted = await waitForPersistedRun(runId);
       expect(persisted.cause).not.toBe("no_changes");
     } finally {
-      rmSync(exportTarget, { recursive: true, force: true });
+      rmSync(exportTarget, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
     }
   });
 
@@ -2872,7 +2872,7 @@ describe("forge evidence and EXPORT-TO end to end", () => {
       expect(comments.find((c) => c.body.includes("reviewer changed files"))).toBeUndefined();
       expect(comments.find((c) => c.body.includes("planner changed files"))).toBeUndefined();
     } finally {
-      rmSync(qa, { recursive: true, force: true });
+      rmSync(qa, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
     }
   });
 
@@ -2915,7 +2915,7 @@ describe("forge evidence and EXPORT-TO end to end", () => {
       expect(existsSync(reviewLsFile)).toBe(true);
       expect(readFileSync(reviewLsFile, "utf-8").trim()).toBe("shot.png");
     } finally {
-      rmSync(exportTarget, { recursive: true, force: true });
+      rmSync(exportTarget, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
       try { rmSync(reviewLsFile, { force: true }); } catch {}
     }
   });

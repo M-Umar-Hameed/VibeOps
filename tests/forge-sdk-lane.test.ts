@@ -18,7 +18,7 @@ describe("forge SDK lane", () => {
     process.env.CLAUDE_CODE_OAUTH_TOKEN = "test-token";
   });
   afterEach(() => {
-    rmSync(workdir, { recursive: true, force: true });
+    rmSync(workdir, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
     delete process.env.CLAUDE_CODE_OAUTH_TOKEN;
   });
 

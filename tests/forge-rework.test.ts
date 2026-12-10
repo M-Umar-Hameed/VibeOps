@@ -113,9 +113,9 @@ afterEach(() => {
   delete process.env.FAKE_COUNTER_FILE;
   delete process.env.FAKE_WRITE_PATH;
   delete process.env.FAKE_WRITE;
-  rmSync(workdir, { recursive: true, force: true });
-  rmSync(sandboxRoot, { recursive: true, force: true });
-  rmSync(counterDir, { recursive: true, force: true });
+  rmSync(workdir, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
+  rmSync(sandboxRoot, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
+  rmSync(counterDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
 });
 
 function setScript(script: string, write?: boolean): void {

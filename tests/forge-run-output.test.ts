@@ -102,10 +102,10 @@ afterEach(async () => {
     if (resolve(wt) === resolve(workdir)) continue;
     execFileSync("git", ["worktree", "remove", "--force", wt], { cwd: workdir });
   }
-  rmSync(sandboxRoot, { recursive: true, force: true });
-  rmSync(workdir, { recursive: true, force: true });
-  rmSync(dirname(relayConfigPath), { recursive: true, force: true });
-  rmSync(dirname(counterFile), { recursive: true, force: true });
+  rmSync(sandboxRoot, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
+  rmSync(workdir, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
+  rmSync(dirname(relayConfigPath), { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
+  rmSync(dirname(counterFile), { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
   for (const f of logFiles) rmSync(f, { force: true });
 });
 
@@ -151,7 +151,7 @@ describe("forge run output", () => {
     const res = await app.request(`/forge/runs/${row.id}/output?after=0`, { method: "GET", headers: h });
     expect(res.status).toBe(404);
 
-    rmSync(outsideDir, { recursive: true, force: true });
+    rmSync(outsideDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
   }, 30000);
 
   it("missing file", async () => {

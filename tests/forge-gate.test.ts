@@ -224,7 +224,7 @@ describe("resolveCitation", () => {
     writeFileSync(join(sandbox, "src", "x.ts"), "line1\nline2\nline3\n");
   });
   afterEach(() => {
-    rmSync(sandbox, { recursive: true, force: true });
+    rmSync(sandbox, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
   });
 
   it("returns ok with quoted text for in-range citation", () => {

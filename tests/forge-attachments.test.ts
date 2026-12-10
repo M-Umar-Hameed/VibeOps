@@ -24,7 +24,7 @@ const PNG = Buffer.from(
 
 let dir: string;
 beforeEach(() => { dir = mkdtempSync(join(tmpdir(), "attach-")); process.env.VIBEOPS_ATTACHMENTS_DIR = dir; });
-afterEach(() => { delete process.env.VIBEOPS_ATTACHMENTS_DIR; rmSync(dir, { recursive: true, force: true }); });
+afterEach(() => { delete process.env.VIBEOPS_ATTACHMENTS_DIR; rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 }); });
 
 describe("POST /forge/attachments", () => {
   it("stores a valid png and returns absolute-path markdown; file exists on disk", async () => {

@@ -201,7 +201,7 @@ describe("runAcceptanceTest", () => {
       await expect(runAcceptanceTest(dir, spec)).rejects.toBeInstanceOf(AcceptanceReportMissing);
     } finally {
       vi.restoreAllMocks();
-      rmSync(dir, { recursive: true, force: true });
+      rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
     }
   });
 
@@ -216,7 +216,7 @@ describe("runAcceptanceTest", () => {
       expect(r.code).toBe(124);
     } finally {
       vi.restoreAllMocks();
-      rmSync(dir, { recursive: true, force: true });
+      rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
     }
   });
 });

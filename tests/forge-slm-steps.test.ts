@@ -6,6 +6,7 @@ import { execFileSync } from "node:child_process";
 import { startPipeline, awaitRun, getRunOutput } from "../src/forge/runs.js";
 import {
   slmPlanViolation,
+  slmStepTimeoutMs,
   slmStepDirective,
   slmCorrection,
   SLM_NO_RED_STEP_RULE,
@@ -31,6 +32,20 @@ const MULTI_STEP_PLAN = [
   "Files: src/a.ts, src/b.ts",
 ].join("\n");
 
+const THREE_STEP_PLAN = [
+  "### Step 1: Create module A",
+  "Create `src/a.ts` exporting `a`.",
+  "",
+  "### Step 2: Create module B",
+  "Create `src/b.ts` exporting `b`.",
+  "",
+  "### Step 3: Create module C",
+  "Create `src/c.ts` exporting `c`.",
+  "",
+  "ACCEPTANCE-TEST: none (fixture)",
+  "Files: src/a.ts, src/b.ts, src/c.ts",
+].join("\n");
+
 const STUB_SOURCE = `
 import { appendFileSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
@@ -54,10 +69,15 @@ const writeRel = (rel, content) => {
 
 if (prompt.includes("Implement this plan")) {
   record("work");
-  if (prompt.includes("CURRENT TASK: Step 1 of 2 ONLY")) {
+  if (process.env.STEP_HANG === "2" && prompt.includes("Step 2 of 3 ONLY")) {
+    await new Promise((r) => setTimeout(r, 10_000));
+  }
+  if (prompt.includes("CURRENT TASK: Step 1 of 2 ONLY") || prompt.includes("CURRENT TASK: Step 1 of 3 ONLY")) {
     writeRel("src/a.ts", "export const a = 1;\\n");
-  } else if (prompt.includes("CURRENT TASK: Step 2 of 2 ONLY")) {
+  } else if (prompt.includes("CURRENT TASK: Step 2 of 2 ONLY") || prompt.includes("CURRENT TASK: Step 2 of 3 ONLY")) {
     writeRel("src/b.ts", "export const b = 2;\\n");
+  } else if (prompt.includes("CURRENT TASK: Step 3 of 3 ONLY")) {
+    writeRel("src/c.ts", "export const c = 3;\\n");
   } else if (prompt.includes("REWORK INSTRUCTIONS")) {
     writeRel("src/b.ts", "export const b = 22;\\n");
   } else {
@@ -74,7 +94,7 @@ if (prompt.includes("Implement this plan")) {
   }
 } else {
   record("plan");
-  console.log(${JSON.stringify(MULTI_STEP_PLAN)});
+  console.log(process.env.STEP_PLAN === "3" ? ${JSON.stringify(THREE_STEP_PLAN)} : ${JSON.stringify(MULTI_STEP_PLAN)});
 }
 `;
 
@@ -130,11 +150,11 @@ afterEach(() => {
   rmSync(scratchDir, { recursive: true, force: true });
 });
 
-function relayConfig(): RelayConfig {
+function relayConfig(env?: Record<string, string>): RelayConfig {
   const agentBase = {
     cmd: [process.execPath, stubPath, "{prompt}", "--model", "{model}"],
     roles: ["plan", "work", "review"],
-    env: { STEP_CALLS_LOG: callsLogPath },
+    env: { STEP_CALLS_LOG: callsLogPath, ...env },
   };
   return {
     workdir,
@@ -294,6 +314,67 @@ describe("forge SLM step-by-step runner", () => {
     expect(slmPlanViolation(true, false, MULTI_STEP_PLAN, ["src/a.ts"])).toContain("modified files in its read-only view");
     expect(slmPlanViolation(true, true, "Summary without numbered steps\nFiles: src/a.ts, src/b.ts, src/c.ts", [])).toContain("did not output numbered steps");
     expect(slmPlanViolation(true, true, MULTI_STEP_PLAN, [])).toBeNull();
+  });
+
+  it("stops a step that exceeds forge.slmStepTimeoutMs and settles failed without running later steps", async () => {
+    await withSetting("forge.slmStepTimeoutMs", "1500", async () => {
+      const { actorId, ticket } = await seedTicket("SLM step timeout");
+      const { runId } = await startPipeline(actorId, relayConfig({ STEP_PLAN: "3", STEP_HANG: "2" }), {
+        ticketId: ticket.id,
+        planAgent: "fake",
+        workAgent: "deepseek",
+        reviewAgent: "fake",
+      });
+      await awaitRun(runId);
+
+      const out = getRunOutput(runId, 0);
+      expect(out?.status).toBe("failed");
+      expect(out?.chunk).toContain("step 2/3");
+      expect(out?.chunk).toContain("2s");
+      expect(out?.chunk).toContain("forge.slmStepTimeoutMs");
+
+      const workCalls = readCalls().filter((c) => c.role === "work");
+      expect(workCalls).toHaveLength(2);
+
+      const commitSubjects = execFileSync(
+        "git",
+        ["log", "--format=%s", `main..${branchName(ticket.id)}`],
+        { cwd: workdir, encoding: "utf-8" },
+      );
+      expect(commitSubjects).toContain("(step 1/3)");
+    });
+  }, 20_000);
+
+  it("finishes all steps within forge.slmStepTimeoutMs exactly as today", async () => {
+    await withSetting("forge.slmStepTimeoutMs", "600000", async () => {
+      const { actorId, ticket } = await seedTicket("SLM steps within budget");
+      const { runId } = await startPipeline(actorId, relayConfig({ STEP_PLAN: "3" }), {
+        ticketId: ticket.id,
+        planAgent: "fake",
+        workAgent: "deepseek",
+        reviewAgent: "fake",
+      });
+      await awaitRun(runId);
+
+      expect(getRunOutput(runId, 0)?.status).toBe("passed");
+      const workCalls = readCalls().filter((c) => c.role === "work");
+      expect(workCalls).toHaveLength(3);
+
+      const commitSubjects = execFileSync(
+        "git",
+        ["log", "--format=%s", `main..${branchName(ticket.id)}`],
+        { cwd: workdir, encoding: "utf-8" },
+      );
+      expect(commitSubjects).toContain("(step 3/3)");
+    });
+  });
+
+  it("slmStepTimeoutMs defaults to 30 minutes and caps at the agent timeout", () => {
+    expect(slmStepTimeoutMs(null, 7_200_000)).toBe(1_800_000);
+    expect(slmStepTimeoutMs("abc", 7_200_000)).toBe(1_800_000);
+    expect(slmStepTimeoutMs("0", 7_200_000)).toBe(1_800_000);
+    expect(slmStepTimeoutMs("1500", 7_200_000)).toBe(1500);
+    expect(slmStepTimeoutMs("9000000", 7_200_000)).toBe(7_200_000);
   });
 
   it("SLM plan prompt forbids steps that end on a failing test", async () => {

@@ -4,6 +4,7 @@ import { dirname, join, resolve, isAbsolute, normalize, relative, parse, sep } f
 import { homedir } from "node:os";
 import { randomBytes } from "node:crypto";
 import { ConflictError } from "../services/errors.js";
+import { getSetting } from "../services/settings.js";
 import { redactSecrets } from "./redact.js";
 import { vibeopsHome } from "../runtime/home.js";
 import { restoreAgyHook } from "./agy-hook.js";
@@ -329,6 +330,16 @@ export async function dropReservedNames(path: string): Promise<string[]> {
   return dropped;
 }
 
+const DEFAULT_COMMIT_IDENTITY = "VibeOps <367770548+vibeops-official@users.noreply.github.com>";
+const COMMIT_IDENTITY_RE = /^\s*([^<>]+?)\s*<([^<>\s]+@[^<>\s]+)>\s*$/;
+
+// forge.commitIdentity ("Name <email>"); unset or malformed -> the vibeops-official noreply identity.
+export async function forgeIdentity(): Promise<string[]> {
+  const raw = await getSetting("forge.commitIdentity");
+  const m = COMMIT_IDENTITY_RE.exec(raw ?? "") ?? COMMIT_IDENTITY_RE.exec(DEFAULT_COMMIT_IDENTITY)!;
+  return ["-c", `user.name=${m[1]}`, "-c", `user.email=${m[2]}`];
+}
+
 export async function forgeCommit(ticketId: string, title: string): Promise<boolean> {
   const path = sandboxPath(ticketId);
   restoreAgyHook(path);
@@ -355,8 +366,7 @@ export async function forgeCommit(ticketId: string, title: string): Promise<bool
   const { out } = await git(path, "status", "--porcelain", "--", ".",
     ...DEPS.map((d) => `:(exclude)${d}`));
   if (!out.trim()) return false;
-  await must(path, "-c", "user.email=forge@vibeops.local", "-c", "user.name=VibeOps Forge",
-    "commit", "-m", `forge: ${title}`);
+  await must(path, ...(await forgeIdentity()), "commit", "-m", `forge: ${title}`);
   return true;
 }
 
@@ -367,7 +377,7 @@ export async function syncSandboxWithBase(workdir: string, ticketId: string, kee
   const base = (await must(workdir, "rev-parse", "HEAD")).trim();
   if ((await git(workdir, "merge-base", "--is-ancestor", base, branch)).code === 0) return { state: "current", base };
   const path = sandboxPath(ticketId);
-  const id = ["-c", "user.email=forge@vibeops.local", "-c", "user.name=VibeOps Forge"];
+  const id = await forgeIdentity();
   const lines = (s: string) => s.split("\n").map((l) => stripCR(l).trim()).filter(Boolean);
   const tree = await git(workdir, "merge-tree", "--write-tree", "--name-only", "--no-messages", base, branch);
   let files: string[];

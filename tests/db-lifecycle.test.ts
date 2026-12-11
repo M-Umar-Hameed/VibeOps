@@ -183,3 +183,76 @@ test("the server's own database client recovers from an oversized result", { tim
   const r = (await db.execute(sql`select 1 as n`)) as unknown as { rows: { n: number }[] };
   expect(r.rows).toEqual([{ n: 1 }]);
 });
+
+test("reopenOnWasmFault heals a corrupted index once per 10 minutes", async () => {
+  const MSG = 'right sibling\'s left-link doesn\'t match: block 41 links to 75 instead of expected 21 in index "events_pkey"';
+  const calls: string[] = [];
+  let failuresLeft = 1;
+  const fake = {
+    closed: false,
+    query: async (sql: string) => {
+      calls.push(sql);
+      if (sql.startsWith("REINDEX")) return { rows: [] };
+      if (failuresLeft-- > 0) throw Object.assign(new Error(MSG), { code: "XX002" });
+      return { rows: [{ ok: 1 }] };
+    },
+    exec: async () => [],
+    transaction: async () => undefined,
+  };
+  const client = reopenOnWasmFault(fake as never, async () => { throw new Error("no reopen"); });
+
+  await expect(client.query("insert into events ...")).resolves.toEqual({ rows: [{ ok: 1 }] });
+  expect(calls.filter((c) => c.startsWith("REINDEX"))).toEqual(['REINDEX INDEX "events_pkey"']);
+
+  failuresLeft = 1;
+  await expect(client.query("insert into events ...")).rejects.toThrow(/events_pkey/);
+  expect(calls.filter((c) => c.startsWith("REINDEX"))).toHaveLength(1);
+});
+
+test("reopenOnWasmFault index heal handles cause-wrapped errors, exec, transaction, and REINDEX failures", async () => {
+  const MSG = 'block 41 in index "events_pkey"';
+  const calls: string[] = [];
+  let execFails = 1;
+  let txCalls = 0;
+  let reindexFails = false;
+  const fake = {
+    closed: false,
+    query: async (sql: string) => {
+      calls.push(sql);
+      if (sql.startsWith("REINDEX")) {
+        if (reindexFails) throw new Error("reindex boom");
+        return { rows: [] };
+      }
+      throw Object.assign(new Error("original query failure"), { code: "XX001", message: 'bad page in index "bad_idx"' });
+    },
+    exec: async (sql: string) => {
+      calls.push(`exec:${sql}`);
+      if (execFails-- > 0) {
+        throw Object.assign(new Error("Failed query"), { cause: { code: "XX002", message: MSG } });
+      }
+      return [];
+    },
+    transaction: async (cb: () => Promise<unknown>) => {
+      txCalls++;
+      return cb();
+    },
+  };
+  const client = reopenOnWasmFault(fake as never, async () => { throw new Error("no reopen"); });
+
+  await expect(client.exec("insert into events ...")).resolves.toEqual([]);
+  expect(calls.filter((c) => c.startsWith("REINDEX"))).toEqual(['REINDEX INDEX "events_pkey"']);
+
+  await expect(
+    client.transaction(async () => {
+      throw Object.assign(new Error('corrupt in index "tx_idx"'), { code: "XX002" });
+    }),
+  ).rejects.toThrow(/tx_idx/);
+  expect(txCalls).toBe(1);
+  expect(calls.filter((c) => c.startsWith("REINDEX"))).toEqual([
+    'REINDEX INDEX "events_pkey"',
+    'REINDEX INDEX "tx_idx"',
+  ]);
+
+  reindexFails = true;
+  await expect(client.query("select 1")).rejects.toThrow(/bad_idx/);
+});

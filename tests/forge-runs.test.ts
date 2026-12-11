@@ -24,6 +24,7 @@ import {
   sweepStalledRuns,
   logSizeReader
 } from "../src/forge/runs.js";
+import { bounce, type Run } from "../src/forge/run-state.js";
 import * as checksMod from "../src/forge/checks.js";
 import * as acceptanceMod from "../src/forge/acceptance.js";
 import * as reviewChunksMod from "../src/forge/review-chunks.js";
@@ -38,6 +39,7 @@ import { createTicket, updateTicket } from "../src/services/tickets.js";
 import * as ticketsSvc from "../src/services/tickets.js";
 import * as knowledgeSvc from "../src/services/knowledge.js";
 import { addComment, listComments } from "../src/services/comments.js";
+import * as commentsSvc from "../src/services/comments.js";
 import { getTicket } from "../src/services/history.js";
 import { withSetting, withSettings } from "./helpers/settings.js";
 import { ConflictError, StaleVersionError } from "../src/services/errors.js";
@@ -403,9 +405,9 @@ describe("forge run manager", () => {
     const persisted = await waitForPersistedRun(runId);
     expect(persisted.status).toBe("failed");
 
-    // No phantom rejection: ticket stays in review (rejected would bounce to planned),
+    // No phantom rejection: run settles failed (not rejected),
     // and the committed work is intact.
-    expect((await getTicket(ticket.id)).status).toBe("review");
+    expect((await getTicket(ticket.id)).status).toBe("planned");
     expect(await hasCommitsToPromote(workdir, ticket.id)).toBe(true);
 
     // The reviewer's error text is recorded; no FAIL verdict was invented.
@@ -556,7 +558,7 @@ describe("forge run manager", () => {
       expect(report?.body).toContain("checks timed out: chk-a, chk-b");
 
       expect(await lastVerdict(ticket.id)).toBe("fail");
-      expect((await getTicket(ticket.id)).status).toBe("review");
+      expect((await getTicket(ticket.id)).status).toBe("planned");
 
       const items = await listInterruptedRuns(relayConfig(), ticket.id);
       expect(items[0]?.resumeMode).toBe("review");
@@ -622,7 +624,7 @@ describe("forge run manager", () => {
 
       expect(getRunOutput(runId, 0)?.status).toBe("failed");
       expect(persisted.cause).toBe("environment");
-      expect((await getTicket(ticket.id)).status).toBe("review");
+      expect((await getTicket(ticket.id)).status).toBe("planned");
 
       const comments = await listComments(ticket.id);
       const review = comments.filter((c) => c.kind === "review").pop();
@@ -674,7 +676,7 @@ describe("forge run manager", () => {
 
       expect(getRunOutput(runId, 0)?.status).toBe("failed");
       expect(persisted.cause).toBe("environment");
-      expect((await getTicket(ticket.id)).status).toBe("review");
+      expect((await getTicket(ticket.id)).status).toBe("planned");
     });
     mergeSpy.mockRestore();
     checkSpy.mockRestore();
@@ -3225,5 +3227,34 @@ describe("protected paths named in the plan", () => {
     expect(persisted.cause).toBe("protected_paths");
     expect(persisted.causeDetail).toBe("tsconfig.json");
     expect(modes()).not.toContain("work");
+  });
+});
+
+describe("bounce status reset", () => {
+  it("bounce resets in_progress ticket to planned when addComment throws", async () => {
+    const { actorId, ticket } = await seedTicket("Bounce in_progress comment throws");
+    await updateTicket(actorId, ticket.id, ticket.version, { status: "in_progress" });
+    const run = { ticketId: ticket.id } as unknown as Run;
+    const spy = vi.spyOn(commentsSvc, "addComment").mockRejectedValue(new Error("events insert failed"));
+
+    try {
+      await expect(bounce(run, actorId, "boom", "out")).resolves.toBeUndefined();
+      expect((await getTicket(ticket.id)).status).toBe("planned");
+    } finally {
+      spy.mockRestore();
+    }
+  });
+
+  it("bounce resets review ticket to planned when addComment succeeds", async () => {
+    const { actorId, ticket } = await seedTicket("Bounce review comment succeeds");
+    await updateTicket(actorId, ticket.id, ticket.version, { status: "review" });
+    const run = { ticketId: ticket.id } as unknown as Run;
+
+    await expect(bounce(run, actorId, "boom", "out")).resolves.toBeUndefined();
+    expect((await getTicket(ticket.id)).status).toBe("planned");
+    const comments = await listComments(ticket.id);
+    const reports = comments.filter((c) => c.kind === "report");
+    expect(reports).toHaveLength(1);
+    expect(reports[0].body).toContain("forge: boom");
   });
 });

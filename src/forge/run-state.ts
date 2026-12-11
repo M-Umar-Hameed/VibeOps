@@ -238,8 +238,12 @@ export async function persistRun(run: Run): Promise<void> {
 export async function bounce(run: Run, actorId: string, why: string, output: string): Promise<void> {
   try {
     const t = await getTicket(run.ticketId);
-    await addComment(actorId, t.id, redactSecrets(`forge: ${why}\n\n${output.slice(0, 20_000)}`), "report");
-    if (t.status === "in_progress") await updateTicket(actorId, t.id, t.version, { status: "planned" });
+    if (t.status === "in_progress" || t.status === "review") {
+      await updateTicket(actorId, t.id, t.version, { status: "planned" });
+    }
+  } catch { /* never mask the original failure */ }
+  try {
+    await addComment(actorId, run.ticketId, redactSecrets(`forge: ${why}\n\n${output.slice(0, 20_000)}`), "report");
   } catch { /* never mask the original failure */ }
 }
 

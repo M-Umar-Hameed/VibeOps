@@ -185,13 +185,26 @@ export function yieldBetweenStatements(client: PGlite): PGlite {
 // ("received invalid response"). The files on disk stay consistent, so the cure is
 // a fresh instance on the same dir, recovered from the WAL like after a crash. The
 // faulted instance is dropped without close() so its corrupt buffers never write.
+// Index corruption (XX001/XX002) is healed per index with REINDEX INDEX, at most once per 10 minutes.
 function wasmFault(e: unknown): boolean {
   return e instanceof WebAssembly.RuntimeError || /received invalid response/.test((e as Error)?.message ?? "");
+}
+
+const HEAL_WINDOW_MS = 10 * 60_000;
+
+// Names the corrupted index, or null when e is not an index-corruption error.
+// drizzle wraps the pg error as `cause`, so look at both.
+function corruptIndex(e: unknown): string | null {
+  const layers = [e, (e as { cause?: unknown })?.cause] as ({ code?: string; message?: string } | undefined)[];
+  const code = layers.map((l) => l?.code).find((c) => c === "XX001" || c === "XX002");
+  const name = layers.map((l) => /in index "([^"]+)"/.exec(l?.message ?? "")?.[1]).find(Boolean);
+  return code && name ? name : null;
 }
 
 export function reopenOnWasmFault(first: PGlite, reopen: () => Promise<PGlite>): PGlite {
   let current = first;
   let reopening: Promise<void> | null = null;
+  const healedAt = new Map<string, number>();
   const guarded = (name: "query" | "exec" | "transaction") => async (...args: unknown[]) => {
     if (reopening) await reopening;
     const inst = current;
@@ -206,6 +219,18 @@ export function reopenOnWasmFault(first: PGlite, reopen: () => Promise<PGlite>):
           .catch((r) => console.error(`embedded db reopen failed: ${(r as Error).message}`))
           .finally(() => { reopening = null; });
         await reopening;
+      }
+      const idx = wasmFault(e) ? null : corruptIndex(e);
+      if (idx && Date.now() - (healedAt.get(idx) ?? -Infinity) >= HEAL_WINDOW_MS) {
+        healedAt.set(idx, Date.now());
+        console.error(`embedded db: index "${idx}" is corrupted; running REINDEX INDEX`);
+        try {
+          await inst.query(`REINDEX INDEX "${idx.replaceAll('"', '""')}"`);
+        } catch (r) {
+          console.error(`embedded db: REINDEX INDEX "${idx}" failed: ${(r as Error).message}`);
+          throw e;
+        }
+        if (name !== "transaction") return await (inst[name] as (...a: unknown[]) => Promise<unknown>)(...args);
       }
       throw e;
     }

@@ -47,14 +47,19 @@ const stopped = (s: Session) => s.status === "stopped";
 
 function track(session: Session): (child: ChildProcess) => void {
   return (child) => {
+    if (stopped(session)) { void killTree(child).catch(() => {}); return; }
     const set = procs.get(session.id) ?? new Set();
     procs.set(session.id, set);
     set.add(child);
-    child.once("exit", () => set.delete(child));
+    child.once("exit", () => {
+      set.delete(child);
+      if (set.size === 0 && procs.get(session.id) === set) procs.delete(session.id);
+    });
   };
 }
 
 function fail(session: Session, e: Error): void {
+  procs.delete(session.id);
   if (stopped(session)) return;
   append(session, `\ncouncil error: ${e.message}\n`);
   session.status = "failed";
@@ -166,6 +171,7 @@ async function runPersonas(session: Session, config: RelayConfig): Promise<void>
     briefing = "";
     append(session, `\nCOUNCIL briefing skipped: ${(e as Error).message}\n`);
   }
+  if (stopped(session)) return;
   const personasPick = pickAgents(config, "cheapest-first").plan;
   const personaAgent = { ...config.agents[personasPick.agent] };
   personaAgent.cmd = resolveCmd(personaAgent, personasPick.model);
@@ -180,6 +186,7 @@ async function runPersonas(session: Session, config: RelayConfig): Promise<void>
       ? { qa: session.qa, priorResponse: session[role] ?? "" }
       : undefined;
     const prompt = composePersonaPrompt(role, session.prompt, round, briefing);
+    if (stopped(session)) return;
     let buf = "";
     const res = await runAgent(personaAgent, prompt, workdir, (chunk) => { buf += chunk; }, track(session));
     if (stopped(session)) return;
@@ -226,6 +233,7 @@ async function runChairman(session: Session, config: RelayConfig): Promise<void>
     qa: session.qa,
   }) + roleStyle("chairman", (await getSetting("agents.commProfile")) ?? "");
 
+  if (stopped(session)) return;
   append(session, `\n=== COUNCIL chairman ===\n`);
   mkdirSync(config.workdir, { recursive: true });
   const res = await runAgent(chairmanAgent, prompt, config.workdir, (chunk) => append(session, chunk), track(session));
@@ -239,6 +247,7 @@ async function runChairman(session: Session, config: RelayConfig): Promise<void>
   } else {
     session.status = "awaiting-answers";
   }
+  procs.delete(session.id);
   persist();
 }
 

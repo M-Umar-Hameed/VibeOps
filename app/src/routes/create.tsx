@@ -141,7 +141,7 @@ export function CreateScreen() {
 }
 
 type Project = { id: string; name: string };
-type CouncilStatus = "idle" | "running" | "awaiting-answers" | "decided" | "consumed" | "failed";
+type CouncilStatus = "idle" | "running" | "awaiting-answers" | "decided" | "consumed" | "failed" | "stopped";
 type Decision = "GO" | "NO-GO" | "NEEDS-INFO";
 type CouncilRow = { id: string; status: CouncilStatus; round: number; startedAt: string; promptPreview: string; resumable?: boolean; resumeReason?: string };
 type CouncilDetail = {
@@ -388,11 +388,21 @@ function CouncilPanel({ projects, activeProjectId, nav }: { projects: Project[];
     councilListQ.refetch();
   };
 
+  const handleStopCouncil = async (id: string) => {
+    try {
+      await api.post(`/council/${id}/stop`);
+      if (id === councilId) setCouncilStatus("stopped");
+    } catch (e: any) {
+      setCouncilError(e.message || "Failed to stop session");
+    }
+    councilListQ.refetch();
+  };
+
   const buildCouncilItems = (row: CouncilRow): MenuItemSpec[] => {
     const inFlight = row.status === "running" || row.status === "awaiting-answers";
     const slot1: MenuItemSpec = inFlight
-      ? { key: "stop", label: "Stop session", danger: true, disabled: true,
-          disabledReason: "Council has no stop control" }
+      ? { key: "stop", label: row.status === "awaiting-answers" ? "Dismiss session" : "Stop session",
+          danger: true, onSelect: () => handleStopCouncil(row.id) }
       : row.status === "failed"
         ? { key: "resume", label: "Resume session",
             disabled: row.resumable === false,
@@ -535,6 +545,19 @@ function CouncilPanel({ projects, activeProjectId, nav }: { projects: Project[];
       {councilId && councilStatus === "failed" && (
         <div className="space-y-4">
           <div className="text-error text-sm">{councilError || "Council run failed."}</div>
+          <button
+            type="button"
+            onClick={handleStartOver}
+            className="px-6 py-2 bg-surface-container-highest text-on-surface font-code-label uppercase tracking-widest rounded-sm cursor-pointer"
+          >
+            Start over
+          </button>
+        </div>
+      )}
+
+      {councilId && councilStatus === "stopped" && (
+        <div className="space-y-4">
+          <div className="text-on-surface-variant text-sm">Session stopped</div>
           <button
             type="button"
             onClick={handleStartOver}

@@ -362,7 +362,7 @@ export function KnowledgeScreen() {
       >
         <div className="p-4 bg-surface-container-high flex items-center justify-between border-b border-white/10">
           <div className="flex items-center gap-2">
-            <span className="w-2 h-2 rounded-full bg-secondary animate-pulse"></span>
+            <span className="w-2 h-2 rounded-full bg-secondary"></span>
             <span className="font-code-label text-code-label text-on-surface uppercase tracking-widest">Save Knowledge Node</span>
           </div>
           <button className="text-outline hover:text-on-surface cursor-pointer" onClick={() => setTerminalOpen(false)}>

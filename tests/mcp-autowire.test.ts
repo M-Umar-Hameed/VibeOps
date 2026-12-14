@@ -13,6 +13,7 @@ import { getSetting, setSetting, deleteSetting } from "../src/services/settings.
 // real and non-deterministic here. Route the claude basename's registration
 // check to the same file this suite already writes/reads instead of spawning;
 // every other basename keeps the real doctor.ts behavior.
+const mockState = vi.hoisted(() => ({ claudeUnregistered: false }));
 vi.mock("../src/relay/doctor.js", async (importOriginal) => {
   const actual = await importOriginal<typeof import("../src/relay/doctor.js")>();
   const claudeHasVibeops = (homeDir: string): boolean => {
@@ -28,7 +29,7 @@ vi.mock("../src/relay/doctor.js", async (importOriginal) => {
     mcpRegistration: async (config: any, name: string, opts: { homeDir?: string; fresh?: boolean } = {}) => {
       const cmd0 = config.agents[name]?.cmd?.[0];
       if (cmd0 && actual.binBasename(cmd0) === "claude") {
-        return { registered: claudeHasVibeops(opts.homeDir ?? ""), addCommand: "claude mcp add ..." };
+        return { registered: !mockState.claudeUnregistered && claudeHasVibeops(opts.homeDir ?? ""), addCommand: "claude mcp add ..." };
       }
       return actual.mcpRegistration(config, name, opts);
     },
@@ -323,4 +324,27 @@ test("an entry with this server's url and a stale key is reinstalled", async () 
   expect(failed).toEqual([]);
   expect(wired).toEqual([name]);
   expect(JSON.parse(readFileSync(settingsPath, "utf-8")).mcpServers.vibeops.headers.Authorization).toBe("Bearer current-key");
+});
+
+test("a fresh server with no stored key leaves a live foreign claude entry byte-identical", async () => {
+  await deleteSetting("mcp.laneKey");
+  const srv = await listen();
+  mockState.claudeUnregistered = true;
+  try {
+    const foreign = `http://127.0.0.1:${(srv.address() as AddressInfo).port}/mcp`;
+    const home = mkTmp("autowire-home-");
+    installClientConfig("claude", foreign, "foreign-key", home);
+    const claudePath = join(home, ".claude.json");
+    const before = readFileSync(claudePath, "utf-8");
+    const name = uniq("claude");
+    process.env.VIBEOPS_RELAY_CONFIG = writeRelay({ workdir: tmpdir(), agents: { [name]: { cmd: ["claude"], roles: ["work"] } } });
+
+    const { wired, failed } = await ensureMcpWiring({ homeDir: home });
+    expect(wired).toEqual([]);
+    expect(failed).toEqual([{ name, error: `entry points at another running VibeOps server (${new URL(foreign).origin}); left unchanged` }]);
+    expect(readFileSync(claudePath, "utf-8")).toBe(before);
+  } finally {
+    mockState.claudeUnregistered = false;
+    srv.close();
+  }
 });

@@ -92,14 +92,18 @@ export async function ensureMcpWiring(opts: { homeDir?: string } = {}): Promise<
       // hand-registered (by the user or a different install); leave it alone.
       if (!needsInstall && (bin === "agy" || bin === "gemini" || bin === "claude")) {
         const stored = await getSetting("mcp.laneKey");
-        if (stored && !clientEntryCurrent(bin, url, stored, opts.homeDir)) {
-          const existing = clientEntryUrl(bin, opts.homeDir);
-          const liveOrigin = existing && existing !== url ? await serverIsLive(existing) : undefined;
-          if (liveOrigin) {
-            failed.push({ name, error: `entry points at another running VibeOps server (${liveOrigin}); left unchanged` });
-            continue;
-          }
-          needsInstall = true;
+        if (stored && !clientEntryCurrent(bin, url, stored, opts.homeDir)) needsInstall = true;
+      }
+
+      // The registration check can read false for a live entry (the claude
+      // `mcp list` spawn times out, etc.); never overwrite an entry that
+      // points at a different server that is still answering.
+      if (needsInstall && (bin === "agy" || bin === "gemini" || bin === "claude")) {
+        const existing = clientEntryUrl(bin, opts.homeDir);
+        const liveOrigin = existing && existing !== url ? await serverIsLive(existing) : undefined;
+        if (liveOrigin) {
+          failed.push({ name, error: `entry points at another running VibeOps server (${liveOrigin}); left unchanged` });
+          continue;
         }
       }
 

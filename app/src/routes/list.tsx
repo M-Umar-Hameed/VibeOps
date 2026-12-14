@@ -34,7 +34,8 @@ export function ListScreen() {
   const actorName = (id: string | null) => actQ.data?.find((a) => a.id === id)?.name ?? "Unassigned";
 
   const metricsQ = useQuery({ queryKey: ["systemMetrics"], queryFn: system.getMetrics, refetchInterval: 30_000 });
-  const logsQ = useQuery({ queryKey: ["systemLogs"], queryFn: system.getLogs, refetchInterval: 5000 });
+  const [logsOpen, setLogsOpen] = useState(false);
+  const logsQ = useQuery({ queryKey: ["systemLogs"], queryFn: system.getLogs, enabled: logsOpen, refetchInterval: 10_000 });
   const statusQ = useQuery({ queryKey: ["systemStatus"], queryFn: system.getStatus });
 
   return (
@@ -183,16 +184,24 @@ export function ListScreen() {
       </section>
 
       <section className="grid grid-cols-1 lg:grid-cols-3 gap-4 md:gap-gutter pb-24 md:pb-margin-desktop">
-        <div className="lg:col-span-2 glass-card flex flex-col min-h-[300px]">
-          <div className="px-4 py-2 bg-surface-container-highest/30 border-b border-white/5 flex items-center justify-between">
+        <div className="lg:col-span-2 glass-card flex flex-col self-start">
+          <button
+            type="button"
+            aria-expanded={logsOpen}
+            aria-label="System log"
+            onClick={() => setLogsOpen((v) => !v)}
+            className="px-4 py-2 bg-surface-container-highest/30 border-b border-white/5 flex items-center justify-between"
+          >
             <div className="flex gap-1.5">
               <div className="w-2 h-2 rounded-full bg-error/40"></div>
               <div className="w-2 h-2 rounded-full bg-secondary/40"></div>
               <div className="w-2 h-2 rounded-full bg-primary-fixed-dim/40"></div>
             </div>
             <span className="font-code-label text-[10px] uppercase text-on-surface-variant/60">System_Log_v2.0.4</span>
-          </div>
-          <div className="p-4 font-code-sm text-xs space-y-2 overflow-y-auto terminal-scroll max-h-[250px] flex-1">
+            <span className={`material-symbols-outlined text-base text-on-surface-variant ${logsOpen ? "rotate-180" : ""}`}>expand_more</span>
+          </button>
+          {logsOpen && (
+          <div className="p-4 font-code-sm text-xs space-y-2">
             {/* boot entry guarantees at least one row, so no empty-state branch */}
             {logsQ.data?.map((log, i) => (
                 <div key={i} className="flex gap-4">
@@ -208,6 +217,7 @@ export function ListScreen() {
               </div>
             )}
           </div>
+          )}
         </div>
         
         <div className="glass-card p-6 flex flex-col space-y-6">
@@ -221,7 +231,7 @@ export function ListScreen() {
               <span className="material-symbols-outlined text-sm">refresh</span>
             </button>
           </div>
-          <div className="flex-1 space-y-2 overflow-y-auto max-h-[260px]">
+          <div className="flex-1 space-y-2">
             {statusQ.data && (
               <>
                 <div className="flex items-center justify-between text-xs gap-2">

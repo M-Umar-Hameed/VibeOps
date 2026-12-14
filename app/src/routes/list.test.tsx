@@ -154,3 +154,14 @@ test("Board pages 120 tickets at 50 per page and Next shows the rest", async () 
   expect(screen.getByText("Order 50")).toBeInTheDocument();
   expect(screen.queryByText("Order 49")).toBeNull();
 });
+
+test("system log is folded by default and only fetched once opened", async () => {
+  apiFetch.mockImplementation((path: string) => Promise.resolve(path === "/system/logs" ? [{ at: "10:00:00", level: "info", message: "boot ok" }] : undefined));
+  render(<TestHarness />);
+  await waitFor(() => expect(apiFetch).toHaveBeenCalledWith("/system/metrics", {}));
+  expect(screen.queryByText("boot ok")).toBeNull();
+  expect(apiFetch.mock.calls.some((c) => c[0] === "/system/logs")).toBe(false);
+  fireEvent.click(screen.getByRole("button", { name: "System log" }));
+  expect(await screen.findByText("boot ok")).toBeInTheDocument();
+  expect(apiFetch).toHaveBeenCalledWith("/system/logs", {});
+});

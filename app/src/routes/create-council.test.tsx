@@ -1,5 +1,6 @@
 import { expect, test, vi, beforeEach, afterEach } from "vitest";
 import { render, screen, fireEvent, waitFor, act } from "@testing-library/react";
+import { setHidden } from "../test/visibility.js";
 import { QueryClientProvider, QueryClient } from "@tanstack/react-query";
 
 const apiFetch = vi.fn();
@@ -527,5 +528,33 @@ test("Convene council sits in a sticky action bar", async () => {
   render(wrap(<CreateScreen />));
   await waitFor(() => screen.getByText("Proj"));
   const btn = screen.getByRole("button", { name: "Convene council" });
-  expect(btn.parentElement?.className).toContain("sticky");
+  expect(btn.closest(".sticky")).not.toBeNull();
+});
+
+test("the council pollers skip ticks while the document is hidden and resume when visible", async () => {
+  apiFetch.mockImplementation(async (path: string) => {
+    if (path === "/council/evaluate") return { councilId: "c1" };
+    if (path.startsWith("/council/c1/output")) return { chunk: "", next: 0, status: "running" };
+    if (path === "/council/c1") return { status: "running", round: 1 };
+    return {};
+  });
+  const polls = () => apiFetch.mock.calls.filter((c) => String(c[0]).startsWith("/council/c1")).length;
+  try {
+    render(wrap(<CreateScreen />));
+    await waitFor(() => screen.getByText("Proj"));
+    fireEvent.change(screen.getByPlaceholderText(/Describe the idea/i), { target: { value: "Build a thing" } });
+    fireEvent.change(screen.getAllByRole("combobox")[0], { target: { value: "p1" } });
+    fireEvent.click(screen.getByText(/Convene council/i));
+    await waitFor(() => expect(polls()).toBeGreaterThan(0));
+    setHidden(true);
+    await act(async () => { vi.advanceTimersByTime(3000); });
+    const before = polls();
+    await act(async () => { vi.advanceTimersByTime(10000); });
+    expect(polls()).toBe(before);
+    setHidden(false);
+    await act(async () => { vi.advanceTimersByTime(3000); });
+    await waitFor(() => expect(polls()).toBeGreaterThan(before));
+  } finally {
+    setHidden(false);
+  }
 });

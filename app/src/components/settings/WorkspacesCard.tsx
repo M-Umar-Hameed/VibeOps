@@ -22,7 +22,7 @@ export function ProjectWorkspaceRow({ project }: { project: Project }) {
   const [briefNotice, setBriefNotice] = useState("");
   const [canBrowse, setCanBrowse] = useState(false);
 
-  const indexJobs = useJobs("/jobs?kind=index-repo");
+  const indexJobs = useJobs({ kind: "index-repo" });
   const job = indexJobs.find((j) => j.key === `index-repo:${project.id}`);
   const indexing = job && isActive(job) ? job : null;
 

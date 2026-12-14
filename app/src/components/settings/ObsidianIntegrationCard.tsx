@@ -12,7 +12,7 @@ export function ObsidianIntegrationCard() {
     queryFn: async () => {
       return await api.get("/knowledge/obsidian");
     },
-    refetchInterval: 5000,
+    refetchInterval: 30_000,
   });
 
   const startWatcher = useMutation({

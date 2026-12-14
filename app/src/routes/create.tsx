@@ -160,6 +160,7 @@ function startPoll(step: (live: () => boolean) => Promise<boolean>, baseMs: numb
   const live = () => !stopped;
   const run = async () => {
     let delay = baseMs;
+    if (document.hidden) { timer = setTimeout(run, delay); return; }
     try {
       const done = await step(live);
       if (stopped) return;
@@ -212,7 +213,7 @@ function CouncilPanel({ projects, activeProjectId, nav }: { projects: Project[];
   const councilListQ = useQuery({
     queryKey: ["council", "list"],
     queryFn: () => api.get("/council") as Promise<CouncilRow[]>,
-    refetchInterval: 4000,
+    refetchInterval: 10_000,
   });
   const rows = Array.isArray(councilListQ.data) ? councilListQ.data : [];
   const activeRows = rows.filter((r) => r.status === "running" || r.status === "awaiting-answers");

@@ -93,7 +93,7 @@ export function KnowledgeScreen() {
   const [syncResult, setSyncResult] = useState<string | null>(null);
   const [syncError, setSyncError] = useState<string | null>(null);
 
-  const sessionJobs = useJobs("/jobs?kind=sessions");
+  const sessionJobs = useJobs({ kind: "sessions" });
   const latest = sessionJobs[0];
   const runningJob = latest && isActive(latest) ? latest : null;
 

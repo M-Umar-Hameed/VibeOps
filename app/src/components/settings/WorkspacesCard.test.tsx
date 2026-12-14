@@ -186,7 +186,7 @@ test("running index-repo job shows progress and disables Index docs button", asy
     if (path === "/projects" && (!options || options.method === "GET" || !options.method)) {
       return mockProjects;
     }
-    if (path === "/jobs?kind=index-repo") {
+    if (path === "/jobs") {
       return [runningJob];
     }
     return {};

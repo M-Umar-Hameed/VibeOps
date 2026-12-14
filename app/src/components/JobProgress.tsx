@@ -25,16 +25,20 @@ export function isActive(j: Job): boolean {
   return j.state === "queued" || j.state === "running";
 }
 
-export function useJobs(path: string): Job[] {
+export const JOBS_ACTIVE_MS = 2000;
+export const JOBS_IDLE_MS = 30_000;
+
+// One shared query for every caller; filters apply client-side so they never split the cache.
+export function useJobs(filter: { kind?: string; active?: boolean } = {}): Job[] {
   const { data } = useQuery<Job[]>({
-    queryKey: ["jobs", path],
+    queryKey: ["jobs"],
     queryFn: async () => {
-      const r = await api.get(path);
+      const r = await api.get("/jobs");
       return Array.isArray(r) ? (r as Job[]) : [];
     },
-    refetchInterval: (q) => ((q.state.data ?? []) as Job[]).some(isActive) ? 1000 : 5000,
+    refetchInterval: (q) => ((q.state.data ?? []) as Job[]).some(isActive) ? JOBS_ACTIVE_MS : JOBS_IDLE_MS,
   });
-  return data ?? [];
+  return (data ?? []).filter((j) => (!filter.kind || j.kind === filter.kind) && (!filter.active || isActive(j)));
 }
 
 export function JobProgress({ job, formatResult }: { job: Job; formatResult?: (r: any) => string }) {
@@ -102,7 +106,7 @@ export function JobProgress({ job, formatResult }: { job: Job; formatResult?: (r
 }
 
 export function ActiveJobs() {
-  const jobs = useJobs("/jobs?active=1");
+  const jobs = useJobs({ active: true });
   if (!jobs.length) return null;
 
   return (

@@ -31,7 +31,7 @@ export function ListScreen() {
   
   const actorName = (id: string | null) => actQ.data?.find((a) => a.id === id)?.name ?? "Unassigned";
 
-  const metricsQ = useQuery({ queryKey: ["systemMetrics"], queryFn: system.getMetrics, refetchInterval: 10000 });
+  const metricsQ = useQuery({ queryKey: ["systemMetrics"], queryFn: system.getMetrics, refetchInterval: 30_000 });
   const logsQ = useQuery({ queryKey: ["systemLogs"], queryFn: system.getLogs, refetchInterval: 5000 });
   const statusQ = useQuery({ queryKey: ["systemStatus"], queryFn: system.getStatus });
 

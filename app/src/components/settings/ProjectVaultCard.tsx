@@ -10,7 +10,7 @@ export function ProjectVaultCard({ projectId, projectName }: { projectId: string
   const { data: status, isLoading } = useQuery({
     queryKey: ["project-vault", projectId],
     queryFn: async () => await api.get(`/projects/${projectId}/vault`),
-    refetchInterval: 5000,
+    refetchInterval: 30_000,
   });
 
   const savePath = useMutation({

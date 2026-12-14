@@ -343,7 +343,7 @@ test("running sessions job shows phase, done/total progress and disables button"
     cancelRequested: false,
   };
   apiFetch.mockImplementation(async (url: string) => {
-    if (url === "/jobs?kind=sessions") return [runningJob];
+    if (url === "/jobs") return [runningJob];
     return {};
   });
 
@@ -374,7 +374,7 @@ test("auto-sync sweep running job displays Auto-sync sweep label", async () => {
     cancelRequested: false,
   };
   apiFetch.mockImplementation(async (url: string) => {
-    if (url === "/jobs?kind=sessions") return [autoJob];
+    if (url === "/jobs") return [autoJob];
     return {};
   });
 
@@ -402,7 +402,7 @@ test("done sessions job shows formatted summary without clicking", async () => {
     cancelRequested: false,
   };
   apiFetch.mockImplementation(async (url: string) => {
-    if (url === "/jobs?kind=sessions") return [doneJob];
+    if (url === "/jobs") return [doneJob];
     return {};
   });
 
@@ -430,7 +430,7 @@ test("clicking cancel on running job calls /jobs/:id/cancel", async () => {
     cancelRequested: false,
   };
   apiFetch.mockImplementation(async (url: string) => {
-    if (url === "/jobs?kind=sessions") return [runningJob];
+    if (url === "/jobs") return [runningJob];
     return {};
   });
 

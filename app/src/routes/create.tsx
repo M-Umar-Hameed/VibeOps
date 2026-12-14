@@ -141,7 +141,7 @@ export function CreateScreen() {
 }
 
 type Project = { id: string; name: string };
-type CouncilStatus = "idle" | "running" | "awaiting-answers" | "decided" | "consumed" | "failed";
+type CouncilStatus = "idle" | "running" | "awaiting-answers" | "decided" | "consumed" | "failed" | "stopped";
 type Decision = "GO" | "NO-GO" | "NEEDS-INFO";
 type CouncilRow = { id: string; status: CouncilStatus; round: number; startedAt: string; promptPreview: string; resumable?: boolean; resumeReason?: string };
 type CouncilDetail = {
@@ -149,6 +149,34 @@ type CouncilDetail = {
   questions?: string[]; title?: string; spec?: string;
   believer?: string; investor?: string; skeptic?: string;
 };
+
+const POLL_BACKOFF_MS = [1000, 2000, 5000, 10000];
+
+// Runs step now and every baseMs until it returns true; a throw retries on the backoff ladder.
+function startPoll(step: (live: () => boolean) => Promise<boolean>, baseMs: number, onFailing: (f: boolean) => void): () => void {
+  let stopped = false;
+  let fails = 0;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const live = () => !stopped;
+  const run = async () => {
+    let delay = baseMs;
+    if (document.hidden) { timer = setTimeout(run, delay); return; }
+    try {
+      const done = await step(live);
+      if (stopped) return;
+      fails = 0;
+      onFailing(false);
+      if (done) return;
+    } catch {
+      if (stopped) return;
+      delay = POLL_BACKOFF_MS[Math.min(fails++, POLL_BACKOFF_MS.length - 1)];
+      onFailing(true);
+    }
+    timer = setTimeout(run, delay);
+  };
+  run();
+  return () => { stopped = true; clearTimeout(timer); };
+}
 
 function CouncilPanel({ projects, activeProjectId, nav }: { projects: Project[]; activeProjectId: string | null; nav: ReturnType<typeof useNavigate> }) {
   const [ideaPrompt, setIdeaPrompt] = useState("");
@@ -177,6 +205,7 @@ function CouncilPanel({ projects, activeProjectId, nav }: { projects: Project[];
   const [submittingAnswers, setSubmittingAnswers] = useState(false);
   const [creatingTicket, setCreatingTicket] = useState(false);
   const [councilError, setCouncilError] = useState("");
+  const [reconnecting, setReconnecting] = useState(false);
   const nextOffsetRef = useRef(0);
 
   const [councilRound, setCouncilRound] = useState(1);
@@ -184,66 +213,44 @@ function CouncilPanel({ projects, activeProjectId, nav }: { projects: Project[];
   const councilListQ = useQuery({
     queryKey: ["council", "list"],
     queryFn: () => api.get("/council") as Promise<CouncilRow[]>,
-    refetchInterval: 4000,
+    refetchInterval: 10_000,
   });
   const rows = Array.isArray(councilListQ.data) ? councilListQ.data : [];
   const activeRows = rows.filter((r) => r.status === "running" || r.status === "awaiting-answers");
 
   useEffect(() => {
     if (!councilId || councilStatus !== "running") return;
-    let running = true;
-    const poll = async () => {
-      try {
-        const res = await api.get(`/council/${councilId}/output?after=${nextOffsetRef.current}`) as { chunk: string; next: number; status: string };
-        if (!running) return;
-        if (res.chunk) {
-          setCouncilChunks(prev => [...prev, res.chunk]);
-        }
-        nextOffsetRef.current = res.next;
-        if (res.status !== "running") running = false;
-      } catch (e: any) {
-        if (!running) return;
-        setCouncilError(e.message || "Failed to poll output");
-        running = false;
-      }
-    };
-    const interval = setInterval(poll, 1000);
-    poll();
-    return () => { running = false; clearInterval(interval); };
+    return startPoll(async (live) => {
+      const res = await api.get(`/council/${councilId}/output?after=${nextOffsetRef.current}`) as { chunk: string; next: number; status: string };
+      if (!live()) return true;
+      if (res.chunk) setCouncilChunks(prev => [...prev, res.chunk]);
+      nextOffsetRef.current = res.next;
+      return res.status !== "running";
+    }, 1000, () => {});
   }, [councilId, councilStatus]);
 
   useEffect(() => {
     if (!councilId || councilStatus !== "running") return;
-    let running = true;
-    const poll = async () => {
-      try {
-        const res = await api.get(`/council/${councilId}`) as {
-          status: CouncilStatus; round?: number; rating?: number; decision?: Decision;
-          questions?: string[]; title?: string; spec?: string;
-          believer?: string; investor?: string; skeptic?: string;
-        };
-        if (!running) return;
-        setCouncilStatus(res.status);
-        if (res.round !== undefined) setCouncilRound(res.round);
-        if (res.rating !== undefined) setCouncilRating(res.rating);
-        if (res.decision !== undefined) setCouncilDecision(res.decision);
-        if (res.questions !== undefined) {
-          setCouncilQuestions(res.questions);
-          setAnswers(res.questions.map(() => ""));
-        }
-        if (res.title !== undefined) setCouncilTitle(res.title);
-        if (res.spec !== undefined) setCouncilSpec(res.spec);
-        setPersonaTexts({ believer: res.believer, investor: res.investor, skeptic: res.skeptic });
-        if (res.status !== "running") running = false;
-      } catch (e: any) {
-        if (!running) return;
-        setCouncilError(e.message || "Failed to poll council status");
-        running = false;
+    return startPoll(async (live) => {
+      const res = await api.get(`/council/${councilId}`) as {
+        status: CouncilStatus; round?: number; rating?: number; decision?: Decision;
+        questions?: string[]; title?: string; spec?: string;
+        believer?: string; investor?: string; skeptic?: string;
+      };
+      if (!live()) return true;
+      setCouncilStatus(res.status);
+      if (res.round !== undefined) setCouncilRound(res.round);
+      if (res.rating !== undefined) setCouncilRating(res.rating);
+      if (res.decision !== undefined) setCouncilDecision(res.decision);
+      if (res.questions !== undefined) {
+        setCouncilQuestions(res.questions);
+        setAnswers(res.questions.map(() => ""));
       }
-    };
-    const interval = setInterval(poll, 2000);
-    poll();
-    return () => { running = false; clearInterval(interval); };
+      if (res.title !== undefined) setCouncilTitle(res.title);
+      if (res.spec !== undefined) setCouncilSpec(res.spec);
+      setPersonaTexts({ believer: res.believer, investor: res.investor, skeptic: res.skeptic });
+      return res.status !== "running";
+    }, 2000, setReconnecting);
   }, [councilId, councilStatus]);
 
   const loadCouncil = async (id: string) => {
@@ -388,11 +395,21 @@ function CouncilPanel({ projects, activeProjectId, nav }: { projects: Project[];
     councilListQ.refetch();
   };
 
+  const handleStopCouncil = async (id: string) => {
+    try {
+      await api.post(`/council/${id}/stop`);
+      if (id === councilId) setCouncilStatus("stopped");
+    } catch (e: any) {
+      setCouncilError(e.message || "Failed to stop session");
+    }
+    councilListQ.refetch();
+  };
+
   const buildCouncilItems = (row: CouncilRow): MenuItemSpec[] => {
     const inFlight = row.status === "running" || row.status === "awaiting-answers";
     const slot1: MenuItemSpec = inFlight
-      ? { key: "stop", label: "Stop session", danger: true, disabled: true,
-          disabledReason: "Council has no stop control" }
+      ? { key: "stop", label: row.status === "awaiting-answers" ? "Dismiss session" : "Stop session",
+          danger: true, onSelect: () => handleStopCouncil(row.id) }
       : row.status === "failed"
         ? { key: "resume", label: "Resume session",
             disabled: row.resumable === false,
@@ -417,7 +434,7 @@ function CouncilPanel({ projects, activeProjectId, nav }: { projects: Project[];
     setRowMenu({ items: buildCouncilItems(row), x, y, label: `Actions for session ${row.id.substring(0, 8)}` });
 
   return (
-    <div className="glass-card rounded-lg p-8 relative overflow-hidden space-y-6">
+    <div className="glass-card rounded-lg p-8 relative overflow-clip space-y-6">
       <CouncilList rows={rows} activeCount={activeRows.length} max={MAX_ACTIVE} onOpen={loadCouncil} onRowMenu={openCouncilMenu} />
       {councilStatus !== "idle" && (
         <button
@@ -454,6 +471,11 @@ function CouncilPanel({ projects, activeProjectId, nav }: { projects: Project[];
               {projects.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}
             </select>
           </div>
+          </div>
+        </div>
+      )}
+      {councilStatus === "idle" && (
+        <div className="sticky bottom-0 z-10 bg-background py-3">
           <button
             type="button"
             onClick={handleEvaluate}
@@ -462,7 +484,6 @@ function CouncilPanel({ projects, activeProjectId, nav }: { projects: Project[];
           >
             Convene council
           </button>
-          </div>
         </div>
       )}
 
@@ -545,6 +566,20 @@ function CouncilPanel({ projects, activeProjectId, nav }: { projects: Project[];
         </div>
       )}
 
+      {councilId && councilStatus === "stopped" && (
+        <div className="space-y-4">
+          <div className="text-on-surface-variant text-sm">Session stopped</div>
+          <button
+            type="button"
+            onClick={handleStartOver}
+            className="px-6 py-2 bg-surface-container-highest text-on-surface font-code-label uppercase tracking-widest rounded-sm cursor-pointer"
+          >
+            Start over
+          </button>
+        </div>
+      )}
+
+      {reconnecting && councilStatus === "running" && <div className="text-on-surface-variant text-xs">Reconnecting to the server...</div>}
       {councilError && councilStatus !== "failed" && <div className="text-error text-sm">{councilError}</div>}
       {expanded && (
         <ReadingOverlay

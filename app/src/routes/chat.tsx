@@ -124,7 +124,7 @@ export function ChatScreen() {
     };
     poll();
     if (!active) return; // one-shot probe; the setter re-arms the interval if running
-    const interval = setInterval(poll, 1000);
+    const interval = setInterval(() => { if (!document.hidden) poll(); }, 1000);
     return () => {
       alive = false;
       clearInterval(interval);

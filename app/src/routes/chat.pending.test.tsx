@@ -1,5 +1,6 @@
 import { expect, test, vi, beforeEach, afterEach } from "vitest";
-import { render, screen, fireEvent, waitFor } from "@testing-library/react";
+import { render, screen, fireEvent, waitFor, act } from "@testing-library/react";
+import { setHidden } from "../test/visibility.js";
 
 const apiFetch = vi.fn();
 vi.mock("../lib/api.js", () => ({
@@ -136,4 +137,31 @@ test("failing to send rolls back the optimistic user bubble via refetchDetail", 
   fireEvent.click(screen.getByRole("button", { name: /send/i }));
 
   await waitFor(() => expect(screen.queryByText("Will fail", { selector: "p" })).toBeNull());
+});
+
+test("the output poller skips ticks while the document is hidden and resumes when visible", async () => {
+  apiFetch.mockImplementation(async (path: string) => {
+    if (path === "/chat/sessions") return [sess];
+    if (path === "/chat/models") return [];
+    if (path === "/chat/sessions/s1") return { session: sess, messages: [{ id: "m1", role: "user", body: "retry", createdAt: "2026-01-01T00:00:01Z" }] };
+    if (path.startsWith("/chat/sessions/s1/output")) return { chunk: "", next: 0, status: "running" };
+    return {};
+  });
+  const polls = () => apiFetch.mock.calls.filter((c) => String(c[0]).includes("/output")).length;
+  try {
+    render(wrap(<ChatScreen />));
+    await waitFor(() => expect(screen.getByText("Mine")).toBeInTheDocument());
+    fireEvent.click(screen.getByText("Mine"));
+    await waitFor(() => expect(screen.getByTestId("chat-pending")).toBeInTheDocument(), { timeout: 6000 });
+    setHidden(true);
+    await act(async () => { vi.advanceTimersByTime(1500); });
+    const before = polls();
+    await act(async () => { vi.advanceTimersByTime(6000); });
+    expect(polls()).toBe(before);
+    setHidden(false);
+    await act(async () => { vi.advanceTimersByTime(3000); });
+    await waitFor(() => expect(polls()).toBeGreaterThan(before));
+  } finally {
+    setHidden(false);
+  }
 });

@@ -2,7 +2,7 @@ import { createServer, type IncomingMessage, type ServerResponse } from "node:ht
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { fileURLToPath } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { app } from "../src/api/app.js";
 import {
@@ -772,17 +772,44 @@ describe("local model onboarding check", () => {
 });
 
 describe("findTsc", () => {
-  it("finds typescript from the server's own install or the forge project folder", async () => {
+  const fakeTs = (root: string) => {
+    mkdirSync(join(root, "node_modules", "typescript", "bin"), { recursive: true });
+    writeFileSync(join(root, "node_modules", "typescript", "package.json"), JSON.stringify({ name: "typescript", version: "0.0.0" }));
+    writeFileSync(join(root, "node_modules", "typescript", "bin", "tsc"), "");
+  };
+
+  it("finds typescript from the forge project folder", async () => {
     const { findTsc } = await import("../src/relay/local-check.js");
     const proj = mkdtempSync(join(tmpdir(), "find-tsc-"));
     try {
-      mkdirSync(join(proj, "node_modules", "typescript", "bin"), { recursive: true });
-      writeFileSync(join(proj, "node_modules", "typescript", "package.json"), JSON.stringify({ name: "typescript", version: "0.0.0" }));
-      writeFileSync(join(proj, "node_modules", "typescript", "bin", "tsc"), "");
+      fakeTs(proj);
       writeFileSync(join(proj, "package.json"), "{}");
-      const found = findTsc(proj);
-      expect(found).toBeTruthy();
+      const found = findTsc(proj, pathToFileURL(join(proj, "none", "server.mjs")).href);
       expect(existsSync(found!)).toBe(true);
+    } finally {
+      rmSync(proj, { recursive: true, force: true });
+    }
+  });
+
+  it("finds typescript shipped next to the server file when the project has none", async () => {
+    const { findTsc } = await import("../src/relay/local-check.js");
+    const proj = mkdtempSync(join(tmpdir(), "find-tsc-proj-"));
+    const srv = mkdtempSync(join(tmpdir(), "find-tsc-srv-"));
+    try {
+      fakeTs(srv);
+      const found = findTsc(proj, pathToFileURL(join(srv, "server.mjs")).href);
+      expect(found).toContain(srv);
+    } finally {
+      rmSync(proj, { recursive: true, force: true });
+      rmSync(srv, { recursive: true, force: true });
+    }
+  });
+
+  it("returns null when neither has typescript", async () => {
+    const { findTsc } = await import("../src/relay/local-check.js");
+    const proj = mkdtempSync(join(tmpdir(), "find-tsc-none-"));
+    try {
+      expect(findTsc(proj, pathToFileURL(join(proj, "server.mjs")).href)).toBeNull();
     } finally {
       rmSync(proj, { recursive: true, force: true });
     }

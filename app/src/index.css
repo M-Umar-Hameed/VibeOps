@@ -55,12 +55,12 @@
   --spacing-margin-desktop: 32px;
   --spacing-gutter: 24px;
 
-  --font-headline-lg: Inter, sans-serif;
-  --font-headline-md: Inter, sans-serif;
-  --font-code-sm: "JetBrains Mono", monospace;
-  --font-code-label: "JetBrains Mono", monospace;
-  --font-body-md: Inter, sans-serif;
-  --font-body-sm: Inter, sans-serif;
+  --font-headline-lg: "Inter Variable", sans-serif;
+  --font-headline-md: "Inter Variable", sans-serif;
+  --font-code-sm: "JetBrains Mono Variable", monospace;
+  --font-code-label: "JetBrains Mono Variable", monospace;
+  --font-body-md: "Inter Variable", sans-serif;
+  --font-body-sm: "Inter Variable", sans-serif;
 
   --text-headline-lg: 32px;
   --text-headline-lg--line-height: 40px;
@@ -104,10 +104,14 @@
 
 @layer utilities {
     @keyframes pulse-neon {
-        0%, 100% { opacity: 1; filter: drop-shadow(0 0 2px #00dbe9); }
-        50% { opacity: 0.7; filter: drop-shadow(0 0 8px #00dbe9); }
+        0%, 100% { opacity: 1; }
+        50% { opacity: 0.5; }
     }
+    .neon-glow { filter: drop-shadow(0 0 4px #00dbe9); }
     .neon-pulse { animation: pulse-neon 2s cubic-bezier(0.4, 0, 0.6, 1) infinite; }
+    @media (prefers-reduced-motion: reduce) {
+        .neon-pulse, .animate-pulse { animation: none; }
+    }
     .glass-card {
         background: rgba(26, 26, 26, 0.6);
         backdrop-filter: blur(20px);

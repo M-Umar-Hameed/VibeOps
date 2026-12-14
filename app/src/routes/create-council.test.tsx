@@ -1,5 +1,6 @@
 import { expect, test, vi, beforeEach, afterEach } from "vitest";
 import { render, screen, fireEvent, waitFor, act } from "@testing-library/react";
+import { setHidden } from "../test/visibility.js";
 import { QueryClientProvider, QueryClient } from "@tanstack/react-query";
 
 const apiFetch = vi.fn();
@@ -491,4 +492,69 @@ test("awaiting-answers stays distinguishable in the list while another session i
   expect(screen.getByText("awaiting-answers")).toBeInTheDocument();
   expect(screen.getByText("Answer")).toBeInTheDocument();
   expect(screen.getByText("R2")).toBeInTheDocument();
+});
+
+test("a failed status poll retries with backoff, shows a reconnecting note, and recovers", async () => {
+  let statusCall = 0;
+  apiFetch.mockImplementation(async (path: string) => {
+    if (path === "/council/evaluate") return { councilId: "c1" };
+    if (path.startsWith("/council/c1/output")) return { chunk: "", next: 0, status: "running" };
+    if (path === "/council/c1") {
+      statusCall++;
+      if (statusCall === 1) return { status: "running", round: 1 };
+      if (statusCall <= 3) throw new Error("cannot reach server: Failed to fetch");
+      return { status: "awaiting-answers", round: 1, questions: ["What is the budget?"] };
+    }
+    return {};
+  });
+
+  render(wrap(<CreateScreen />));
+  await waitFor(() => screen.getByText("Proj"));
+  fireEvent.change(screen.getByPlaceholderText(/Describe the idea/i), { target: { value: "Build a thing" } });
+  fireEvent.change(screen.getAllByRole("combobox")[0], { target: { value: "p1" } });
+  fireEvent.click(screen.getByText(/Convene council/i));
+  await waitFor(() => expect(apiFetch).toHaveBeenCalledWith("/council/evaluate", expect.anything()));
+
+  await act(async () => { vi.advanceTimersByTime(2000); });
+  await waitFor(() => expect(screen.getByText(/Reconnecting/i)).toBeInTheDocument(), { timeout: 6000 });
+  await act(async () => { vi.advanceTimersByTime(1000); });
+  await act(async () => { vi.advanceTimersByTime(2000); });
+  await waitFor(() => expect(screen.getByText("What is the budget?")).toBeInTheDocument(), { timeout: 6000 });
+  expect(screen.queryByText(/Reconnecting/i)).toBeNull();
+});
+
+test("Convene council sits in a sticky action bar", async () => {
+  apiFetch.mockImplementation(async () => ({}));
+  render(wrap(<CreateScreen />));
+  await waitFor(() => screen.getByText("Proj"));
+  const btn = screen.getByRole("button", { name: "Convene council" });
+  expect(btn.closest(".sticky")).not.toBeNull();
+});
+
+test("the council pollers skip ticks while the document is hidden and resume when visible", async () => {
+  apiFetch.mockImplementation(async (path: string) => {
+    if (path === "/council/evaluate") return { councilId: "c1" };
+    if (path.startsWith("/council/c1/output")) return { chunk: "", next: 0, status: "running" };
+    if (path === "/council/c1") return { status: "running", round: 1 };
+    return {};
+  });
+  const polls = () => apiFetch.mock.calls.filter((c) => String(c[0]).startsWith("/council/c1")).length;
+  try {
+    render(wrap(<CreateScreen />));
+    await waitFor(() => screen.getByText("Proj"));
+    fireEvent.change(screen.getByPlaceholderText(/Describe the idea/i), { target: { value: "Build a thing" } });
+    fireEvent.change(screen.getAllByRole("combobox")[0], { target: { value: "p1" } });
+    fireEvent.click(screen.getByText(/Convene council/i));
+    await waitFor(() => expect(polls()).toBeGreaterThan(0));
+    setHidden(true);
+    await act(async () => { vi.advanceTimersByTime(3000); });
+    const before = polls();
+    await act(async () => { vi.advanceTimersByTime(10000); });
+    expect(polls()).toBe(before);
+    setHidden(false);
+    await act(async () => { vi.advanceTimersByTime(3000); });
+    await waitFor(() => expect(polls()).toBeGreaterThan(before));
+  } finally {
+    setHidden(false);
+  }
 });

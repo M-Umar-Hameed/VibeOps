@@ -248,9 +248,9 @@ function parseTurns(output: string): number | null {
   return null;
 }
 
-// The packaged server is one bundled file without typescript, so also look in the forge project folder.
-export function findTsc(projectDir?: string): string | null {
-  const bases = [import.meta.url, ...(projectDir ? [pathToFileURL(join(projectDir, "package.json")).href] : [])];
+// The packaged server ships typescript in its own node_modules (scripts/build-server.mjs); also look in the forge project folder.
+export function findTsc(projectDir?: string, serverUrl: string = import.meta.url): string | null {
+  const bases = [serverUrl, ...(projectDir ? [pathToFileURL(join(projectDir, "package.json")).href] : [])];
   for (const base of bases) {
     try { return createRequire(base).resolve("typescript/bin/tsc"); } catch { /* next */ }
   }

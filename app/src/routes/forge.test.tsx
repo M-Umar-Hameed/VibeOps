@@ -12,6 +12,8 @@ vi.mock("../context/project.js", () => ({
 
 import { QueryClientProvider, QueryClient, focusManager } from "@tanstack/react-query";
 import { ForgeScreen } from "./forge.js";
+import { SELECTED_TICKET_KEY } from "./forge/types.js";
+import { setHidden } from "../test/visibility.js";
 import { NotFoundError, StaleVersionError } from "../api/errors.js";
 import { ProjectProvider } from "../context/project.js";
 
@@ -1050,3 +1052,65 @@ test("A saved closed ticket id restores the selection", async () => {
 });
 
 
+
+test("Closed list pages at 50 per page after filtering", async () => {
+  apiFetch.mockImplementation(async (path: string) => {
+    if (path.includes("status=closed")) return Array.from({ length: 70 }, (_, i) => ({ id: `c${i}`, title: `Done ${i}`, status: "closed" }));
+    if (path.startsWith("/tickets")) return [];
+    return path === "/forge/agents" || path === "/forge/skills" ? [] : {};
+  });
+  render(wrap(<ForgeScreen />));
+  await waitFor(() => expect(screen.getByText("CLOSED (70)")).toBeInTheDocument());
+  fireEvent.click(screen.getByText("CLOSED (70)"));
+  await waitFor(() => expect(screen.getByText("Done 49")).toBeInTheDocument());
+  expect(screen.queryByText("Done 50")).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: "Next" }));
+  expect(screen.getByText("Done 50")).toBeInTheDocument();
+  fireEvent.change(screen.getByLabelText("Filter closed work orders"), { target: { value: "Done 6" } });
+  expect(screen.queryByRole("button", { name: "Next" })).toBeNull();
+  expect(screen.getByText("Done 6")).toBeInTheDocument();
+});
+
+test("the run output poller skips ticks while the document is hidden and resumes when visible", async () => {
+  apiFetch.mockImplementation(async (path) => {
+    if (path === "/tickets") return [{ id: "t1", title: "My Ticket", status: "in_progress" }];
+    if (path === "/forge/agents") return [];
+    if (path === "/forge/skills") return [];
+    if (path.includes("/sandbox")) return { exists: false };
+    if (path.split("?")[0] === "/forge/runs") return [{ id: "run123", ticketId: "t1", status: "running", stage: "work", startedAt: "2026-07-18T00:00:00Z" }];
+    if (path.includes("/output")) return { chunk: "", next: 25, stage: "work", status: "running" };
+    return {};
+  });
+  const polls = () => apiFetch.mock.calls.filter((c) => String(c[0]).includes("/output")).length;
+  try {
+    render(wrap(<ForgeScreen />));
+    await waitFor(() => expect(screen.getByText("My Ticket")).toBeInTheDocument());
+    fireEvent.click(screen.getByText("My Ticket"));
+    await waitFor(() => expect(polls()).toBeGreaterThan(0));
+    setHidden(true);
+    await act(async () => { vi.advanceTimersByTime(1500); });
+    const before = polls();
+    await act(async () => { vi.advanceTimersByTime(6000); });
+    expect(polls()).toBe(before);
+    setHidden(false);
+    await act(async () => { vi.advanceTimersByTime(3000); });
+    await waitFor(() => expect(polls()).toBeGreaterThan(before));
+  } finally {
+    setHidden(false);
+  }
+});
+
+test("selecting a closed ticket on page 2 shows page 2 of the Closed list", async () => {
+  const closedList = Array.from({ length: 70 }, (_, i) => ({ id: `c${i}`, title: `Done ${i}`, status: "closed" }));
+  localStorage.setItem(SELECTED_TICKET_KEY, "c60");
+  apiFetch.mockImplementation(async (path: string) => {
+    if (path.includes("status=closed")) return closedList;
+    if (path.startsWith("/tickets")) return [];
+    return path === "/forge/agents" || path === "/forge/skills" ? [] : {};
+  });
+  render(wrap(<ForgeScreen />));
+  await waitFor(() => expect(screen.getByText("CLOSED (70)")).toBeInTheDocument());
+  fireEvent.click(screen.getByText("CLOSED (70)"));
+  await waitFor(() => expect(screen.getAllByText("Done 60").length).toBeGreaterThan(0));
+  expect(screen.queryByText("Done 0")).toBeNull();
+});

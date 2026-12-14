@@ -9,9 +9,7 @@ export type SystemStatus = {
 };
 
 export type SystemMetrics = {
-  uptime: number; // in hours
-  ping: number; // in ms
-  clusterHealth: number; // percentage
+  uptimeMs: number; // server process uptime
   cpuLoad: number; // percentage
   memoryUsed: number; // percentage
   ioWait: number; // in ms

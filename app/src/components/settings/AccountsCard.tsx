@@ -21,7 +21,7 @@ export async function fetchAccounts(): Promise<AccountsData> {
 }
 
 export function AccountsCard() {
-  const { data, error } = useQuery({ queryKey: ACCOUNTS_KEY, queryFn: fetchAccounts, refetchInterval: 10_000 });
+  const { data, error } = useQuery({ queryKey: ACCOUNTS_KEY, queryFn: fetchAccounts, refetchInterval: 30_000 });
   const lanes = data?.lanes ?? [];
   const runsActive = data?.runsActive ?? false;
   return (

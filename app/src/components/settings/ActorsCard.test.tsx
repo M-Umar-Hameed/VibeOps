@@ -81,3 +81,11 @@ test("shows an inline error when revoke fails", async () => {
   fireEvent.click(screen.getByText("Confirm revoke?"));
   await waitFor(() => expect(screen.getByText("actor not found")).toBeInTheDocument());
 });
+
+test("the new agent key form is a sticky bar so Create stays reachable", async () => {
+  render(<ActorsCard />);
+  await waitFor(() => expect(screen.getByText("Alice")).toBeInTheDocument());
+  const bar = screen.getByRole("button", { name: "Create" }).closest(".sticky");
+  expect(bar).not.toBeNull();
+  expect(bar?.contains(screen.getByPlaceholderText("Agent name"))).toBe(true);
+});

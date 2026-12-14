@@ -6,9 +6,11 @@ import { tickets } from "../api/tickets.js";
 import { projects } from "../api/projects.js";
 import { actors } from "../api/actors.js";
 import { system } from "../api/system.js";
+import { formatUptime } from "../lib/format-uptime.js";
 import { Avatar } from "../components/Avatar.js";
 import { StatusBadge } from "../components/StatusBadge.js";
 import { useProject } from "../context/project.js";
+import { usePaged } from "../components/Pager.js";
 
 export function ListScreen() {
   const { activeProjectId } = useProject();
@@ -28,10 +30,12 @@ export function ListScreen() {
     refetchInterval: streamConnected ? false : 5000,
   });
   
+  const pagedTickets = usePaged(listQ.data ?? [], `${activeProjectId}|${projectId}|${status}|${q}`);
   const actorName = (id: string | null) => actQ.data?.find((a) => a.id === id)?.name ?? "Unassigned";
 
-  const metricsQ = useQuery({ queryKey: ["systemMetrics"], queryFn: system.getMetrics, refetchInterval: 10000 });
-  const logsQ = useQuery({ queryKey: ["systemLogs"], queryFn: system.getLogs, refetchInterval: 5000 });
+  const metricsQ = useQuery({ queryKey: ["systemMetrics"], queryFn: system.getMetrics, refetchInterval: 30_000 });
+  const [logsOpen, setLogsOpen] = useState(false);
+  const logsQ = useQuery({ queryKey: ["systemLogs"], queryFn: system.getLogs, enabled: logsOpen, refetchInterval: 10_000 });
   const statusQ = useQuery({ queryKey: ["systemStatus"], queryFn: system.getStatus });
 
   return (
@@ -64,7 +68,7 @@ export function ListScreen() {
         />
       </div>
 
-      <section className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4 md:gap-gutter mb-4 md:mb-gutter">
+      <section className="grid grid-cols-1 sm:grid-cols-2 gap-4 md:gap-gutter mb-4 md:mb-gutter">
         <div className="glass-card p-6 flex flex-col justify-between group hover:border-primary-fixed-dim/30 transition-all glow-blue">
           <div className="flex justify-between items-start mb-4">
             <span className="text-on-surface-variant font-code-label text-xs uppercase tracking-widest">Active Work Orders</span>
@@ -82,21 +86,11 @@ export function ListScreen() {
             <span className="material-symbols-outlined text-secondary">cloud_done</span>
           </div>
           <div className="flex items-baseline gap-2">
-            <span className="text-4xl font-headline-lg text-secondary font-bold tabular-nums">{metricsQ.data?.uptime ?? "--"}%</span>
-            <span className="text-xs text-on-surface-variant/60 font-code-sm">Stable node cluster</span>
+            <span className="text-4xl font-headline-lg text-secondary font-bold tabular-nums">{metricsQ.data ? formatUptime(metricsQ.data.uptimeMs) : "--"}</span>
+            <span className="text-xs text-on-surface-variant/60 font-code-sm">Since server start</span>
           </div>
         </div>
 
-        <div className="glass-card p-6 flex flex-col justify-between group hover:border-primary-fixed-dim/30 transition-all glow-blue">
-          <div className="flex justify-between items-start mb-4">
-            <span className="text-on-surface-variant font-code-label text-xs uppercase tracking-widest">Avg. Ping</span>
-            <span className="material-symbols-outlined text-primary">speed</span>
-          </div>
-          <div className="flex items-baseline gap-2">
-            <span className="text-4xl font-headline-lg text-primary font-bold tabular-nums">{metricsQ.data?.ping ?? "--"}ms</span>
-            <span className="text-xs text-on-surface-variant/60 font-code-sm">LHR-1 Gateway</span>
-          </div>
-        </div>
       </section>
 
       <section className="glass-card overflow-hidden mb-4 md:mb-gutter">
@@ -142,7 +136,7 @@ export function ListScreen() {
                   </div>
                 </td></tr>
               )}
-              {listQ.data?.map((t) => (
+              {pagedTickets.rows.map((t) => (
                 <tr key={t.id} className="hover:bg-white/[0.03] transition-colors group">
                   <td className="px-6 py-4 font-code-sm text-primary/80">#{t.id.substring(0,8)}</td>
                   <td className="px-6 py-4">
@@ -186,19 +180,28 @@ export function ListScreen() {
             </tbody>
           </table>
         </div>
+        {pagedTickets.pager && <div className="px-4 md:px-6 border-t border-white/5">{pagedTickets.pager}</div>}
       </section>
 
       <section className="grid grid-cols-1 lg:grid-cols-3 gap-4 md:gap-gutter pb-24 md:pb-margin-desktop">
-        <div className="lg:col-span-2 glass-card flex flex-col min-h-[300px]">
-          <div className="px-4 py-2 bg-surface-container-highest/30 border-b border-white/5 flex items-center justify-between">
+        <div className="lg:col-span-2 glass-card flex flex-col self-start">
+          <button
+            type="button"
+            aria-expanded={logsOpen}
+            aria-controls="system-log"
+            onClick={() => setLogsOpen((v) => !v)}
+            className="px-4 py-2 bg-surface-container-highest/30 border-b border-white/5 flex items-center justify-between outline-none focus-visible:ring-1 focus-visible:ring-primary-fixed-dim"
+          >
             <div className="flex gap-1.5">
               <div className="w-2 h-2 rounded-full bg-error/40"></div>
               <div className="w-2 h-2 rounded-full bg-secondary/40"></div>
               <div className="w-2 h-2 rounded-full bg-primary-fixed-dim/40"></div>
             </div>
             <span className="font-code-label text-[10px] uppercase text-on-surface-variant/60">System_Log_v2.0.4</span>
-          </div>
-          <div className="p-4 font-code-sm text-xs space-y-2 overflow-y-auto terminal-scroll max-h-[250px] flex-1">
+            <span aria-hidden="true" className={`material-symbols-outlined text-base text-on-surface-variant ${logsOpen ? "rotate-180" : ""}`}>expand_more</span>
+          </button>
+          {logsOpen && (
+          <div id="system-log" className="p-4 font-code-sm text-xs space-y-2 overflow-y-auto terminal-scroll max-h-[250px]">
             {/* boot entry guarantees at least one row, so no empty-state branch */}
             {logsQ.data?.map((log, i) => (
                 <div key={i} className="flex gap-4">
@@ -214,6 +217,7 @@ export function ListScreen() {
               </div>
             )}
           </div>
+          )}
         </div>
         
         <div className="glass-card p-6 flex flex-col space-y-6">
@@ -227,7 +231,7 @@ export function ListScreen() {
               <span className="material-symbols-outlined text-sm">refresh</span>
             </button>
           </div>
-          <div className="flex-1 space-y-2 overflow-y-auto max-h-[260px]">
+          <div className="flex-1 space-y-2">
             {statusQ.data && (
               <>
                 <div className="flex items-center justify-between text-xs gap-2">

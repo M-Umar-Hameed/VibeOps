@@ -167,7 +167,6 @@ export function LocalNodeTab({ rejected }: { rejected: boolean }) {
             <span className="text-on-surface-variant/60">UPLINK STATUS</span>
             <div className="flex items-center gap-2">
               <span className="relative flex h-2 w-2">
-                <span className={`animate-ping absolute inline-flex h-full w-full rounded-full opacity-75 ${status === 'ok' ? 'bg-primary' : status === 'bad' ? 'bg-error' : 'bg-on-surface-variant'}`}></span>
                 <span className={`relative inline-flex rounded-full h-2 w-2 ${status === 'ok' ? 'bg-primary' : status === 'bad' ? 'bg-error' : 'bg-on-surface-variant'}`}></span>
               </span>
               <span className={`${status === 'ok' ? 'text-primary' : status === 'bad' ? 'text-error' : 'text-on-surface-variant'}`}>

@@ -1,5 +1,5 @@
 import { describe, expect, test, vi } from "vitest";
-import { startJob, getJob, listJobs, cancelJob } from "../src/services/jobs.js";
+import { startJob, getJob, listJobs, cancelJob, JOB_MAX_RUNTIME_MS } from "../src/services/jobs.js";
 
 test("lifecycle: queued -> running with progress -> done", async () => {
   const key = `k-${Date.now()}-${Math.random()}`;
@@ -136,4 +136,49 @@ test("filter: listJobs filters by kind, newest first", async () => {
 
   const filtered = listJobs({ kind: kindA });
   expect(filtered.map((j) => j.id)).toEqual([j3.job.id, j1.job.id]);
+});
+
+describe("cancel frees the key for every job kind", () => {
+  for (const kind of ["index-repo", "sessions", "vault-sync", "tracker-sync", "clear-knowledge", "delete-project"]) {
+    test(kind, async () => {
+      const key = `${kind}:${Math.random()}`;
+      let aborted = false;
+      const hung = startJob(kind, key, kind, (ctx) => new Promise(() => { ctx.signal!.addEventListener("abort", () => { aborted = true; }); }));
+      await Promise.resolve();
+      expect(hung.job.cancellable).toBe(true);
+      expect(cancelJob(hung.job.id)).toBe(true);
+      expect(aborted).toBe(true);
+      expect(getJob(hung.job.id)).toMatchObject({ state: "cancelled" });
+      const next = startJob(kind, key, kind, async () => "fresh");
+      expect(next.existing).toBe(false);
+      await expect(next.promise).resolves.toBe("fresh");
+    });
+  }
+
+  test("late result of a cancelled job does not clobber the new job or its own state", async () => {
+    const key = `late:${Math.random()}`;
+    let release!: () => void;
+    const first = startJob("t", key, "t", async () => { await new Promise<void>((r) => { release = r; }); return "late"; });
+    await Promise.resolve();
+    cancelJob(first.job.id);
+    const second = startJob("t", key, "t", () => new Promise(() => {}));
+    release();
+    await first.promise;
+    expect(getJob(first.job.id)).toMatchObject({ state: "cancelled", result: null });
+    expect(startJob("t", key, "t", async () => 1).existing).toBe(true);
+    cancelJob(second.job.id);
+  });
+});
+
+test("max runtime: a hung job is failed as timed out and its key freed", async () => {
+  vi.useFakeTimers();
+  try {
+    const key = `hung:${Math.random()}`;
+    const hung = startJob("t", key, "t", () => new Promise(() => {}));
+    await vi.advanceTimersByTimeAsync(JOB_MAX_RUNTIME_MS + 1);
+    expect(getJob(hung.job.id)).toMatchObject({ state: "failed", error: "timed out" });
+    expect(startJob("t", key, "t", async () => 1).existing).toBe(false);
+  } finally {
+    vi.useRealTimers();
+  }
 });

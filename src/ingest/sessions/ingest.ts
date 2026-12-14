@@ -132,7 +132,7 @@ export function startSessionIngestJob(
     "sessions",
     trigger === "auto" ? "Auto-sync sweep" : "Sync sessions",
     (ctx) => ingestSessions(sources, embedder, sinceDays, ctx),
-    { trigger, cancellable: true },
+    { trigger },
   );
 }
 

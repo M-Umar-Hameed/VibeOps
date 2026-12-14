@@ -42,6 +42,8 @@ await build({
 
 cpSync("node_modules/@electric-sql/pglite", join(outDir, "node_modules", "@electric-sql", "pglite"), { recursive: true });
 cpSync("node_modules/@anthropic-ai/claude-agent-sdk", join(outDir, "node_modules", "@anthropic-ai", "claude-agent-sdk"), { recursive: true });
+// The local-lane check shells out to tsc; resolved via createRequire(server.mjs).
+for (const f of ["package.json", "bin", "lib"]) cpSync(join("node_modules/typescript", f), join(outDir, "node_modules", "typescript", f), { recursive: true });
 cpSync("drizzle", join(outDir, "drizzle"), { recursive: true });
 cpSync("prompts", join(outDir, "prompts"), { recursive: true });
 

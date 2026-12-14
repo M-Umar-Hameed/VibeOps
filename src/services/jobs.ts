@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 
 export type JobState = "queued" | "running" | "done" | "failed" | "cancelled";
 export type JobProgress = { phase?: string; done?: number | null; total?: number | null };
-export interface JobCtx { progress(p: JobProgress): void; readonly cancelled: boolean }
+export interface JobCtx { progress(p: JobProgress): void; readonly cancelled: boolean; readonly signal?: AbortSignal }
 export interface Job {
   id: string; kind: string; key: string; label: string; trigger: "manual" | "auto";
   state: JobState; phase: string; done: number | null; total: number | null;
@@ -14,7 +14,12 @@ export type Started<T> = { job: Job; promise: Promise<T>; existing: boolean };
 // ponytail: in-memory registry, lost on restart, keeps last 50 finished jobs.
 // Upgrade path: a jobs table if jobs must survive a restart.
 const KEEP_FINISHED = 50;
+// vault-sync and tracker-sync stay cancellable: re-running them is harmless; delete-project and clear-knowledge opt out.
+// ponytail: one ceiling for every job kind; per-kind limits if a legitimate job needs longer.
+export const JOB_MAX_RUNTIME_MS = 2 * 60 * 60 * 1000;
 const jobs = new Map<string, Job>();
+const aborts = new Map<string, AbortController>();
+const settlers = new Map<string, (state: JobState, error?: string | null) => void>();
 const running = new Map<string, { job: Job; promise: Promise<unknown> }>();
 
 function prune() {
@@ -33,10 +38,25 @@ export function startJob<T>(
     id: randomUUID(), kind, key, label, trigger: opts.trigger ?? "manual",
     state: "queued", phase: "queued", done: null, total: null,
     startedAt: new Date().toISOString(), finishedAt: null, result: null, error: null,
-    cancellable: opts.cancellable ?? false, cancelRequested: false,
+    cancellable: opts.cancellable ?? true, cancelRequested: false,
   };
   jobs.set(job.id, job);
+  const abort = new AbortController();
+  aborts.set(job.id, abort);
+  const settle = (state: JobState, error: string | null = null) => {
+    if (job.finishedAt) return;
+    job.state = state; job.error = error;
+    job.finishedAt = new Date().toISOString();
+    if (running.get(key)?.job === job) running.delete(key);
+    aborts.delete(job.id);
+    clearTimeout(timer);
+    prune();
+  };
+  settlers.set(job.id, settle);
+  const timer = setTimeout(() => { abort.abort(); settle("failed", "timed out"); }, JOB_MAX_RUNTIME_MS);
+  timer.unref?.();
   const ctx: JobCtx = {
+    signal: abort.signal,
     progress(p) {
       if (p.phase !== undefined) job.phase = p.phase;
       if (p.done !== undefined) job.done = p.done;
@@ -49,16 +69,14 @@ export function startJob<T>(
     job.state = "running"; job.phase = "starting";
     try {
       const result = await run(ctx);
-      job.result = result;
-      job.state = job.cancelRequested ? "cancelled" : "done";
+      if (!job.finishedAt) job.result = result;
+      settle(job.cancelRequested ? "cancelled" : "done");
       return result;
     } catch (e) {
-      job.error = (e as Error).message; job.state = "failed";
+      settle("failed", (e as Error).message);
       throw e;
     } finally {
-      job.finishedAt = new Date().toISOString();
-      running.delete(key);
-      prune();
+      settlers.delete(job.id);
     }
   })();
   promise.catch(() => {}); // async (?async=1) callers never await; avoid unhandledRejection
@@ -76,5 +94,7 @@ export function cancelJob(id: string): boolean {
   const j = jobs.get(id);
   if (!j || !j.cancellable || j.finishedAt) return false;
   j.cancelRequested = true;
+  aborts.get(id)?.abort();
+  settlers.get(id)?.("cancelled");
   return true;
 }

@@ -263,7 +263,7 @@ app.patch("/projects/:id", requireAdmin, async (c) => {
 app.post("/projects/:id/git-init", requireAdmin, async (c) => c.json(await gitInitProject(c.req.param("id"))));
 app.post("/projects/:id/index-repo", requireAdmin, async (c) => {
   const id = c.req.param("id");
-  return respondWithJob(c, startJob("index-repo", `index-repo:${id}`, "Index docs", (ctx) => indexRepoDocs(id, ctx), { cancellable: true }));
+  return respondWithJob(c, startJob("index-repo", `index-repo:${id}`, "Index docs", (ctx) => indexRepoDocs(id, ctx)));
 });
 app.get("/projects/:id/vault", async (c) => c.json(await getProjectVaultStatus(c.req.param("id"))));
 
@@ -272,7 +272,7 @@ app.delete("/projects/:id/knowledge", requireAdmin, async (c) => {
   return respondWithJob(c, startJob("clear-knowledge", `clear-knowledge:${id}`, "Clear knowledge", async (ctx) => {
     ctx.progress({ phase: "clearing indexed chunks" });
     return { removed: await clearProjectKnowledge(id) };
-  }));
+  }, { cancellable: false }));
 });
 
 app.delete("/projects/:id", requireAdmin, async (c) => {
@@ -284,7 +284,7 @@ app.delete("/projects/:id", requireAdmin, async (c) => {
     ctx.progress({ phase: "deleting project" });
     await deleteProject(id);
     return { ok: true };
-  }));
+  }, { cancellable: false }));
 });
 
 app.post("/projects/scan", requireAdmin, async (c) => {

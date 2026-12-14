@@ -161,7 +161,7 @@ test("system log is folded by default and only fetched once opened", async () =>
   await waitFor(() => expect(apiFetch).toHaveBeenCalledWith("/system/metrics", {}));
   expect(screen.queryByText("boot ok")).toBeNull();
   expect(apiFetch.mock.calls.some((c) => c[0] === "/system/logs")).toBe(false);
-  fireEvent.click(screen.getByRole("button", { name: "System log" }));
+  fireEvent.click(screen.getByRole("button", { name: /System_Log/ }));
   expect(await screen.findByText("boot ok")).toBeInTheDocument();
   expect(apiFetch).toHaveBeenCalledWith("/system/logs", {});
 });

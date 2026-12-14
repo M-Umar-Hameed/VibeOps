@@ -30,7 +30,7 @@ export function ListScreen() {
     refetchInterval: streamConnected ? false : 5000,
   });
   
-  const pagedTickets = usePaged(listQ.data ?? [], `${projectId}|${status}|${q}`);
+  const pagedTickets = usePaged(listQ.data ?? [], `${activeProjectId}|${projectId}|${status}|${q}`);
   const actorName = (id: string | null) => actQ.data?.find((a) => a.id === id)?.name ?? "Unassigned";
 
   const metricsQ = useQuery({ queryKey: ["systemMetrics"], queryFn: system.getMetrics, refetchInterval: 30_000 });
@@ -188,9 +188,9 @@ export function ListScreen() {
           <button
             type="button"
             aria-expanded={logsOpen}
-            aria-label="System log"
+            aria-controls="system-log"
             onClick={() => setLogsOpen((v) => !v)}
-            className="px-4 py-2 bg-surface-container-highest/30 border-b border-white/5 flex items-center justify-between"
+            className="px-4 py-2 bg-surface-container-highest/30 border-b border-white/5 flex items-center justify-between outline-none focus-visible:ring-1 focus-visible:ring-primary-fixed-dim"
           >
             <div className="flex gap-1.5">
               <div className="w-2 h-2 rounded-full bg-error/40"></div>
@@ -198,10 +198,10 @@ export function ListScreen() {
               <div className="w-2 h-2 rounded-full bg-primary-fixed-dim/40"></div>
             </div>
             <span className="font-code-label text-[10px] uppercase text-on-surface-variant/60">System_Log_v2.0.4</span>
-            <span className={`material-symbols-outlined text-base text-on-surface-variant ${logsOpen ? "rotate-180" : ""}`}>expand_more</span>
+            <span aria-hidden="true" className={`material-symbols-outlined text-base text-on-surface-variant ${logsOpen ? "rotate-180" : ""}`}>expand_more</span>
           </button>
           {logsOpen && (
-          <div className="p-4 font-code-sm text-xs space-y-2">
+          <div id="system-log" className="p-4 font-code-sm text-xs space-y-2 overflow-y-auto terminal-scroll max-h-[250px]">
             {/* boot entry guarantees at least one row, so no empty-state branch */}
             {logsQ.data?.map((log, i) => (
                 <div key={i} className="flex gap-4">

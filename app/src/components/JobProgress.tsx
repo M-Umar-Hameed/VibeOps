@@ -26,7 +26,7 @@ export function isActive(j: Job): boolean {
 }
 
 export const JOBS_ACTIVE_MS = 2000;
-export const JOBS_IDLE_MS = 30_000;
+export const JOBS_IDLE_MS = 10_000;
 
 // One shared query for every caller; filters apply client-side so they never split the cache.
 export function useJobs(filter: { kind?: string; active?: boolean } = {}): Job[] {

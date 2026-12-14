@@ -48,7 +48,7 @@ test("polls every 2s while a job runs", async () => {
   expect(get).toHaveBeenCalledTimes(3);
 });
 
-test("polls every 30s when idle", async () => {
+test("polls every 10s when idle", async () => {
   vi.useFakeTimers();
   get.mockResolvedValue([job("a", "x", "done")]);
   renderHook(() => useJobs(), { wrapper: setup() });

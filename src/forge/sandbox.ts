@@ -336,7 +336,7 @@ const COMMIT_IDENTITY_RE = /^\s*([^<>]+?)\s*<([^<>\s]+@[^<>\s]+)>\s*$/;
 // forge.commitIdentity ("Name <email>"); unset or malformed -> the vibeops-official noreply identity.
 export async function forgeIdentity(): Promise<string[]> {
   const raw = await getSetting("forge.commitIdentity");
-  const m = COMMIT_IDENTITY_RE.exec(raw ?? "") ?? COMMIT_IDENTITY_RE.exec(DEFAULT_COMMIT_IDENTITY)!;
+  const m = (raw ?? "").match(COMMIT_IDENTITY_RE) ?? DEFAULT_COMMIT_IDENTITY.match(COMMIT_IDENTITY_RE)!;
   return ["-c", `user.name=${m[1]}`, "-c", `user.email=${m[2]}`];
 }
 

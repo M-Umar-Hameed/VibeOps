@@ -2,6 +2,8 @@ import { afterAll, afterEach, beforeEach, expect, test, vi } from "vitest";
 import { existsSync, mkdtempSync, mkdirSync, readFileSync, writeFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { createServer, type Server } from "node:http";
+import type { AddressInfo } from "node:net";
 import { ensureMcpWiring } from "../src/mcp/autowire.js";
 import { installClientConfig } from "../src/mcp/clients.js";
 import { getSetting, setSetting, deleteSetting } from "../src/services/settings.js";
@@ -11,6 +13,7 @@ import { getSetting, setSetting, deleteSetting } from "../src/services/settings.
 // real and non-deterministic here. Route the claude basename's registration
 // check to the same file this suite already writes/reads instead of spawning;
 // every other basename keeps the real doctor.ts behavior.
+const mockState = vi.hoisted(() => ({ claudeUnregistered: false }));
 vi.mock("../src/relay/doctor.js", async (importOriginal) => {
   const actual = await importOriginal<typeof import("../src/relay/doctor.js")>();
   const claudeHasVibeops = (homeDir: string): boolean => {
@@ -26,7 +29,7 @@ vi.mock("../src/relay/doctor.js", async (importOriginal) => {
     mcpRegistration: async (config: any, name: string, opts: { homeDir?: string; fresh?: boolean } = {}) => {
       const cmd0 = config.agents[name]?.cmd?.[0];
       if (cmd0 && actual.binBasename(cmd0) === "claude") {
-        return { registered: claudeHasVibeops(opts.homeDir ?? ""), addCommand: "claude mcp add ..." };
+        return { registered: !mockState.claudeUnregistered && claudeHasVibeops(opts.homeDir ?? ""), addCommand: "claude mcp add ..." };
       }
       return actual.mcpRegistration(config, name, opts);
     },
@@ -260,4 +263,88 @@ test("the claude lane installs into ~/.claude.json without spawning", async () =
   expect(written.mcpServers.vibeops.type).toBe("http");
   expect(written.mcpServers.vibeops.url).toBe(`http://127.0.0.1:${process.env.PORT ?? 8787}/mcp`);
   expect(written.mcpServers.vibeops.headers.Authorization).toMatch(/^Bearer /);
+});
+
+function listen(): Promise<Server> {
+  return new Promise((res) => {
+    const srv = createServer((_req, r) => { r.statusCode = 200; r.end("ok"); });
+    srv.listen(0, "127.0.0.1", () => res(srv));
+  });
+}
+function agyHome(url: string, key: string): { home: string; settingsPath: string } {
+  const home = mkTmp("autowire-home-");
+  installClientConfig("agy", url, key, home);
+  return { home, settingsPath: join(home, ".gemini", "antigravity-cli", "settings.json") };
+}
+function useAgyRelay(): string {
+  const name = uniq("agy");
+  process.env.VIBEOPS_RELAY_CONFIG = writeRelay({ workdir: tmpdir(), agents: { [name]: { cmd: ["agy"], roles: ["work"] } } });
+  return name;
+}
+
+test("an entry pointing at another running server is left unchanged and reported", async () => {
+  const srv = await listen();
+  try {
+    const foreign = `http://127.0.0.1:${(srv.address() as AddressInfo).port}/mcp`;
+    const { home, settingsPath } = agyHome(foreign, "foreign-key");
+    const before = readFileSync(settingsPath, "utf-8");
+    const name = useAgyRelay();
+    await setSetting("mcp.laneKey", "current-key");
+
+    const { wired, failed } = await ensureMcpWiring({ homeDir: home });
+    expect(wired).toEqual([]);
+    expect(failed).toEqual([{ name, error: `entry points at another running VibeOps server (${new URL(foreign).origin}); left unchanged` }]);
+    expect(readFileSync(settingsPath, "utf-8")).toBe(before);
+  } finally {
+    srv.close();
+  }
+});
+
+test("an entry pointing at a dead server is rewritten to this server", async () => {
+  const srv = await listen();
+  const dead = `http://127.0.0.1:${(srv.address() as AddressInfo).port}/mcp`;
+  await new Promise((r) => srv.close(r));
+  const { home, settingsPath } = agyHome(dead, "dead-key");
+  const name = useAgyRelay();
+  await setSetting("mcp.laneKey", "current-key");
+
+  const { wired, failed } = await ensureMcpWiring({ homeDir: home });
+  expect(failed).toEqual([]);
+  expect(wired).toEqual([name]);
+  expect(JSON.parse(readFileSync(settingsPath, "utf-8")).mcpServers.vibeops.httpUrl)
+    .toBe(`http://127.0.0.1:${process.env.PORT ?? 8787}/mcp`);
+});
+
+test("an entry with this server's url and a stale key is reinstalled", async () => {
+  const { home, settingsPath } = agyHome(`http://127.0.0.1:${process.env.PORT ?? 8787}/mcp`, "stale-key");
+  const name = useAgyRelay();
+  await setSetting("mcp.laneKey", "current-key");
+
+  const { wired, failed } = await ensureMcpWiring({ homeDir: home });
+  expect(failed).toEqual([]);
+  expect(wired).toEqual([name]);
+  expect(JSON.parse(readFileSync(settingsPath, "utf-8")).mcpServers.vibeops.headers.Authorization).toBe("Bearer current-key");
+});
+
+test("a fresh server with no stored key leaves a live foreign claude entry byte-identical", async () => {
+  await deleteSetting("mcp.laneKey");
+  const srv = await listen();
+  mockState.claudeUnregistered = true;
+  try {
+    const foreign = `http://127.0.0.1:${(srv.address() as AddressInfo).port}/mcp`;
+    const home = mkTmp("autowire-home-");
+    installClientConfig("claude", foreign, "foreign-key", home);
+    const claudePath = join(home, ".claude.json");
+    const before = readFileSync(claudePath, "utf-8");
+    const name = uniq("claude");
+    process.env.VIBEOPS_RELAY_CONFIG = writeRelay({ workdir: tmpdir(), agents: { [name]: { cmd: ["claude"], roles: ["work"] } } });
+
+    const { wired, failed } = await ensureMcpWiring({ homeDir: home });
+    expect(wired).toEqual([]);
+    expect(failed).toEqual([{ name, error: `entry points at another running VibeOps server (${new URL(foreign).origin}); left unchanged` }]);
+    expect(readFileSync(claudePath, "utf-8")).toBe(before);
+  } finally {
+    mockState.claudeUnregistered = false;
+    srv.close();
+  }
 });

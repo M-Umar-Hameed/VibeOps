@@ -4,7 +4,7 @@ import { loadRelayConfig } from "../relay/config.js";
 import { writeRelayConfig } from "../relay/bootstrap-config.js";
 import { mcpRegistration, binBasename, PROBE_TIMEOUT_MS } from "../relay/doctor.js";
 import { winCommand } from "../relay/win-bin.js";
-import { installClientConfig, clientEntryCurrent } from "./clients.js";
+import { installClientConfig, clientEntryCurrent, clientEntryUrl } from "./clients.js";
 import { createActor } from "../services/actors.js";
 import { getSetting, setSetting } from "../services/settings.js";
 
@@ -15,6 +15,17 @@ const execFileAsync = promisify(execFile);
 function redact(msg: string, key?: string): string {
   const scrubbed = key ? msg.split(key).join("<key>") : msg;
   return scrubbed.replace(/Bearer\s+\S+/g, "Bearer <key>");
+}
+
+// True when the url's server answers /health with any HTTP status.
+async function serverIsLive(mcpUrl: string): Promise<string | undefined> {
+  try {
+    const origin = new URL(mcpUrl).origin;
+    await fetch(`${origin}/health`, { signal: AbortSignal.timeout(1500) });
+    return origin;
+  } catch {
+    return undefined;
+  }
 }
 
 // Registers the vibeops MCP server into every detected CLI lane's own config,
@@ -82,6 +93,18 @@ export async function ensureMcpWiring(opts: { homeDir?: string } = {}): Promise<
       if (!needsInstall && (bin === "agy" || bin === "gemini" || bin === "claude")) {
         const stored = await getSetting("mcp.laneKey");
         if (stored && !clientEntryCurrent(bin, url, stored, opts.homeDir)) needsInstall = true;
+      }
+
+      // The registration check can read false for a live entry (the claude
+      // `mcp list` spawn times out, etc.); never overwrite an entry that
+      // points at a different server that is still answering.
+      if (needsInstall && (bin === "agy" || bin === "gemini" || bin === "claude")) {
+        const existing = clientEntryUrl(bin, opts.homeDir);
+        const liveOrigin = existing && existing !== url ? await serverIsLive(existing) : undefined;
+        if (liveOrigin) {
+          failed.push({ name, error: `entry points at another running VibeOps server (${liveOrigin}); left unchanged` });
+          continue;
+        }
       }
 
       if (!needsInstall) {

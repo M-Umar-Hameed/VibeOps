@@ -22,3 +22,12 @@ test("a non-auth error does not trigger the bounce", () => {
   expect(spy).not.toHaveBeenCalled();
   expect(isAuthRejected()).toBe(false);
 });
+
+test("a query failing with an unreachable ApiError flips the network flag until a query succeeds", async () => {
+  const { ApiError } = await import("../api/errors.js");
+  const { queryClient: qc, isNetworkDown } = await import("./queryClient.js");
+  await qc.fetchQuery({ queryKey: ["net-a"], queryFn: () => Promise.reject(new ApiError("cannot reach server: x", 0, true)), retry: false }).catch(() => {});
+  expect(isNetworkDown()).toBe(true);
+  await qc.fetchQuery({ queryKey: ["net-b"], queryFn: async () => 1 });
+  expect(isNetworkDown()).toBe(false);
+});

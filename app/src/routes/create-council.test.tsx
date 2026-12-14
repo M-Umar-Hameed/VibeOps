@@ -492,3 +492,32 @@ test("awaiting-answers stays distinguishable in the list while another session i
   expect(screen.getByText("Answer")).toBeInTheDocument();
   expect(screen.getByText("R2")).toBeInTheDocument();
 });
+
+test("a failed status poll retries with backoff, shows a reconnecting note, and recovers", async () => {
+  let statusCall = 0;
+  apiFetch.mockImplementation(async (path: string) => {
+    if (path === "/council/evaluate") return { councilId: "c1" };
+    if (path.startsWith("/council/c1/output")) return { chunk: "", next: 0, status: "running" };
+    if (path === "/council/c1") {
+      statusCall++;
+      if (statusCall === 1) return { status: "running", round: 1 };
+      if (statusCall <= 3) throw new Error("cannot reach server: Failed to fetch");
+      return { status: "awaiting-answers", round: 1, questions: ["What is the budget?"] };
+    }
+    return {};
+  });
+
+  render(wrap(<CreateScreen />));
+  await waitFor(() => screen.getByText("Proj"));
+  fireEvent.change(screen.getByPlaceholderText(/Describe the idea/i), { target: { value: "Build a thing" } });
+  fireEvent.change(screen.getAllByRole("combobox")[0], { target: { value: "p1" } });
+  fireEvent.click(screen.getByText(/Convene council/i));
+  await waitFor(() => expect(apiFetch).toHaveBeenCalledWith("/council/evaluate", expect.anything()));
+
+  await act(async () => { vi.advanceTimersByTime(2000); });
+  await waitFor(() => expect(screen.getByText(/Reconnecting/i)).toBeInTheDocument(), { timeout: 6000 });
+  await act(async () => { vi.advanceTimersByTime(1000); });
+  await act(async () => { vi.advanceTimersByTime(2000); });
+  await waitFor(() => expect(screen.getByText("What is the budget?")).toBeInTheDocument(), { timeout: 6000 });
+  expect(screen.queryByText(/Reconnecting/i)).toBeNull();
+});

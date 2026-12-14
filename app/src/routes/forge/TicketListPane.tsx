@@ -20,8 +20,8 @@ type TicketListPaneProps = {
   closedTickets?: Ticket[];
 };
 
-function PagedTickets({ list, resetKey = "", render }: { list: Ticket[]; resetKey?: string; render: (t: Ticket) => ReactNode }) {
-  const { rows, pager } = usePaged(list, resetKey);
+function PagedTickets({ list, resetKey = "", selectedId, render }: { list: Ticket[]; resetKey?: string; selectedId: string | null; render: (t: Ticket) => ReactNode }) {
+  const { rows, pager } = usePaged(list, resetKey, selectedId);
   return <>{rows.map(render)}{pager}</>;
 }
 
@@ -124,7 +124,7 @@ export const TicketListPane = memo(function TicketListPane({
           <div key={status} className="space-y-2">
             <h3 className="font-code-label text-code-label text-on-surface-variant uppercase tracking-widest">{status}</h3>
             <div className="space-y-2">
-              <PagedTickets list={list} render={t => (
+              <PagedTickets list={list} selectedId={selectedTicketId} render={t => (
                 <div
                   key={t.id}
                   onClick={() => onSelectTicket(t)}
@@ -163,7 +163,7 @@ export const TicketListPane = memo(function TicketListPane({
                 onChange={(e) => setClosedFilter(e.target.value)}
                 className="w-full bg-surface-container-lowest border border-white/10 rounded px-2 py-1 text-sm text-on-surface outline-none focus:border-primary-fixed-dim"
               />
-              <PagedTickets list={closedTickets.filter(t => t.title.toLowerCase().includes(closedFilter.toLowerCase()))} resetKey={closedFilter} render={t => (
+              <PagedTickets list={closedTickets.filter(t => t.title.toLowerCase().includes(closedFilter.toLowerCase()))} resetKey={closedFilter} selectedId={selectedTicketId} render={t => (
                 <div
                   key={t.id}
                   onClick={() => onSelectTicket(t)}

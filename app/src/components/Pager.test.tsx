@@ -45,9 +45,37 @@ test("filter applies across all rows then pages, resetting to page one", () => {
   expect(screen.queryByRole("button", { name: "Next" })).toBeNull();
 });
 
-test("no pager when everything fits on one page", () => {
+test("pager exists with more rows than a page and is gone when everything fits", () => {
   render(<Demo />);
-  fireEvent.change(screen.getByLabelText("q"), { target: { value: "item-1" } });
+  expect(screen.getByRole("button", { name: "Prev" })).toBeInTheDocument();
   fireEvent.change(screen.getByLabelText("q"), { target: { value: "item-99" } });
+  expect(screen.getAllByRole("listitem")).toHaveLength(1);
   expect(screen.queryByRole("button", { name: "Prev" })).toBeNull();
 });
+
+const objs = Array.from({ length: 120 }, (_, i) => ({ id: `o${i}` }));
+function Sel({ sel, items = objs }: { sel: string | null; items?: { id: string }[] }) {
+  const { rows, pager } = usePaged(items, "", sel);
+  return <div><ul>{rows.map((r) => <li key={r.id}>{r.id}</li>)}</ul>{pager}</div>;
+}
+
+test("selecting an item on page 2 opens page 2, manual paging still works", () => {
+  const { rerender } = render(<Sel sel={null} />);
+  expect(screen.getByText("o0")).toBeInTheDocument();
+  rerender(<Sel sel="o75" />);
+  expect(screen.getByText("o75")).toBeInTheDocument();
+  expect(screen.getByText("51-100 of 120")).toBeInTheDocument();
+  fireEvent.click(screen.getByRole("button", { name: "Prev" }));
+  expect(screen.getByText("1-50 of 120")).toBeInTheDocument();
+});
+
+test("a newly created selected item that arrives in the list becomes visible", () => {
+  const { rerender } = render(<Sel sel={null} />);
+  const more = [...objs, { id: "new" }];
+  rerender(<Sel sel="new" items={objs} />);
+  expect(screen.getByText("1-50 of 120")).toBeInTheDocument();
+  rerender(<Sel sel="new" items={more} />);
+  expect(screen.getByText("101-121 of 121")).toBeInTheDocument();
+  expect(screen.getByText("new")).toBeInTheDocument();
+});
+

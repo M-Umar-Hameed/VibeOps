@@ -1,11 +1,17 @@
-import { useEffect, useState, type ReactNode } from "react";
+import { useState, type ReactNode } from "react";
 
 export const PAGE_SIZE = 50;
 
-// Pages an already-filtered list; resetKey returns to the first page when the filter changes.
-export function usePaged<T>(items: T[], resetKey: string = ""): { rows: T[]; pager: ReactNode } {
-  const [page, setPage] = useState(0);
-  useEffect(() => setPage(0), [resetKey]);
+// Pages an already-filtered list; resetKey returns to the first page when the filter changes,
+// and a changed (or newly present) selectedId opens the page that holds it.
+export function usePaged<T>(items: T[], resetKey: string = "", selectedId: string | null = null): { rows: T[]; pager: ReactNode } {
+  const idx = selectedId ? items.findIndex((i) => (i as { id?: string }).id === selectedId) : -1;
+  const [page, setPage] = useState(idx >= 0 ? Math.floor(idx / PAGE_SIZE) : 0);
+  const [seen, setSeen] = useState({ resetKey, selectedId, found: idx >= 0 });
+  if (seen.resetKey !== resetKey || seen.selectedId !== selectedId || seen.found !== (idx >= 0)) {
+    setSeen({ resetKey, selectedId, found: idx >= 0 });
+    setPage(idx >= 0 && (seen.selectedId !== selectedId || !seen.found) ? Math.floor(idx / PAGE_SIZE) : 0);
+  }
   const pages = Math.max(1, Math.ceil(items.length / PAGE_SIZE));
   const p = Math.min(page, pages - 1);
   const start = p * PAGE_SIZE;

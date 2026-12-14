@@ -73,11 +73,12 @@ test("Resume calls /council/:id/resume and loads session, does NOT call /council
   expect(evaluateCalls.length).toBe(0);
 });
 
-test("In-flight row: Stop is disabled with reason, Retry is disabled", async () => {
+test("In-flight row: Stop is enabled and posts to /council/:id/stop, Retry is disabled", async () => {
   apiFetch.mockImplementation(async (path: string) => {
     if (path === "/council") return [
       { id: "c2", status: "running", round: 1, startedAt: "2026-01-01T00:00:00Z", promptPreview: "idea 2" }
     ];
+    if (path === "/council/c2/stop") return { status: "stopped" };
     if (path === "/forge/agents") return [];
     if (path === "/forge/skills") return [];
     return {};
@@ -89,12 +90,37 @@ test("In-flight row: Stop is disabled with reason, Retry is disabled", async () 
   fireEvent.click(screen.getByLabelText("Actions for session c2"));
 
   const stopBtn = screen.getByText("Stop session").closest("button");
-  expect(stopBtn).toBeDisabled();
-  expect(screen.getByText("Council has no stop control")).toBeInTheDocument();
+  expect(stopBtn).not.toBeDisabled();
 
   const retryBtn = screen.getByText("Retry (new session)").closest("button");
   expect(retryBtn).toBeDisabled();
   expect(screen.getByText("session in flight")).toBeInTheDocument();
+
+  fireEvent.click(screen.getByText("Stop session"));
+  await waitFor(() => {
+    expect(apiFetch).toHaveBeenCalledWith("/council/c2/stop", expect.objectContaining({ method: "POST" }));
+  });
+});
+
+test("Awaiting-answers row: item reads Dismiss session and posts to stop", async () => {
+  apiFetch.mockImplementation(async (path: string) => {
+    if (path === "/council") return [
+      { id: "c4", status: "awaiting-answers", round: 1, startedAt: "2026-01-01T00:00:00Z", promptPreview: "idea 4" }
+    ];
+    if (path === "/council/c4/stop") return { status: "stopped" };
+    if (path === "/forge/agents") return [];
+    if (path === "/forge/skills") return [];
+    return {};
+  });
+
+  render(wrap(<CreateScreen />));
+  await waitFor(() => expect(screen.getByLabelText("Actions for session c4")).toBeInTheDocument());
+  fireEvent.click(screen.getByLabelText("Actions for session c4"));
+  expect(screen.queryByText("Stop session")).not.toBeInTheDocument();
+  fireEvent.click(screen.getByText("Dismiss session"));
+  await waitFor(() => {
+    expect(apiFetch).toHaveBeenCalledWith("/council/c4/stop", expect.objectContaining({ method: "POST" }));
+  });
 });
 
 test("Not-resumable failed row: Resume is disabled with reason", async () => {

@@ -141,7 +141,7 @@ export function CreateScreen() {
 }
 
 type Project = { id: string; name: string };
-type CouncilStatus = "idle" | "running" | "awaiting-answers" | "decided" | "consumed" | "failed";
+type CouncilStatus = "idle" | "running" | "awaiting-answers" | "decided" | "consumed" | "failed" | "stopped";
 type Decision = "GO" | "NO-GO" | "NEEDS-INFO";
 type CouncilRow = { id: string; status: CouncilStatus; round: number; startedAt: string; promptPreview: string; resumable?: boolean; resumeReason?: string };
 type CouncilDetail = {
@@ -388,11 +388,17 @@ function CouncilPanel({ projects, activeProjectId, nav }: { projects: Project[];
     councilListQ.refetch();
   };
 
+  const handleStopCouncil = async (id: string) => {
+    await api.post(`/council/${id}/stop`);
+    if (id === councilId) setCouncilStatus("stopped");
+    councilListQ.refetch();
+  };
+
   const buildCouncilItems = (row: CouncilRow): MenuItemSpec[] => {
     const inFlight = row.status === "running" || row.status === "awaiting-answers";
     const slot1: MenuItemSpec = inFlight
-      ? { key: "stop", label: "Stop session", danger: true, disabled: true,
-          disabledReason: "Council has no stop control" }
+      ? { key: "stop", label: row.status === "awaiting-answers" ? "Dismiss session" : "Stop session",
+          danger: true, onSelect: () => handleStopCouncil(row.id) }
       : row.status === "failed"
         ? { key: "resume", label: "Resume session",
             disabled: row.resumable === false,

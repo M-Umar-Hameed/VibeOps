@@ -3,7 +3,8 @@ import { mkdirSync } from "node:fs";
 import type { RelayConfig } from "../relay/config.js";
 import { resolveCmd } from "../relay/config.js";
 import { pickAgents } from "../forge/router.js";
-import { runAgent } from "../relay/invoke.js";
+import type { ChildProcess } from "node:child_process";
+import { runAgent, killTree } from "../relay/invoke.js";
 import { composeChairmanPrompt, composePersonaPrompt, parseChairman } from "./personas.js";
 import { roleStyle } from "../relay/style.js";
 import { getSetting } from "../services/settings.js";
@@ -21,7 +22,7 @@ type Session = {
   id: string;
   prompt: string;
   projectId?: string;
-  status: "running" | "awaiting-answers" | "decided" | "consumed" | "failed";
+  status: "running" | "awaiting-answers" | "decided" | "consumed" | "failed" | "stopped";
   round: number;
   output: string;
   believer?: string;
@@ -39,6 +40,42 @@ const KEEP_FINISHED = 20;
 const OUTPUT_CAP = 400_000;
 
 const sessions = new Map<string, Session>();
+// In-memory only: live agent processes per session, for stopCouncil.
+const procs = new Map<string, Set<ChildProcess>>();
+
+const stopped = (s: Session) => s.status === "stopped";
+
+function track(session: Session): (child: ChildProcess) => void {
+  return (child) => {
+    const set = procs.get(session.id) ?? new Set();
+    procs.set(session.id, set);
+    set.add(child);
+    child.once("exit", () => set.delete(child));
+  };
+}
+
+function fail(session: Session, e: Error): void {
+  if (stopped(session)) return;
+  append(session, `\ncouncil error: ${e.message}\n`);
+  session.status = "failed";
+  session.finishedAt = new Date().toISOString();
+  persist();
+}
+
+export function stopCouncil(id: string) {
+  const session = sessions.get(id);
+  if (!session) throw new NotFoundError("council not found");
+  if (session.status !== "running" && session.status !== "awaiting-answers") {
+    throw new ConflictError("council not running");
+  }
+  session.status = "stopped";
+  session.finishedAt = new Date().toISOString();
+  append(session, "\ncouncil stopped\n");
+  for (const child of procs.get(id) ?? []) void killTree(child).catch(() => {});
+  procs.delete(id);
+  persist();
+  return getCouncil(id);
+}
 
 function persist(): void {
   // ponytail: whole-map snapshot on each transition; <=23 sessions, negligible.
@@ -104,12 +141,7 @@ export async function startCouncil(
   trim();
   persist();
 
-  runCouncilPipeline(session, config).catch((e) => {
-    append(session, `\ncouncil error: ${(e as Error).message}\n`);
-    session.status = "failed";
-    session.finishedAt = new Date().toISOString();
-    persist();
-  });
+  runCouncilPipeline(session, config).catch((e) => fail(session, e as Error));
 
   return { councilId: id };
 }
@@ -149,7 +181,8 @@ async function runPersonas(session: Session, config: RelayConfig): Promise<void>
       : undefined;
     const prompt = composePersonaPrompt(role, session.prompt, round, briefing);
     let buf = "";
-    const res = await runAgent(personaAgent, prompt, workdir, (chunk) => { buf += chunk; });
+    const res = await runAgent(personaAgent, prompt, workdir, (chunk) => { buf += chunk; }, track(session));
+    if (stopped(session)) return;
     // Personas run concurrently; buffer locally and append header+body atomically
     // so the shared console never interleaves roles. Header format is load-bearing.
     append(session, `\n=== COUNCIL ${role} ===\n${buf}`);
@@ -162,6 +195,7 @@ async function runPersonas(session: Session, config: RelayConfig): Promise<void>
     runPersona("investor"),
     runPersona("skeptic"),
   ]);
+  if (stopped(session)) return;
 
   session.personaRounds = [...(session.personaRounds ?? []), {
     round: session.round,
@@ -178,6 +212,7 @@ async function runCouncilPipeline(session: Session, config: RelayConfig): Promis
 }
 
 async function runChairman(session: Session, config: RelayConfig): Promise<void> {
+  if (stopped(session)) return;
   const chairmanPick = pickAgents(config, "quality-first").plan;
   const chairmanAgent = { ...config.agents[chairmanPick.agent] };
   chairmanAgent.cmd = resolveCmd(chairmanAgent, chairmanPick.model);
@@ -193,7 +228,8 @@ async function runChairman(session: Session, config: RelayConfig): Promise<void>
 
   append(session, `\n=== COUNCIL chairman ===\n`);
   mkdirSync(config.workdir, { recursive: true });
-  const res = await runAgent(chairmanAgent, prompt, config.workdir, (chunk) => append(session, chunk));
+  const res = await runAgent(chairmanAgent, prompt, config.workdir, (chunk) => append(session, chunk), track(session));
+  if (stopped(session)) return;
   if (!res.ok) throw new Error(`chairman failed: ${res.output}`);
 
   session.verdict = parseChairman(res.output);
@@ -220,12 +256,7 @@ export async function submitAnswers(councilId: string, config: RelayConfig, answ
 
   runPersonas(session, config)
     .then(() => runChairman(session, config))
-    .catch((e) => {
-      append(session, `\ncouncil error: ${(e as Error).message}\n`);
-      session.status = "failed";
-      session.finishedAt = new Date().toISOString();
-      persist();
-    });
+    .catch((e) => fail(session, e as Error));
 }
 
 // A failed session's persona/chairman work already lives in the row; re-run only
@@ -252,12 +283,7 @@ export async function resumeCouncil(councilId: string, config: RelayConfig): Pro
   const resume = personasDone
     ? runChairman(session, config)
     : runPersonas(session, config).then(() => runChairman(session, config));
-  resume.catch((e) => {
-    append(session, `\ncouncil error: ${(e as Error).message}\n`);
-    session.status = "failed";
-    session.finishedAt = new Date().toISOString();
-    persist();
-  });
+  resume.catch((e) => fail(session, e as Error));
 }
 
 export async function createTicketFromCouncil(

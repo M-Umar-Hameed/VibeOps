@@ -475,7 +475,7 @@ function CouncilPanel({ projects, activeProjectId, nav }: { projects: Project[];
         </div>
       )}
       {councilStatus === "idle" && (
-        <div className="sticky bottom-0 z-10 bg-surface-container py-3">
+        <div className="sticky bottom-0 z-10 bg-background py-3">
           <button
             type="button"
             onClick={handleEvaluate}

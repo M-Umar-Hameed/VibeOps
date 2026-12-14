@@ -155,7 +155,7 @@ function AgentEditor({ agent, queryClient }: { agent: AgentConfig; queryClient: 
 
   return (
     <div className="flex flex-col border border-white/5 bg-surface-container-lowest/30 rounded-lg p-4">
-      <div className="sticky top-0 z-10 bg-surface-container flex items-center justify-between mb-4 -mt-4 pt-4 pb-2">
+      <div className="sticky top-0 z-10 bg-background flex items-center justify-between mb-4 -mt-4 pt-4 pb-2">
         <h4 className="text-sm font-bold text-on-surface">{agent.name}</h4>
         <button
           onClick={handleSave}

@@ -108,7 +108,7 @@ export function ActorsCard() {
           ))}
         </div>
 
-        <form onSubmit={onSubmit} className="sticky bottom-0 z-10 bg-surface-container flex flex-col gap-3 py-4 border-t border-white/5">
+        <form onSubmit={onSubmit} className="sticky bottom-0 z-10 bg-background flex flex-col gap-3 py-4 border-t border-white/5">
           <label className="text-xs font-code-sm text-on-surface-variant/70 block">New agent key</label>
           <div className="flex gap-2">
             <input

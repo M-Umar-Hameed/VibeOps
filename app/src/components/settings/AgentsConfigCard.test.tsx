@@ -252,3 +252,11 @@ test("auto-repair button calls /relay/bootstrap when error is displayed", async 
   fireEvent.click(repairBtn);
   await waitFor(() => expect(bootstrapCalled).toBe(true));
 });
+
+test("the per-agent Save button sits in a sticky header with the agent name", async () => {
+  render(wrap(<AgentsConfigCard />));
+  const save = await screen.findByRole("button", { name: "Save" });
+  const bar = save.closest(".sticky");
+  expect(bar).not.toBeNull();
+  expect(bar?.textContent).toContain("fake");
+});

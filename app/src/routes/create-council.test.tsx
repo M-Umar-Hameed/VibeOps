@@ -521,3 +521,11 @@ test("a failed status poll retries with backoff, shows a reconnecting note, and 
   await waitFor(() => expect(screen.getByText("What is the budget?")).toBeInTheDocument(), { timeout: 6000 });
   expect(screen.queryByText(/Reconnecting/i)).toBeNull();
 });
+
+test("Convene council sits in a sticky action bar", async () => {
+  apiFetch.mockImplementation(async () => ({}));
+  render(wrap(<CreateScreen />));
+  await waitFor(() => screen.getByText("Proj"));
+  const btn = screen.getByRole("button", { name: "Convene council" });
+  expect(btn.parentElement?.className).toContain("sticky");
+});

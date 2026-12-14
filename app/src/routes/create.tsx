@@ -434,7 +434,7 @@ function CouncilPanel({ projects, activeProjectId, nav }: { projects: Project[];
     setRowMenu({ items: buildCouncilItems(row), x, y, label: `Actions for session ${row.id.substring(0, 8)}` });
 
   return (
-    <div className="glass-card rounded-lg p-8 relative overflow-hidden space-y-6">
+    <div className="glass-card rounded-lg p-8 relative overflow-clip space-y-6">
       <CouncilList rows={rows} activeCount={activeRows.length} max={MAX_ACTIVE} onOpen={loadCouncil} onRowMenu={openCouncilMenu} />
       {councilStatus !== "idle" && (
         <button
@@ -471,6 +471,11 @@ function CouncilPanel({ projects, activeProjectId, nav }: { projects: Project[];
               {projects.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}
             </select>
           </div>
+          </div>
+        </div>
+      )}
+      {councilStatus === "idle" && (
+        <div className="sticky bottom-0 z-10 bg-surface-container py-3">
           <button
             type="button"
             onClick={handleEvaluate}
@@ -479,7 +484,6 @@ function CouncilPanel({ projects, activeProjectId, nav }: { projects: Project[];
           >
             Convene council
           </button>
-          </div>
         </div>
       )}
 

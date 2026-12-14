@@ -62,7 +62,7 @@ export function ActorsCard() {
   }
 
   return (
-    <div className="glass-card rounded-xl overflow-hidden border border-white/10 flex flex-col group hover:border-primary/30 transition-all duration-300">
+    <div className="glass-card rounded-xl overflow-clip border border-white/10 flex flex-col group hover:border-primary/30 transition-all duration-300">
       <div className="p-6 border-b border-white/5 bg-surface-container/30 flex items-center gap-4">
         <div className="w-10 h-10 bg-primary/20 rounded-full flex items-center justify-center">
           <span className="material-symbols-outlined text-primary">badge</span>
@@ -108,7 +108,7 @@ export function ActorsCard() {
           ))}
         </div>
 
-        <form onSubmit={onSubmit} className="flex flex-col gap-3 pt-4 border-t border-white/5">
+        <form onSubmit={onSubmit} className="sticky bottom-0 z-10 bg-surface-container flex flex-col gap-3 py-4 border-t border-white/5">
           <label className="text-xs font-code-sm text-on-surface-variant/70 block">New agent key</label>
           <div className="flex gap-2">
             <input

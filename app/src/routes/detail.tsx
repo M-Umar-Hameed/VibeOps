@@ -189,9 +189,11 @@ export function DetailScreen({ id }: { id: string }) {
             <h3 className="font-headline-md text-headline-md">Comments</h3>
           </div>
           <CommentList items={cq.data} actorName={actorName} />
-          
-          {/* Input area */}
-          <div className="relative mt-8">
+        </section>
+
+        {/* Input area */}
+        <div className="sticky bottom-0 z-10 bg-background pb-2">
+          <div className="relative">
             <textarea 
               className="w-full bg-surface-container-lowest border border-white/10 rounded-xl p-4 text-sm text-on-surface focus:border-primary-fixed-dim focus:ring-1 focus:ring-primary-fixed-dim/30 outline-none transition-all min-h-[100px] resize-y" 
               placeholder="Comment — reaches the next run's planner and worker"
@@ -208,7 +210,7 @@ export function DetailScreen({ id }: { id: string }) {
               </button>
             </div>
           </div>
-        </section>
+        </div>
       </div>
 
       {/* Right Sidebar (Insights Panel) */}

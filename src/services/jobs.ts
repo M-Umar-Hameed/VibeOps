@@ -14,8 +14,9 @@ export type Started<T> = { job: Job; promise: Promise<T>; existing: boolean };
 // ponytail: in-memory registry, lost on restart, keeps last 50 finished jobs.
 // Upgrade path: a jobs table if jobs must survive a restart.
 const KEEP_FINISHED = 50;
+// vault-sync and tracker-sync stay cancellable: re-running them is harmless; delete-project and clear-knowledge opt out.
 // ponytail: one ceiling for every job kind; per-kind limits if a legitimate job needs longer.
-export const JOB_MAX_RUNTIME_MS = 30 * 60 * 1000;
+export const JOB_MAX_RUNTIME_MS = 2 * 60 * 60 * 1000;
 const jobs = new Map<string, Job>();
 const aborts = new Map<string, AbortController>();
 const settlers = new Map<string, (state: JobState, error?: string | null) => void>();

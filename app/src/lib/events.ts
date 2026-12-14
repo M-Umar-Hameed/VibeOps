@@ -19,16 +19,24 @@ export function applyInvalidation(client: QueryClient, type: EventType): void {
 }
 
 let connected = false;
+let streamDown = false;
 const subs = new Set<() => void>();
 function setConnected(v: boolean) {
-  if (v === connected) return;
+  const down = es !== null && !v;
+  if (v === connected && down === streamDown) return;
   connected = v;
+  streamDown = down;
   subs.forEach((f) => f());
 }
 function subscribe(cb: () => void) { subs.add(cb); return () => subs.delete(cb); }
 
 export function useStreamConnected(): boolean {
   return useSyncExternalStore(subscribe, () => connected, () => false);
+}
+
+// True only after a started stream has dropped; false before the first open and after stop.
+export function useStreamDown(): boolean {
+  return useSyncExternalStore(subscribe, () => streamDown, () => false);
 }
 
 type ESImpl = new (url: string) => EventSource;

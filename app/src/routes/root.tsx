@@ -7,6 +7,7 @@ import { Wizard } from "../components/Wizard";
 import { api } from "../lib/api";
 import { checkForUpdate } from "../lib/updater";
 import { startEventStream } from "../lib/events";
+import { ConnectionBanner } from "../components/layout/ConnectionBanner";
 import { ActiveJobs } from "../components/JobProgress";
 
 export function Root() {
@@ -27,6 +28,7 @@ export function Root() {
 
       <main className="md:ml-[280px] flex-1 flex flex-col h-screen overflow-hidden w-full transition-all duration-300">
         <TopBar />
+        <ConnectionBanner />
         <div className="relative flex-1 overflow-y-auto p-4 md:p-margin-desktop space-y-4 md:space-y-gutter terminal-scroll">
           <Outlet />
         </div>

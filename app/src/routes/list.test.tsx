@@ -140,3 +140,17 @@ test("dashboard shows server uptime and no hard-coded ping or health", async () 
   expect(screen.queryByText(/LHR-1/)).toBeNull();
   expect(screen.queryByText(/cluster/i)).toBeNull();
 });
+
+test("Board pages 120 tickets at 50 per page and Next shows the rest", async () => {
+  vi.mocked(tickets.list).mockResolvedValue(
+    Array.from({ length: 120 }, (_, i) => ({ id: `t${String(i).padStart(3, "0")}`, title: `Order ${i}`, status: "open", priority: "normal", assigneeId: null })) as any,
+  );
+  render(<TestHarness />);
+  await waitFor(() => expect(screen.getByText("Order 0")).toBeInTheDocument());
+  expect(screen.getByText("Order 49")).toBeInTheDocument();
+  expect(screen.queryByText("Order 50")).toBeNull();
+  expect(screen.getByText("1-50 of 120")).toBeInTheDocument();
+  fireEvent.click(screen.getByRole("button", { name: "Next" }));
+  expect(screen.getByText("Order 50")).toBeInTheDocument();
+  expect(screen.queryByText("Order 49")).toBeNull();
+});

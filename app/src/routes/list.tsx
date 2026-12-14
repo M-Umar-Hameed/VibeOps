@@ -10,6 +10,7 @@ import { formatUptime } from "../lib/format-uptime.js";
 import { Avatar } from "../components/Avatar.js";
 import { StatusBadge } from "../components/StatusBadge.js";
 import { useProject } from "../context/project.js";
+import { usePaged } from "../components/Pager.js";
 
 export function ListScreen() {
   const { activeProjectId } = useProject();
@@ -29,6 +30,7 @@ export function ListScreen() {
     refetchInterval: streamConnected ? false : 5000,
   });
   
+  const pagedTickets = usePaged(listQ.data ?? [], `${projectId}|${status}|${q}`);
   const actorName = (id: string | null) => actQ.data?.find((a) => a.id === id)?.name ?? "Unassigned";
 
   const metricsQ = useQuery({ queryKey: ["systemMetrics"], queryFn: system.getMetrics, refetchInterval: 30_000 });
@@ -133,7 +135,7 @@ export function ListScreen() {
                   </div>
                 </td></tr>
               )}
-              {listQ.data?.map((t) => (
+              {pagedTickets.rows.map((t) => (
                 <tr key={t.id} className="hover:bg-white/[0.03] transition-colors group">
                   <td className="px-6 py-4 font-code-sm text-primary/80">#{t.id.substring(0,8)}</td>
                   <td className="px-6 py-4">
@@ -177,6 +179,7 @@ export function ListScreen() {
             </tbody>
           </table>
         </div>
+        {pagedTickets.pager && <div className="px-4 md:px-6 border-t border-white/5">{pagedTickets.pager}</div>}
       </section>
 
       <section className="grid grid-cols-1 lg:grid-cols-3 gap-4 md:gap-gutter pb-24 md:pb-margin-desktop">

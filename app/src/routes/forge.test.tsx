@@ -1050,3 +1050,21 @@ test("A saved closed ticket id restores the selection", async () => {
 });
 
 
+
+test("Closed list pages at 50 per page after filtering", async () => {
+  apiFetch.mockImplementation(async (path: string) => {
+    if (path.includes("status=closed")) return Array.from({ length: 70 }, (_, i) => ({ id: `c${i}`, title: `Done ${i}`, status: "closed" }));
+    if (path.startsWith("/tickets")) return [];
+    return path === "/forge/agents" || path === "/forge/skills" ? [] : {};
+  });
+  render(wrap(<ForgeScreen />));
+  await waitFor(() => expect(screen.getByText("CLOSED (70)")).toBeInTheDocument());
+  fireEvent.click(screen.getByText("CLOSED (70)"));
+  await waitFor(() => expect(screen.getByText("Done 49")).toBeInTheDocument());
+  expect(screen.queryByText("Done 50")).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: "Next" }));
+  expect(screen.getByText("Done 50")).toBeInTheDocument();
+  fireEvent.change(screen.getByLabelText("Filter closed work orders"), { target: { value: "Done 6" } });
+  expect(screen.queryByRole("button", { name: "Next" })).toBeNull();
+  expect(screen.getByText("Done 6")).toBeInTheDocument();
+});

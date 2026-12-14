@@ -1,7 +1,8 @@
-import { useState, memo } from "react";
+import { useState, memo, type ReactNode } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { api } from "../../lib/api.js";
 import { WorkOrderComposer, modelOptionsForRole } from "../../components/WorkOrderComposer.js";
+import { usePaged } from "../../components/Pager.js";
 import { parseSel, type Ticket, type Agent } from "./types.js";
 
 type TicketListPaneProps = {
@@ -18,6 +19,11 @@ type TicketListPaneProps = {
   ticketsError: string;
   closedTickets?: Ticket[];
 };
+
+function PagedTickets({ list, resetKey = "", render }: { list: Ticket[]; resetKey?: string; render: (t: Ticket) => ReactNode }) {
+  const { rows, pager } = usePaged(list, resetKey);
+  return <>{rows.map(render)}{pager}</>;
+}
 
 export const TicketListPane = memo(function TicketListPane({
   tickets,
@@ -118,7 +124,7 @@ export const TicketListPane = memo(function TicketListPane({
           <div key={status} className="space-y-2">
             <h3 className="font-code-label text-code-label text-on-surface-variant uppercase tracking-widest">{status}</h3>
             <div className="space-y-2">
-              {list.map(t => (
+              <PagedTickets list={list} render={t => (
                 <div
                   key={t.id}
                   onClick={() => onSelectTicket(t)}
@@ -134,7 +140,7 @@ export const TicketListPane = memo(function TicketListPane({
                     <div className="mt-2 text-[10px] font-code-label bg-green-500/20 text-green-400 px-2 py-1 rounded inline-block">PASS - awaiting promote</div>
                   )}
                 </div>
-              ))}
+              )} />
               {list.length === 0 && <div className="text-xs text-on-surface-variant/50 italic">None</div>}
             </div>
           </div>
@@ -157,7 +163,7 @@ export const TicketListPane = memo(function TicketListPane({
                 onChange={(e) => setClosedFilter(e.target.value)}
                 className="w-full bg-surface-container-lowest border border-white/10 rounded px-2 py-1 text-sm text-on-surface outline-none focus:border-primary-fixed-dim"
               />
-              {closedTickets.filter(t => t.title.toLowerCase().includes(closedFilter.toLowerCase())).map(t => (
+              <PagedTickets list={closedTickets.filter(t => t.title.toLowerCase().includes(closedFilter.toLowerCase()))} resetKey={closedFilter} render={t => (
                 <div
                   key={t.id}
                   onClick={() => onSelectTicket(t)}
@@ -165,7 +171,7 @@ export const TicketListPane = memo(function TicketListPane({
                 >
                   <div className="text-sm font-medium truncate">{t.title}</div>
                 </div>
-              ))}
+              )} />
               {closedTickets.filter(t => t.title.toLowerCase().includes(closedFilter.toLowerCase())).length === 0 && (
                 <div className="text-xs text-on-surface-variant/50 italic">None</div>
               )}

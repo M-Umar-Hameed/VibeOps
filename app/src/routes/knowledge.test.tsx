@@ -455,3 +455,18 @@ test("sync failure shows inline error message", async () => {
   fireEvent.click(screen.getByRole("button", { name: /Sync sessions/i }));
   expect(await screen.findByText("Sync sessions already running")).toBeInTheDocument();
 });
+
+test("sessions list pages at 50 per page after filtering", async () => {
+  const sessions = Array.from({ length: 120 }, (_, i) => ({ ref: `sess-${String(i).padStart(3, "0")}`, chunkCount: 1, created_at: "2026-01-01T00:00:00Z", excerpt: "x" }));
+  apiFetch.mockImplementation(async (url: string) => (url === "/knowledge/sessions" ? sessions : {}));
+  render(wrap(<KnowledgeScreen />));
+  fireEvent.click(screen.getByText("Sessions"));
+  expect(await screen.findByText("sess-000")).toBeInTheDocument();
+  expect(screen.queryByText("sess-050")).toBeNull();
+  expect(screen.getByText("1-50 of 120")).toBeInTheDocument();
+  fireEvent.click(screen.getByRole("button", { name: "Next" }));
+  expect(screen.getByText("sess-050")).toBeInTheDocument();
+  fireEvent.change(screen.getByPlaceholderText(/filter/i), { target: { value: "sess-11" } });
+  expect(screen.getAllByText(/^sess-11/)).toHaveLength(10);
+  expect(screen.queryByRole("button", { name: "Next" })).toBeNull();
+});

@@ -6,6 +6,7 @@ import { tickets } from "../api/tickets.js";
 import { projects } from "../api/projects.js";
 import { actors } from "../api/actors.js";
 import { system } from "../api/system.js";
+import { formatUptime } from "../lib/format-uptime.js";
 import { Avatar } from "../components/Avatar.js";
 import { StatusBadge } from "../components/StatusBadge.js";
 import { useProject } from "../context/project.js";
@@ -64,7 +65,7 @@ export function ListScreen() {
         />
       </div>
 
-      <section className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4 md:gap-gutter mb-4 md:mb-gutter">
+      <section className="grid grid-cols-1 sm:grid-cols-2 gap-4 md:gap-gutter mb-4 md:mb-gutter">
         <div className="glass-card p-6 flex flex-col justify-between group hover:border-primary-fixed-dim/30 transition-all glow-blue">
           <div className="flex justify-between items-start mb-4">
             <span className="text-on-surface-variant font-code-label text-xs uppercase tracking-widest">Active Work Orders</span>
@@ -82,21 +83,11 @@ export function ListScreen() {
             <span className="material-symbols-outlined text-secondary">cloud_done</span>
           </div>
           <div className="flex items-baseline gap-2">
-            <span className="text-4xl font-headline-lg text-secondary font-bold tabular-nums">{metricsQ.data?.uptime ?? "--"}%</span>
-            <span className="text-xs text-on-surface-variant/60 font-code-sm">Stable node cluster</span>
+            <span className="text-4xl font-headline-lg text-secondary font-bold tabular-nums">{metricsQ.data ? formatUptime(metricsQ.data.uptimeMs) : "--"}</span>
+            <span className="text-xs text-on-surface-variant/60 font-code-sm">Since server start</span>
           </div>
         </div>
 
-        <div className="glass-card p-6 flex flex-col justify-between group hover:border-primary-fixed-dim/30 transition-all glow-blue">
-          <div className="flex justify-between items-start mb-4">
-            <span className="text-on-surface-variant font-code-label text-xs uppercase tracking-widest">Avg. Ping</span>
-            <span className="material-symbols-outlined text-primary">speed</span>
-          </div>
-          <div className="flex items-baseline gap-2">
-            <span className="text-4xl font-headline-lg text-primary font-bold tabular-nums">{metricsQ.data?.ping ?? "--"}ms</span>
-            <span className="text-xs text-on-surface-variant/60 font-code-sm">LHR-1 Gateway</span>
-          </div>
-        </div>
       </section>
 
       <section className="glass-card overflow-hidden mb-4 md:mb-gutter">

@@ -24,7 +24,10 @@ test("REST: retrieve system endpoints", async () => {
   let res = await app.request("/system/metrics", { headers: h });
   expect(res.status).toBe(200);
   let data = await res.json();
-  expect(typeof data.uptime).toBe("number");
+  expect(data.uptimeMs).toBeGreaterThan(0);
+  expect(data.uptimeMs).toBeLessThan(process.uptime() * 1000 + 1000);
+  expect(data).not.toHaveProperty("ping");
+  expect(data).not.toHaveProperty("clusterHealth");
   expect(typeof data.cpuLoad).toBe("number");
   expect(typeof data.memoryUsed).toBe("number");
 

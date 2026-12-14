@@ -10,7 +10,6 @@ import { listRuns, listRunsWithHistory } from "../forge/runs.js";
 
 
 export async function getSystemMetrics() {
-  const uptime = os.uptime();
   const totalmem = os.totalmem();
   const freemem = os.freemem();
   const memoryUsed = totalmem === 0 ? 0 : Math.round(((totalmem - freemem) / totalmem) * 100);
@@ -27,9 +26,7 @@ export async function getSystemMetrics() {
   const cpuLoad = total === 0 ? 0 : Math.round(((total - idle) / total) * 100);
   
   return {
-    uptime: Number((uptime / 3600).toFixed(1)),
-    ping: 0,
-    clusterHealth: 100,
+    uptimeMs: Math.round(process.uptime() * 1000),
     cpuLoad,
     memoryUsed,
     ioWait: 0

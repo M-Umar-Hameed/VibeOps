@@ -128,3 +128,15 @@ test("active-run badge: renders stage for a live run, absent otherwise; one list
   expect((tickets.list as any).mock.calls.length).toBe(1);
   expect((apiFetch as any).mock.calls.every((c: any[]) => !String(c[0]).match(/^\/tickets\/[^/]+/))).toBe(true);
 });
+
+test("dashboard shows server uptime and no hard-coded ping or health", async () => {
+  apiFetch.mockImplementation((path: string) => {
+    if (path === "/system/metrics") return Promise.resolve({ uptimeMs: (3 * 3600 + 12 * 60) * 1000, cpuLoad: 1, memoryUsed: 2, ioWait: 0 });
+    return Promise.resolve(undefined);
+  });
+  render(<TestHarness />);
+  await waitFor(() => expect(screen.getByText("3h 12m")).toBeInTheDocument());
+  expect(screen.queryByText(/ping/i)).toBeNull();
+  expect(screen.queryByText(/LHR-1/)).toBeNull();
+  expect(screen.queryByText(/cluster/i)).toBeNull();
+});

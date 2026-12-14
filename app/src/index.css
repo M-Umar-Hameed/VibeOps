@@ -55,12 +55,12 @@
   --spacing-margin-desktop: 32px;
   --spacing-gutter: 24px;
 
-  --font-headline-lg: Inter, sans-serif;
-  --font-headline-md: Inter, sans-serif;
-  --font-code-sm: "JetBrains Mono", monospace;
-  --font-code-label: "JetBrains Mono", monospace;
-  --font-body-md: Inter, sans-serif;
-  --font-body-sm: Inter, sans-serif;
+  --font-headline-lg: "Inter Variable", sans-serif;
+  --font-headline-md: "Inter Variable", sans-serif;
+  --font-code-sm: "JetBrains Mono Variable", monospace;
+  --font-code-label: "JetBrains Mono Variable", monospace;
+  --font-body-md: "Inter Variable", sans-serif;
+  --font-body-sm: "Inter Variable", sans-serif;
 
   --text-headline-lg: 32px;
   --text-headline-lg--line-height: 40px;

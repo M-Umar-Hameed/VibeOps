@@ -138,6 +138,10 @@ export function buildLocalLane(
       CLAUDE_CODE_MAX_CONTEXT_TOKENS: String(input.contextTokens ?? DEFAULT_LOCAL_CONTEXT_TOKENS),
       CLAUDE_CODE_MAX_OUTPUT_TOKENS: "8192",
       CLAUDE_CODE_DISABLE_AUTO_MEMORY: "1",
+      // keep the prompt prefix stable across worker steps: the billing header hash changes with the first user message
+      CLAUDE_CODE_ATTRIBUTION_HEADER: "0",
+      // no session-title side calls: on a one-slot local server each one evicts the worker's cached conversation
+      CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: "1",
       CLAUDE_CONFIG_DIR: localLaneConfigDir(name),
     },
   };

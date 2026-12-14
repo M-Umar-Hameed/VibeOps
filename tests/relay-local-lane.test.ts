@@ -133,6 +133,8 @@ describe("local model lanes", () => {
     expect(lane2.env.CLAUDE_CODE_MAX_CONTEXT_TOKENS).toBe("32768");
     expect(lane1.env.CLAUDE_CODE_MAX_OUTPUT_TOKENS).toBe("8192");
     expect(lane1.env.CLAUDE_CODE_DISABLE_AUTO_MEMORY).toBe("1");
+    expect(lane1.env.CLAUDE_CODE_ATTRIBUTION_HEADER).toBe("0");
+    expect(lane1.env.CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC).toBe("1");
     expect(resolve(lane1.env.CLAUDE_CONFIG_DIR).startsWith(resolve(tempHome))).toBe(true);
     expect(existsSync(lane1.env.CLAUDE_CONFIG_DIR)).toBe(true);
   });

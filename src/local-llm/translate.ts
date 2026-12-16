@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import { closeUnbalancedJsonSuffix, repairJsonObject, rescueToolCalls } from "./guardrails.js";
 
 export type AnthropicContentBlock =
   | { type: "text"; text: string }
@@ -272,6 +273,8 @@ export class StreamAssembler {
   private finishReason: string | null = null;
   private cutFlag = false;
   private usage = { input_tokens: 0, output_tokens: 0 };
+  private availableTools: string[];
+  private rescued: string[] = [];
 
   get thinking(): string {
     return this.thinkingText;
@@ -281,9 +284,14 @@ export class StreamAssembler {
     return this.textContent;
   }
 
-  constructor(model: string) {
+  get rescuedToolNames(): string[] {
+    return this.rescued;
+  }
+
+  constructor(model: string, opts?: { availableTools?: string[] }) {
     this.id = `msg_${randomUUID().replace(/-/g, "").slice(0, 24)}`;
     this.model = model;
+    this.availableTools = opts?.availableTools ?? [];
   }
 
   start(): AnthropicSSEEvent {
@@ -319,6 +327,16 @@ export class StreamAssembler {
           index: this.currentBlock.index,
           delta: { type: "input_json_delta", partial_json: "{}" },
         });
+      } else if (tc && tc.arguments) {
+        const suffix = closeUnbalancedJsonSuffix(tc.arguments);
+        if (suffix) {
+          tc.arguments += suffix;
+          out.push({
+            type: "content_block_delta",
+            index: this.currentBlock.index,
+            delta: { type: "input_json_delta", partial_json: suffix },
+          });
+        }
       }
     }
     out.push({ type: "content_block_stop", index: this.currentBlock.index });
@@ -448,9 +466,36 @@ export class StreamAssembler {
     return out;
   }
 
+  private rescueInto(out?: AnthropicSSEEvent[]): void {
+    if (this.cutFlag || this.toolCalls.size > 0 || this.availableTools.length === 0 || !this.textContent) return;
+    const calls = rescueToolCalls(this.textContent, this.availableTools);
+    if (calls.length === 0) return;
+    for (const call of calls) {
+      const index = this.nextIndex++;
+      const id = `toolu_${++this.toolIdCounter}`;
+      const argsJson = JSON.stringify(call.input);
+      this.toolCalls.set(this.toolCalls.size, { id, name: call.name, arguments: argsJson, blockIndex: index });
+      this.rescued.push(call.name);
+      if (out) {
+        out.push({
+          type: "content_block_start",
+          index,
+          content_block: { type: "tool_use", id, name: call.name, input: {} },
+        });
+        out.push({
+          type: "content_block_delta",
+          index,
+          delta: { type: "input_json_delta", partial_json: argsJson },
+        });
+        out.push({ type: "content_block_stop", index });
+      }
+    }
+  }
+
   finish(): AnthropicSSEEvent[] {
     const out: AnthropicSSEEvent[] = [];
     this.closeCurrentInto(out);
+    this.rescueInto(out);
     out.push({
       type: "message_delta",
       delta: { stop_reason: this.computeStopReason(), stop_sequence: null },
@@ -461,6 +506,7 @@ export class StreamAssembler {
   }
 
   toMessage(): Record<string, unknown> {
+    this.rescueInto();
     const content: Array<Record<string, unknown>> = [];
     if (this.thinkingText.length > 0) {
       content.push({ type: "thinking", thinking: this.thinkingText });
@@ -469,14 +515,7 @@ export class StreamAssembler {
       content.push({ type: "text", text: this.textContent });
     }
     for (const tc of this.toolCalls.values()) {
-      let input: unknown = {};
-      if (tc.arguments) {
-        try {
-          input = JSON.parse(tc.arguments);
-        } catch {
-          input = {};
-        }
-      }
+      const input = tc.arguments ? (repairJsonObject(tc.arguments) ?? {}) : {};
       content.push({ type: "tool_use", id: tc.id, name: tc.name, input });
     }
     return {

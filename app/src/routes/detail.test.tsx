@@ -36,3 +36,11 @@ test("Open in Forge writes SELECTED_TICKET_KEY", async () => {
   fireEvent.click(screen.getByText("Open in Forge"));
   expect(localStorage.getItem(SELECTED_TICKET_KEY)).toBe("t1");
 });
+
+test("Post Update sits in a sticky bar outside the comments list", async () => {
+  render(wrap(<DetailScreen id="t1" />));
+  await waitFor(() => screen.getByText("T"));
+  const btn = screen.getByRole("button", { name: "Post Update" });
+  expect(btn.closest(".sticky")).not.toBeNull();
+  expect(btn.closest(".sticky")?.contains(screen.getByPlaceholderText(/Comment/))).toBe(true);
+});

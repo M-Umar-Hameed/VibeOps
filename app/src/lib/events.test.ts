@@ -55,3 +55,15 @@ test("onopen/onerror drive the connection flag", async () => {
   act(() => { FakeES.last!.onerror?.(); });
   expect(screen.getByText("off")).toBeInTheDocument();
 });
+
+test("jobs are invalidated on stream open and on every event type", async () => {
+  setEventSourceImpl(FakeES as any);
+  const qc = new QueryClient();
+  const spy = vi.spyOn(qc, "invalidateQueries");
+  await startEventStream(qc);
+  const jobCalls = () => spy.mock.calls.filter((c) => JSON.stringify((c[0] as any).queryKey) === JSON.stringify(["jobs"])).length;
+  FakeES.last!.onopen?.();
+  expect(jobCalls()).toBe(1);
+  for (const t of ["run.stage", "run.settled", "ticket.changed"]) FakeES.last!.emit(t);
+  expect(jobCalls()).toBe(4);
+});

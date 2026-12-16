@@ -160,6 +160,7 @@ function startPoll(step: (live: () => boolean) => Promise<boolean>, baseMs: numb
   const live = () => !stopped;
   const run = async () => {
     let delay = baseMs;
+    if (document.hidden) { timer = setTimeout(run, delay); return; }
     try {
       const done = await step(live);
       if (stopped) return;
@@ -212,7 +213,7 @@ function CouncilPanel({ projects, activeProjectId, nav }: { projects: Project[];
   const councilListQ = useQuery({
     queryKey: ["council", "list"],
     queryFn: () => api.get("/council") as Promise<CouncilRow[]>,
-    refetchInterval: 4000,
+    refetchInterval: 10_000,
   });
   const rows = Array.isArray(councilListQ.data) ? councilListQ.data : [];
   const activeRows = rows.filter((r) => r.status === "running" || r.status === "awaiting-answers");
@@ -433,7 +434,7 @@ function CouncilPanel({ projects, activeProjectId, nav }: { projects: Project[];
     setRowMenu({ items: buildCouncilItems(row), x, y, label: `Actions for session ${row.id.substring(0, 8)}` });
 
   return (
-    <div className="glass-card rounded-lg p-8 relative overflow-hidden space-y-6">
+    <div className="glass-card rounded-lg p-8 relative overflow-clip space-y-6">
       <CouncilList rows={rows} activeCount={activeRows.length} max={MAX_ACTIVE} onOpen={loadCouncil} onRowMenu={openCouncilMenu} />
       {councilStatus !== "idle" && (
         <button
@@ -470,6 +471,11 @@ function CouncilPanel({ projects, activeProjectId, nav }: { projects: Project[];
               {projects.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}
             </select>
           </div>
+          </div>
+        </div>
+      )}
+      {councilStatus === "idle" && (
+        <div className="sticky bottom-0 z-10 bg-background py-3">
           <button
             type="button"
             onClick={handleEvaluate}
@@ -478,7 +484,6 @@ function CouncilPanel({ projects, activeProjectId, nav }: { projects: Project[];
           >
             Convene council
           </button>
-          </div>
         </div>
       )}
 

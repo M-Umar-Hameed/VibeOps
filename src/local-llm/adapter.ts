@@ -186,7 +186,8 @@ export function registerLocalLlmRoutes(app: Hono<{ Variables: { actor: Actor } }
       return c.json(mapped.body, mapped.status);
     }
 
-    const assembler = new StreamAssembler(model);
+    const availableTools = (reqBody.tools ?? []).map((t) => t.name).filter((n): n is string => typeof n === "string" && n.length > 0);
+    const assembler = new StreamAssembler(model, { availableTools });
 
     if (reqBody.stream === true) {
       const body = res.body;
@@ -218,6 +219,11 @@ export function registerLocalLlmRoutes(app: Hono<{ Variables: { actor: Actor } }
           for (const ev of assembler.finish()) {
             await send(ev);
           }
+          if (assembler.rescuedToolNames.length > 0) {
+            console.warn(
+              `[local-llm] ${resolved.name}: rescued ${assembler.rescuedToolNames.length} tool call(s) from text: ${assembler.rescuedToolNames.join(", ")}`,
+            );
+          }
         } catch (err) {
           for (const ev of assembler.closeOpenBlock()) {
             await send(ev);
@@ -247,7 +253,13 @@ export function registerLocalLlmRoutes(app: Hono<{ Variables: { actor: Actor } }
         console.warn(`[local-llm] ${resolved.name}: repetition cut-off in ${cutWhich} after ${n} chars`);
         assembler.cut();
       }
-      return c.json(assembler.toMessage(), 200);
+      const msg = assembler.toMessage();
+      if (assembler.rescuedToolNames.length > 0) {
+        console.warn(
+          `[local-llm] ${resolved.name}: rescued ${assembler.rescuedToolNames.length} tool call(s) from text: ${assembler.rescuedToolNames.join(", ")}`,
+        );
+      }
+      return c.json(msg, 200);
     } catch (err) {
       const mapped = mapUpstreamError(502, err);
       return c.json(mapped.body, mapped.status);

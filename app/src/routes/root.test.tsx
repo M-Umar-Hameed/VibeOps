@@ -73,7 +73,7 @@ test("running jobs region renders active job progress and cancel button", async 
     cancellable: true,
     cancelRequested: false,
   };
-  vi.mocked(api.get).mockImplementation(async (p: string) => (p === "/jobs?active=1" ? [indexJob] : {}));
+  vi.mocked(api.get).mockImplementation(async (p: string) => (p === "/jobs" ? [indexJob] : {}));
 
   render(wrap(<Root />));
 
@@ -102,7 +102,7 @@ test("cancelling active job calls /jobs/:id/cancel", async () => {
     cancellable: true,
     cancelRequested: false,
   };
-  vi.mocked(api.get).mockImplementation(async (p: string) => (p === "/jobs?active=1" ? [indexJob] : {}));
+  vi.mocked(api.get).mockImplementation(async (p: string) => (p === "/jobs" ? [indexJob] : {}));
 
   render(wrap(<Root />));
 

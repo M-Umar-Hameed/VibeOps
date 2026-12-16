@@ -116,7 +116,7 @@ export function useForgeRun(
         setActiveRunId(null);
       }
     };
-    const interval = setInterval(poll, 1000);
+    const interval = setInterval(() => { if (!document.hidden) poll(); }, 1000);
     poll();
     return () => { running = false; clearInterval(interval); };
   }, [activeRunId, selectedTicket]);

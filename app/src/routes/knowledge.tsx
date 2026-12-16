@@ -6,6 +6,7 @@ import { notes } from "../api/notes.js";
 import { apiFetch } from "../api/client.js";
 import { NotesPanel } from "../components/NotesPanel.js";
 import { useProject } from "../context/project.js";
+import { usePaged } from "../components/Pager.js";
 import { useJobs, isActive, JobProgress } from "../components/JobProgress.js";
 
 function formatSummary(summary: any) {
@@ -93,7 +94,10 @@ export function KnowledgeScreen() {
   const [syncResult, setSyncResult] = useState<string | null>(null);
   const [syncError, setSyncError] = useState<string | null>(null);
 
-  const sessionJobs = useJobs("/jobs?kind=sessions");
+  const filteredSessions = (sessionsQuery.data ?? []).filter((s) => s.ref.includes(sessionFilter));
+  const pagedSessions = usePaged(filteredSessions, sessionFilter);
+
+  const sessionJobs = useJobs({ kind: "sessions" });
   const latest = sessionJobs[0];
   const runningJob = latest && isActive(latest) ? latest : null;
 
@@ -322,7 +326,7 @@ export function KnowledgeScreen() {
               
               {sessionsQuery.data && (
                 <div className="flex flex-col gap-4 mt-8">
-                  {sessionsQuery.data.filter((s: { ref: string; chunkCount: number; created_at: string; excerpt: string; }) => s.ref.includes(sessionFilter)).map((s: { ref: string; chunkCount: number; created_at: string; excerpt: string; }, i: number) => (
+                  {pagedSessions.rows.map((s, i) => (
                     <div 
                       key={i}
                       className="glass-card p-4 hover:bg-white/5 transition-colors cursor-pointer rounded flex flex-col gap-2"
@@ -342,9 +346,10 @@ export function KnowledgeScreen() {
                       <div className="text-sm text-on-surface-variant/60 truncate" title={s.excerpt}>{s.excerpt}</div>
                     </div>
                   ))}
-                  {sessionsQuery.data.filter((s: { ref: string; chunkCount: number; created_at: string; excerpt: string; }) => s.ref.includes(sessionFilter)).length === 0 && (
+                  {filteredSessions.length === 0 && (
                     <div className="text-center mt-8 text-on-surface-variant font-code-sm uppercase tracking-widest opacity-50">No sessions match filter</div>
                   )}
+                  {pagedSessions.pager}
                 </div>
               )}
             </div>

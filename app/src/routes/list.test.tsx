@@ -140,3 +140,28 @@ test("dashboard shows server uptime and no hard-coded ping or health", async () 
   expect(screen.queryByText(/LHR-1/)).toBeNull();
   expect(screen.queryByText(/cluster/i)).toBeNull();
 });
+
+test("Board pages 120 tickets at 50 per page and Next shows the rest", async () => {
+  vi.mocked(tickets.list).mockResolvedValue(
+    Array.from({ length: 120 }, (_, i) => ({ id: `t${String(i).padStart(3, "0")}`, title: `Order ${i}`, status: "open", priority: "normal", assigneeId: null })) as any,
+  );
+  render(<TestHarness />);
+  await waitFor(() => expect(screen.getByText("Order 0")).toBeInTheDocument());
+  expect(screen.getByText("Order 49")).toBeInTheDocument();
+  expect(screen.queryByText("Order 50")).toBeNull();
+  expect(screen.getByText("1-50 of 120")).toBeInTheDocument();
+  fireEvent.click(screen.getByRole("button", { name: "Next" }));
+  expect(screen.getByText("Order 50")).toBeInTheDocument();
+  expect(screen.queryByText("Order 49")).toBeNull();
+});
+
+test("system log is folded by default and only fetched once opened", async () => {
+  apiFetch.mockImplementation((path: string) => Promise.resolve(path === "/system/logs" ? [{ at: "10:00:00", level: "info", message: "boot ok" }] : undefined));
+  render(<TestHarness />);
+  await waitFor(() => expect(apiFetch).toHaveBeenCalledWith("/system/metrics", {}));
+  expect(screen.queryByText("boot ok")).toBeNull();
+  expect(apiFetch.mock.calls.some((c) => c[0] === "/system/logs")).toBe(false);
+  fireEvent.click(screen.getByRole("button", { name: /System_Log/ }));
+  expect(await screen.findByText("boot ok")).toBeInTheDocument();
+  expect(apiFetch).toHaveBeenCalledWith("/system/logs", {});
+});

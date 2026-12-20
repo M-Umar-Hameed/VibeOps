@@ -42,6 +42,7 @@ export type EngineDeps = {
 };
 
 const START_TIMEOUT_MS = 300000;
+const CRASH_WINDOW_MS = 600000;
 
 function childEnv(gateEnv: Record<string, string>): Record<string, string> {
   const env: Record<string, string> = {};
@@ -69,14 +70,31 @@ export function createEngineManager(deps: EngineDeps): {
   };
   let child: EngineChild | null = null;
   let startP: Promise<void> | null = null;
+  let startName: string | null = null;
+  let curLogPath = "";
   let idleTimer: ReturnType<typeof setTimeout> | null = null;
   let idleMinutes = 15;
   let epoch = 0;
+  let lastCrashAt: number | null = null;
+  let blockedCode: EngineUnavailable["code"] = "stopped_by_user";
+  let blockedReason = "stopped by the user";
+  const expectedExit = new WeakSet<EngineChild>();
+  const quietWaiters: (() => void)[] = [];
 
   function set(patch: Partial<EngineState>): void {
     const statusChanged = patch.status !== undefined && patch.status !== st.status;
     st = { ...st, ...patch, ...(statusChanged ? { since: Date.now() } : {}) };
     deps.onChange({ ...st });
+    if (st.inFlight === 0 && quietWaiters.length > 0) {
+      for (const resolve of quietWaiters.splice(0)) resolve();
+    }
+  }
+
+  function waitQuiet(): Promise<void> {
+    if (st.inFlight === 0) return Promise.resolve();
+    return new Promise((resolve) => {
+      quietWaiters.push(resolve);
+    });
   }
 
   function clearIdle(): void {
@@ -91,6 +109,28 @@ export function createEngineManager(deps: EngineDeps): {
     idleTimer = setTimeout(() => {
       void stop(name, "idle");
     }, idleMinutes * 60000);
+  }
+
+  function onExit(c: EngineChild, code: number | null): void {
+    if (expectedExit.has(c) || child !== c || st.status === "loading") return;
+    epoch++;
+    clearIdle();
+    child = null;
+    const tail = deps.logTail(curLogPath).trim();
+    const now = Date.now();
+    const repeat = lastCrashAt !== null && now - lastCrashAt <= CRASH_WINDOW_MS;
+    lastCrashAt = now;
+    let reason = tail ? "crashed: " + tail : "crashed (exit code " + code + ")";
+    let blocked = st.blocked;
+    if (repeat) {
+      reason = tail
+        ? "crashed twice within 10 minutes: " + tail
+        : "crashed twice within 10 minutes (exit code " + code + ")";
+      blocked = st.lane;
+      blockedCode = "crashed_twice";
+      blockedReason = reason;
+    }
+    set({ status: "off", reason, pid: null, inFlight: 0, blocked });
   }
 
   async function doStart(name: string): Promise<void> {
@@ -109,12 +149,15 @@ export function createEngineManager(deps: EngineDeps): {
     const port = await enginePort();
     const args = buildServeArgs(name, lane, gate, port);
     const logPath = engineLogPath(name);
+    curLogPath = logPath;
     const spawned = deps.spawnServer(args, childEnv(gate.env), logPath);
     child = spawned;
+    spawned.on("exit", (code) => onExit(spawned, code));
     try {
       await deps.waitHealthy(port, spawned, START_TIMEOUT_MS);
     } catch (err) {
       epoch++;
+      expectedExit.add(spawned);
       try {
         await deps.killChild(spawned);
       } finally {
@@ -127,20 +170,40 @@ export function createEngineManager(deps: EngineDeps): {
     set({ status: "ready", pid: spawned.pid ?? null });
   }
 
-  function ensure(name: string): Promise<void> {
-    if (st.lane === name && st.status !== "off") {
-      return startP ?? Promise.resolve();
+  async function ensure(name: string): Promise<void> {
+    while (true) {
+      if (startP) {
+        if (startName === name) return startP;
+        await startP.catch(() => {});
+        continue;
+      }
+      if (st.lane === name && st.status !== "off") return;
+      if (st.status !== "off" && st.lane !== null && st.lane !== name) {
+        const runningLane = st.lane;
+        await waitQuiet();
+        if (st.inFlight > 0 || startP || st.lane !== runningLane) continue;
+        startName = name;
+        startP = (async () => {
+          await stop(runningLane, "switching lane");
+          await doStart(name);
+        })().finally(() => {
+          startP = null;
+          startName = null;
+        });
+        return startP;
+      }
+      startName = name;
+      startP = doStart(name).finally(() => {
+        startP = null;
+        startName = null;
+      });
+      return startP;
     }
-    if (startP) return startP;
-    startP = doStart(name).finally(() => {
-      startP = null;
-    });
-    return startP;
   }
 
   async function acquire(name: string): Promise<() => void> {
     if (st.blocked === name) {
-      throw new EngineUnavailable("stopped_by_user", st.reason ?? "stopped by the user");
+      throw new EngineUnavailable(blockedCode, blockedReason);
     }
     await ensure(name);
     clearIdle();
@@ -160,27 +223,33 @@ export function createEngineManager(deps: EngineDeps): {
     };
   }
 
-  async function stop(_name: string, reason: string, opts?: { byUser?: boolean }): Promise<void> {
+  async function stop(name: string, reason: string, opts?: { byUser?: boolean }): Promise<void> {
     epoch++;
     clearIdle();
     if (child) {
       const c = child;
+      expectedExit.add(c);
       try {
         await deps.killChild(c);
       } finally {
         child = null;
       }
     }
+    if (opts?.byUser) {
+      blockedCode = "stopped_by_user";
+      blockedReason = "stopped by the user";
+    }
     set({
       status: "off",
       reason: opts?.byUser ? "stopped by the user" : reason,
       pid: null,
       inFlight: 0,
-      blocked: opts?.byUser ? _name : st.blocked,
+      blocked: opts?.byUser ? name : st.blocked,
     });
   }
 
   async function start(name: string): Promise<void> {
+    lastCrashAt = null;
     if (st.blocked === name) {
       set({ blocked: null, reason: null });
     }

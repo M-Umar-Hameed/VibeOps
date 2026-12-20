@@ -34,7 +34,12 @@ it("readEngineLane parses the setting and defaults idleMinutes to 15", async () 
 });
 
 it("readEngineLane returns null for a missing or broken setting", async () => {
-  expect(await readEngineLane("none")).toBeNull();
+  setOverride("local-engine.none", null);
+  try {
+    expect(await readEngineLane("none")).toBeNull();
+  } finally {
+    clearOverride("local-engine.none");
+  }
   await withSetting("local-engine.bad", "{not json", async () => {
     expect(await readEngineLane("bad")).toBeNull();
   });

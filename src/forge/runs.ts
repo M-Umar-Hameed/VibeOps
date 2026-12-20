@@ -422,10 +422,11 @@ export async function activeRunForProject(projectId: string): Promise<string | n
   return active.find((r) => ids.has(r.ticketId))?.id ?? null;
 }
 
-export async function stopRun(id: string): Promise<boolean> {
+export async function stopRun(id: string, cause?: string): Promise<boolean> {
   const r = runs.get(id);
   if (!r || r.status !== "running") return false;
   r.stopped = true; // checked between stages so a running stage still lands on "stopped"
+  if (cause) r.stopCause = cause;
   if (r.child) await killTree(r.child);
   else if (r.pid) await killPidTree(r.pid);
   if (r.checksChild) await killTree(r.checksChild);

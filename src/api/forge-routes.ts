@@ -8,7 +8,8 @@ import { db } from "../db/client.js";
 import { tickets, type Actor } from "../db/schema.js";
 import { loadRelayConfig } from "../relay/config.js";
 import { relayConfigPath, writeRelayConfig } from "../relay/bootstrap-config.js";
-import { buildLocalLane, localLaneConfigDir, localLanesRoot, localServerUrl, newLocalLaneKey, upstreamKeySetting, validateLocalLaneInput } from "../relay/local-lane.js";
+import { addLocalLane, localLaneConfigDir, localLanesRoot, upstreamKeySetting } from "../relay/local-lane.js";
+import { engine } from "../local-llm/engine.js";
 import { runLocalCheck } from "../relay/local-check.js";
 import { runDoctor } from "../relay/doctor.js";
 import { parseVerdict } from "../relay/prompts.js";
@@ -891,63 +892,8 @@ export function registerForgeRoutes(app: Hono<AppEnv>): void {
   });
 
   app.post("/relay/agents/local", requireAdmin, async (c) => {
-    const body = await c.req.json().catch(() => null);
-    const parsed = validateLocalLaneInput(body);
-    if (!parsed.ok) return c.json({ error: parsed.error }, 400);
-    const { name, baseUrl, model, contextTokens, upstreamKey } = parsed.value;
-
-    const configPath = relayConfigPath();
-    let raw: string;
-    try {
-      raw = readFileSync(configPath, "utf-8");
-    } catch {
-      return c.json({ error: "relay.json not found" }, 404);
-    }
-
-    let cfg: Record<string, any>;
-    try {
-      cfg = JSON.parse(raw);
-    } catch {
-      return c.json({ error: "invalid relay.json" }, 500);
-    }
-
-    if (!cfg.agents || typeof cfg.agents !== "object") cfg.agents = {};
-    if (Object.prototype.hasOwnProperty.call(cfg.agents, name)) {
-      return c.json({ error: `agent "${name}" already exists` }, 409);
-    }
-
-    const configDir = localLaneConfigDir(name);
-    const laneDir = dirname(configDir);
-    const laneDirExisted = existsSync(laneDir);
-    const configDirExisted = existsSync(configDir);
-    mkdirSync(configDir, { recursive: true });
-
-    const keySetting = upstreamKey !== undefined ? upstreamKeySetting(name) : undefined;
-    if (keySetting && upstreamKey !== undefined) {
-      await setSetting(keySetting, upstreamKey);
-    }
-
-    cfg.agents[name] = buildLocalLane(
-      { baseUrl, model, contextTokens },
-      name,
-      localServerUrl(),
-      newLocalLaneKey(),
-      keySetting,
-    );
-
-    try {
-      writeRelayConfig(cfg);
-    } catch (e) {
-      if (keySetting) await deleteSetting(keySetting).catch(() => {});
-      try {
-        if (!laneDirExisted) rmSync(laneDir, { recursive: true, force: true });
-        else if (!configDirExisted) rmSync(configDir, { recursive: true, force: true });
-      } catch {}
-      if (e instanceof ConflictError) throw e;
-      return c.json({ error: (e as Error).message }, 400);
-    }
-
-    return c.json({ name, baseUrl, model }, 201);
+    const r = await addLocalLane(await c.req.json().catch(() => null));
+    return c.json(r.body, r.status as 201);
   });
 
   app.delete("/relay/agents/local/:name", requireAdmin, async (c) => {
@@ -996,6 +942,11 @@ export function registerForgeRoutes(app: Hono<AppEnv>): void {
       try { rmSync(laneDir, { recursive: true, force: true }); } catch {}
     }
 
+    const s = engine.state();
+    if (s.lane === name && s.status !== "off") {
+      await engine.stop(name, "lane removed");
+    }
+    await deleteSetting("local-engine." + name);
     await deleteSetting("forge.localCheck." + name);
 
     return c.json({ name }, 200);

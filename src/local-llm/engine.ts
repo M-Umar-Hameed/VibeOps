@@ -1,4 +1,5 @@
 import type { ChildProcess } from "node:child_process";
+import { emitEvent } from "../api/events.js";
 import { killTree } from "../relay/invoke.js";
 import { deleteSetting } from "../services/settings.js";
 import {
@@ -292,8 +293,7 @@ const realDeps: EngineDeps = {
     }
   },
   logTail,
-  // Task 6 wires the engine.changed SSE event here.
-  onChange: () => {},
+  onChange: (s) => emitEvent("engine.changed", s),
 };
 
 export const engine = createEngineManager(realDeps);

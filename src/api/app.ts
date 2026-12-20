@@ -46,6 +46,7 @@ import { armExport } from "../services/export-debounce.js";
 import { startJob } from "../services/jobs.js";
 import { registerJobRoutes, respondWithJob } from "./job-routes.js";
 import { registerLocalLlmRoutes } from "../local-llm/adapter.js";
+import { registerEngineRoutes } from "./engine-routes.js";
 
 export const app = new Hono<{ Variables: { actor: Actor } }>();
 
@@ -614,3 +615,4 @@ registerBrowserRoutes(app);
 registerChatRoutes(app);
 registerJobRoutes(app);
 registerLocalLlmRoutes(app);
+registerEngineRoutes(app);

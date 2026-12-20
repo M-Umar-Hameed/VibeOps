@@ -1,8 +1,11 @@
 import { randomBytes } from "node:crypto";
-import { existsSync } from "node:fs";
-import { join } from "node:path";
+import { existsSync, mkdirSync, readFileSync, rmSync } from "node:fs";
+import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { vibeopsHome } from "../runtime/home.js";
+import { ConflictError } from "../services/errors.js";
+import { deleteSetting, setSetting } from "../services/settings.js";
+import { relayConfigPath, writeRelayConfig } from "./bootstrap-config.js";
 import type { RelayAgent } from "./config.js";
 
 export const LOCAL_LANE_NAME_RE = /^[A-Za-z0-9][A-Za-z0-9_-]{0,31}$/;
@@ -145,4 +148,65 @@ export function buildLocalLane(
       CLAUDE_CONFIG_DIR: localLaneConfigDir(name),
     },
   };
+}
+
+export async function addLocalLane(
+  body: unknown,
+): Promise<{ status: number; body: Record<string, unknown> }> {
+  const parsed = validateLocalLaneInput(body);
+  if (!parsed.ok) return { status: 400, body: { error: parsed.error } };
+  const { name, baseUrl, model, contextTokens, upstreamKey } = parsed.value;
+
+  const configPath = relayConfigPath();
+  let raw: string;
+  try {
+    raw = readFileSync(configPath, "utf-8");
+  } catch {
+    return { status: 404, body: { error: "relay.json not found" } };
+  }
+
+  let cfg: Record<string, any>;
+  try {
+    cfg = JSON.parse(raw);
+  } catch {
+    return { status: 500, body: { error: "invalid relay.json" } };
+  }
+
+  if (!cfg.agents || typeof cfg.agents !== "object") cfg.agents = {};
+  if (Object.prototype.hasOwnProperty.call(cfg.agents, name)) {
+    return { status: 409, body: { error: `agent "${name}" already exists` } };
+  }
+
+  const configDir = localLaneConfigDir(name);
+  const laneDir = dirname(configDir);
+  const laneDirExisted = existsSync(laneDir);
+  const configDirExisted = existsSync(configDir);
+  mkdirSync(configDir, { recursive: true });
+
+  const keySetting = upstreamKey !== undefined ? upstreamKeySetting(name) : undefined;
+  if (keySetting && upstreamKey !== undefined) {
+    await setSetting(keySetting, upstreamKey);
+  }
+
+  cfg.agents[name] = buildLocalLane(
+    { baseUrl, model, contextTokens },
+    name,
+    localServerUrl(),
+    newLocalLaneKey(),
+    keySetting,
+  );
+
+  try {
+    writeRelayConfig(cfg);
+  } catch (e) {
+    if (keySetting) await deleteSetting(keySetting).catch(() => {});
+    try {
+      if (!laneDirExisted) rmSync(laneDir, { recursive: true, force: true });
+      else if (!configDirExisted) rmSync(configDir, { recursive: true, force: true });
+    } catch {}
+    if (e instanceof ConflictError) throw e;
+    return { status: 400, body: { error: (e as Error).message } };
+  }
+
+  return { status: 201, body: { name, baseUrl, model } };
 }

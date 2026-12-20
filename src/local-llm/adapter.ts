@@ -4,6 +4,8 @@ import { streamSSE } from "hono/streaming";
 import type { Actor } from "../db/schema.js";
 import { isLocalAgent, loadRelayConfig, type RelayAgent } from "../relay/config.js";
 import { getSetting } from "../services/settings.js";
+import { engine, EngineUnavailable } from "./engine.js";
+import { readEngineLane } from "./engine-config.js";
 import {
   DEFAULT_MAX_TURN_TOKENS,
   LoopWatch,
@@ -157,6 +159,28 @@ export function registerLocalLlmRoutes(app: Hono<{ Variables: { actor: Actor } }
     const model =
       typeof reqBody.model === "string" && reqBody.model ? reqBody.model : resolved.agent.models?.[0]?.name ?? "";
     const openAIBody = toOpenAI(reqBody, model, { maxTokens: resolved.maxTurnTokens });
+
+    let release: (() => void) | null = null;
+    if (await readEngineLane(resolved.name)) {
+      try {
+        release = await engine.acquire(resolved.name);
+      } catch (err) {
+        if (err instanceof EngineUnavailable) {
+          return c.json(
+            anthropicError("invalid_request_error", `local model ${resolved.name} unavailable: ${err.message}`),
+            400,
+          );
+        }
+        throw err;
+      }
+    }
+    let released = false;
+    const releaseOnce = () => {
+      if (released) return;
+      released = true;
+      release?.();
+    };
+
     const { signal, cleanup } = linkAbort(c.req.raw.signal, resolved.agent.timeoutMs ?? 600_000);
 
     let res: Response;
@@ -169,6 +193,7 @@ export function registerLocalLlmRoutes(app: Hono<{ Variables: { actor: Actor } }
       });
     } catch (err) {
       cleanup();
+      releaseOnce();
       const mapped = mapUpstreamError(502, err);
       return c.json(mapped.body, mapped.status);
     }
@@ -176,12 +201,14 @@ export function registerLocalLlmRoutes(app: Hono<{ Variables: { actor: Actor } }
     if (!res.ok) {
       const text = await res.text().catch(() => "");
       cleanup();
+      releaseOnce();
       const mapped = mapUpstreamError(res.status, text);
       return c.json(mapped.body, mapped.status);
     }
 
     if (!res.body) {
       cleanup();
+      releaseOnce();
       const mapped = mapUpstreamError(502, "empty upstream response body");
       return c.json(mapped.body, mapped.status);
     }
@@ -192,6 +219,9 @@ export function registerLocalLlmRoutes(app: Hono<{ Variables: { actor: Actor } }
     if (reqBody.stream === true) {
       const body = res.body;
       return streamSSE(c, async (stream) => {
+        stream.onAbort(releaseOnce);
+        c.req.raw.signal?.addEventListener("abort", releaseOnce, { once: true });
+        if (c.req.raw.signal?.aborted) releaseOnce();
         const send = async (ev: AnthropicSSEEvent) => {
           await stream.writeSSE({ event: ev.type, data: JSON.stringify(ev) });
         };
@@ -231,8 +261,10 @@ export function registerLocalLlmRoutes(app: Hono<{ Variables: { actor: Actor } }
           const mapped = mapUpstreamError(502, err);
           await send(mapped.body);
         } finally {
+          c.req.raw.signal?.removeEventListener("abort", releaseOnce);
           await body.cancel().catch(() => {});
           cleanup();
+          releaseOnce();
         }
       });
     }
@@ -266,6 +298,7 @@ export function registerLocalLlmRoutes(app: Hono<{ Variables: { actor: Actor } }
     } finally {
       await res.body.cancel().catch(() => {});
       cleanup();
+      releaseOnce();
     }
   });
 

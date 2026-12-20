@@ -2,10 +2,18 @@ import { createServer, type IncomingMessage, type ServerResponse } from "node:ht
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+
+const h = vi.hoisted(() => ({ release: vi.fn(), acquire: vi.fn() }));
+vi.mock("../src/local-llm/engine.js", async (orig) => ({
+  ...(await orig<typeof import("../src/local-llm/engine.js")>()),
+  engine: { acquire: h.acquire },
+}));
+
 import { app } from "../src/api/app.js";
 import { withSetting } from "./helpers/settings.js";
 import { checkLaneKey, isLoopback, mapUpstreamError } from "../src/local-llm/adapter.js";
+import { EngineUnavailable } from "../src/local-llm/engine.js";
 import {
   clampMaxTokens,
   DEFAULT_MAX_TURN_TOKENS,
@@ -870,6 +878,143 @@ describe("local-llm adapter", () => {
 
       expect(seenAuths).toEqual(["Bearer up-test-b", "Bearer up-test-b"]);
       expect(seenXApiKeys).toEqual([undefined, undefined]);
+    });
+  });
+
+  describe("engine-managed lane", () => {
+    beforeEach(() => {
+      h.acquire.mockReset();
+      h.release.mockReset();
+      h.acquire.mockResolvedValue(h.release);
+    });
+
+    it("acquires the engine before the upstream call and releases after a non-streaming reply", async () => {
+      await startMockServer((_req, res) => {
+        res.writeHead(200, { "Content-Type": "text/event-stream" });
+        res.end(sseChunk({ choices: [{ delta: { content: "ok" }, finish_reason: "stop" }] }) + "data: [DONE]\n\n");
+      });
+
+      await withSetting("local-engine.local", JSON.stringify({ modelPath: "F:/m.gguf" }), async () => {
+        const res = await app.request(
+          "/local-llm/local/v1/messages",
+          {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ model: "m1", stream: false, messages: [{ role: "user", content: "hi" }] }),
+          },
+          LOOPBACK_ENV,
+        );
+        expect(res.status).toBe(200);
+        expect(h.acquire).toHaveBeenCalledTimes(1);
+        expect(h.acquire).toHaveBeenCalledWith("local");
+        expect(h.release).toHaveBeenCalledTimes(1);
+      });
+    });
+
+    it("releases once after a streamed reply finishes", async () => {
+      await startMockServer((_req, res) => {
+        res.writeHead(200, { "Content-Type": "text/event-stream" });
+        res.end(sseChunk({ choices: [{ delta: { content: "ok" }, finish_reason: "stop" }] }) + "data: [DONE]\n\n");
+      });
+
+      await withSetting("local-engine.local", JSON.stringify({ modelPath: "F:/m.gguf" }), async () => {
+        const res = await app.request(
+          "/local-llm/local/v1/messages",
+          {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ model: "m1", stream: true, messages: [{ role: "user", content: "hi" }] }),
+          },
+          LOOPBACK_ENV,
+        );
+        expect(res.status).toBe(200);
+        await res.text();
+        expect(h.release).toHaveBeenCalledTimes(1);
+      });
+    });
+
+    it("releases once when the client aborts mid-stream", async () => {
+      const held: { res?: ServerResponse } = {};
+      await startMockServer((_req, res) => {
+        held.res = res;
+        res.writeHead(200, { "Content-Type": "text/event-stream" });
+        res.write(sseChunk({ choices: [{ delta: { content: "first" }, finish_reason: null }] }));
+      });
+
+      const ac = new AbortController();
+      await withSetting("local-engine.local", JSON.stringify({ modelPath: "F:/m.gguf" }), async () => {
+        const res = await app.request(
+          "/local-llm/local/v1/messages",
+          {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ model: "m1", stream: true, messages: [{ role: "user", content: "hi" }] }),
+            signal: ac.signal,
+          },
+          LOOPBACK_ENV,
+        );
+        expect(res.status).toBe(200);
+        const reader = res.body!.getReader();
+        await reader.read();
+        ac.abort();
+        await vi.waitFor(() => expect(h.release).toHaveBeenCalledTimes(1));
+        await new Promise((r) => setTimeout(r, 50));
+        expect(h.release).toHaveBeenCalledTimes(1);
+      });
+      held.res?.end();
+    });
+
+    it("answers 400 with the reason when the engine is unavailable", async () => {
+      let upstreamHit = false;
+      await startMockServer((_req, res) => {
+        upstreamHit = true;
+        res.writeHead(200, { "Content-Type": "text/event-stream" });
+        res.end(sseChunk({ choices: [{ delta: { content: "ok" }, finish_reason: "stop" }] }) + "data: [DONE]\n\n");
+      });
+      h.acquire.mockRejectedValueOnce(
+        new EngineUnavailable("stopped_by_user", "stopped by the user; press Start on the lane card"),
+      );
+
+      await withSetting("local-engine.local", JSON.stringify({ modelPath: "F:/m.gguf" }), async () => {
+        const res = await app.request(
+          "/local-llm/local/v1/messages",
+          {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ model: "m1", stream: false, messages: [{ role: "user", content: "hi" }] }),
+          },
+          LOOPBACK_ENV,
+        );
+        expect(res.status).toBe(400);
+        expect(await res.json()).toEqual({
+          type: "error",
+          error: {
+            type: "invalid_request_error",
+            message: "local model local unavailable: stopped by the user; press Start on the lane card",
+          },
+        });
+        expect(h.release).not.toHaveBeenCalled();
+        expect(upstreamHit).toBe(false);
+      });
+    });
+
+    it("does not touch the engine for a lane without engine settings", async () => {
+      await startMockServer((_req, res) => {
+        res.writeHead(200, { "Content-Type": "text/event-stream" });
+        res.end(sseChunk({ choices: [{ delta: { content: "ok" }, finish_reason: "stop" }] }) + "data: [DONE]\n\n");
+      });
+
+      const res = await app.request(
+        "/local-llm/local/v1/messages",
+        {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ model: "m1", stream: false, messages: [{ role: "user", content: "hi" }] }),
+        },
+        LOOPBACK_ENV,
+      );
+      expect(res.status).toBe(200);
+      expect(h.acquire).not.toHaveBeenCalled();
     });
   });
 });

@@ -8,6 +8,8 @@ import { engineDir } from "./engine-config.js";
 import type { EngineChild } from "./engine.js";
 
 const HEALTH_POLL_MS = 1000;
+const spawnErrors = new WeakMap<EngineChild, Error>();
+const spawnErrorWaiters = new WeakMap<EngineChild, (err: Error) => void>();
 
 export function spawnServer(
   args: string[],
@@ -24,6 +26,10 @@ export function spawnServer(
       windowsHide: true,
       stdio: ["ignore", fd, fd],
     });
+    child.on("error", (err) => {
+      spawnErrors.set(child, err);
+      spawnErrorWaiters.get(child)?.(err);
+    });
     if (child.pid) {
       void setSetting("local-engine-pid", String(child.pid)).catch(() => {});
     }
@@ -39,12 +45,18 @@ export function waitHealthy(
   timeoutMs: number,
 ): Promise<void> {
   return new Promise((resolve, reject) => {
+    const priorErr = spawnErrors.get(child);
+    if (priorErr) {
+      reject(priorErr);
+      return;
+    }
+
     let settled = false;
-    let exited = false;
     let pollTimer: ReturnType<typeof setTimeout> | null = null;
     let deadlineTimer: ReturnType<typeof setTimeout> | null = null;
 
     const cleanup = () => {
+      spawnErrorWaiters.delete(child);
       if (pollTimer !== null) {
         clearTimeout(pollTimer);
         pollTimer = null;
@@ -69,8 +81,9 @@ export function waitHealthy(
       reject(err);
     };
 
+    spawnErrorWaiters.set(child, fail);
+
     child.on("exit", (code) => {
-      exited = true;
       fail(new Error("engine exited before it became healthy (code " + code + ")"));
     });
 
@@ -80,7 +93,7 @@ export function waitHealthy(
 
     const url = "http://127.0.0.1:" + port + "/health";
     const poll = async () => {
-      if (settled || exited) return;
+      if (settled) return;
       try {
         const res = await fetch(url, { signal: AbortSignal.timeout(HEALTH_POLL_MS) });
         if (res.status === 200) {
@@ -90,7 +103,7 @@ export function waitHealthy(
       } catch {
         // Server not ready yet; retry on next tick.
       }
-      if (!settled && !exited) {
+      if (!settled) {
         pollTimer = setTimeout(() => {
           void poll();
         }, HEALTH_POLL_MS);

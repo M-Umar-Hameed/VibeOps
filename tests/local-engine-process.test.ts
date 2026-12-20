@@ -117,6 +117,16 @@ describe("local engine process", () => {
     }
   }, 15000);
 
+  it("waitHealthy rejects with the spawn error when the executable is missing", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "vibeops-engine-missing-"));
+    tempDirs.push(dir);
+    const logPath = join(dir, "logs", "engine-missing.log");
+    const closedPort = await getFreePort();
+    process.env.VIBEOPS_ENGINE_EXE = join(dir, "does-not-exist.exe");
+    const child = spawnServer([], {}, logPath);
+    await expect(waitHealthy(closedPort, child, 10000)).rejects.toThrow(/ENOENT/);
+  });
+
   it("killStaleEngine leaves a live PID alone when it is not llama-server", async () => {
     await withSetting("local-engine-pid", String(process.pid), async () => {
       expect(await killStaleEngine()).toBe(false);

@@ -71,7 +71,7 @@ export function createEngineManager(deps: EngineDeps): {
   let startP: Promise<void> | null = null;
   let idleTimer: ReturnType<typeof setTimeout> | null = null;
   let idleMinutes = 15;
-  let stopping = false;
+  let epoch = 0;
 
   function set(patch: Partial<EngineState>): void {
     const statusChanged = patch.status !== undefined && patch.status !== st.status;
@@ -102,6 +102,7 @@ export function createEngineManager(deps: EngineDeps): {
     set({ lane: name, status: "loading", reason: null });
     const gate = await deps.runGate(lane.modelPath);
     if (!gate.ok) {
+      epoch++;
       set({ status: "off", reason: gate.message, pid: null });
       throw new EngineUnavailable("gate_failed", gate.message);
     }
@@ -110,17 +111,13 @@ export function createEngineManager(deps: EngineDeps): {
     const logPath = engineLogPath(name);
     const spawned = deps.spawnServer(args, childEnv(gate.env), logPath);
     child = spawned;
-    spawned.on("exit", () => {
-      if (stopping) return;
-    });
     try {
       await deps.waitHealthy(port, spawned, START_TIMEOUT_MS);
     } catch (err) {
-      stopping = true;
+      epoch++;
       try {
         await deps.killChild(spawned);
       } finally {
-        stopping = false;
         child = null;
       }
       const message = err instanceof Error ? err.message : String(err);
@@ -147,10 +144,11 @@ export function createEngineManager(deps: EngineDeps): {
     }
     await ensure(name);
     clearIdle();
+    const myEpoch = epoch;
     set({ status: "busy", inFlight: st.inFlight + 1 });
     let done = false;
     return () => {
-      if (done) return;
+      if (done || myEpoch !== epoch) return;
       done = true;
       const next = Math.max(0, st.inFlight - 1);
       if (next === 0) {
@@ -163,14 +161,13 @@ export function createEngineManager(deps: EngineDeps): {
   }
 
   async function stop(_name: string, reason: string, opts?: { byUser?: boolean }): Promise<void> {
+    epoch++;
     clearIdle();
     if (child) {
       const c = child;
-      stopping = true;
       try {
         await deps.killChild(c);
       } finally {
-        stopping = false;
         child = null;
       }
     }

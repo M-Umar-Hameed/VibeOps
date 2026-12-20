@@ -101,6 +101,20 @@ it("user stop blocks acquire until start", async () => {
   });
 });
 
+it("release after user stop leaves the engine off and next start respawns", async () => {
+  await withSettings(Q_SETTINGS, async () => {
+    const { deps } = makeFakeDeps();
+    const m = createEngineManager(deps);
+    const release = await m.acquire("q");
+    await m.stop("q", "stopped by the user", { byUser: true });
+    release();
+    expect(m.state()).toMatchObject({ status: "off", inFlight: 0, blocked: "q" });
+    await m.start("q");
+    expect(deps.spawnServer).toHaveBeenCalledTimes(2);
+    expect(m.state()).toMatchObject({ status: "ready", inFlight: 0, blocked: null });
+  });
+});
+
 it("a lane without engine settings throws start_failed", async () => {
   await withSetting("local-engine.nolane", "", async () => {
     const { deps } = makeFakeDeps();

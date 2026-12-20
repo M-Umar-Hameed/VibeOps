@@ -1,10 +1,21 @@
+import type { ChildProcess } from "node:child_process";
+import { killTree } from "../relay/invoke.js";
+import { deleteSetting } from "../services/settings.js";
 import {
   buildServeArgs,
+  engineDir,
   engineLogPath,
   enginePort,
   readEngineLane,
+  runGate,
   type GateResult,
 } from "./engine-config.js";
+import {
+  killStaleEngine,
+  logTail,
+  spawnServer,
+  waitHealthy,
+} from "./engine-process.js";
 
 export type EngineStatus = "off" | "loading" | "ready" | "busy";
 
@@ -264,4 +275,32 @@ export function createEngineManager(deps: EngineDeps): {
   }
 
   return { acquire, stop, start, state };
+}
+
+const realDeps: EngineDeps = {
+  runGate: async (modelPath) => {
+    await killStaleEngine();
+    return runGate(engineDir(), modelPath);
+  },
+  spawnServer,
+  waitHealthy,
+  killChild: async (c) => {
+    try {
+      await killTree(c as ChildProcess);
+    } finally {
+      await deleteSetting("local-engine-pid").catch(() => {});
+    }
+  },
+  logTail,
+  // Task 6 wires the engine.changed SSE event here.
+  onChange: () => {},
+};
+
+export const engine = createEngineManager(realDeps);
+
+export async function stopEngine(): Promise<void> {
+  const s = engine.state();
+  if (s.lane !== null && s.status !== "off") {
+    await engine.stop(s.lane, "server shutdown");
+  }
 }

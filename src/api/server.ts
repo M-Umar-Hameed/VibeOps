@@ -134,6 +134,8 @@ async function bootNormally() {
   // reap it when the sidecar exits, so it is closed before the DB is, chained
   // ahead of the logical export rather than replacing it.
   const beforeClose = async () => {
+    const { stopEngine } = await import("../local-llm/engine.js");
+    await stopEngine().catch((e) => console.warn(`engine stop failed: ${(e as Error).message}`));
     const { closeLaya } = await import("../laya/client.js");
     await closeLaya();
     if (runLogicalExport) await runLogicalExport();

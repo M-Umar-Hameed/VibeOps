@@ -1,4 +1,4 @@
-import { useState, useEffect, useRef } from "react";
+import { useState, useEffect, useLayoutEffect, useRef } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { api } from "../lib/api.js";
 import { Markdown } from "../components/Markdown.js";
@@ -80,6 +80,16 @@ export function ChatScreen() {
   useEffect(() => {
     if (detail?.session?.model) setModel(detail.session.model);
   }, [detail?.session?.model]);
+
+  // Keep the newest message, error or grant prompt in view unless the user scrolled up to read.
+  const messagesRef = useRef<HTMLDivElement>(null);
+  const pinnedRef = useRef(true);
+  useEffect(() => { pinnedRef.current = true; }, [selectedSessionId]);
+  const pending = isSending || serverRunning;
+  useLayoutEffect(() => {
+    const el = messagesRef.current;
+    if (el && pinnedRef.current) el.scrollTop = el.scrollHeight;
+  }, [detail?.messages, liveOutput, pending]);
 
   useEffect(() => {
     setLiveChunks([]);
@@ -409,7 +419,11 @@ export function ChatScreen() {
             </div>
 
             {/* Messages */}
-            <div className="flex-1 overflow-y-auto p-4 space-y-4">
+            <div
+              ref={messagesRef}
+              onScroll={(e) => { const el = e.currentTarget; pinnedRef.current = el.scrollHeight - el.scrollTop - el.clientHeight < 40; }}
+              className="flex-1 overflow-y-auto p-4 space-y-4"
+            >
               {detail?.messages?.map((m, mi) => (
                 <div
                   key={m.id}

@@ -283,6 +283,8 @@ describe("local engine routes", () => {
         type: "engine.changed",
         payload: expect.objectContaining({ status: "off", reason: "test emit" }),
       });
+      const emitted = received.find((e) => e.type === "engine.changed");
+      expect(emitted?.payload).not.toHaveProperty("pid");
 
       received.length = 0;
       await setSetting("local-engine.q4", JSON.stringify({ modelPath: ggufFile, idleMinutes: 15 }));
@@ -295,10 +297,14 @@ describe("local engine routes", () => {
         onChange: (s) => emitEvent("engine.changed", s),
       });
       await manager.start("q4");
-      expect(received).toContainEqual({
-        type: "engine.changed",
-        payload: expect.objectContaining({ status: "loading" }),
-      });
+      try {
+        expect(received).toContainEqual({
+          type: "engine.changed",
+          payload: expect.objectContaining({ status: "loading" }),
+        });
+      } finally {
+        await manager.stop("q4", "test cleanup");
+      }
     } finally {
       events.off("event", listener);
     }

@@ -293,7 +293,7 @@ const realDeps: EngineDeps = {
     }
   },
   logTail,
-  onChange: (s) => emitEvent("engine.changed", s),
+  onChange: ({ pid: _pid, ...rest }) => emitEvent("engine.changed", rest),
 };
 
 export const engine = createEngineManager(realDeps);

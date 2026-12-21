@@ -336,6 +336,16 @@ export async function createTicketFromCouncil(
   return ticket;
 }
 
+export function deleteCouncil(id: string): void {
+  const session = sessions.get(id);
+  if (!session) throw new NotFoundError("council not found");
+  if (session.status === "running" || session.status === "awaiting-answers") {
+    throw new ConflictError(`council session is ${session.status}; stop it before deleting`);
+  }
+  sessions.delete(id);
+  persist();
+}
+
 export function getCouncil(id: string) {
   const session = sessions.get(id);
   if (!session) throw new NotFoundError("council not found");

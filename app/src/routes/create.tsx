@@ -425,6 +425,12 @@ function CouncilPanel({ projects, activeProjectId, nav }: { projects: Project[];
     councilListQ.refetch();
   };
 
+  const handleDeleteCouncil = async (id: string) => {
+    await api.del(`/council/${id}`);
+    if (id === councilId) handleStartOver();
+    councilListQ.refetch();
+  };
+
   const buildCouncilItems = (row: CouncilRow): MenuItemSpec[] => {
     const inFlight = row.status === "running" || row.status === "awaiting-answers";
     const slot1: MenuItemSpec = inFlight
@@ -447,7 +453,17 @@ function CouncilPanel({ projects, activeProjectId, nav }: { projects: Project[];
       },
       onSelect: () => { handleStartOver(); },
     };
-    return [slot1, retry];
+    if (inFlight) return [slot1, retry];
+    const remove: MenuItemSpec = {
+      key: "delete", label: "Delete session", danger: true,
+      confirm: {
+        title: "Delete this session?",
+        message: "Removes the session and its verdict. This cannot be undone.",
+        confirmLabel: "Delete",
+      },
+      onSelect: () => handleDeleteCouncil(row.id),
+    };
+    return [slot1, retry, remove];
   };
 
   const openCouncilMenu = (row: CouncilRow, x: number, y: number) =>

@@ -70,3 +70,32 @@ describe("council failure cause", () => {
     expect((getCouncil(id) as any).error).toBe("server restarted while the session was running");
   });
 });
+
+describe("DELETE /council/:id", () => {
+  it("removes a finished session from memory and the store", async () => {
+    for (const status of ["stopped", "failed", "consumed", "decided"]) {
+      const id = `del-${status}-${Date.now()}`;
+      await seed(id, status);
+      const res = await app.request(`/council/${id}`, { method: "DELETE", headers: h });
+      expect(res.status).toBe(200);
+      expect(listCouncils().some((s) => s.id === id)).toBe(false);
+      await new Promise((r) => setTimeout(r, 50));
+      expect((await loadCouncilSessions()).some((s: any) => s.id === id)).toBe(false);
+    }
+  });
+
+  it("refuses in-flight sessions with 409", async () => {
+    const id = `del-awaiting-${Date.now()}`;
+    await seed(id, "awaiting-answers");
+    const res = await app.request(`/council/${id}`, { method: "DELETE", headers: h });
+    expect(res.status).toBe(409);
+    expect(listCouncils().some((s) => s.id === id)).toBe(true);
+  });
+
+  it("404s an unknown id and 403s a non-admin", async () => {
+    expect((await app.request(`/council/nope-${Date.now()}`, { method: "DELETE", headers: h })).status).toBe(404);
+    const id = `del-member-${Date.now()}`;
+    await seed(id, "stopped");
+    expect((await app.request(`/council/${id}`, { method: "DELETE", headers: member })).status).toBe(403);
+  });
+});

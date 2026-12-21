@@ -142,3 +142,34 @@ test("Not-resumable failed row: Resume is disabled with reason", async () => {
   expect(resumeBtn).toBeDisabled();
   expect(screen.getByText("session state missing")).toBeInTheDocument();
 });
+
+test("Finished row: Delete asks to confirm, then sends DELETE /council/:id", async () => {
+  apiFetch.mockImplementation(async (path: string) => {
+    if (path === "/council") return [
+      { id: "d1", status: "stopped", round: 1, startedAt: "2026-01-01T00:00:00Z", promptPreview: "old idea" }
+    ];
+    return {};
+  });
+
+  render(wrap(<CreateScreen />));
+  await waitFor(() => expect(screen.getByLabelText("Actions for session d1")).toBeInTheDocument());
+  fireEvent.click(screen.getByLabelText("Actions for session d1"));
+  fireEvent.click(screen.getByText("Delete session"));
+  expect(apiFetch).not.toHaveBeenCalledWith("/council/d1", expect.objectContaining({ method: "DELETE" }));
+  fireEvent.click(screen.getByRole("button", { name: "Delete" }));
+  await waitFor(() => expect(apiFetch).toHaveBeenCalledWith("/council/d1", expect.objectContaining({ method: "DELETE" })));
+});
+
+test("In-flight row offers no Delete", async () => {
+  apiFetch.mockImplementation(async (path: string) => {
+    if (path === "/council") return [
+      { id: "d2", status: "running", round: 1, startedAt: "2026-01-01T00:00:00Z", promptPreview: "live idea" }
+    ];
+    return {};
+  });
+
+  render(wrap(<CreateScreen />));
+  await waitFor(() => expect(screen.getByLabelText("Actions for session d2")).toBeInTheDocument());
+  fireEvent.click(screen.getByLabelText("Actions for session d2"));
+  expect(screen.queryByText("Delete session")).not.toBeInTheDocument();
+});

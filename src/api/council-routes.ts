@@ -1,7 +1,7 @@
 import type { Hono } from "hono";
 import { loadRelayConfig } from "../relay/config.js";
 import { requireAdmin } from "./auth.js";
-import { startCouncil, submitAnswers, resumeCouncil, stopCouncil, createTicketFromCouncil, getCouncil, getCouncilOutput, listCouncils } from "../council/runs.js";
+import { startCouncil, submitAnswers, resumeCouncil, stopCouncil, deleteCouncil, createTicketFromCouncil, getCouncil, getCouncilOutput, listCouncils } from "../council/runs.js";
 import { ConflictError, NotFoundError } from "../services/errors.js";
 import type { Actor } from "../db/schema.js";
 
@@ -67,6 +67,11 @@ export function registerCouncilRoutes(app: Hono<AppEnv>): void {
 
   app.post("/council/:id/stop", requireAdmin, async (c) => {
     return c.json(stopCouncil(c.req.param("id")));
+  });
+
+  app.delete("/council/:id", requireAdmin, async (c) => {
+    deleteCouncil(c.req.param("id"));
+    return c.json({ ok: true });
   });
 
   app.post("/council/:id/create-ticket", requireAdmin, async (c) => {

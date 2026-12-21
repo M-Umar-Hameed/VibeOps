@@ -86,6 +86,7 @@ export function ProviderCard({ settingKey, name, subtitle, icon, placeholder, bo
               disabled={isLoading || saveMutation.isPending}
             />
           )}
+          {saveMutation.error && <p className="text-error text-xs mt-1">{saveMutation.error.message}</p>}
         </div>
         
         {(!hasValue || isEditing) && (

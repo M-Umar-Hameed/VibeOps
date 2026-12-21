@@ -1,5 +1,5 @@
 import { expect, test, vi, beforeEach } from "vitest";
-import { render, screen, fireEvent, waitFor } from "@testing-library/react";
+import { render, screen, fireEvent, waitFor, within } from "@testing-library/react";
 import { QueryClientProvider, QueryClient } from "@tanstack/react-query";
 
 const apiFetch = vi.fn();
@@ -117,4 +117,16 @@ test("a cap typed digit by digit is saved once, as typed, when the field loses f
     expect(apiFetch).toHaveBeenCalledWith("/settings/forge.maxActiveRuns", { method: "PATCH", body: { value: "12" } }),
   );
   expect(apiFetch.mock.calls.filter(([p, o]) => p === "/settings/forge.maxActiveRuns" && o?.method === "PATCH")).toHaveLength(1);
+});
+
+test("a provider key that fails to save shows the server error next to the field", async () => {
+  apiFetch.mockImplementation((path: string, opts?: any) => {
+    if (path === "/settings/anthropic.api_key" && opts?.method === "PATCH") return Promise.reject(new Error("value exceeds 100000 characters"));
+    return Promise.resolve({ value: "" });
+  });
+  render(wrap(<AIModelsTab />));
+  const card = (await screen.findByText("Anthropic")).closest(".glass-card") as HTMLElement;
+  fireEvent.change(card.querySelector("input")!, { target: { value: "sk-test" } });
+  fireEvent.click(within(card).getByText("Save"));
+  expect(await within(card).findByText("value exceeds 100000 characters")).toBeInTheDocument();
 });

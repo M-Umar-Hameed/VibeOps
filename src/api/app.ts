@@ -396,7 +396,12 @@ app.post("/actors", requireAdmin, async (c) => {
   return c.json({ actor: { id: actor.id, name: actor.name, kind: actor.kind, role: actor.role }, apiKey }, 201);
 });
 
-app.post("/actors/:id/revoke", requireAdmin, async (c) => c.json(await revokeActor(c.req.param("id"))));
+app.post("/actors/:id/revoke", requireAdmin, async (c) => {
+  // Revoking the key making the request locks its holder out on the spot, and
+  // for the only admin there is no way back short of minting a key on the host.
+  if (c.req.param("id") === c.get("actor").id) return c.json({ error: "cannot revoke the key you are signed in with" }, 409);
+  return c.json(await revokeActor(c.req.param("id")));
+});
 
 app.post("/notes", async (c) => {
   const parsed = await jsonBody(c);

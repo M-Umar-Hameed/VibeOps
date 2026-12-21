@@ -1,5 +1,4 @@
 import { execFile } from "node:child_process";
-import { homedir } from "node:os";
 import { promisify } from "node:util";
 import { loadRelayConfig } from "../relay/config.js";
 import { writeRelayConfig } from "../relay/bootstrap-config.js";
@@ -8,7 +7,6 @@ import { winCommand } from "../relay/win-bin.js";
 import { installClientConfig, clientEntryCurrent, clientEntryUrl } from "./clients.js";
 import { createActor } from "../services/actors.js";
 import { getSetting, setSetting } from "../services/settings.js";
-import { vibeopsHome } from "../runtime/home.js";
 
 const execFileAsync = promisify(execFile);
 
@@ -117,8 +115,6 @@ export async function ensureMcpWiring(opts: { homeDir?: string } = {}): Promise<
       if (bin === "agy" || bin === "gemini" || bin === "claude") {
         installClientConfig(bin, url, await laneKey(), opts.homeDir);
       } else if (bin === "kimi") {
-        // kimi writes its own config under the real home; an isolated VIBEOPS_HOME must not touch it.
-        if (vibeopsHome() !== homedir()) throw new Error("kimi config lives outside VIBEOPS_HOME; not wired");
         // User-scoped: `kimi mcp add` defaults to a cwd-keyed "local" scope,
         // which `kimi mcp list` from a different cwd then reports missing.
         const args = [

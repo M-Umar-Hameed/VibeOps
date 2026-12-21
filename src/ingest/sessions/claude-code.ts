@@ -1,5 +1,5 @@
 import { existsSync, readdirSync, statSync } from "node:fs";
-import { vibeopsHome } from "../../runtime/home.js";
+import { homedir } from "node:os";
 import { join } from "node:path";
 import { readJsonlDelta, readHead, TAIL_BYTES, MAX_TAIL_BYTES } from "./tail.js";
 import type { SessionSource, SessionDoc } from "./source.js";
@@ -74,7 +74,7 @@ export function sessionCwd(raw: string): string | undefined {
 export { userTurnTexts, isWarmupTranscript, isForgeAgentTranscript } from "./session-project.js";
 
 export function makeClaudeCodeSource(
-  projectsDir = join(vibeopsHome(), ".claude", "projects"),
+  projectsDir = join(homedir(), ".claude", "projects"),
   sandboxDir = sandboxRoot(),
   opts: { skipDirs?: string[]; resolveProject?: (folder: string) => Promise<string | null>; tailBytes?: number; windowBytes?: number } = {},
 ): SessionSource {

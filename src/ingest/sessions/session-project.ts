@@ -1,6 +1,5 @@
 import { realpathSync } from "node:fs";
 import { homedir } from "node:os";
-import { vibeopsHome } from "../../runtime/home.js";
 import { join, basename, dirname } from "node:path";
 import { and, eq, isNotNull, inArray, isNull } from "drizzle-orm";
 import { db } from "../../db/client.js";
@@ -177,7 +176,7 @@ export async function backfillSessionKnowledge(opts: {
   skipDirs?: string[];
   resolve?: (folder: string) => Promise<string | null>;
 } = {}): Promise<{ scanned: number; deleted: number; assigned: number }> {
-  const projectsDir = opts.projectsDir ?? join(vibeopsHome(), ".claude", "projects");
+  const projectsDir = opts.projectsDir ?? join(homedir(), ".claude", "projects");
   const sandboxDir = opts.sandboxDir ?? sandboxRoot();
   const skipDirs = opts.skipDirs ?? defaultSkipDirs();
   const resolve = opts.resolve ?? await loadSessionProjectResolver(sandboxDir);

@@ -1,7 +1,6 @@
 import { execFile } from "node:child_process";
 import { join, win32 } from "node:path";
 import { homedir } from "node:os";
-import { vibeopsHome } from "../runtime/home.js";
 import { promisify } from "node:util";
 import { readClaudeAccount, readCodexAccount } from "../system/agents.js";
 import { winCommand } from "./win-bin.js";
@@ -107,7 +106,7 @@ export async function mcpRegistration(
 ): Promise<McpRegStatus | undefined> {
   const cmd0 = config.agents[agentName]?.cmd?.[0];
   if (!cmd0) return undefined;
-  return mcpRegStatus(agentName, cmd0, opts.homeDir ?? vibeopsHome(), Date.now(), opts.fresh);
+  return mcpRegStatus(agentName, cmd0, opts.homeDir ?? homedir(), Date.now(), opts.fresh);
 }
 
 export type ProbeStatus = { ok: boolean; error?: string; spawnFailed?: boolean };
@@ -192,7 +191,7 @@ export async function runDoctor(
     const status: AgentDoctorStatus = {
       name, binary: binBasename(cmd0), probe, auth: checkAuth(cmd0, homeDir),
       ...(workRefused ? { workRefused } : {}),
-      mcp: await mcpRegStatus(name, cmd0, opts.homeDir ?? vibeopsHome(), now, opts.fresh),
+      mcp: await mcpRegStatus(name, cmd0, homeDir, now, opts.fresh),
       lastChecked: new Date(now).toISOString(),
     };
     cache.set(cacheKey(name, cmd0), { status, expiresAt: now + CACHE_TTL_MS });

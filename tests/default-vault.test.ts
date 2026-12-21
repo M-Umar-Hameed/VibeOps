@@ -45,11 +45,3 @@ test("resolveVaultPath: empty string setting falls back to default", async () =>
     await db.delete(settings).where(eq(settings.key, "obsidian.vault_path"));
   }
 });
-
-test("default vault paths follow VIBEOPS_HOME like the database and bootstrap do", async () => {
-  const { defaultProjectVaultPath } = await import("../src/ingest/vault-path.js");
-  const { vibeopsHome } = await import("../src/runtime/home.js");
-  expect(process.env.VIBEOPS_HOME).toBeTruthy();
-  expect(defaultVaultPath()).toBe(join(vibeopsHome(), ".vibeops", "vault"));
-  expect(defaultProjectVaultPath("p1")).toBe(join(vibeopsHome(), ".vibeops", "vaults", "p1"));
-});

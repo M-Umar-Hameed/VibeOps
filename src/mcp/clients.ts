@@ -1,6 +1,6 @@
 import { chmodSync, copyFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { homedir } from "node:os";
 import { dirname, join } from "node:path";
-import { vibeopsHome } from "../runtime/home.js";
 
 const CLIENTS = {
   cursor: {
@@ -26,7 +26,7 @@ export type InstallableClient = keyof typeof CLIENTS;
 export const INSTALLABLE_CLIENTS = Object.keys(CLIENTS) as InstallableClient[];
 
 export function buildMcpConfig(url: string, apiKey: string) {
-  const path = (c: InstallableClient) => join(vibeopsHome(), ...CLIENTS[c].rel);
+  const path = (c: InstallableClient) => join(homedir(), ...CLIENTS[c].rel);
   return {
     url,
     claudeCode: {
@@ -40,7 +40,7 @@ export function buildMcpConfig(url: string, apiKey: string) {
 }
 
 export function installClientConfig(
-  client: InstallableClient, url: string, apiKey: string, homeDir: string = vibeopsHome(),
+  client: InstallableClient, url: string, apiKey: string, homeDir: string = homedir(),
 ): { path: string; backedUp: boolean } {
   const spec = CLIENTS[client];
   if (!spec) throw new Error(`unknown client: ${client}`);
@@ -82,7 +82,7 @@ export function installClientConfig(
 // A drifted url or key (rotated, revoked, port moved) reads as false so the
 // caller can re-install, which a name-only check cannot detect.
 export function clientEntryCurrent(
-  client: InstallableClient, url: string, apiKey: string, homeDir: string = vibeopsHome(),
+  client: InstallableClient, url: string, apiKey: string, homeDir: string = homedir(),
 ): boolean {
   const spec = CLIENTS[client];
   const path = join(homeDir, ...spec.rel);
@@ -98,7 +98,7 @@ export function clientEntryCurrent(
 }
 
 // The url the client's existing vibeops entry points at, if any.
-export function clientEntryUrl(client: InstallableClient, homeDir: string = vibeopsHome()): string | undefined {
+export function clientEntryUrl(client: InstallableClient, homeDir: string = homedir()): string | undefined {
   try {
     const path = join(homeDir, ...CLIENTS[client].rel);
     const e = (JSON.parse(readFileSync(path, "utf-8")) as { mcpServers?: Record<string, { url?: unknown; httpUrl?: unknown }> }).mcpServers?.vibeops;

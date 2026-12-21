@@ -1,11 +1,11 @@
 import { existsSync } from "node:fs";
-import { vibeopsHome } from "../../runtime/home.js";
+import { homedir } from "node:os";
 import { join } from "node:path";
 import { fileHash } from "../../services/knowledge.js";
 import type { SessionSource, SessionDoc } from "./source.js";
 
 export function makeClaudeMemSource(
-  dbPath = join(vibeopsHome(), ".claude-mem", "claude-mem.db"),
+  dbPath = join(homedir(), ".claude-mem", "claude-mem.db"),
 ): SessionSource {
   return {
     source: "claude-mem",

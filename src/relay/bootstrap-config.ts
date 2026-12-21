@@ -1,6 +1,5 @@
 import { copyFileSync, existsSync, readFileSync, renameSync, unlinkSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
-import { vibeopsHome } from "../runtime/home.js";
 import { join } from "node:path";
 import { validateRelayConfig } from "./config.js";
 import type { RelayAgent, RelayConfig } from "./config.js";
@@ -10,7 +9,7 @@ import { ConflictError } from "../services/errors.js";
 type AgentEntry = Omit<RelayAgent, "cmd"> & { cmd?: string[] };
 
 export function relayConfigPath(): string {
-  return process.env.VIBEOPS_RELAY_CONFIG ?? join(vibeopsHome(), ".vibeops", "relay.json");
+  return process.env.VIBEOPS_RELAY_CONFIG ?? join(homedir(), ".vibeops", "relay.json");
 }
 
 let relayWriteGuard: () => boolean = () => false;
@@ -44,7 +43,7 @@ export function writeRelayConfig(cfg: unknown): RelayConfig {
 }
 
 function sandboxDir(): string {
-  return join(vibeopsHome(), ".vibeops", "sandbox");
+  return join(homedir(), ".vibeops", "sandbox");
 }
 
 import { getKnownModelsForAgent } from "./known-models.js";

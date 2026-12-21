@@ -12,7 +12,7 @@ import { searchKnowledge, getKnowledgeSource, upsertSourceDoc, listSessionDocs, 
 import { recallBlock } from "../services/recall.js";
 import { fenceUntrusted, UNTRUSTED_CLAUSE } from "../relay/prompts.js";
 import { latestHandoff } from "../services/handoff.js";
-import { ConflictError, ForbiddenError, NotFoundError, clientError } from "../services/errors.js";
+import { ConflictError, ForbiddenError, NotFoundError, clientError, publicMessage } from "../services/errors.js";
 import { listProjects, createProject, updateProjectRepo, gitInitProject, getProjectSettings, setProjectSetting, scanFolder, importProjects, deleteProject, normalizePath } from "../services/projects.js";
 import { clearProjectKnowledge } from "../services/knowledge.js";
 import { activeRunForProject, activeRunForTicket } from "../forge/runs.js";
@@ -279,7 +279,7 @@ app.patch("/projects/:id", requireAdmin, async (c) => {
     return c.json(await updateProjectRepo(c.req.param("id"), repoPath));
   } catch (e) {
     if (e instanceof NotFoundError || e instanceof ConflictError) throw e;
-    return c.json({ error: (e as Error).message }, 400);
+    return c.json({ error: publicMessage(e) }, 400);
   }
 });
 app.post("/projects/:id/git-init", requireAdmin, async (c) => c.json(await gitInitProject(c.req.param("id"))));
@@ -315,7 +315,7 @@ app.post("/projects/scan", requireAdmin, async (c) => {
   try {
     return c.json(await scanFolder(path));
   } catch (e) {
-    return c.json({ error: (e as Error).message }, 400);
+    return c.json({ error: publicMessage(e) }, 400);
   }
 });
 
@@ -327,7 +327,7 @@ app.post("/projects/import", requireAdmin, async (c) => {
   try {
     return c.json(await importProjects(items));
   } catch (e) {
-    return c.json({ error: (e as Error).message }, 400);
+    return c.json({ error: publicMessage(e) }, 400);
   }
 });
 
@@ -354,7 +354,7 @@ app.put("/projects/:id/settings/:key", requireAdmin, async (c) => {
     return c.json({ ok: true });
   } catch (e) {
     if (e instanceof NotFoundError) throw e;
-    return c.json({ error: (e as Error).message }, 400);
+    return c.json({ error: publicMessage(e) }, 400);
   }
 });
 
@@ -366,7 +366,7 @@ app.post("/sync/:projectId", requireAdmin, async (c) => {
       return syncProject(pid);
     }));
   } catch (e) {
-    return c.json({ error: (e as Error).message }, 400);
+    return c.json({ error: publicMessage(e) }, 400);
   }
 });
 
@@ -641,7 +641,7 @@ app.post("/relay/bootstrap", requireAdmin, async (c) => {
     return c.json({ config, added, removed });
   } catch (e) {
     // An existing relay.json that no longer loads: say so, rather than 500.
-    return c.json({ error: (e as Error).message }, 400);
+    return c.json({ error: publicMessage(e) }, 400);
   }
 });
 

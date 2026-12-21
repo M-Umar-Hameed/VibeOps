@@ -277,29 +277,32 @@ export async function startPipeline(
   agents.work.cmd = resolveIfCli(agents.work, workPick.model);
   agents.review.cmd = resolveIfCli(agents.review, reviewPick.model);
 
-  if (activeRuns().some((r) => r.ticketId === opts.ticketId)) {
-    throw new ConflictError(`ticket ${opts.ticketId} already has an active run`);
-  }
   const cap = resolveMaxActive(await getSetting("forge.maxActiveRuns"));
-  const active = activeRuns();
-  if (active.length >= cap) {
-    const occupying = active.map((r) => `${r.ticketId} (${r.stage})`).join(", ");
-    throw new ConflictError(
-      `concurrency cap reached: ${active.length}/${cap} runs active. In flight: ${occupying}. ` +
-      `Stop a run or wait for one to finish before starting another.`,
-    );
-  }
   const laneCap = resolveLaneMaxActive(await getSetting("forge.maxActivePerLane"), workPick.agent, config.agents);
-  if (Number.isFinite(laneCap)) {
-    const laneActive = active.filter((r) => parsePair(r.agents.work).agent === workPick.agent);
-    if (laneActive.length >= laneCap) {
-      const occupying = laneActive.map((r) => `${r.ticketId} (${r.stage})`).join(", ");
+  const assertRoom = () => {
+    if (activeRuns().some((r) => r.ticketId === opts.ticketId)) {
+      throw new ConflictError(`ticket ${opts.ticketId} already has an active run`);
+    }
+    const active = activeRuns();
+    if (active.length >= cap) {
+      const occupying = active.map((r) => `${r.ticketId} (${r.stage})`).join(", ");
       throw new ConflictError(
-        `lane concurrency cap reached for "${workPick.agent}": ${laneActive.length}/${laneCap} runs active. In flight: ${occupying}. ` +
+        `concurrency cap reached: ${active.length}/${cap} runs active. In flight: ${occupying}. ` +
         `Stop a run or wait for one to finish before starting another.`,
       );
     }
-  }
+    if (Number.isFinite(laneCap)) {
+      const laneActive = active.filter((r) => parsePair(r.agents.work).agent === workPick.agent);
+      if (laneActive.length >= laneCap) {
+        const occupying = laneActive.map((r) => `${r.ticketId} (${r.stage})`).join(", ");
+        throw new ConflictError(
+          `lane concurrency cap reached for "${workPick.agent}": ${laneActive.length}/${laneCap} runs active. In flight: ${occupying}. ` +
+          `Stop a run or wait for one to finish before starting another.`,
+        );
+      }
+    }
+  };
+  assertRoom();
 
   const ticket = await getTicket(opts.ticketId);
   const fastPath = parseFastPath(ticket.body ?? "");
@@ -337,9 +340,7 @@ export async function startPipeline(
   if (!disk.ok) throw new ConflictError(diskFullMessage(disk, minFreeBytes));
 
   // Re-check with no await before runs.set: concurrent starts all pass the check above.
-  if (activeRuns().some((r) => r.ticketId === opts.ticketId)) {
-    throw new ConflictError(`ticket ${opts.ticketId} already has an active run`);
-  }
+  assertRoom();
   const id = randomUUID();
   const runToken = randomUUID();
   // Stable per-run log path under ~/.vibeops/runs — NOT the sandbox (per-ticket and

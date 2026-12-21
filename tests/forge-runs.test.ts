@@ -528,10 +528,14 @@ describe("forge run manager", () => {
         ticketId: ticket.id, planAgent: "fake", workAgent: "fake", reviewAgent: "fake",
       });
       await waitForStage(runId, "review");
+      // The check's pid is on disk while it runs, so a boot after a crash can kill it.
+      await waitForFile(join(vibeopsHome(), ".vibeops", "runs", `${runId}.log.checks`), 10_000);
       expect(await stopRun(runId)).toBe(true);
       await awaitRun(runId);
       expect(getRunOutput(runId, 0)?.status).toBe("stopped");
-      expect((await waitForPersistedRun(runId)).cause).toBe("stopped");
+      const persisted = await waitForPersistedRun(runId);
+      expect(persisted.cause).toBe("stopped");
+      expect((await getTicket(ticket.id)).status).toBe("planned");
     });
   }, 15_000);
 

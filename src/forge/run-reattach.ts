@@ -1,4 +1,5 @@
-import { existsSync, openSync, readSync, fstatSync, closeSync } from "node:fs";
+import { existsSync, openSync, readSync, fstatSync, closeSync, readFileSync, rmSync } from "node:fs";
+import { killPidTree } from "../relay/invoke.js";
 import { startTimeReader } from "../runtime/proc-start.js";
 import { loadRelayConfig } from "../relay/config.js";
 import { db } from "../db/client.js";
@@ -70,6 +71,16 @@ function tailUntilExit(run: Run): Promise<void> {
   });
 }
 
+// Checks from a previous server have no reader left; their pipeline is gone.
+async function killOrphanChecks(file: string): Promise<void> {
+  try {
+    const [pid, started] = readFileSync(file, "utf-8").trim().split(" ");
+    const n = Number(pid);
+    if (n > 0 && started && pidAlive(n) && startTimeReader.read(n) === started) await killPidTree(n);
+  } catch { /* no checks recorded */ }
+  rmSync(file, { force: true });
+}
+
 export async function markInterruptedRuns(): Promise<string[]> {
   try {
     const rows = await db.select().from(forgeRuns).where(isNull(forgeRuns.finishedAt));
@@ -78,6 +89,7 @@ export async function markInterruptedRuns(): Promise<string[]> {
     for (const row of rows) {
       // A run THIS process still tracks is not a restart casualty; never touch it.
       if (runs.has(row.id)) continue;
+      if (row.logPath) await killOrphanChecks(`${row.logPath}.checks`);
       // Alive AND provably still our child: its CURRENT OS start time equals the
       // one persisted at spawn. A recycled pid is a different process with a
       // different start time -> mismatch -> falls through to interrupt. That guard

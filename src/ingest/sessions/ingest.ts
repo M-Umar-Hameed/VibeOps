@@ -7,6 +7,15 @@ import type { SessionSource } from "./source.js";
 import { compressSessionText } from "./compress.js";
 import { startJob, type JobCtx } from "../../services/jobs.js";
 
+// ponytail: a session doc past this keeps only its tail (the newest turns). One
+// huge transcript otherwise means thousands of chunk writes holding the embedded
+// database for seconds; raise it if long sessions need full recall.
+export const MAX_SESSION_DOC_CHARS = 2_000_000;
+const sessionText = (raw: string) => {
+  const t = compressSessionText(raw);
+  return t.length > MAX_SESSION_DOC_CHARS ? t.slice(-MAX_SESSION_DOC_CHARS) : t;
+};
+
 async function saveCursor(ref: string, c: { offset: number; size: number }) {
   await db.insert(sessionCursors).values({ sourceRef: ref, byteOffset: c.offset, fileSize: c.size })
     .onConflictDoUpdate({ target: sessionCursors.sourceRef, set: { byteOffset: c.offset, fileSize: c.size, updatedAt: new Date() } });
@@ -75,7 +84,7 @@ export async function ingestSessions(
       try {
         const results = await upsertSourceDocsBatched(
           "session",
-          changed.map((d) => ({ ref: d.ref, text: compressSessionText(d.text), contentHash: d.hash, projectId: d.projectId })),
+          changed.map((d) => ({ ref: d.ref, text: sessionText(d.text), contentHash: d.hash, projectId: d.projectId })),
           embedder,
           EMBED_BATCH,
           {
@@ -105,7 +114,7 @@ export async function ingestSessions(
       for (const doc of appends) {
         if (ctx?.cancelled) break;
         try {
-          const text = compressSessionText(doc.text);
+          const text = sessionText(doc.text);
           // ponytail: insert and cursor save are separate statements; a crash between them re-appends that delta once (duplicate chunks, never loss).
           if (text.trim()) { await appendSourceDoc("session", doc.ref, text, embedder, doc.hash, doc.projectId); r.indexed++; }
           else r.skipped++;

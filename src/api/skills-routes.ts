@@ -1,7 +1,7 @@
 import type { Hono } from "hono";
 import type { Actor } from "../db/schema.js";
 import { requireAdmin } from "./auth.js";
-import { ConflictError, NotFoundError } from "../services/errors.js";
+import { ConflictError, NotFoundError, publicMessage } from "../services/errors.js";
 import {
   addMarketplace, listMarketplaces, removeMarketplace,
   installSkill, uninstallSkill, listInstalled, listLocalSkillDirs,
@@ -23,7 +23,7 @@ export function registerSkillsRoutes(app: Hono<AppEnv>): void {
       return c.json(await installFromRegistry(source, name), 201);
     } catch (e) {
       if (e instanceof ConflictError || e instanceof NotFoundError) throw e;
-      return c.json({ error: (e as Error).message }, 400);
+      return c.json({ error: publicMessage(e) }, 400);
     }
   });
 
@@ -35,7 +35,7 @@ export function registerSkillsRoutes(app: Hono<AppEnv>): void {
     try {
       return c.json({ skills: await searchRegistry(q, { owner, limit }) });
     } catch (e) {
-      return c.json({ error: (e as Error).message }, 502);
+      return c.json({ error: publicMessage(e) }, 502);
     }
   });
 
@@ -46,7 +46,7 @@ export function registerSkillsRoutes(app: Hono<AppEnv>): void {
       const skills = await addMarketplace(url);
       return c.json({ url, skills });
     } catch (e) {
-      return c.json({ error: (e as Error).message }, 400);
+      return c.json({ error: publicMessage(e) }, 400);
     }
   });
 
@@ -66,7 +66,7 @@ export function registerSkillsRoutes(app: Hono<AppEnv>): void {
       return c.json(entry, 201);
     } catch (e) {
       if (e instanceof ConflictError || e instanceof NotFoundError) throw e;
-      return c.json({ error: (e as Error).message }, 400);
+      return c.json({ error: publicMessage(e) }, 400);
     }
   });
 

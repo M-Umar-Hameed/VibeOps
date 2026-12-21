@@ -2,7 +2,7 @@ import type { Context, Hono } from "hono";
 import { loadRelayConfig } from "../relay/config.js";
 import { requireAdmin } from "./auth.js";
 import { startCouncil, submitAnswers, resumeCouncil, stopCouncil, deleteCouncil, createTicketFromCouncil, getCouncil, getCouncilOutput, listCouncils } from "../council/runs.js";
-import { ConflictError, NotFoundError } from "../services/errors.js";
+import { ConflictError, NotFoundError, publicMessage } from "../services/errors.js";
 import type { Actor } from "../db/schema.js";
 
 type AppEnv = { Variables: { actor: Actor } };
@@ -32,7 +32,7 @@ export function registerCouncilRoutes(app: Hono<AppEnv>): void {
       return c.json(res, 201);
     } catch (e: any) {
       if (e instanceof ConflictError || e instanceof NotFoundError) throw e;
-      return c.json({ error: e.message }, 400);
+      return c.json({ error: publicMessage(e) }, 400);
     }
   });
 
@@ -44,7 +44,7 @@ export function registerCouncilRoutes(app: Hono<AppEnv>): void {
     try {
       return c.json(getCouncil(c.req.param("id")));
     } catch (e: any) {
-      return c.json({ error: e.message }, 404);
+      return c.json({ error: publicMessage(e) }, 404);
     }
   });
 
@@ -65,7 +65,7 @@ export function registerCouncilRoutes(app: Hono<AppEnv>): void {
       return c.json({ ok: true });
     } catch (e: any) {
       if (e instanceof ConflictError || e instanceof NotFoundError) throw e;
-      return c.json({ error: e.message }, 400);
+      return c.json({ error: publicMessage(e) }, 400);
     }
   });
 
@@ -75,7 +75,7 @@ export function registerCouncilRoutes(app: Hono<AppEnv>): void {
       return c.json({ ok: true });
     } catch (e: any) {
       if (e instanceof ConflictError || e instanceof NotFoundError) throw e;
-      return c.json({ error: e.message }, 400);
+      return c.json({ error: publicMessage(e) }, 400);
     }
   });
 
@@ -98,7 +98,7 @@ export function registerCouncilRoutes(app: Hono<AppEnv>): void {
       return c.json(ticket, 201);
     } catch (e: any) {
       if (e instanceof ConflictError || e instanceof NotFoundError) throw e;
-      return c.json({ error: e.message }, 400);
+      return c.json({ error: publicMessage(e) }, 400);
     }
   });
 }

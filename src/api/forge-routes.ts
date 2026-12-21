@@ -31,7 +31,7 @@ import { getTicket } from "../services/history.js";
 import { parseGateOverrides, parseExportTo } from "../forge/policy.js";
 import { addComment, listComments } from "../services/comments.js";
 import { listActors } from "../services/actors.js";
-import { ConflictError, NotFoundError } from "../services/errors.js";
+import { ConflictError, NotFoundError, publicMessage } from "../services/errors.js";
 import { deleteSetting, getSetting, setSetting } from "../services/settings.js";
 import { fetchCatalog } from "../chat/catalog.js";
 import { getKnownModelsForAgent } from "../relay/known-models.js";
@@ -123,7 +123,7 @@ export async function lastVerdict(ticketId: string, adminSet?: Set<string>): Pro
 }
 
 export function registerForgeRoutes(app: Hono<AppEnv>): void {
-  app.post("/forge/attachments", async (c) => {
+  app.post("/forge/attachments", requireAdmin, async (c) => {
     const { dataBase64, name } = await c.req.json().catch(() => ({}));
     if (typeof dataBase64 !== "string" || !dataBase64) return c.json({ error: "dataBase64 required" }, 400);
     const buf = Buffer.from(dataBase64, "base64");
@@ -181,7 +181,7 @@ export function registerForgeRoutes(app: Hono<AppEnv>): void {
         }
       } catch {}
       if (!config) {
-        return c.json({ error: (e as Error).message }, 400);
+        return c.json({ error: publicMessage(e) }, 400);
       }
     }
     return c.json(Object.entries(config.agents).map(([name, a]) => {
@@ -216,7 +216,7 @@ export function registerForgeRoutes(app: Hono<AppEnv>): void {
     try {
       config = forgeConfig();
     } catch (e) {
-      return c.json({ error: (e as Error).message }, 400);
+      return c.json({ error: publicMessage(e) }, 400);
     }
     return c.json(await runDoctor(config, { fresh }));
   });
@@ -319,7 +319,7 @@ export function registerForgeRoutes(app: Hono<AppEnv>): void {
       const p = await resolvePicks(forgeConfig(), { ticketId, planAgent: "auto", workAgent: "auto", reviewAgent: "auto" });
       return c.json({ plan: composite(p.planPick), work: composite(p.workPick), review: composite(p.reviewPick) });
     } catch (e) {
-      return c.json({ error: (e as Error).message }, 400);
+      return c.json({ error: publicMessage(e) }, 400);
     }
   });
 
@@ -352,7 +352,7 @@ export function registerForgeRoutes(app: Hono<AppEnv>): void {
       return c.json({ runId, doctorWarnings }, 201);
     } catch (e) {
       if (e instanceof ConflictError || e instanceof NotFoundError) throw e;
-      return c.json({ error: (e as Error).message }, 400);
+      return c.json({ error: publicMessage(e) }, 400);
     }
   });
 
@@ -465,7 +465,7 @@ export function registerForgeRoutes(app: Hono<AppEnv>): void {
       return c.json({ runId, doctorWarnings }, 201);
     } catch (e) {
       if (e instanceof ConflictError || e instanceof NotFoundError) throw e;
-      return c.json({ error: (e as Error).message }, 400);
+      return c.json({ error: publicMessage(e) }, 400);
     }
   });
 
@@ -746,7 +746,7 @@ export function registerForgeRoutes(app: Hono<AppEnv>): void {
       return c.json({ runId, doctorWarnings }, 201);
     } catch (e) {
       if (e instanceof ConflictError || e instanceof NotFoundError) throw e;
-      return c.json({ error: (e as Error).message }, 400);
+      return c.json({ error: publicMessage(e) }, 400);
     }
   });
 
@@ -786,7 +786,7 @@ export function registerForgeRoutes(app: Hono<AppEnv>): void {
     } catch (e) {
       if (prevStatus !== "in_progress") await updateTicket(actor.id, ticketId, ticket.version, { status: prevStatus }).catch(() => {});
       if (e instanceof ConflictError || e instanceof NotFoundError) throw e;
-      return c.json({ error: (e as Error).message }, 400);
+      return c.json({ error: publicMessage(e) }, 400);
     }
   });
 
@@ -896,7 +896,7 @@ export function registerForgeRoutes(app: Hono<AppEnv>): void {
       writeRelayConfig(cfg);
     } catch (e) {
       if (e instanceof ConflictError) throw e;
-      return c.json({ error: (e as Error).message }, 400);
+      return c.json({ error: publicMessage(e) }, 400);
     }
 
     return c.json({ name, roles: cfg.agents[name].roles, models: cfg.agents[name].models ?? [] });
@@ -938,7 +938,7 @@ export function registerForgeRoutes(app: Hono<AppEnv>): void {
       writeRelayConfig(cfg);
     } catch (e) {
       if (e instanceof ConflictError) throw e;
-      return c.json({ error: (e as Error).message }, 400);
+      return c.json({ error: publicMessage(e) }, 400);
     }
 
     if (keySetting === upstreamKeySetting(name)) {

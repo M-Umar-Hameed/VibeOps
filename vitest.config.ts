@@ -10,6 +10,7 @@ export default defineConfig({
   test: {
     include: ["tests/**/*.test.ts"],
     globalSetup: "tests/global-setup.ts",
+    setupFiles: ["tests/isolate-home.ts"],
     testTimeout: 30_000,
     fileParallelism: process.env.VIBEOPS_TEST_EMBEDDED !== "1",
   },

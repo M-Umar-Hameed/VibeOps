@@ -1,6 +1,6 @@
 import { describe, it, expect, afterEach } from "vitest";
 import { spawn } from "node:child_process";
-import { mkdtempSync, writeFileSync, appendFileSync } from "node:fs";
+import { mkdtempSync, writeFileSync, appendFileSync, existsSync } from "node:fs";
 import { randomUUID } from "node:crypto";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -57,6 +57,22 @@ afterEach(() => {
 });
 
 describe("forge boot reattach", () => {
+  it("kills a checks process left by a server that died mid-checks, never a recycled pid", async () => {
+    const orphan = sleeper();
+    const recycled = sleeper();
+    const logA = tmpLog(), logB = tmpLog();
+    writeFileSync(`${logA}.checks`, `${orphan} ${startTimeReader.read(orphan)}`);
+    writeFileSync(`${logB}.checks`, `${recycled} not-its-start-time`);
+    await insertRow({ pid: null, logPath: logA, runToken: randomUUID(), procStartedAt: null });
+    await insertRow({ pid: null, logPath: logB, runToken: randomUUID(), procStartedAt: null });
+
+    await markInterruptedRuns();
+
+    await poll(() => !pidAlive(orphan));
+    expect(pidAlive(recycled)).toBe(true);
+    expect(existsSync(`${logA}.checks`)).toBe(false);
+  });
+
   it("live pid + matching start time: reattached via the real OS reader, output continues from the log", async () => {
     const pid = sleeper();                          // real live child
     const started = startTimeReader.read(pid);      // real reader; must be non-null on this platform

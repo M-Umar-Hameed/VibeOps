@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import { publicMessage } from "./errors.js";
 
 export type JobState = "queued" | "running" | "done" | "failed" | "cancelled";
 export type JobProgress = { phase?: string; done?: number | null; total?: number | null };
@@ -73,7 +74,7 @@ export function startJob<T>(
       settle(job.cancelRequested ? "cancelled" : "done");
       return result;
     } catch (e) {
-      settle("failed", (e as Error).message);
+      settle("failed", publicMessage(e));
       throw e;
     } finally {
       settlers.delete(job.id);

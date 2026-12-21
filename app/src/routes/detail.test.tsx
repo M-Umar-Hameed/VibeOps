@@ -5,12 +5,13 @@ import { StaleVersionError } from "../api/errors.js";
 
 const update = vi.fn();
 vi.mock("../api/tickets.js", () => ({ tickets: {
-  get: vi.fn(async () => ({ id: "t1", title: "T", body: "b", status: "open", priority: "normal", assigneeId: null, version: 1 })),
+  get: vi.fn(async () => ({ id: "t1", projectId: "p1", title: "T", body: "b", status: "open", priority: "normal", assigneeId: null, version: 1 })),
   update: (...a: any[]) => update(...a),
 } }));
 vi.mock("../api/comments.js", () => ({ comments: { list: vi.fn(async () => []), add: vi.fn() } }));
 vi.mock("../api/history.js", () => ({ history: { get: vi.fn(async () => []) } }));
 vi.mock("../api/actors.js", () => ({ actors: { list: vi.fn(async () => []) } }));
+vi.mock("../api/projects.js", () => ({ projects: { list: vi.fn(async () => [{ id: "p1", key: "P1", name: "Alpha Project" }]) } }));
 vi.mock("@tanstack/react-router", () => ({ Link: (p: any) => <a onClick={p.onClick}>{p.children}</a> }));
 
 import { DetailScreen } from "./detail.js";
@@ -110,4 +111,9 @@ test("The status select follows a status changed elsewhere", async () => {
   (tickets.get as any).mockResolvedValueOnce({ id: "t1", title: "T", body: "b", status: "in_progress", priority: "normal", assigneeId: null, version: 2 });
   await qc.invalidateQueries({ queryKey: ["ticket"] });
   await waitFor(() => expect((screen.getByRole("combobox") as HTMLSelectElement).value).toBe("in_progress"));
+});
+
+test("The project shows by name, not id", async () => {
+  render(wrap(<DetailScreen id="t1" />));
+  await waitFor(() => expect(screen.getByText("Alpha Project")).toBeInTheDocument());
 });

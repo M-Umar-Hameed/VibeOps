@@ -5,6 +5,7 @@ import { tickets } from "../api/tickets.js";
 import { comments } from "../api/comments.js";
 import { history } from "../api/history.js";
 import { actors } from "../api/actors.js";
+import { projects } from "../api/projects.js";
 import { StaleVersionError } from "../api/errors.js";
 import { system } from "../api/system.js";
 import { api } from "../lib/api.js";
@@ -20,6 +21,7 @@ export function DetailScreen({ id }: { id: string }) {
   const hq = useQuery({ queryKey: ["history", id], queryFn: () => history.get(id) });
   const cq = useQuery({ queryKey: ["comments", id], queryFn: () => comments.list(id) });
   const aq = useQuery({ queryKey: ["actors"], queryFn: actors.list });
+  const pq = useQuery({ queryKey: ["projects"], queryFn: projects.list });
   const metricsQ = useQuery({ queryKey: ["systemMetrics"], queryFn: system.getMetrics });
   
   const actorName = (aid: string) => aq.data?.find((a) => a.id === aid)?.name ?? aid;
@@ -172,7 +174,7 @@ export function DetailScreen({ id }: { id: string }) {
               <span className="material-symbols-outlined text-on-surface-variant text-base">category</span>
               <div className="flex flex-col">
                 <span className="font-code-sm text-[11px] text-on-surface-variant uppercase opacity-50">Project</span>
-                <span className="font-body-sm text-on-surface">{t.projectId}</span>
+                <span className="font-body-sm text-on-surface">{pq.data?.find((p) => p.id === t.projectId)?.name ?? t.projectId}</span>
               </div>
             </div>
           </div>

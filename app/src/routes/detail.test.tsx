@@ -62,3 +62,14 @@ test("planned and review tickets show their real status in the select", async ()
   await waitFor(() => screen.getByText("T"));
   expect((screen.getByRole("combobox") as HTMLSelectElement).value).toBe("review");
 });
+
+test("A failed comment post shows the reason inline and keeps the text", async () => {
+  const { comments } = await import("../api/comments.js");
+  (comments.add as any).mockRejectedValueOnce(new Error("body must be a string"));
+  render(wrap(<DetailScreen id="t1" />));
+  await waitFor(() => screen.getByText("T"));
+  fireEvent.change(screen.getByPlaceholderText(/Comment/), { target: { value: "hello" } });
+  fireEvent.click(screen.getByRole("button", { name: "Post Update" }));
+  await waitFor(() => expect(screen.getByRole("alert")).toHaveTextContent("body must be a string"));
+  expect((screen.getByPlaceholderText(/Comment/) as HTMLTextAreaElement).value).toBe("hello");
+});

@@ -45,6 +45,7 @@ export function DetailScreen({ id }: { id: string }) {
     mutationFn: () => comments.add(id, comment),
     onSuccess: () => { setComment(""); qc.invalidateQueries({ queryKey: ["comments", id] }); qc.invalidateQueries({ queryKey: ["history", id] }); },
   });
+  const commentError = addComment.isError && addComment.error instanceof Error ? addComment.error.message : undefined;
 
   const verifyTicket = useMutation({
     mutationFn: () => api.post(`/tickets/${id}/verify`),
@@ -204,6 +205,7 @@ export function DetailScreen({ id }: { id: string }) {
               value={comment}
               onChange={(e) => setComment(e.target.value)}
             ></textarea>
+            {commentError && <p role="alert" className="text-error text-xs mt-1">{commentError}</p>}
             <div className="absolute bottom-1.5 right-1.5 flex gap-2">
               <button 
                 className="px-4 py-1.5 bg-primary text-on-primary font-bold text-sm rounded transition-transform active:scale-95 shadow-[0_0_15px_rgba(0,219,233,0.3)] disabled:opacity-50 disabled:cursor-not-allowed cursor-pointer"

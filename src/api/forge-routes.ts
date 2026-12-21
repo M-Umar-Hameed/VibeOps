@@ -142,7 +142,7 @@ export function registerForgeRoutes(app: Hono<AppEnv>): void {
 
   app.get("/forge/attachments/:file", requireAdmin, async (c) => {
     const file = c.req.param("file");
-    const m = ATTACHMENT_FILE_RE.exec(file);
+    const m = file.match(ATTACHMENT_FILE_RE);
     if (!m) return c.notFound();
     const dir = resolve(attachmentsDir());
     const abs = resolve(dir, file);

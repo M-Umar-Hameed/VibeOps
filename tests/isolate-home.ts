@@ -1,5 +1,5 @@
 import { existsSync, mkdirSync, mkdtempSync, symlinkSync } from "node:fs";
-import { tmpdir, userInfo } from "node:os";
+import { userInfo } from "node:os";
 import { join, resolve, sep } from "node:path";
 
 // Every test process runs against a throwaway HOME/USERPROFILE so nothing reads
@@ -12,7 +12,11 @@ function isolateHome(): void {
   const real = norm(userInfo().homedir);
   const isReal = (v: string | undefined) => !v || norm(v) === real;
   if (isReal(process.env.HOME) || isReal(process.env.USERPROFILE)) {
-    const home = mkdtempSync(join(tmpdir(), "vibeops-test-home-"));
+    // Not under os.tmpdir(): the relay firewall allows writes under temp, so a
+    // home there makes ~/.ssh and ~/.bashrc writes look harmless to its tests.
+    const root = join(userInfo().homedir, ".cache", "vibeops-test-homes");
+    mkdirSync(root, { recursive: true });
+    const home = mkdtempSync(join(root, "home-"));
     // The embedding model weights are a public download cache; link it rather
     // than download ~25 MB into every throwaway home.
     const models = join(userInfo().homedir, ".vibeops", "models");

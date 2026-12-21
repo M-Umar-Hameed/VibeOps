@@ -104,6 +104,7 @@ export function PlatformIntegrationCard({ id, title, subtitle, icon, borderColor
               </div>
             ))}
             
+            {saveMutation.error && <p className="text-error text-xs">{saveMutation.error.message}</p>}
             <button 
               onClick={() => saveMutation.mutate()}
               disabled={saveMutation.isPending || !fields.every(f => !!values[f.key])}

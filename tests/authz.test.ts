@@ -190,6 +190,9 @@ test("wrong-but-present key still hits the rate limiter after 20 failures", asyn
   }
   const limited = await app.request("/system/logs", { headers: badH });
   expect(limited.status).toBe(429);
+  const retryAfter = Number(limited.headers.get("Retry-After"));
+  expect(retryAfter).toBeGreaterThan(0);
+  expect(retryAfter).toBeLessThanOrEqual(60);
   expect(await limited.text()).toBe("Too Many Requests");
 });
 

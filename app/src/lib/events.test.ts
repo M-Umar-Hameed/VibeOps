@@ -67,3 +67,16 @@ test("jobs are invalidated on stream open and on every event type", async () => 
   for (const t of ["run.stage", "run.settled", "ticket.changed"]) FakeES.last!.emit(t);
   expect(jobCalls()).toBe(4);
 });
+
+test("ticket.changed and stream (re)open refresh the open ticket detail and board", async () => {
+  setEventSourceImpl(FakeES as any);
+  const qc = new QueryClient();
+  const spy = vi.spyOn(qc, "invalidateQueries");
+  await startEventStream(qc);
+  const keys = () => spy.mock.calls.map((c) => JSON.stringify((c[0] as any).queryKey));
+  FakeES.last!.onopen?.();
+  expect(keys()).toEqual(expect.arrayContaining([JSON.stringify(["tickets"]), JSON.stringify(["ticket"])]));
+  spy.mockClear();
+  FakeES.last!.emit("ticket.changed");
+  expect(keys()).toEqual(expect.arrayContaining([JSON.stringify(["ticket"]), JSON.stringify(["history"]), JSON.stringify(["tickets"])]));
+});

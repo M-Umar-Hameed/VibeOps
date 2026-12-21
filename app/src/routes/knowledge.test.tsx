@@ -470,3 +470,50 @@ test("sessions list pages at 50 per page after filtering", async () => {
   expect(screen.getAllByText(/^sess-11/)).toHaveLength(10);
   expect(screen.queryByRole("button", { name: "Next" })).toBeNull();
 });
+
+test("clearing a note title sends the empty title so it is removed", async () => {
+  notesList.mockResolvedValue([{ ...note, title: "Old title" }]);
+  render(wrap(<KnowledgeScreen />));
+  fireEvent.click(await screen.findByText("Old title"));
+  fireEvent.change(await screen.findByDisplayValue("Old title"), { target: { value: "" } });
+  fireEvent.click(screen.getByText("Save"));
+  await waitFor(() => expect(notesUpdate).toHaveBeenCalledWith("n1", 1, { title: "", body: note.body }));
+});
+
+test("a failing note edit shows the error instead of doing nothing", async () => {
+  notesList.mockResolvedValue([note]);
+  notesUpdate.mockRejectedValueOnce(new Error("title exceeds 500 characters"));
+  render(wrap(<KnowledgeScreen />));
+  fireEvent.click(await screen.findByText("First line"));
+  fireEvent.click(screen.getByText("Save"));
+  expect(await screen.findByText("title exceeds 500 characters")).toBeInTheDocument();
+});
+
+test("a failing save from the side panel shows the error", async () => {
+  notesSave.mockRejectedValueOnce(new Error("refId must be a uuid"));
+  render(wrap(<KnowledgeScreen />));
+  fireEvent.change(screen.getByPlaceholderText("Enter markdown note..."), { target: { value: "panel note" } });
+  fireEvent.click(screen.getByText("Write to Vault"));
+  expect(await screen.findByText("refId must be a uuid")).toBeInTheDocument();
+});
+
+test("a failed search or graph load shows the error, not the empty state", async () => {
+  knowledgeSearch.mockRejectedValue(new Error("cannot reach server: Failed to fetch"));
+  apiFetch.mockRejectedValue(new Error("graph failed: 500"));
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  render(<QueryClientProvider client={client}><KnowledgeScreen /></QueryClientProvider>);
+  fireEvent.change(screen.getByPlaceholderText(/Search Obsidian Vault/i), { target: { value: "x" } });
+  fireEvent.click(screen.getByText("Scan"));
+  expect(await screen.findByText("cannot reach server: Failed to fetch")).toBeInTheDocument();
+  expect(screen.queryByText(/Knowledge is your centralized graph/)).toBeNull();
+  fireEvent.click(screen.getByText("Graph"));
+  expect(await screen.findByText("graph failed: 500")).toBeInTheDocument();
+});
+
+test("closed side panels are inert so keyboard focus cannot land in them", async () => {
+  render(wrap(<KnowledgeScreen />));
+  const textarea = screen.getByPlaceholderText("Enter markdown note...");
+  expect(textarea.closest("[inert]")).not.toBeNull();
+  fireEvent.click(screen.getByTitle("Save Note"));
+  await waitFor(() => expect(textarea.closest("[inert]")).toBeNull());
+});

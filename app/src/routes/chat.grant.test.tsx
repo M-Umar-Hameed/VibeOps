@@ -129,3 +129,48 @@ test("Deny sends no grant request but sends the deny message, then hides the but
     expect(screen.getByText("Denied on https://github.com")).toBeInTheDocument();
   });
 });
+
+const refusal = (id: string) => ({
+  id, role: "assistant", body: "refused",
+  toolCalls: [{ name: "browser_act", input: {}, summary: "refused", grantOrigin: "https://github.com" }],
+  createdAt: "2026-08-20T00:00:01Z",
+});
+
+// An "Allow once" grant is single use, so the same origin is refused again on a
+// later turn. That new refusal must offer the buttons again instead of reusing
+// the earlier decision, or the owner can never grant it from chat a second time.
+// Only the latest message carries buttons: older undecided prompts are stale.
+test("a later refusal of an already-decided origin offers the buttons again; older prompts do not", async () => {
+  let messages: any[] = [refusal("m1")];
+  apiFetch.mockImplementation(async (path: string, opts?: any) => {
+    if (path === "/chat/sessions" && opts?.method === "GET") return [session];
+    if (path === "/chat/models") return [];
+    if (path === "/chat/sessions/s1" && opts?.method === "GET") return { session, messages };
+    if (path === "/browser/grants/once") return { ok: true };
+    if (path === "/chat/sessions/s1/messages" && opts?.method === "POST") {
+      messages = [refusal("m1"), { id: "u2", role: "user", body: "continue", createdAt: "2026-08-20T00:00:02Z" }, refusal("m3")];
+      return { ok: true };
+    }
+    if (path?.startsWith("/chat/sessions/s1/output")) return { chunk: "", next: 0, status: "idle" };
+    return {};
+  });
+  await openChat();
+
+  fireEvent.click(await screen.findByRole("button", { name: "Allow once" }));
+  await waitFor(() => expect(screen.getByText("Allowed once on https://github.com")).toBeInTheDocument());
+  await waitFor(() => expect(screen.getAllByTestId("tool-trace")).toHaveLength(2), { timeout: 5000 });
+  expect(screen.getAllByRole("button", { name: "Allow once" })).toHaveLength(1);
+});
+
+test("an undecided prompt on an older message shows no buttons", async () => {
+  apiFetch.mockImplementation(async (path: string, opts?: any) => {
+    if (path === "/chat/sessions" && opts?.method === "GET") return [session];
+    if (path === "/chat/models") return [];
+    if (path === "/chat/sessions/s1" && opts?.method === "GET") return { session, messages: [refusal("m1"), { id: "u2", role: "user", body: "moving on", createdAt: "2026-08-20T00:00:02Z" }] };
+    if (path?.startsWith("/chat/sessions/s1/output")) return { chunk: "", next: 0, status: "idle" };
+    return {};
+  });
+  await openChat();
+  await screen.findByText("moving on");
+  expect(screen.queryByRole("button", { name: "Allow once" })).toBeNull();
+});

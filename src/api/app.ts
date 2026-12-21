@@ -12,7 +12,7 @@ import { searchKnowledge, getKnowledgeSource, upsertSourceDoc, listSessionDocs, 
 import { recallBlock } from "../services/recall.js";
 import { fenceUntrusted, UNTRUSTED_CLAUSE } from "../relay/prompts.js";
 import { latestHandoff } from "../services/handoff.js";
-import { AuthError, ConflictError, ForbiddenError, NotFoundError, StaleVersionError } from "../services/errors.js";
+import { AuthError, ConflictError, ForbiddenError, NotFoundError, StaleVersionError, ValidationError } from "../services/errors.js";
 import { listProjects, createProject, updateProjectRepo, gitInitProject, getProjectSettings, setProjectSetting, scanFolder, importProjects, deleteProject, normalizePath } from "../services/projects.js";
 import { clearProjectKnowledge } from "../services/knowledge.js";
 import { activeRunForProject, activeRunForTicket } from "../forge/runs.js";
@@ -56,6 +56,14 @@ app.onError((err, c) => {
   if (err instanceof ForbiddenError) return c.json({ error: err.message }, 403);
   if (err instanceof NotFoundError) return c.json({ error: err.message }, 404);
   if (err instanceof ConflictError) return c.json({ error: err.message }, 409);
+  // Client input the database rejects (malformed uuid/enum, NUL byte, missing
+  // required value, unknown referenced id) is a 400, not a server fault.
+  const pg = err as { code?: unknown; message?: string; cause?: { code?: unknown; message?: string } };
+  const pgCode = String(pg.code ?? pg.cause?.code ?? "");
+  if (/^22|^2350[23]$/.test(pgCode)) {
+    return c.json({ error: `invalid input: ${pg.cause?.message ?? pg.message}` }, 400);
+  }
+  if (err instanceof ValidationError) return c.json({ error: err.message }, 400);
   const errorId = randomUUID().slice(0, 8);
   try {
     const e = err as Error & { cause?: unknown };
@@ -74,6 +82,9 @@ app.onError((err, c) => {
 });
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+// Settings hold keys, paths and small JSON blobs; the cap keeps one write far
+// below the size that faults the embedded database.
+const SETTING_VALUE_MAX = 100_000;
 
 const BAD_JSON = Symbol("bad json");
 async function jsonBody(c: Context): Promise<unknown> {
@@ -154,22 +165,37 @@ app.get("/events", (c) =>
 app.post("/tickets", async (c) => {
   const body = await jsonBody(c);
   if (body === BAD_JSON) return c.json({ error: "invalid JSON body" }, 400);
-  const { projectId, title, body: ticketBody } = (body ?? {}) as { projectId?: unknown; title?: unknown; body?: unknown };
+  const { projectId, title } = (body ?? {}) as { projectId?: unknown; title?: unknown };
   if (typeof projectId !== "string" || !UUID.test(projectId)) {
     return c.json({ error: "projectId must be a uuid" }, 400);
   }
-  if (typeof title !== "string" || !title.trim()) {
-    return c.json({ error: "title required" }, 400);
-  }
-  if (ticketBody !== undefined && typeof ticketBody !== "string") {
-    return c.json({ error: "body must be a string" }, 400);
-  }
+  if (typeof title !== "string") return c.json({ error: "title required" }, 400);
+  const invalid = ticketFieldError(body as Record<string, unknown>);
+  if (invalid) return c.json({ error: invalid }, 400);
   return c.json(await createTicket(c.get("actor").id, body as { projectId: string; title: string }), 201);
 });
 
+// Type checks the database would otherwise coerce ("42" title, blank title) or
+// throw on as a 500 (non-boolean requiresVerification). Enum/uuid values are
+// left to the database; onError maps its rejection to a 400.
+const TITLE_MAX = 1000;
+function ticketFieldError(b: Record<string, unknown>): string | null {
+  if (b.title !== undefined && (typeof b.title !== "string" || !b.title.trim())) return "title required";
+  if (typeof b.title === "string" && b.title.length > TITLE_MAX) return `title must be at most ${TITLE_MAX} characters`;
+  if (b.body !== undefined && typeof b.body !== "string") return "body must be a string";
+  if (b.requiresVerification !== undefined && typeof b.requiresVerification !== "boolean") return "requiresVerification must be a boolean";
+  if (b.assigneeId !== undefined && b.assigneeId !== null && typeof b.assigneeId !== "string") return "assigneeId must be a string or null";
+  return null;
+}
+
 app.patch("/tickets/:id", async (c) => {
-  const { expectedVersion, ...patch } = await c.req.json();
-  const t = await updateTicket(c.get("actor").id, c.req.param("id"), expectedVersion, patch);
+  const parsed = await jsonBody(c);
+  if (parsed === BAD_JSON || typeof parsed !== "object" || parsed === null) return c.json({ error: "invalid JSON body" }, 400);
+  const { expectedVersion, ...patch } = parsed as Record<string, unknown>;
+  if (!Number.isInteger(expectedVersion)) return c.json({ error: "expectedVersion required" }, 400);
+  const invalid = ticketFieldError(patch);
+  if (invalid) return c.json({ error: invalid }, 400);
+  const t = await updateTicket(c.get("actor").id, c.req.param("id"), expectedVersion as number, patch);
   return c.json(t);
 });
 
@@ -184,6 +210,8 @@ app.post("/tickets/:id/comments", async (c) => {
   if (kind !== undefined && !COMMENT_KINDS.includes(kind)) {
     return c.json({ error: "kind must be comment|plan|report|review" }, 400);
   }
+  // Type only: the relay posts model output verbatim and must not fail on an empty one.
+  if (typeof body !== "string") return c.json({ error: "body must be a string" }, 400);
   // The close-gate already ignores non-admin verification comments; blocking
   // them here too keeps members from posting misleading gate-shaped noise.
   if (kind === "verification" && c.get("actor").role !== "admin") {
@@ -324,8 +352,9 @@ app.get("/projects/:id/settings", requireAdmin, async (c) => {
 });
 
 app.put("/projects/:id/settings/:key", requireAdmin, async (c) => {
-  const { value } = await c.req.json();
+  const { value } = await c.req.json().catch(() => ({}));
   if (typeof value !== "string") return c.json({ error: "value must be a string" }, 400);
+  if (value.length > SETTING_VALUE_MAX) return c.json({ error: `value exceeds ${SETTING_VALUE_MAX} characters` }, 400);
   try {
     await setProjectSetting(c.req.param("id"), c.req.param("key"), value);
     if (c.req.param("key") === "vault.path") void rescanProjectVaults();
@@ -368,29 +397,44 @@ app.post("/actors", requireAdmin, async (c) => {
   return c.json({ actor: { id: actor.id, name: actor.name, kind: actor.kind, role: actor.role }, apiKey }, 201);
 });
 
-app.post("/actors/:id/revoke", requireAdmin, async (c) => c.json(await revokeActor(c.req.param("id"))));
+app.post("/actors/:id/revoke", requireAdmin, async (c) => {
+  // Revoking the key making the request locks its holder out on the spot, and
+  // for the only admin there is no way back short of minting a key on the host.
+  if (c.req.param("id") === c.get("actor").id) return c.json({ error: "cannot revoke the key you are signed in with" }, 409);
+  return c.json(await revokeActor(c.req.param("id")));
+});
 
 app.post("/notes", async (c) => {
   const parsed = await jsonBody(c);
   if (parsed === BAD_JSON) return c.json({ error: "invalid JSON body" }, 400);
   const { body, scope, refId, title } = (parsed ?? {}) as { body?: any; scope?: any; refId?: any; title?: any };
-  return c.json(await saveNote(c.get("actor").id, { body, scope, refId, title }), 201);
+  if (typeof body !== "string" || !body.trim()) return c.json({ error: "body required" }, 400);
+  if (!["global", "project", "ticket"].includes(scope)) return c.json({ error: "scope must be global|project|ticket" }, 400);
+  if (scope !== "global" && (typeof refId !== "string" || !UUID.test(refId))) return c.json({ error: "refId must be a uuid" }, 400);
+  if (title != null && typeof title !== "string") return c.json({ error: "title must be a string" }, 400);
+  return c.json(await saveNote(c.get("actor").id, { body, scope, refId: scope === "global" ? undefined : refId, title: title ?? undefined }), 201);
 });
+const NOTES_LIST_MAX = 100;
 app.get("/notes", async (c) => {
   const scope = c.req.query("scope");
   if (scope && !["global", "project", "ticket"].includes(scope)) {
     return c.json({ error: "invalid scope" }, 400);
   }
+  const n = Number(c.req.query("limit"));
   return c.json(await listNotes({
     scope: scope as never, refId: c.req.query("refId"),
-    limit: Number(c.req.query("limit")) || undefined,
+    limit: Number.isFinite(n) && n > 0 ? Math.min(Math.floor(n), NOTES_LIST_MAX) : undefined,
   }));
 });
 app.get("/notes/:id", async (c) => c.json(await getNote(c.req.param("id"))));
 app.patch("/notes/:id", async (c) => {
-  const { expectedVersion, title, body } = await c.req.json();
+  const parsed = await jsonBody(c);
+  if (parsed === BAD_JSON) return c.json({ error: "invalid JSON body" }, 400);
+  const { expectedVersion, title, body } = (parsed ?? {}) as { expectedVersion?: unknown; title?: unknown; body?: unknown };
   const v = Number(expectedVersion);
   if (!Number.isInteger(v)) return c.json({ error: "expectedVersion required" }, 400);
+  if (title !== undefined && typeof title !== "string") return c.json({ error: "title must be a string" }, 400);
+  if (body !== undefined && (typeof body !== "string" || !body.trim())) return c.json({ error: "body must be a non-empty string" }, 400);
   return c.json(await updateNote(c.get("actor").id, c.req.param("id"), v, { title, body }));
 });
 app.delete("/notes/:id", async (c) => {
@@ -525,7 +569,11 @@ app.get("/recall", async (c) => {
 
 app.get("/settings/:key", requireAdmin, async (c) => c.json({ value: await getSetting(c.req.param("key")) }));
 app.patch("/settings/:key", requireAdmin, async (c) => {
-  const { value } = await c.req.json();
+  const parsed = await jsonBody(c);
+  if (parsed === BAD_JSON) return c.json({ error: "invalid JSON body" }, 400);
+  const { value } = (parsed ?? {}) as { value?: unknown };
+  if (typeof value !== "string") return c.json({ error: "value must be a string" }, 400);
+  if (value.length > SETTING_VALUE_MAX) return c.json({ error: `value exceeds ${SETTING_VALUE_MAX} characters` }, 400);
   await setSetting(c.req.param("key"), value);
   return c.json({ ok: true });
 });

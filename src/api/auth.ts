@@ -39,6 +39,7 @@ export const auth = createMiddleware<{ Variables: { actor: Actor } }>(async (c, 
 
   const fail = failures.get(bucket);
   if (fail && fail.until > now && fail.count >= MAX_FAILURES) {
+    c.header("Retry-After", String(Math.ceil((fail.until - now) / 1000)));
     return c.text("Too Many Requests", 429);
   }
   if (fail && fail.until <= now) failures.delete(bucket);

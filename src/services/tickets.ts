@@ -35,7 +35,7 @@ export async function createTicket(
   },
   executor: Executor = db,
 ): Promise<Ticket> {
-  return executor.transaction(async (tx) => {
+  const created = await executor.transaction(async (tx) => {
     const [proj] = await tx.select({ id: projects.id }).from(projects)
       .where(eq(projects.id, input.projectId)).limit(1);
     if (!proj) throw new NotFoundError(`project not found: ${input.projectId}`);
@@ -51,6 +51,8 @@ export async function createTicket(
     });
     return ticket;
   });
+  emitEvent("ticket.changed", { id: created.id, status: created.status });
+  return created;
 }
 
 export async function updateTicket(

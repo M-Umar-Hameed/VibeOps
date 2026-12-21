@@ -1,6 +1,6 @@
 import { eq, asc, desc } from "drizzle-orm";
 import { db } from "../db/client.js";
-import { chatSessions, chatMessages, type ChatSession, type ChatMessage } from "../db/schema.js";
+import { chatSessions, chatMessages, projects, type ChatSession, type ChatMessage } from "../db/schema.js";
 
 export async function createSession(title?: string, model = "sonnet", projectId?: string | null): Promise<ChatSession> {
   const [row] = await db.insert(chatSessions).values({
@@ -25,6 +25,12 @@ export async function getSession(id: string): Promise<ChatSession | undefined> {
   if (!UUID_RE.test(id)) return undefined;
   const [row] = await db.select().from(chatSessions).where(eq(chatSessions.id, id)).limit(1);
   return row;
+}
+
+export async function projectExists(id: string): Promise<boolean> {
+  if (!UUID_RE.test(id)) return false;
+  const [row] = await db.select({ id: projects.id }).from(projects).where(eq(projects.id, id)).limit(1);
+  return !!row;
 }
 
 export async function getMessages(sessionId: string): Promise<ChatMessage[]> {

@@ -5,12 +5,13 @@ import { StaleVersionError } from "../api/errors.js";
 
 const update = vi.fn();
 vi.mock("../api/tickets.js", () => ({ tickets: {
-  get: vi.fn(async () => ({ id: "t1", title: "T", body: "b", status: "open", priority: "normal", assigneeId: null, version: 1 })),
+  get: vi.fn(async () => ({ id: "t1", projectId: "p1", title: "T", body: "b", status: "open", priority: "normal", assigneeId: null, version: 1 })),
   update: (...a: any[]) => update(...a),
 } }));
 vi.mock("../api/comments.js", () => ({ comments: { list: vi.fn(async () => []), add: vi.fn() } }));
 vi.mock("../api/history.js", () => ({ history: { get: vi.fn(async () => []) } }));
 vi.mock("../api/actors.js", () => ({ actors: { list: vi.fn(async () => []) } }));
+vi.mock("../api/projects.js", () => ({ projects: { list: vi.fn(async () => [{ id: "p1", key: "P1", name: "Alpha Project" }]) } }));
 vi.mock("@tanstack/react-router", () => ({ Link: (p: any) => <a onClick={p.onClick}>{p.children}</a> }));
 
 import { DetailScreen } from "./detail.js";
@@ -18,7 +19,7 @@ import { SELECTED_TICKET_KEY } from "./forge/types.js";
 const wrap = (ui: any) => <QueryClientProvider client={new QueryClient()}>{ui}</QueryClientProvider>;
 
 test("Changing status auto-saves with expectedVersion; a 409 shows the banner and keeps the edit", async () => {
-  update.mockRejectedValueOnce(new StaleVersionError("stale"));
+  update.mockRejectedValueOnce(new StaleVersionError("stale version: expected 1, actual 2"));
   render(wrap(<DetailScreen id="t1" />));
   await waitFor(() => screen.getByText("T"));
   // Status select auto-saves on change (no separate Save button in this UI).
@@ -43,4 +44,76 @@ test("Post Update sits in a sticky bar outside the comments list", async () => {
   const btn = screen.getByRole("button", { name: "Post Update" });
   expect(btn.closest(".sticky")).not.toBeNull();
   expect(btn.closest(".sticky")?.contains(screen.getByPlaceholderText(/Comment/))).toBe(true);
+});
+
+test("A non-version 409 shows the server reason and reverts the status select", async () => {
+  update.mockRejectedValueOnce(new StaleVersionError("verification required before close"));
+  render(wrap(<DetailScreen id="t1" />));
+  await waitFor(() => screen.getByText("T"));
+  fireEvent.change(screen.getByRole("combobox"), { target: { value: "closed" } });
+  await waitFor(() => expect(screen.getByText("verification required before close")).toBeInTheDocument());
+  expect(screen.queryByText(/changed elsewhere/)).toBeNull();
+  expect((screen.getByRole("combobox") as HTMLSelectElement).value).toBe("open");
+});
+
+test("planned and review tickets show their real status in the select", async () => {
+  const { tickets } = await import("../api/tickets.js");
+  (tickets.get as any).mockResolvedValueOnce({ id: "t1", title: "T", body: "b", status: "review", priority: "normal", assigneeId: null, version: 1 });
+  render(wrap(<DetailScreen id="t1" />));
+  await waitFor(() => screen.getByText("T"));
+  expect((screen.getByRole("combobox") as HTMLSelectElement).value).toBe("review");
+});
+
+test("A failed comment post shows the reason inline and keeps the text", async () => {
+  const { comments } = await import("../api/comments.js");
+  (comments.add as any).mockRejectedValueOnce(new Error("body must be a string"));
+  render(wrap(<DetailScreen id="t1" />));
+  await waitFor(() => screen.getByText("T"));
+  fireEvent.change(screen.getByPlaceholderText(/Comment/), { target: { value: "hello" } });
+  fireEvent.click(screen.getByRole("button", { name: "Post Update" }));
+  await waitFor(() => expect(screen.getByRole("alert")).toHaveTextContent("body must be a string"));
+  expect((screen.getByPlaceholderText(/Comment/) as HTMLTextAreaElement).value).toBe("hello");
+});
+
+test("A failed brief export shows the server reason", async () => {
+  vi.doMock("../settings.js", () => ({ getSettings: async () => ({ baseUrl: "http://x", apiKey: "k" }) }));
+  const f = vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(new Response(JSON.stringify({ error: "ticket t1" }), { status: 404 }));
+  render(wrap(<DetailScreen id="t1" />));
+  await waitFor(() => screen.getByText("T"));
+  fireEvent.click(screen.getByText("Export brief"));
+  await waitFor(() => expect(screen.getByText("ticket t1")).toBeInTheDocument());
+  f.mockRestore();
+});
+
+test("The status select is locked while a status save is in flight", async () => {
+  let release!: (v: unknown) => void;
+  update.mockImplementationOnce(() => new Promise((r) => { release = r; }));
+  render(wrap(<DetailScreen id="t1" />));
+  await waitFor(() => screen.getByText("T"));
+  fireEvent.change(screen.getByRole("combobox"), { target: { value: "in_progress" } });
+  await waitFor(() => expect(screen.getByRole("combobox")).toBeDisabled());
+  release({ id: "t1", version: 2 });
+  await waitFor(() => expect(screen.getByRole("combobox")).not.toBeDisabled());
+});
+
+test("The status select keeps a visible keyboard focus ring", async () => {
+  render(wrap(<DetailScreen id="t1" />));
+  await waitFor(() => screen.getByText("T"));
+  expect(screen.getByRole("combobox").className).toContain("focus-visible:ring-1");
+});
+
+test("The status select follows a status changed elsewhere", async () => {
+  const { tickets } = await import("../api/tickets.js");
+  const qc = new QueryClient();
+  render(<QueryClientProvider client={qc}><DetailScreen id="t1" /></QueryClientProvider>);
+  await waitFor(() => screen.getByText("T"));
+  expect((screen.getByRole("combobox") as HTMLSelectElement).value).toBe("open");
+  (tickets.get as any).mockResolvedValueOnce({ id: "t1", title: "T", body: "b", status: "in_progress", priority: "normal", assigneeId: null, version: 2 });
+  await qc.invalidateQueries({ queryKey: ["ticket"] });
+  await waitFor(() => expect((screen.getByRole("combobox") as HTMLSelectElement).value).toBe("in_progress"));
+});
+
+test("The project shows by name, not id", async () => {
+  render(wrap(<DetailScreen id="t1" />));
+  await waitFor(() => expect(screen.getByText("Alpha Project")).toBeInTheDocument());
 });

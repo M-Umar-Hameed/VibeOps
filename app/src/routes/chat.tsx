@@ -45,6 +45,7 @@ export function ChatScreen() {
   // turn with no indicator - the original "is chat even working?" bug.
   const [serverRunning, setServerRunning] = useState(false);
   const [error, setError] = useState("");
+  const [stopping, setStopping] = useState(false);
   const [sessionMenu, setSessionMenu] = useState<{ items: MenuItemSpec[]; x: number; y: number; label: string } | null>(null);
   const [renamingId, setRenamingId] = useState<string | null>(null);
   const [renameValue, setRenameValue] = useState("");
@@ -81,6 +82,7 @@ export function ChatScreen() {
     setLiveChunks([]);
     nextOffsetRef.current = 0;
     setServerRunning(false); // the probe below re-detects an in-flight turn
+    setStopping(false);
   }, [selectedSessionId]);
 
   // Legacy 'sonnet'/'opus' (no '::') are the sdk lane and tool-capable. Below
@@ -113,6 +115,7 @@ export function ChatScreen() {
         if (nowRunning !== serverRunning) setServerRunning(nowRunning);
         if (!nowRunning && active) {
           setIsSending(false);
+          setStopping(false);
           setLiveChunks([]);
           nextOffsetRef.current = 0;
           refetchDetail();
@@ -215,7 +218,7 @@ export function ChatScreen() {
   // Origin comes verbatim from the tool-call refusal record (server-sourced), never
   // from assistant prose — a page steering the agent cannot substitute an origin the
   // user did not see. Explicit click only; no auto-approve, no remembered default.
-  const handleAllowOnce = async (origin: string) => {
+  const handleAllowOnce = async (key: string, origin: string) => {
     setError("");
     setGrantingOrigin(origin);
     try {
@@ -226,11 +229,11 @@ export function ChatScreen() {
       return;
     }
     setGrantingOrigin(null);
-    setDecidedOrigins((m) => new Map(m).set(origin, "once"));
+    setDecidedOrigins((m) => new Map(m).set(key, "once"));
     await sendMessage(`Allowed browser actions on ${origin} once. Continue.`);
   };
 
-  const handleAlwaysAllow = async (origin: string) => {
+  const handleAlwaysAllow = async (key: string, origin: string) => {
     setError("");
     setGrantingOrigin(origin);
     try {
@@ -241,12 +244,12 @@ export function ChatScreen() {
       return;
     }
     setGrantingOrigin(null);
-    setDecidedOrigins((m) => new Map(m).set(origin, "always"));
+    setDecidedOrigins((m) => new Map(m).set(key, "always"));
     await sendMessage(`Allowed browser actions on ${origin} always. Continue.`);
   };
 
-  const handleDeny = async (origin: string) => {
-    setDecidedOrigins((m) => new Map(m).set(origin, "deny"));
+  const handleDeny = async (key: string, origin: string) => {
+    setDecidedOrigins((m) => new Map(m).set(key, "deny"));
     await sendMessage(`Denied browser actions on ${origin}. Do not retry it.`);
   };
 
@@ -256,6 +259,19 @@ export function ChatScreen() {
     if (await sendMessage(body)) {
       setInput("");
       clear();
+    }
+  };
+
+  const handleStop = async () => {
+    if (!selectedSessionId) return;
+    setError("");
+    setStopping(true);
+    try {
+      const res = (await api.post(`/chat/sessions/${selectedSessionId}/stop`)) as { stopped?: boolean };
+      if (!res?.stopped) setStopping(false);
+    } catch (e: any) {
+      setError(e.message || "Failed to stop");
+      setStopping(false);
     }
   };
 
@@ -379,7 +395,7 @@ export function ChatScreen() {
 
             {/* Messages */}
             <div className="flex-1 overflow-y-auto p-4 space-y-4">
-              {detail?.messages?.map((m) => (
+              {detail?.messages?.map((m, mi) => (
                 <div
                   key={m.id}
                   className={`${
@@ -401,30 +417,30 @@ export function ChatScreen() {
                             <span className="font-mono">{tc.name}</span> — {tc.summary}
                           </div>
                           {tc.grantOrigin && (
-                            decidedOrigins.has(tc.grantOrigin) ? (
+                            decidedOrigins.has(`${m.id}\n${tc.grantOrigin}`) ? (
                               <p className="mt-1 text-xs text-primary">
-                                {decidedOrigins.get(tc.grantOrigin) === "once" && `Allowed once on ${tc.grantOrigin}`}
-                                {decidedOrigins.get(tc.grantOrigin) === "always" && `Always allowed on ${tc.grantOrigin}`}
-                                {decidedOrigins.get(tc.grantOrigin) === "deny" && `Denied on ${tc.grantOrigin}`}
+                                {decidedOrigins.get(`${m.id}\n${tc.grantOrigin}`) === "once" && `Allowed once on ${tc.grantOrigin}`}
+                                {decidedOrigins.get(`${m.id}\n${tc.grantOrigin}`) === "always" && `Always allowed on ${tc.grantOrigin}`}
+                                {decidedOrigins.get(`${m.id}\n${tc.grantOrigin}`) === "deny" && `Denied on ${tc.grantOrigin}`}
                               </p>
-                            ) : (
+                            ) : mi === detail.messages.length - 1 && (
                               <div className="mt-1 flex gap-2">
                                 <button
-                                  onClick={() => handleAllowOnce(tc.grantOrigin!)}
+                                  onClick={() => handleAllowOnce(`${m.id}\n${tc.grantOrigin}`, tc.grantOrigin!)}
                                   disabled={grantingOrigin === tc.grantOrigin || isSending || serverRunning}
                                   className="px-3 py-1 rounded bg-primary text-on-primary text-xs font-medium disabled:opacity-50"
                                 >
                                   Allow once
                                 </button>
                                 <button
-                                  onClick={() => handleAlwaysAllow(tc.grantOrigin!)}
+                                  onClick={() => handleAlwaysAllow(`${m.id}\n${tc.grantOrigin}`, tc.grantOrigin!)}
                                   disabled={grantingOrigin === tc.grantOrigin || isSending || serverRunning}
                                   className="px-3 py-1 rounded bg-primary text-on-primary text-xs font-medium disabled:opacity-50"
                                 >
                                   Always allow
                                 </button>
                                 <button
-                                  onClick={() => handleDeny(tc.grantOrigin!)}
+                                  onClick={() => handleDeny(`${m.id}\n${tc.grantOrigin}`, tc.grantOrigin!)}
                                   disabled={grantingOrigin === tc.grantOrigin || isSending || serverRunning}
                                   className="px-3 py-1 rounded bg-surface-container-highest text-on-surface text-xs font-medium disabled:opacity-50"
                                 >
@@ -504,6 +520,18 @@ export function ChatScreen() {
                 >
                   <span className="material-symbols-outlined text-lg">attach_file</span>
                 </button>
+                {(isSending || serverRunning) && (
+                  <button
+                    type="button"
+                    onClick={handleStop}
+                    disabled={stopping}
+                    aria-label="Stop reply"
+                    title={stopping ? "Stopping the reply" : "Stop the reply"}
+                    className="px-3 py-2 rounded border border-white/10 text-on-surface hover:bg-white/5 disabled:opacity-50 disabled:cursor-not-allowed"
+                  >
+                    <span className={`material-symbols-outlined text-lg ${stopping ? "animate-spin" : ""}`}>{stopping ? "sync" : "stop"}</span>
+                  </button>
+                )}
                 <button
                   onClick={handleSend}
                   disabled={isSending || serverRunning || (!input.trim() && attachments.length === 0)}

@@ -53,3 +53,12 @@ test("owner-created fresh admin key still works after unrelated revocation", asy
   const { apiKey: freshAdminKey } = await createActor({ name: uniq("revoke-fresh-admin"), kind: "human", role: "admin" });
   expect((await app.request("/system/logs", { headers: { Authorization: `Bearer ${freshAdminKey}` } })).status).toBe(200);
 });
+
+
+test("an admin cannot revoke the key it is signed in with", async () => {
+  const { actor, apiKey } = await createActor({ name: `self-revoke-${Date.now()}`, kind: "human", role: "admin" });
+  const h = { Authorization: `Bearer ${apiKey}` };
+  const res = await app.request(`/actors/${actor.id}/revoke`, { method: "POST", headers: h });
+  expect(res.status).toBe(409);
+  expect((await app.request("/actors", { headers: h })).status).toBe(200);
+});

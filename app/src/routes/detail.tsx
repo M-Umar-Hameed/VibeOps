@@ -5,6 +5,7 @@ import { tickets } from "../api/tickets.js";
 import { comments } from "../api/comments.js";
 import { history } from "../api/history.js";
 import { actors } from "../api/actors.js";
+import { projects } from "../api/projects.js";
 import { StaleVersionError } from "../api/errors.js";
 import { system } from "../api/system.js";
 import { api } from "../lib/api.js";
@@ -20,6 +21,7 @@ export function DetailScreen({ id }: { id: string }) {
   const hq = useQuery({ queryKey: ["history", id], queryFn: () => history.get(id) });
   const cq = useQuery({ queryKey: ["comments", id], queryFn: () => comments.list(id) });
   const aq = useQuery({ queryKey: ["actors"], queryFn: actors.list });
+  const pq = useQuery({ queryKey: ["projects"], queryFn: projects.list });
   const metricsQ = useQuery({ queryKey: ["systemMetrics"], queryFn: system.getMetrics });
   
   const actorName = (aid: string) => aq.data?.find((a) => a.id === aid)?.name ?? aid;
@@ -28,14 +30,16 @@ export function DetailScreen({ id }: { id: string }) {
   const [conflict, setConflict] = useState(false);
   const [error, setError] = useState<string | undefined>();
   useEffect(() => { setStatus(undefined); }, [id]);
-  useEffect(() => { if (tq.data && status === undefined) setStatus(tq.data.status); }, [tq.data]);
+  // Follow the server's status on every refetch (another tab, the forge) unless a conflicting edit is being kept.
+  useEffect(() => { if (tq.data && (status === undefined || !conflict)) setStatus(tq.data.status); }, [tq.data]);
 
   const save = useMutation({
     mutationFn: () => tickets.update(id, tq.data!.version, { status }),
     onSuccess: () => { setConflict(false); setError(undefined); qc.invalidateQueries({ queryKey: ["ticket", id] }); qc.invalidateQueries({ queryKey: ["history", id] }); },
     onError: (e) => {
-      if (e instanceof StaleVersionError) { setConflict(true); qc.invalidateQueries({ queryKey: ["ticket", id] }); }
-      else { setError(e instanceof Error ? e.message : "Failed to save ticket"); }
+      // 409 also carries refusals like "verification required before close"; only a version clash is a conflict.
+      if (e instanceof StaleVersionError && e.message.startsWith("stale version")) { setConflict(true); qc.invalidateQueries({ queryKey: ["ticket", id] }); }
+      else { setStatus(tq.data?.status); setError(e instanceof Error ? e.message : "Failed to save ticket"); }
     },
   });
 
@@ -44,6 +48,7 @@ export function DetailScreen({ id }: { id: string }) {
     mutationFn: () => comments.add(id, comment),
     onSuccess: () => { setComment(""); qc.invalidateQueries({ queryKey: ["comments", id] }); qc.invalidateQueries({ queryKey: ["history", id] }); },
   });
+  const commentError = addComment.isError && addComment.error instanceof Error ? addComment.error.message : undefined;
 
   const verifyTicket = useMutation({
     mutationFn: () => api.post(`/tickets/${id}/verify`),
@@ -62,7 +67,7 @@ export function DetailScreen({ id }: { id: string }) {
       const res = await fetch(`${baseUrl}/export/brief?kind=ticket&id=${id}`, {
         headers: { Authorization: `Bearer ${apiKey}` }
       });
-      if (!res.ok) throw new Error("Export failed");
+      if (!res.ok) throw new Error(await res.json().then((b) => b.error).catch(() => "Export failed"));
       const blob = await res.blob();
       const url = URL.createObjectURL(blob);
       const a = document.createElement("a");
@@ -76,7 +81,7 @@ export function DetailScreen({ id }: { id: string }) {
       a.click();
       URL.revokeObjectURL(url);
     } catch (e) {
-      console.error(e);
+      setError(e instanceof Error ? e.message : "Export failed");
     }
   };
 
@@ -125,8 +130,11 @@ export function DetailScreen({ id }: { id: string }) {
                 {t.priority}
               </span>
               <select 
-                className="bg-transparent text-primary-fixed-dim text-xs font-code-label uppercase outline-none cursor-pointer hover:bg-white/5 rounded px-2 py-1"
+                className="bg-transparent text-primary-fixed-dim text-xs font-code-label uppercase outline-none focus-visible:ring-1 focus-visible:ring-primary-fixed-dim cursor-pointer hover:bg-white/5 rounded px-2 py-1 disabled:opacity-50 disabled:cursor-not-allowed"
                 value={status ?? t.status} 
+                // A second change before the first save lands would send the old version and 409 against itself.
+                disabled={save.isPending}
+                title={save.isPending ? "Saving status" : undefined}
                 onChange={(e) => {
                   setStatus(e.target.value);
                   // We simulate auto-save on select for smooth UX
@@ -136,6 +144,8 @@ export function DetailScreen({ id }: { id: string }) {
                 <option className="bg-surface text-on-surface" value="open">OPEN</option>
                 <option className="bg-surface text-on-surface" value="in_progress">IN_PROGRESS</option>
                 <option className="bg-surface text-on-surface" value="closed">CLOSED</option>
+                <option className="bg-surface text-on-surface" value="planned">PLANNED</option>
+                <option className="bg-surface text-on-surface" value="review">REVIEW</option>
               </select>
               <Link
                 to="/forge"
@@ -164,7 +174,7 @@ export function DetailScreen({ id }: { id: string }) {
               <span className="material-symbols-outlined text-on-surface-variant text-base">category</span>
               <div className="flex flex-col">
                 <span className="font-code-sm text-[11px] text-on-surface-variant uppercase opacity-50">Project</span>
-                <span className="font-body-sm text-on-surface">{t.projectId}</span>
+                <span className="font-body-sm text-on-surface">{pq.data?.find((p) => p.id === t.projectId)?.name ?? t.projectId}</span>
               </div>
             </div>
           </div>
@@ -201,6 +211,7 @@ export function DetailScreen({ id }: { id: string }) {
               value={comment}
               onChange={(e) => setComment(e.target.value)}
             ></textarea>
+            {commentError && <p role="alert" className="text-error text-xs mt-1">{commentError}</p>}
             <div className="absolute bottom-1.5 right-1.5 flex gap-2">
               <button 
                 className="px-4 py-1.5 bg-primary text-on-primary font-bold text-sm rounded transition-transform active:scale-95 shadow-[0_0_15px_rgba(0,219,233,0.3)] disabled:opacity-50 disabled:cursor-not-allowed cursor-pointer"

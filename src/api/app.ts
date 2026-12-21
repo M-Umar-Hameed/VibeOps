@@ -55,6 +55,13 @@ app.onError((err, c) => {
   if (err instanceof ForbiddenError) return c.json({ error: err.message }, 403);
   if (err instanceof NotFoundError) return c.json({ error: err.message }, 404);
   if (err instanceof ConflictError) return c.json({ error: err.message }, 409);
+  // Client input the database rejects (malformed uuid/enum, NUL byte, missing
+  // required value, unknown referenced id) is a 400, not a server fault.
+  const pg = err as { code?: unknown; message?: string; cause?: { code?: unknown; message?: string } };
+  const pgCode = String(pg.code ?? pg.cause?.code ?? "");
+  if (/^22|^2350[23]$/.test(pgCode)) {
+    return c.json({ error: `invalid input: ${pg.cause?.message ?? pg.message}` }, 400);
+  }
   const errorId = randomUUID().slice(0, 8);
   try {
     const e = err as Error & { cause?: unknown };
@@ -153,22 +160,37 @@ app.get("/events", (c) =>
 app.post("/tickets", async (c) => {
   const body = await jsonBody(c);
   if (body === BAD_JSON) return c.json({ error: "invalid JSON body" }, 400);
-  const { projectId, title, body: ticketBody } = (body ?? {}) as { projectId?: unknown; title?: unknown; body?: unknown };
+  const { projectId, title } = (body ?? {}) as { projectId?: unknown; title?: unknown };
   if (typeof projectId !== "string" || !UUID.test(projectId)) {
     return c.json({ error: "projectId must be a uuid" }, 400);
   }
-  if (typeof title !== "string" || !title.trim()) {
-    return c.json({ error: "title required" }, 400);
-  }
-  if (ticketBody !== undefined && typeof ticketBody !== "string") {
-    return c.json({ error: "body must be a string" }, 400);
-  }
+  if (typeof title !== "string") return c.json({ error: "title required" }, 400);
+  const invalid = ticketFieldError(body as Record<string, unknown>);
+  if (invalid) return c.json({ error: invalid }, 400);
   return c.json(await createTicket(c.get("actor").id, body as { projectId: string; title: string }), 201);
 });
 
+// Type checks the database would otherwise coerce ("42" title, blank title) or
+// throw on as a 500 (non-boolean requiresVerification). Enum/uuid values are
+// left to the database; onError maps its rejection to a 400.
+const TITLE_MAX = 1000;
+function ticketFieldError(b: Record<string, unknown>): string | null {
+  if (b.title !== undefined && (typeof b.title !== "string" || !b.title.trim())) return "title required";
+  if (typeof b.title === "string" && b.title.length > TITLE_MAX) return `title must be at most ${TITLE_MAX} characters`;
+  if (b.body !== undefined && typeof b.body !== "string") return "body must be a string";
+  if (b.requiresVerification !== undefined && typeof b.requiresVerification !== "boolean") return "requiresVerification must be a boolean";
+  if (b.assigneeId !== undefined && b.assigneeId !== null && typeof b.assigneeId !== "string") return "assigneeId must be a string or null";
+  return null;
+}
+
 app.patch("/tickets/:id", async (c) => {
-  const { expectedVersion, ...patch } = await c.req.json();
-  const t = await updateTicket(c.get("actor").id, c.req.param("id"), expectedVersion, patch);
+  const parsed = await jsonBody(c);
+  if (parsed === BAD_JSON || typeof parsed !== "object" || parsed === null) return c.json({ error: "invalid JSON body" }, 400);
+  const { expectedVersion, ...patch } = parsed as Record<string, unknown>;
+  if (!Number.isInteger(expectedVersion)) return c.json({ error: "expectedVersion required" }, 400);
+  const invalid = ticketFieldError(patch);
+  if (invalid) return c.json({ error: invalid }, 400);
+  const t = await updateTicket(c.get("actor").id, c.req.param("id"), expectedVersion as number, patch);
   return c.json(t);
 });
 
@@ -183,6 +205,8 @@ app.post("/tickets/:id/comments", async (c) => {
   if (kind !== undefined && !COMMENT_KINDS.includes(kind)) {
     return c.json({ error: "kind must be comment|plan|report|review" }, 400);
   }
+  // Type only: the relay posts model output verbatim and must not fail on an empty one.
+  if (typeof body !== "string") return c.json({ error: "body must be a string" }, 400);
   // The close-gate already ignores non-admin verification comments; blocking
   // them here too keeps members from posting misleading gate-shaped noise.
   if (kind === "verification" && c.get("actor").role !== "admin") {
@@ -323,7 +347,7 @@ app.get("/projects/:id/settings", requireAdmin, async (c) => {
 });
 
 app.put("/projects/:id/settings/:key", requireAdmin, async (c) => {
-  const { value } = await c.req.json();
+  const { value } = await c.req.json().catch(() => ({}));
   if (typeof value !== "string") return c.json({ error: "value must be a string" }, 400);
   try {
     await setProjectSetting(c.req.param("id"), c.req.param("key"), value);
@@ -373,6 +397,9 @@ app.post("/notes", async (c) => {
   const parsed = await jsonBody(c);
   if (parsed === BAD_JSON) return c.json({ error: "invalid JSON body" }, 400);
   const { body, scope, refId, title } = (parsed ?? {}) as { body?: any; scope?: any; refId?: any; title?: any };
+  if (typeof body !== "string" || !body.trim()) return c.json({ error: "body required" }, 400);
+  if (!["global", "project", "ticket"].includes(scope)) return c.json({ error: "scope must be global|project|ticket" }, 400);
+  if (title !== undefined && typeof title !== "string") return c.json({ error: "title must be a string" }, 400);
   return c.json(await saveNote(c.get("actor").id, { body, scope, refId, title }), 201);
 });
 app.get("/notes", async (c) => {
@@ -387,9 +414,13 @@ app.get("/notes", async (c) => {
 });
 app.get("/notes/:id", async (c) => c.json(await getNote(c.req.param("id"))));
 app.patch("/notes/:id", async (c) => {
-  const { expectedVersion, title, body } = await c.req.json();
+  const parsed = await jsonBody(c);
+  if (parsed === BAD_JSON) return c.json({ error: "invalid JSON body" }, 400);
+  const { expectedVersion, title, body } = (parsed ?? {}) as { expectedVersion?: unknown; title?: unknown; body?: unknown };
   const v = Number(expectedVersion);
   if (!Number.isInteger(v)) return c.json({ error: "expectedVersion required" }, 400);
+  if (title !== undefined && typeof title !== "string") return c.json({ error: "title must be a string" }, 400);
+  if (body !== undefined && (typeof body !== "string" || !body.trim())) return c.json({ error: "body must be a non-empty string" }, 400);
   return c.json(await updateNote(c.get("actor").id, c.req.param("id"), v, { title, body }));
 });
 app.delete("/notes/:id", async (c) => {

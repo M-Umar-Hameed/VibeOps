@@ -73,3 +73,13 @@ test("A failed comment post shows the reason inline and keeps the text", async (
   await waitFor(() => expect(screen.getByRole("alert")).toHaveTextContent("body must be a string"));
   expect((screen.getByPlaceholderText(/Comment/) as HTMLTextAreaElement).value).toBe("hello");
 });
+
+test("A failed brief export shows the server reason", async () => {
+  vi.doMock("../settings.js", () => ({ getSettings: async () => ({ baseUrl: "http://x", apiKey: "k" }) }));
+  const f = vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(new Response(JSON.stringify({ error: "ticket t1" }), { status: 404 }));
+  render(wrap(<DetailScreen id="t1" />));
+  await waitFor(() => screen.getByText("T"));
+  fireEvent.click(screen.getByText("Export brief"));
+  await waitFor(() => expect(screen.getByText("ticket t1")).toBeInTheDocument());
+  f.mockRestore();
+});

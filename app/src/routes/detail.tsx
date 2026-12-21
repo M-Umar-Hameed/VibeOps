@@ -64,7 +64,7 @@ export function DetailScreen({ id }: { id: string }) {
       const res = await fetch(`${baseUrl}/export/brief?kind=ticket&id=${id}`, {
         headers: { Authorization: `Bearer ${apiKey}` }
       });
-      if (!res.ok) throw new Error("Export failed");
+      if (!res.ok) throw new Error(await res.json().then((b) => b.error).catch(() => "Export failed"));
       const blob = await res.blob();
       const url = URL.createObjectURL(blob);
       const a = document.createElement("a");
@@ -78,7 +78,7 @@ export function DetailScreen({ id }: { id: string }) {
       a.click();
       URL.revokeObjectURL(url);
     } catch (e) {
-      console.error(e);
+      setError(e instanceof Error ? e.message : "Export failed");
     }
   };
 

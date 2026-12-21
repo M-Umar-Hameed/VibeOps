@@ -31,3 +31,17 @@ test("a query failing with an unreachable ApiError flips the network flag until 
   await qc.fetchQuery({ queryKey: ["net-b"], queryFn: async () => 1 });
   expect(isNetworkDown()).toBe(false);
 });
+
+test("when the server answers again, queries that failed while it was down refetch on their own", async () => {
+  const { ApiError } = await import("../api/errors.js");
+  const { QueryObserver } = await import("@tanstack/react-query");
+  let up = false;
+  const fn = vi.fn(async () => { if (!up) throw new ApiError("cannot reach server: x", 0, true); return "ok"; });
+  const obs = new QueryObserver(queryClient, { queryKey: ["net-usage"], queryFn: fn, retry: false });
+  const unsub = obs.subscribe(() => {});
+  await vi.waitFor(() => expect(obs.getCurrentResult().status).toBe("error"));
+  up = true;
+  await queryClient.fetchQuery({ queryKey: ["net-ping"], queryFn: async () => 1 });
+  await vi.waitFor(() => expect(obs.getCurrentResult().data).toBe("ok"));
+  unsub();
+});

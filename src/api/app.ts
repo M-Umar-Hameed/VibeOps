@@ -203,6 +203,8 @@ app.post("/tickets/:id/comments", async (c) => {
   if (kind !== undefined && !COMMENT_KINDS.includes(kind)) {
     return c.json({ error: "kind must be comment|plan|report|review" }, 400);
   }
+  // Type only: the relay posts model output verbatim and must not fail on an empty one.
+  if (typeof body !== "string") return c.json({ error: "body must be a string" }, 400);
   // The close-gate already ignores non-admin verification comments; blocking
   // them here too keeps members from posting misleading gate-shaped noise.
   if (kind === "verification" && c.get("actor").role !== "admin") {
@@ -343,7 +345,7 @@ app.get("/projects/:id/settings", requireAdmin, async (c) => {
 });
 
 app.put("/projects/:id/settings/:key", requireAdmin, async (c) => {
-  const { value } = await c.req.json();
+  const { value } = await c.req.json().catch(() => ({}));
   if (typeof value !== "string") return c.json({ error: "value must be a string" }, 400);
   try {
     await setProjectSetting(c.req.param("id"), c.req.param("key"), value);
@@ -393,6 +395,9 @@ app.post("/notes", async (c) => {
   const parsed = await jsonBody(c);
   if (parsed === BAD_JSON) return c.json({ error: "invalid JSON body" }, 400);
   const { body, scope, refId, title } = (parsed ?? {}) as { body?: any; scope?: any; refId?: any; title?: any };
+  if (typeof body !== "string" || !body.trim()) return c.json({ error: "body required" }, 400);
+  if (!["global", "project", "ticket"].includes(scope)) return c.json({ error: "scope must be global|project|ticket" }, 400);
+  if (title !== undefined && typeof title !== "string") return c.json({ error: "title must be a string" }, 400);
   return c.json(await saveNote(c.get("actor").id, { body, scope, refId, title }), 201);
 });
 app.get("/notes", async (c) => {
@@ -407,9 +412,13 @@ app.get("/notes", async (c) => {
 });
 app.get("/notes/:id", async (c) => c.json(await getNote(c.req.param("id"))));
 app.patch("/notes/:id", async (c) => {
-  const { expectedVersion, title, body } = await c.req.json();
+  const parsed = await jsonBody(c);
+  if (parsed === BAD_JSON) return c.json({ error: "invalid JSON body" }, 400);
+  const { expectedVersion, title, body } = (parsed ?? {}) as { expectedVersion?: unknown; title?: unknown; body?: unknown };
   const v = Number(expectedVersion);
   if (!Number.isInteger(v)) return c.json({ error: "expectedVersion required" }, 400);
+  if (title !== undefined && typeof title !== "string") return c.json({ error: "title must be a string" }, 400);
+  if (body !== undefined && (typeof body !== "string" || !body.trim())) return c.json({ error: "body must be a non-empty string" }, 400);
   return c.json(await updateNote(c.get("actor").id, c.req.param("id"), v, { title, body }));
 });
 app.delete("/notes/:id", async (c) => {

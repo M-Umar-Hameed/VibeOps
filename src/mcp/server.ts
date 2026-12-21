@@ -16,6 +16,7 @@ import { recordBrowserCall } from "../browser/pending-grants.js";
 import { runMarks, marksAsText } from "../browser/marks-run.js";
 import { ConflictError } from "../services/errors.js";
 const title = z.string().refine((s) => s.trim().length > 0, "title required");
+const text = z.string().refine((s) => s.trim().length > 0, "text required");
 
 export async function buildServer(apiKey: string) {
   const actor = await resolveActor(apiKey);
@@ -39,7 +40,7 @@ export async function buildServer(apiKey: string) {
     });
 
   server.registerTool("comment",
-    { inputSchema: { ticketId: z.string(), body: z.string(), kind: z.enum(["comment", "plan", "report", "review"]).optional() } },
+    { inputSchema: { ticketId: z.string(), body: text, kind: z.enum(["comment", "plan", "report", "review"]).optional() } },
     async ({ ticketId, body, kind }) => ({ content: [{ type: "text", text: JSON.stringify(await addComment(actor.id, ticketId, body, kind)) }] }));
 
   server.registerTool("search_tickets",
@@ -51,21 +52,21 @@ export async function buildServer(apiKey: string) {
     async ({ ticketId }) => ({ content: [{ type: "text", text: JSON.stringify(await getTicketHistory(ticketId)) }] }));
 
   server.registerTool("save_note",
-    { inputSchema: { body: z.string(), scope: z.enum(["global", "project", "ticket"]), refId: z.string().optional(), title: z.string().optional() } },
+    { inputSchema: { body: text, scope: z.enum(["global", "project", "ticket"]), refId: z.string().optional(), title: z.string().optional() } },
     async ({ body, scope, refId, title }) => ({
       content: [{ type: "text", text: JSON.stringify(await saveNote(actor.id, { body, scope, refId, title })) }],
     }));
 
   server.registerTool("save_decision",
     { description: "Record a decision with its rationale so it is recalled unasked in matching contexts. Only for choices or constraints the owner stated. Never record a tool limitation, a failure, a missing permission, or your own inability - those are transient.",
-      inputSchema: { text: z.string(), rationale: z.string(), domain: z.string().optional(), scope: z.enum(["global", "project", "ticket"]).default("global"), refId: z.string().optional(), supersedesId: z.string().optional() } },
+      inputSchema: { text, rationale: z.string(), domain: z.string().optional(), scope: z.enum(["global", "project", "ticket"]).default("global"), refId: z.string().optional(), supersedesId: z.string().optional() } },
     async ({ text, rationale, domain, scope, refId, supersedesId }) => ({
       content: [{ type: "text", text: JSON.stringify(await saveNote(actor.id, { body: text, rationale, domain, kind: "decision", scope, refId, supersedesId })) }],
     }));
 
   server.registerTool("save_rule",
     { description: "Record a standing rule for a domain; it fires in every matching context. Only for choices or constraints the owner stated. Never record a tool limitation, a failure, a missing permission, or your own inability - those are transient.",
-      inputSchema: { text: z.string(), domain: z.string(), scope: z.enum(["global", "project", "ticket"]).default("global"), refId: z.string().optional() } },
+      inputSchema: { text, domain: z.string(), scope: z.enum(["global", "project", "ticket"]).default("global"), refId: z.string().optional() } },
     async ({ text, domain, scope, refId }) => ({
       content: [{ type: "text", text: JSON.stringify(await saveNote(actor.id, { body: text, domain, kind: "rule", scope, refId })) }],
     }));

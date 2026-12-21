@@ -77,3 +77,17 @@ test("MCP create_ticket and update_ticket refuse a blank title", async () => {
   const upd = await client.callTool({ name: "update_ticket", arguments: { id: t.id, expectedVersion: 1, title: "" } });
   expect(upd.isError).toBe(true);
 });
+
+test("comment and note bodies are validated, malformed note/setting JSON is a 400", async () => {
+  const t = await (await req("POST", "/tickets", { projectId, title: "comments" })).json();
+  expect((await req("POST", `/tickets/${t.id}/comments`, {})).status).toBe(400);
+  expect((await req("POST", `/tickets/${t.id}/comments`, { body: 5 })).status).toBe(400);
+  expect((await req("POST", "/notes", { scope: "global" })).status).toBe(400);
+  expect((await req("POST", "/notes", { body: "  ", scope: "global" })).status).toBe(400);
+  expect((await req("POST", "/notes", { body: "x", scope: "zzz" })).status).toBe(400);
+  const n = await (await req("POST", "/notes", { body: "keep", scope: "global" })).json();
+  expect((await req("PATCH", `/notes/${n.id}`, "{")).status).toBe(400);
+  expect((await req("PATCH", `/notes/${n.id}`, { expectedVersion: n.version, body: 7 })).status).toBe(400);
+  expect((await req("PATCH", `/notes/${n.id}`, { expectedVersion: n.version, body: "" })).status).toBe(400);
+  expect((await req("PUT", `/projects/${projectId}/settings/vault.path`, "{")).status).toBe(400);
+});

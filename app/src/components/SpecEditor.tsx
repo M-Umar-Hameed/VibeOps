@@ -30,6 +30,8 @@ export function SpecEditor({ ticket, onSave }: { ticket: Ticket; onSave?: (t: Ti
       if (e instanceof StaleVersionError) {
         setConflict(true);
         qc.invalidateQueries({ queryKey: ["ticket", ticket.id] });
+        // Keep the draft but rebase it, or every later Save repeats the same 409.
+        tickets.get(ticket.id).then((fresh) => setBaseVersion(fresh.version), () => {});
       } else {
         setError(e instanceof Error ? e.message : "Failed to save spec");
       }

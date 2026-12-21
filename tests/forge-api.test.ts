@@ -163,6 +163,20 @@ describe("forge API", () => {
     expect(opn.sandbox).toBeUndefined();
   });
 
+  it("malformed run and ticket ids get a clean 4xx, never a 500 or a raw query", async () => {
+    const h = await adminHeaders();
+    const start = await app.request("/forge/pipeline", { method: "POST", headers: h,
+      body: JSON.stringify({ ticketId: "not-a-uuid", planAgent: "fake", workAgent: "fake", reviewAgent: "fake" }) });
+    expect(start.status).toBe(400);
+    expect(await start.json()).toEqual({ error: "ticketId must be a uuid" });
+    const runs = await app.request("/forge/runs?ticketId=not-a-uuid", { headers: h });
+    expect(runs.status).toBe(400);
+    expect(await runs.json()).toEqual({ error: "ticketId must be a uuid" });
+    const out = await app.request("/forge/runs/not-a-uuid/output", { headers: h });
+    expect(out.status).toBe(404);
+    expect(await out.json()).toEqual({ error: "run not found" });
+  });
+
   it("GET /forge/agents lists agents by name/roles and never a cmd", async () => {
     const h = await adminHeaders();
     const res = await app.request("/forge/agents", { headers: h });

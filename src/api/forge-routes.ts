@@ -324,6 +324,7 @@ export function registerForgeRoutes(app: Hono<AppEnv>): void {
     const body = await c.req.json().catch(() => ({}));
     const { ticketId, planAgent, workAgent, reviewAgent, extraPrompt, planModel, workModel, reviewModel, force, operatorNotes, effort } = body;
     if (typeof ticketId !== "string" || !ticketId) return c.json({ error: "ticketId required" }, 400);
+    if (!UUID.test(ticketId)) return c.json({ error: "ticketId must be a uuid" }, 400);
     if (typeof planAgent !== "string" || !planAgent) return c.json({ error: "planAgent required" }, 400);
     if (typeof workAgent !== "string" || !workAgent) return c.json({ error: "workAgent required" }, 400);
     if (typeof reviewAgent !== "string" || !reviewAgent) return c.json({ error: "reviewAgent required" }, 400);
@@ -372,6 +373,7 @@ export function registerForgeRoutes(app: Hono<AppEnv>): void {
       if (!UUID.test(q.projectId)) return c.json({ error: "projectId must be a uuid" }, 400);
       opts.projectId = q.projectId;
     }
+    if (q.ticketId && !UUID.test(q.ticketId)) return c.json({ error: "ticketId must be a uuid" }, 400);
     if (q.summary === "1") opts.summary = true;
     return c.json(await listRunsWithHistory(q.ticketId || undefined, opts));
   });
@@ -383,6 +385,7 @@ export function registerForgeRoutes(app: Hono<AppEnv>): void {
   app.get("/forge/runs/:id/output", requireAdmin, async (c) => {
     const after = Number(c.req.query("after")) || 0;
     const id = c.req.param("id");
+    if (!UUID.test(id)) return c.json({ error: "run not found" }, 404);
     const out = getRunOutput(id, after) ?? await getSettledRunOutput(id, after);
     if (!out) return c.json({ error: "run not found" }, 404);
     return c.json(out);

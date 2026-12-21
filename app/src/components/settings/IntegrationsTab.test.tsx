@@ -60,3 +60,20 @@ test("null active project renders global view", async () => {
   
   await waitFor(() => expect(screen.getByText("Global connections")).toBeInTheDocument());
 });
+
+test("a platform connection that fails to save shows the server error", async () => {
+  const { PlatformIntegrationCard } = await import("./PlatformIntegrationCard.js");
+  const { fireEvent } = await import("@testing-library/react");
+  apiFetch.mockImplementation((_p: string, opts?: any) =>
+    opts?.method === "PATCH" ? Promise.reject(new Error("server unreachable")) : Promise.resolve({ value: "" }));
+  render(
+    <TestWrapper>
+      <PlatformIntegrationCard id="qa" title="QA" subtitle="s" icon={null} borderColorClass="primary" fields={[{ key: "qa.token", label: "Token" }]} />
+    </TestWrapper>,
+  );
+  await waitFor(() => expect(apiFetch).toHaveBeenCalledWith("/settings/qa.token"));
+  await new Promise((r) => setTimeout(r, 0));
+  fireEvent.change(screen.getByRole("textbox"), { target: { value: "t" } });
+  fireEvent.click(screen.getByText("Connect QA"));
+  expect(await screen.findByText("server unreachable")).toBeInTheDocument();
+});

@@ -90,6 +90,7 @@ export function KnowledgeScreen() {
     mutationFn: () => notes.save({ body, scope, refId: scope === "global" ? undefined : refId }),
     onSuccess: () => { setSaved(true); setBody(""); setTimeout(() => setSaved(false), 3000); qc.invalidateQueries({ queryKey: ["notes"] }); },
   });
+  const saveError = save.error ? (save.error instanceof Error ? save.error.message : "Failed to save note") : null;
 
   const [syncResult, setSyncResult] = useState<string | null>(null);
   const [syncError, setSyncError] = useState<string | null>(null);
@@ -174,6 +175,7 @@ export function KnowledgeScreen() {
             <>
             <div className="w-full mt-12 bg-surface-container-lowest border border-white/10 rounded-lg p-4 relative overflow-hidden" style={{ height: "600px" }}>
               {graphQuery.isPending && <div className="text-center mt-8 text-primary-fixed-dim neon-pulse font-code-sm uppercase tracking-widest">Loading graph...</div>}
+              {graphQuery.isError && <div className="text-center mt-8 text-error text-xs">{graphQuery.error.message}</div>}
               {graphQuery.data && (
                 <>
                   <svg width="100%" height="100%" viewBox="-400 -400 800 800" className="w-full h-full">
@@ -265,6 +267,7 @@ export function KnowledgeScreen() {
               </div>
 
               {sq.isLoading && <div className="text-center mt-12 text-primary-fixed-dim neon-pulse font-code-sm uppercase tracking-widest">Scanning vector space...</div>}
+              {sq.isError && <div className="text-center mt-12 text-error text-xs">{sq.error.message}</div>}
 
               {/* Rich Knowledge Cards Grid */}
               {sq.data && sq.data.length > 0 && (
@@ -299,7 +302,7 @@ export function KnowledgeScreen() {
               {sq.data && sq.data.length === 0 && (
                 <div className="text-center mt-12 text-on-surface-variant font-code-sm uppercase tracking-widest opacity-50">0 matches found</div>
               )}
-              {!sq.data && !sq.isLoading && (
+              {!sq.data && !sq.isLoading && !sq.isError && (
                 <div className="text-center mt-24 flex flex-col items-center">
                   <span className="material-symbols-outlined text-6xl text-on-surface-variant/30 mb-6">analytics</span>
                   <div className="text-on-surface-variant max-w-md">
@@ -363,6 +366,7 @@ export function KnowledgeScreen() {
 
       {/* Terminal AI Side Panel for Creating Notes */}
       <div 
+        inert={!terminalOpen}
         className={`fixed right-4 md:right-6 bottom-20 md:bottom-24 w-[calc(100vw-32px)] md:w-[380px] glass-card flex flex-col border border-white/10 shadow-2xl z-50 rounded-lg overflow-hidden transition-transform duration-500 ease-in-out ${terminalOpen ? 'translate-x-0' : 'translate-x-[calc(100vw+32px)] md:translate-x-[420px]'}`}
       >
         <div className="p-4 bg-surface-container-high flex items-center justify-between border-b border-white/10">
@@ -378,6 +382,9 @@ export function KnowledgeScreen() {
         <div className="p-4 space-y-4 font-code-sm">
           {saved && (
             <div className="bg-primary-fixed-dim/20 text-primary-fixed-dim border border-primary-fixed-dim p-2 rounded text-center">Node synchronized to Vault</div>
+          )}
+          {saveError && (
+            <div className="bg-error-container/20 border border-error p-2 rounded text-error text-center">{saveError}</div>
           )}
           <div className="space-y-1">
             <label className="text-on-surface-variant uppercase text-[10px]">Scope</label>
@@ -437,6 +444,7 @@ export function KnowledgeScreen() {
       </button>
       {/* Markdown Viewer Panel */}
       <div 
+        inert={!activeSource}
         className={`fixed inset-0 z-50 transition-all duration-300 flex justify-end ${activeSource ? 'opacity-100 pointer-events-auto' : 'opacity-0 pointer-events-none'}`}
       >
         <div className={`absolute inset-0 bg-background/80 backdrop-blur-sm transition-opacity duration-300 ${activeSource ? 'opacity-100' : 'opacity-0'}`} onClick={() => setActiveSource(null)} />

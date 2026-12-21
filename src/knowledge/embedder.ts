@@ -323,7 +323,7 @@ export function getEmbedder(): Embedder {
     const dim = Number(process.env.EMBED_DIM) || (MODEL_DIMS[model] ?? 256);
     return new HttpEmbedder(model, dim, process.env.EMBED_HTTP_URL ?? "", process.env.EMBED_HTTP_KEY);
   }
-  const model = process.env.EMBED_MODEL ?? "voyage-3";
+  const model = process.env.VOYAGE_MODEL ?? process.env.EMBED_MODEL ?? "voyage-3";
   if (!MODEL_DIMS[model]) throw new Error(`unknown embed model: ${model}`);
   if (provider === "voyage") {
     if (voyageInFallback()) return new LocalEmbedder();

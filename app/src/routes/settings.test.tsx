@@ -55,6 +55,7 @@ test("rendering AI Models tab issues GET and PATCH for council.contextTokenBudge
   expect(api.get).toHaveBeenCalledWith("/settings/council.contextTokenBudget");
 
   fireEvent.change(input, { target: { value: "0" } });
+  fireEvent.blur(input);
   await waitFor(() =>
     expect(api.patch).toHaveBeenCalledWith("/settings/council.contextTokenBudget", { value: "0" }),
   );

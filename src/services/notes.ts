@@ -1,7 +1,7 @@
 import { and, desc, eq, isNull } from "drizzle-orm";
 import { db } from "../db/client.js";
 import { notes, events, tickets, projects, embeddings, actors, type Note } from "../db/schema.js";
-import { NotFoundError, StaleVersionError } from "./errors.js";
+import { NotFoundError, StaleVersionError, ValidationError } from "./errors.js";
 import { insertNoteEmbedding, type Provenance } from "./knowledge.js";
 import { getEmbedder, type Embedder } from "../knowledge/embedder.js";
 export { noteIndexText } from "./note-index-text.js";
@@ -11,6 +11,15 @@ export type NoteKind = "note" | "decision" | "rule" | "handoff";
 export type NoteSource = "manual" | "auto";
 export type NoteStatus = "active" | "superseded" | "rejected";
 const NOTE_KINDS: readonly NoteKind[] = ["note", "decision", "rule", "handoff"];
+// Bounded so a page of notes stays far below PGlite's 16 MiB result ceiling:
+// a few multi-MB bodies made every GET /notes fault the embedded database.
+export const NOTE_BODY_MAX = 64_000;
+export const NOTE_TITLE_MAX = 500;
+
+function assertNoteSize(body: unknown, title: unknown): void {
+  if (typeof body === "string" && body.length > NOTE_BODY_MAX) throw new ValidationError(`body exceeds ${NOTE_BODY_MAX} characters`);
+  if (typeof title === "string" && title.length > NOTE_TITLE_MAX) throw new ValidationError(`title exceeds ${NOTE_TITLE_MAX} characters`);
+}
 
 export async function saveNote(
   actorId: string,
@@ -21,6 +30,7 @@ export async function saveNote(
   },
   embedder: Embedder = getEmbedder(),
 ): Promise<Note> {
+  assertNoteSize(input.body, input.title);
   if (input.scope !== "global") {
     if (!input.refId) throw new NotFoundError(`${input.scope} note requires refId`);
     const tbl = input.scope === "project" ? projects : tickets;
@@ -91,6 +101,7 @@ export async function updateNote(
   patch: { title?: string; body?: string; kind?: NoteKind; domain?: string | null; rationale?: string },
   embedder: Embedder = getEmbedder(),
 ): Promise<Note> {
+  assertNoteSize(patch.body, patch.title);
   if (patch.kind !== undefined && !NOTE_KINDS.includes(patch.kind)) {
     throw new Error(`invalid note kind: ${patch.kind}; must be one of ${NOTE_KINDS.join(", ")}`);
   }

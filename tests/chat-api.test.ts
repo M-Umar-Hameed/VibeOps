@@ -405,3 +405,19 @@ describe("chat API: malformed session id is 404, never 500", () => {
     expect(res.status).toBe(404);
   });
 });
+
+describe("chat API: size limits", () => {
+  it("rejects an oversized message body or session title with a 400", async () => {
+    const h = await adminHeaders();
+    const long = await app.request("/chat/sessions", { method: "POST", headers: h, body: JSON.stringify({ title: "t".repeat(1001) }) });
+    expect(long.status).toBe(400);
+    expect((await long.json()).error).toBe("title must be at most 1000 characters");
+    const s = await (await app.request("/chat/sessions", { method: "POST", headers: h, body: JSON.stringify({ title: "ok" }) })).json();
+    const rename = await app.request(`/chat/sessions/${s.id}`, { method: "PATCH", headers: h, body: JSON.stringify({ title: "t".repeat(1001) }) });
+    expect(rename.status).toBe(400);
+    const msg = await app.request(`/chat/sessions/${s.id}/messages`, { method: "POST", headers: h, body: JSON.stringify({ body: "x".repeat(200_001) }) });
+    expect(msg.status).toBe(400);
+    expect((await msg.json()).error).toBe("message must be at most 200000 characters");
+    expect(await store.getMessages(s.id)).toHaveLength(0);
+  });
+});

@@ -79,6 +79,28 @@ test("renaming a session issues PATCH with the new title", async () => {
   });
 });
 
+test("a rejected rename shows the server reason and the input caps the title length", async () => {
+  apiFetch.mockImplementation(async (path: string, opts: any) => {
+    if (path === "/chat/sessions" && opts.method === "GET") return [sess("s1", "Old Name", "p1")];
+    if (path === "/chat/models") return [];
+    if (path === "/chat/sessions/s1" && opts.method === "GET") return { session: sess("s1", "Old Name", "p1"), messages: [] };
+    if (path === "/chat/sessions/s1" && opts.method === "PATCH") throw new Error("title must be at most 1000 characters");
+    if (path.startsWith("/chat/sessions/s1/output")) return { chunk: "", next: 0, status: "idle" };
+    return {};
+  });
+
+  render(wrap(<ChatScreen />));
+  await waitFor(() => expect(screen.getByText("Old Name")).toBeInTheDocument());
+  fireEvent.click(screen.getByText("Old Name"));
+  fireEvent.click(screen.getByLabelText("Actions for Old Name"));
+  fireEvent.click(screen.getByText("Rename"));
+  const input = await screen.findByLabelText("Rename Old Name");
+  expect(input.getAttribute("maxLength")).toBe("1000");
+  fireEvent.change(input, { target: { value: "New Name" } });
+  fireEvent.keyDown(input, { key: "Enter" });
+  await waitFor(() => expect(screen.getByText("title must be at most 1000 characters")).toBeInTheDocument());
+});
+
 test("pending indicator appears while a turn is in flight and clears on settle", async () => {
   apiFetch.mockImplementation(async (path: string, opts: any) => {
     if (path === "/chat/sessions" && opts.method === "GET") return [sess("s1", "Chat", "p1")];

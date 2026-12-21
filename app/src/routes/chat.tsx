@@ -155,7 +155,12 @@ export function ChatScreen() {
     const title = renameValue.trim();
     setRenamingId(null);
     if (!title || title === s.title) return;
-    await api.patch(`/chat/sessions/${s.id}`, { title });
+    try {
+      await api.patch(`/chat/sessions/${s.id}`, { title });
+    } catch (e: any) {
+      setError(e.message || "Failed to rename chat");
+      return;
+    }
     queryClient.invalidateQueries({ queryKey: ["chat", "sessions"] });
   };
 
@@ -312,6 +317,7 @@ export function ChatScreen() {
                   <input
                     autoFocus
                     aria-label={`Rename ${s.title}`}
+                    maxLength={1000}
                     value={renameValue}
                     onChange={(e) => setRenameValue(e.target.value)}
                     onClick={(e) => e.stopPropagation()}

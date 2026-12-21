@@ -11,6 +11,10 @@ import { deleteChatDoc } from "../services/knowledge.js";
 
 type AppEnv = { Variables: { actor: Actor } };
 
+const TITLE_MAX = 1000;
+const MESSAGE_MAX = 200_000;
+const TITLE_TOO_LONG = `title must be at most ${TITLE_MAX} characters`;
+
 export function registerChatRoutes(app: Hono<AppEnv>): void {
   app.get("/chat/models", requireAdmin, async (c) => {
     try {
@@ -45,6 +49,7 @@ export function registerChatRoutes(app: Hono<AppEnv>): void {
   app.post("/chat/sessions", requireAdmin, async (c) => {
     const body = await c.req.json().catch(() => ({}));
     const title = typeof body.title === "string" ? body.title : undefined;
+    if (title && title.length > TITLE_MAX) return c.json({ error: TITLE_TOO_LONG }, 400);
     const model = typeof body.model === "string" && body.model ? body.model : "sonnet";
     const projectId = typeof body.projectId === "string" ? body.projectId : null;
     if (projectId && !(await store.projectExists(projectId))) {
@@ -72,6 +77,7 @@ export function registerChatRoutes(app: Hono<AppEnv>): void {
     if (typeof body.body !== "string" || !body.body.trim()) {
       return c.json({ error: "body required" }, 400);
     }
+    if (body.body.length > MESSAGE_MAX) return c.json({ error: `message must be at most ${MESSAGE_MAX} characters` }, 400);
     const model = typeof body.model === "string" && body.model ? body.model : undefined;
     if (isRunning(id)) {
       return c.json({ error: "a turn is already running for this session" }, 409);
@@ -123,6 +129,7 @@ export function registerChatRoutes(app: Hono<AppEnv>): void {
     if (!title) {
       return c.json({ error: "title required" }, 400);
     }
+    if (title.length > TITLE_MAX) return c.json({ error: TITLE_TOO_LONG }, 400);
     return c.json(await store.renameSession(id, title));
   });
 }

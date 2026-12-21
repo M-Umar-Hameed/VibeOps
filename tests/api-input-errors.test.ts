@@ -140,3 +140,23 @@ test("MCP tool errors never leak SQL text", async () => {
     expect(text, name).toMatch(/invalid input/);
   }
 });
+
+test("a ticket body over 1,000,000 characters is a 400 on REST and MCP", async () => {
+  const big = "b".repeat(1_000_001);
+  const created = await req("POST", "/tickets", { projectId, title: "big", body: big });
+  expect(created.status).toBe(400);
+  expect((await created.json()).error).toBe("body must be at most 1000000 characters");
+  const t = await (await req("POST", "/tickets", { projectId, title: "small", body: "b".repeat(1_000_000) })).json();
+  expect(t.body).toHaveLength(1_000_000);
+  expect((await req("PATCH", `/tickets/${t.id}`, { expectedVersion: t.version, body: big })).status).toBe(400);
+  const { Client } = await import("@modelcontextprotocol/sdk/client/index.js");
+  const { InMemoryTransport } = await import("@modelcontextprotocol/sdk/inMemory.js");
+  const { buildServer } = await import("../src/mcp/server.js");
+  const { apiKey } = await createActor({ name: "mcp-big", kind: "agent" });
+  const server = await buildServer(apiKey);
+  const [c, s] = InMemoryTransport.createLinkedPair();
+  const client = new Client({ name: "t", version: "0.0.0" });
+  await Promise.all([server.connect(s), client.connect(c)]);
+  const r = await client.callTool({ name: "create_ticket", arguments: { projectId, title: "big", body: big } });
+  expect(r.isError).toBe(true);
+});

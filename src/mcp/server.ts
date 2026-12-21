@@ -42,7 +42,7 @@ export async function buildServer(apiKey: string) {
     });
 
   server.registerTool("create_ticket",
-    { inputSchema: { projectId: z.string(), title, body: z.string().optional() } },
+    { inputSchema: { projectId: z.string(), title, body: z.string().max(1_000_000).optional() } },
     async (a) => ({ content: [{ type: "text", text: JSON.stringify(await createTicket(actor.id, a)) }] }));
 
   server.registerTool("update_ticket",

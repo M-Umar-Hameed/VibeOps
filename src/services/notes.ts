@@ -32,7 +32,7 @@ export async function saveNote(
 ): Promise<Note> {
   assertNoteSize(input.body, input.title);
   if (input.scope !== "global") {
-    if (!input.refId) throw new NotFoundError(`${input.scope} note requires refId`);
+    if (!input.refId) throw new ValidationError(`refId required for scope ${input.scope}`);
     const tbl = input.scope === "project" ? projects : tickets;
     const [row] = await db.select({ id: tbl.id }).from(tbl).where(eq(tbl.id, input.refId)).limit(1);
     if (!row) throw new NotFoundError(`${input.scope} ${input.refId}`);

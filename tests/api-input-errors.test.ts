@@ -93,3 +93,27 @@ test("comment and note bodies are validated, malformed note/setting JSON is a 40
   expect((await req("PATCH", `/notes/${n.id}`, { expectedVersion: n.version, body: "" })).status).toBe(400);
   expect((await req("PUT", `/projects/${projectId}/settings/vault.path`, "{")).status).toBe(400);
 });
+
+test("a project or ticket note without refId is a 400 on REST and MCP", async () => {
+  for (const scope of ["project", "ticket"]) {
+    const res = await req("POST", "/notes", { body: "x", scope });
+    expect(res.status).toBe(400);
+  }
+  const { Client } = await import("@modelcontextprotocol/sdk/client/index.js");
+  const { InMemoryTransport } = await import("@modelcontextprotocol/sdk/inMemory.js");
+  const { buildServer } = await import("../src/mcp/server.js");
+  const { apiKey } = await createActor({ name: "mcp-refid", kind: "agent" });
+  const server = await buildServer(apiKey);
+  const [c, s] = InMemoryTransport.createLinkedPair();
+  const client = new Client({ name: "t", version: "0.0.0" });
+  await Promise.all([server.connect(s), client.connect(c)]);
+  for (const [name, args] of [
+    ["save_note", { body: "x", scope: "project" }],
+    ["save_decision", { text: "x", rationale: "r", scope: "ticket" }],
+    ["save_rule", { text: "x", domain: "d", scope: "project" }],
+  ] as const) {
+    const r = await client.callTool({ name, arguments: args });
+    expect(r.isError).toBe(true);
+    expect((r.content as { text: string }[])[0].text).toMatch(/refId required for scope (project|ticket)/);
+  }
+});

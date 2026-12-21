@@ -34,21 +34,25 @@ function qualityFirst(pairs: AgentModelPair[]): AgentModelPair {
   return [...pairs].sort((a, b) => b.quality - a.quality || TIER_ORDER[a.tier] - TIER_ORDER[b.tier])[0];
 }
 
-function pickForRole(config: RelayConfig, role: Role, strategy: RoutingStrategy): Pick {
-  const pairs = pairsForRole(config, role);
-  if (!pairs.length) throw new Error(`no agent configured for role "${role}"`);
+// `down` lanes cannot run right now; skip them unless nothing else can take the role,
+// so the run still fails with the lane's own clear error rather than a config one.
+function pickForRole(config: RelayConfig, role: Role, strategy: RoutingStrategy, down: ReadonlySet<string>): Pick {
+  const all = pairsForRole(config, role);
+  if (!all.length) throw new Error(`no agent configured for role "${role}"`);
+  const up = all.filter((p) => !down.has(p.agent));
+  const pairs = up.length ? up : all;
   const useCheapest = strategy === "cheapest-first" || (strategy === "balanced" && role === "work");
   const chosen = useCheapest ? cheapestFirst(pairs) : qualityFirst(pairs);
   return { agent: chosen.agent, model: chosen.model };
 }
 
 export function pickAgents(
-  config: RelayConfig, strategy: RoutingStrategy = "balanced",
+  config: RelayConfig, strategy: RoutingStrategy = "balanced", down: ReadonlySet<string> = new Set(),
 ): { plan: Pick; work: Pick; review: Pick } {
   return {
-    plan: pickForRole(config, "plan", strategy),
-    work: pickForRole(config, "work", strategy),
-    review: pickForRole(config, "review", strategy),
+    plan: pickForRole(config, "plan", strategy, down),
+    work: pickForRole(config, "work", strategy, down),
+    review: pickForRole(config, "review", strategy, down),
   };
 }
 

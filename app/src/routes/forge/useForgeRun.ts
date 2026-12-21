@@ -104,7 +104,8 @@ export function useForgeRun(
           queryClient.invalidateQueries({ queryKey: ["forge", "tickets"] });
           queryClient.invalidateQueries({ queryKey: ["forge", "runs", selectedTicket?.id] });
         }
-        if (selectedTicket) {
+        // The sandbox is created at the work stage; polling during plan only 404s.
+        if (selectedTicket && res.stage !== "plan") {
           try {
             const act = await api.get(`/forge/tickets/${selectedTicket.id}/sandbox/activity`) as SandboxActivityData;
             if (running) setSandboxActivity(act);

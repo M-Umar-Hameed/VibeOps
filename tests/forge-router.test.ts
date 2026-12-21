@@ -139,3 +139,14 @@ test("escalate: equal quality breaks ties on the cheaper tier", () => {
   ];
   expect(escalate(pairs, { agent: "a", model: "base" }, 2)).toEqual({ agent: "a", model: "thrifty" });
 });
+
+test("pickAgents: down lanes are skipped, but still picked when nothing else can take the role", () => {
+  const cfg: RelayConfig = { workdir: ".", agents: {
+    local: { cmd: ["l"], roles: ["plan", "work", "review"], models: [{ name: "m", tier: "free", quality: 5 }] },
+    cloud: { cmd: ["c"], roles: ["work"], models: [{ name: "n", tier: "expensive", quality: 1 }] },
+  } };
+  expect(pickAgents(cfg, "cheapest-first").work.agent).toBe("local");
+  const picks = pickAgents(cfg, "cheapest-first", new Set(["local"]));
+  expect(picks.work).toEqual({ agent: "cloud", model: "n" });
+  expect(picks.plan).toEqual({ agent: "local", model: "m" });
+});

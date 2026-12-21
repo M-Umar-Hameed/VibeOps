@@ -6,7 +6,7 @@ import { comments } from "../api/comments.js";
 import { history } from "../api/history.js";
 import { actors } from "../api/actors.js";
 import { projects } from "../api/projects.js";
-import { StaleVersionError } from "../api/errors.js";
+import { StaleVersionError, NotFoundError } from "../api/errors.js";
 import { system } from "../api/system.js";
 import { api } from "../lib/api.js";
 import { Avatar } from "../components/Avatar.js";
@@ -87,7 +87,7 @@ export function DetailScreen({ id }: { id: string }) {
   };
 
   if (tq.isLoading) return <div className="p-8 text-primary-fixed-dim neon-pulse font-code-sm">Loading ticket data...</div>;
-  if (tq.isError && !tq.data) return <div className="p-8 text-error font-code-sm" role="alert">Failed to load ticket</div>;
+  if (tq.isError && !tq.data) return <div className="p-8 text-error font-code-sm" role="alert">{tq.error instanceof NotFoundError ? "Ticket not found" : "Failed to load ticket"}</div>;
   const t = tq.data!;
 
   return (

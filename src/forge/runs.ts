@@ -16,6 +16,8 @@ import { addComment, listComments } from "../services/comments.js";
 import { getTicket } from "../services/history.js";
 import { indexRepoDocs, repoIndexed } from "../services/knowledge.js";
 import { getSetting } from "../services/settings.js";
+import { engineDir, readEngineLane } from "../local-llm/engine-config.js";
+import { engine } from "../local-llm/engine.js";
 import { projectWorkdir } from "../services/projects.js";
 import { ConflictError } from "../services/errors.js";
 import { listActors } from "../services/actors.js";
@@ -166,6 +168,18 @@ export async function cleanupMergedSandboxes(config: RelayConfig): Promise<Sandb
   return { discarded, reclaimedBytes, orphans, deletedOrphans, prunedRegistrations, deletedBranches, keptBranches };
 }
 
+// Engine-managed local lanes that cannot start right now (engine not installed,
+// or blocked after a user stop / repeated crash). Auto routing skips them.
+async function downEngineLanes(config: RelayConfig): Promise<Set<string>> {
+  const down = new Set<string>();
+  const installed = existsSync(join(engineDir(), "gate.mjs"));
+  const blocked = engine.state().blocked;
+  for (const name of Object.keys(config.agents)) {
+    if ((!installed || blocked === name) && (await readEngineLane(name))) down.add(name);
+  }
+  return down;
+}
+
 // Lane and model for each role. GET /forge/auto-picks calls this too, so the
 // pick the UI previews is the pick a run gets.
 export async function resolvePicks(
@@ -203,7 +217,8 @@ export async function resolvePicks(
     } catch { /* keep balanced: routing must never block a run */ }
   }
 
-  const getAuto = () => (auto ??= pickAgents(config, effortStrategy ?? routing));
+  const down = await downEngineLanes(config);
+  const getAuto = () => (auto ??= pickAgents(config, effortStrategy ?? routing, down));
 
   // Saved per-role default. For an "auto" role the priority is: explicit request
   // pick > effort preset (quick/max) > this default > routing strategy. An

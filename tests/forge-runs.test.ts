@@ -22,8 +22,10 @@ import {
   listInterruptedRuns,
   resolveMinFreeBytes,
   sweepStalledRuns,
-  logSizeReader
+  logSizeReader,
+  resolvePicks,
 } from "../src/forge/runs.js";
+import { engine } from "../src/local-llm/engine.js";
 import { bounce, type Run } from "../src/forge/run-state.js";
 import * as checksMod from "../src/forge/checks.js";
 import * as acceptanceMod from "../src/forge/acceptance.js";
@@ -3260,5 +3262,46 @@ describe("bounce status reset", () => {
     const reports = comments.filter((c) => c.kind === "report");
     expect(reports).toHaveLength(1);
     expect(reports[0].body).toContain("forge: boom");
+  });
+});
+
+describe("auto routing skips engine lanes that cannot run", () => {
+  const cfg: RelayConfig = { workdir: ".", agents: {
+    eng: { cmd: ["eng"], roles: ["plan", "work", "review"], models: [{ name: "m", tier: "free", quality: 5 }] },
+    cloud: { cmd: ["cloud"], roles: ["plan", "work", "review"], models: [{ name: "n", tier: "cheap", quality: 3 }] },
+  } };
+  const opts = { ticketId: "00000000-0000-0000-0000-000000000000", planAgent: "auto", workAgent: "auto", reviewAgent: "auto", effort: "quick" as const };
+  const lane = JSON.stringify({ modelPath: "C:/m.gguf" });
+  let dir: string;
+  let prior: string | undefined;
+  beforeEach(() => {
+    dir = mkdtempSync(join(tmpdir(), "engine-dir-"));
+    prior = process.env.VIBEOPS_ENGINE_DIR;
+    process.env.VIBEOPS_ENGINE_DIR = dir;
+  });
+  afterEach(() => {
+    if (prior === undefined) delete process.env.VIBEOPS_ENGINE_DIR;
+    else process.env.VIBEOPS_ENGINE_DIR = prior;
+    rmSync(dir, { recursive: true, force: true });
+  });
+
+  it("skips the lane when the engine is not installed, explicit picks still get it", async () => {
+    await withSetting("local-engine.eng", lane, async () => {
+      expect((await resolvePicks(cfg, opts)).workPick.agent).toBe("cloud");
+      expect((await resolvePicks(cfg, { ...opts, workAgent: "eng", workModel: "m" })).workPick).toEqual({ agent: "eng", model: "m" });
+    });
+  });
+
+  it("skips the lane when its engine is blocked, keeps it when installed and unblocked", async () => {
+    writeFileSync(join(dir, "gate.mjs"), "");
+    await withSetting("local-engine.eng", lane, async () => {
+      expect((await resolvePicks(cfg, opts)).workPick.agent).toBe("eng");
+      const spy = vi.spyOn(engine, "state").mockReturnValue({ ...engine.state(), blocked: "eng" });
+      try {
+        expect((await resolvePicks(cfg, opts)).workPick.agent).toBe("cloud");
+      } finally {
+        spy.mockRestore();
+      }
+    });
   });
 });

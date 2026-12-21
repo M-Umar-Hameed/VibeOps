@@ -365,8 +365,9 @@ test("shows empty-state when diff 404s", async () => {
   await waitFor(() => expect(screen.getByText("No sandbox / no changes yet")).toBeInTheDocument());
 });
 
-test("sandbox activity panel appears only while running, and hides on 404", async () => {
+test("sandbox activity is not polled during plan, appears in work, and hides on 404", async () => {
   let activityCalls = 0;
+  let stage = "plan";
   apiFetch.mockImplementation(async (path) => {
     if (path === "/tickets") return [{ id: "t1", title: "My Ticket", status: "open" }];
     if (path === "/forge/agents") return [
@@ -386,7 +387,7 @@ test("sandbox activity panel appears only while running, and hides on 404", asyn
         totalAdditions: 3, totalDeletions: 1, lastChangeAt: "2026-07-18T00:00:00.000Z",
       };
     }
-    if (path.includes("/output")) return { chunk: "", next: 0, stage: "plan", status: "running" };
+    if (path.includes("/output")) return { chunk: "", next: 0, stage, status: "running" };
     return {};
   });
 
@@ -397,6 +398,12 @@ test("sandbox activity panel appears only while running, and hides on 404", asyn
 
   await waitFor(() => expect(screen.getByRole("button", { name: /Run pipeline/i })).not.toBeDisabled());
   fireEvent.click(screen.getByRole("button", { name: /Run pipeline/i }));
+
+  await waitFor(() => expect(apiFetch.mock.calls.some(([p]) => String(p).includes("/output"))).toBe(true));
+  await act(async () => { vi.advanceTimersByTime(2000); });
+  expect(activityCalls).toBe(0); // plan stage has no sandbox yet
+  stage = "work";
+  await act(async () => { vi.advanceTimersByTime(1000); });
 
   await waitFor(() => expect(activityCalls).toBe(1));
   expect(screen.queryByText("Sandbox activity")).not.toBeInTheDocument(); // 404 -> hidden

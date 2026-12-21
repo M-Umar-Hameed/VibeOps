@@ -509,3 +509,11 @@ test("a failed search or graph load shows the error, not the empty state", async
   fireEvent.click(screen.getByText("Graph"));
   expect(await screen.findByText("graph failed: 500")).toBeInTheDocument();
 });
+
+test("closed side panels are inert so keyboard focus cannot land in them", async () => {
+  render(wrap(<KnowledgeScreen />));
+  const textarea = screen.getByPlaceholderText("Enter markdown note...");
+  expect(textarea.closest("[inert]")).not.toBeNull();
+  fireEvent.click(screen.getByTitle("Save Note"));
+  await waitFor(() => expect(textarea.closest("[inert]")).toBeNull());
+});

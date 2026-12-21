@@ -366,6 +366,7 @@ export function KnowledgeScreen() {
 
       {/* Terminal AI Side Panel for Creating Notes */}
       <div 
+        inert={!terminalOpen}
         className={`fixed right-4 md:right-6 bottom-20 md:bottom-24 w-[calc(100vw-32px)] md:w-[380px] glass-card flex flex-col border border-white/10 shadow-2xl z-50 rounded-lg overflow-hidden transition-transform duration-500 ease-in-out ${terminalOpen ? 'translate-x-0' : 'translate-x-[calc(100vw+32px)] md:translate-x-[420px]'}`}
       >
         <div className="p-4 bg-surface-container-high flex items-center justify-between border-b border-white/10">
@@ -443,6 +444,7 @@ export function KnowledgeScreen() {
       </button>
       {/* Markdown Viewer Panel */}
       <div 
+        inert={!activeSource}
         className={`fixed inset-0 z-50 transition-all duration-300 flex justify-end ${activeSource ? 'opacity-100 pointer-events-auto' : 'opacity-0 pointer-events-none'}`}
       >
         <div className={`absolute inset-0 bg-background/80 backdrop-blur-sm transition-opacity duration-300 ${activeSource ? 'opacity-100' : 'opacity-0'}`} onClick={() => setActiveSource(null)} />

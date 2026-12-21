@@ -103,16 +103,22 @@ it("runGate passes TITAN_TBO to the gate", async () => {
   expect(res.message.replace(/\\/g, "/")).toMatch(/bin\/test-backend-ops\.exe$/);
 });
 
-it("buildServeArgs puts fixed args first and lane args override gate args", () => {
+it("buildServeArgs puts fixed args last so lane and gate args cannot override them", () => {
   const base = ["-m", "F:/m.gguf", "--alias", "q", "--host", "127.0.0.1", "--port", "8090", "--parallel", "1", "--jinja"];
   expect(buildServeArgs("q", { modelPath: "F:/m.gguf", idleMinutes: 15 }, { args: ["-c", "65536"] }, 8090)).toEqual([
-    ...base,
     "-c",
     "65536",
+    ...base,
   ]);
-  expect(
-    buildServeArgs("q", { modelPath: "F:/m.gguf", idleMinutes: 15, args: ["-c", "8192"] }, { args: ["-c", "65536"] }, 8090),
-  ).toEqual([...base, "-c", "8192"]);
+  const args = buildServeArgs(
+    "q",
+    { modelPath: "F:/m.gguf", idleMinutes: 15, args: ["-c", "8192", "--host", "0.0.0.0", "--port", "1"] },
+    { args: ["-c", "65536"] },
+    8090,
+  );
+  expect(args).toEqual(["-c", "8192", "--host", "0.0.0.0", "--port", "1", ...base]);
+  expect(args[args.lastIndexOf("--host") + 1]).toBe("127.0.0.1");
+  expect(args[args.lastIndexOf("--port") + 1]).toBe("8090");
 });
 
 it("engineLogPath is under VIBEOPS_HOME", () => {

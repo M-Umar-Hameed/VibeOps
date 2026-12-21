@@ -119,6 +119,7 @@ export function buildServeArgs(
   port: number,
 ): string[] {
   return [
+    ...(lane.args ?? gate.args),
     "-m",
     lane.modelPath,
     "--alias",
@@ -130,7 +131,6 @@ export function buildServeArgs(
     "--parallel",
     "1",
     "--jinja",
-    ...(lane.args ?? gate.args),
   ];
 }
 

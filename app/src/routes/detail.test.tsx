@@ -83,3 +83,14 @@ test("A failed brief export shows the server reason", async () => {
   await waitFor(() => expect(screen.getByText("ticket t1")).toBeInTheDocument());
   f.mockRestore();
 });
+
+test("The status select is locked while a status save is in flight", async () => {
+  let release!: (v: unknown) => void;
+  update.mockImplementationOnce(() => new Promise((r) => { release = r; }));
+  render(wrap(<DetailScreen id="t1" />));
+  await waitFor(() => screen.getByText("T"));
+  fireEvent.change(screen.getByRole("combobox"), { target: { value: "in_progress" } });
+  await waitFor(() => expect(screen.getByRole("combobox")).toBeDisabled());
+  release({ id: "t1", version: 2 });
+  await waitFor(() => expect(screen.getByRole("combobox")).not.toBeDisabled());
+});

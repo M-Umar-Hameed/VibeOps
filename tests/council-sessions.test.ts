@@ -99,3 +99,17 @@ describe("DELETE /council/:id", () => {
     expect((await app.request(`/council/${id}`, { method: "DELETE", headers: member })).status).toBe(403);
   });
 });
+
+describe("council routes reject malformed JSON", () => {
+  it.each(["/council/evaluate", "/council/x/answers", "/council/x/create-ticket"])("%s", async (path) => {
+    const res = await app.request(path, { method: "POST", headers: { ...h, "Content-Type": "application/json" }, body: "{not json" });
+    expect(res.status).toBe(400);
+    expect((await res.json()).error).toBe("invalid JSON body");
+  });
+
+  it("a JSON null body reads as missing fields, not a 500", async () => {
+    const res = await app.request("/council/evaluate", { method: "POST", headers: { ...h, "Content-Type": "application/json" }, body: "null" });
+    expect(res.status).toBe(400);
+    expect((await res.json()).error).toBe("prompt string required");
+  });
+});

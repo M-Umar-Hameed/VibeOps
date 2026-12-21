@@ -1,4 +1,4 @@
-import type { Hono } from "hono";
+import type { Context, Hono } from "hono";
 import { loadRelayConfig } from "../relay/config.js";
 import { requireAdmin } from "./auth.js";
 import { startCouncil, submitAnswers, resumeCouncil, stopCouncil, deleteCouncil, createTicketFromCouncil, getCouncil, getCouncilOutput, listCouncils } from "../council/runs.js";
@@ -11,9 +11,21 @@ function config() {
   return loadRelayConfig(process.env.VIBEOPS_RELAY_CONFIG);
 }
 
+// undefined = malformed JSON; a non-object body reads as empty so field checks report it.
+async function jsonObject(c: Context): Promise<Record<string, any> | undefined> {
+  try {
+    const b = await c.req.json();
+    return b && typeof b === "object" && !Array.isArray(b) ? b : {};
+  } catch {
+    return undefined;
+  }
+}
+
 export function registerCouncilRoutes(app: Hono<AppEnv>): void {
   app.post("/council/evaluate", requireAdmin, async (c) => {
-    const { prompt, projectId } = await c.req.json().catch(() => ({}));
+    const body = await jsonObject(c);
+    if (!body) return c.json({ error: "invalid JSON body" }, 400);
+    const { prompt, projectId } = body;
     if (!prompt || typeof prompt !== "string") return c.json({ error: "prompt string required" }, 400);
     try {
       const res = await startCouncil(c.get("actor").id, config(), { prompt, projectId });
@@ -44,7 +56,9 @@ export function registerCouncilRoutes(app: Hono<AppEnv>): void {
   });
 
   app.post("/council/:id/answers", requireAdmin, async (c) => {
-    const { answers } = await c.req.json().catch(() => ({}));
+    const body = await jsonObject(c);
+    if (!body) return c.json({ error: "invalid JSON body" }, 400);
+    const { answers } = body;
     if (!Array.isArray(answers)) return c.json({ error: "answers array required" }, 400);
     try {
       await submitAnswers(c.req.param("id"), config(), answers);
@@ -75,7 +89,9 @@ export function registerCouncilRoutes(app: Hono<AppEnv>): void {
   });
 
   app.post("/council/:id/create-ticket", requireAdmin, async (c) => {
-    const { projectId, force, requiresVerification } = await c.req.json().catch(() => ({}));
+    const body = await jsonObject(c);
+    if (!body) return c.json({ error: "invalid JSON body" }, 400);
+    const { projectId, force, requiresVerification } = body;
     if (!projectId) return c.json({ error: "projectId required" }, 400);
     try {
       const ticket = await createTicketFromCouncil(c.get("actor").id, c.req.param("id"), projectId, !!force, requiresVerification === true);

@@ -218,7 +218,7 @@ export function ChatScreen() {
   // Origin comes verbatim from the tool-call refusal record (server-sourced), never
   // from assistant prose — a page steering the agent cannot substitute an origin the
   // user did not see. Explicit click only; no auto-approve, no remembered default.
-  const handleAllowOnce = async (origin: string) => {
+  const handleAllowOnce = async (key: string, origin: string) => {
     setError("");
     setGrantingOrigin(origin);
     try {
@@ -229,11 +229,11 @@ export function ChatScreen() {
       return;
     }
     setGrantingOrigin(null);
-    setDecidedOrigins((m) => new Map(m).set(origin, "once"));
+    setDecidedOrigins((m) => new Map(m).set(key, "once"));
     await sendMessage(`Allowed browser actions on ${origin} once. Continue.`);
   };
 
-  const handleAlwaysAllow = async (origin: string) => {
+  const handleAlwaysAllow = async (key: string, origin: string) => {
     setError("");
     setGrantingOrigin(origin);
     try {
@@ -244,12 +244,12 @@ export function ChatScreen() {
       return;
     }
     setGrantingOrigin(null);
-    setDecidedOrigins((m) => new Map(m).set(origin, "always"));
+    setDecidedOrigins((m) => new Map(m).set(key, "always"));
     await sendMessage(`Allowed browser actions on ${origin} always. Continue.`);
   };
 
-  const handleDeny = async (origin: string) => {
-    setDecidedOrigins((m) => new Map(m).set(origin, "deny"));
+  const handleDeny = async (key: string, origin: string) => {
+    setDecidedOrigins((m) => new Map(m).set(key, "deny"));
     await sendMessage(`Denied browser actions on ${origin}. Do not retry it.`);
   };
 
@@ -395,7 +395,7 @@ export function ChatScreen() {
 
             {/* Messages */}
             <div className="flex-1 overflow-y-auto p-4 space-y-4">
-              {detail?.messages?.map((m) => (
+              {detail?.messages?.map((m, mi) => (
                 <div
                   key={m.id}
                   className={`${
@@ -417,30 +417,30 @@ export function ChatScreen() {
                             <span className="font-mono">{tc.name}</span> — {tc.summary}
                           </div>
                           {tc.grantOrigin && (
-                            decidedOrigins.has(tc.grantOrigin) ? (
+                            decidedOrigins.has(`${m.id}\n${tc.grantOrigin}`) ? (
                               <p className="mt-1 text-xs text-primary">
-                                {decidedOrigins.get(tc.grantOrigin) === "once" && `Allowed once on ${tc.grantOrigin}`}
-                                {decidedOrigins.get(tc.grantOrigin) === "always" && `Always allowed on ${tc.grantOrigin}`}
-                                {decidedOrigins.get(tc.grantOrigin) === "deny" && `Denied on ${tc.grantOrigin}`}
+                                {decidedOrigins.get(`${m.id}\n${tc.grantOrigin}`) === "once" && `Allowed once on ${tc.grantOrigin}`}
+                                {decidedOrigins.get(`${m.id}\n${tc.grantOrigin}`) === "always" && `Always allowed on ${tc.grantOrigin}`}
+                                {decidedOrigins.get(`${m.id}\n${tc.grantOrigin}`) === "deny" && `Denied on ${tc.grantOrigin}`}
                               </p>
-                            ) : (
+                            ) : mi === detail.messages.length - 1 && (
                               <div className="mt-1 flex gap-2">
                                 <button
-                                  onClick={() => handleAllowOnce(tc.grantOrigin!)}
+                                  onClick={() => handleAllowOnce(`${m.id}\n${tc.grantOrigin}`, tc.grantOrigin!)}
                                   disabled={grantingOrigin === tc.grantOrigin || isSending || serverRunning}
                                   className="px-3 py-1 rounded bg-primary text-on-primary text-xs font-medium disabled:opacity-50"
                                 >
                                   Allow once
                                 </button>
                                 <button
-                                  onClick={() => handleAlwaysAllow(tc.grantOrigin!)}
+                                  onClick={() => handleAlwaysAllow(`${m.id}\n${tc.grantOrigin}`, tc.grantOrigin!)}
                                   disabled={grantingOrigin === tc.grantOrigin || isSending || serverRunning}
                                   className="px-3 py-1 rounded bg-primary text-on-primary text-xs font-medium disabled:opacity-50"
                                 >
                                   Always allow
                                 </button>
                                 <button
-                                  onClick={() => handleDeny(tc.grantOrigin!)}
+                                  onClick={() => handleDeny(`${m.id}\n${tc.grantOrigin}`, tc.grantOrigin!)}
                                   disabled={grantingOrigin === tc.grantOrigin || isSending || serverRunning}
                                   className="px-3 py-1 rounded bg-surface-container-highest text-on-surface text-xs font-medium disabled:opacity-50"
                                 >

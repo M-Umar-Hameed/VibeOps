@@ -165,3 +165,29 @@ test("the output poller skips ticks while the document is hidden and resumes whe
     setHidden(false);
   }
 });
+
+// A running turn must always be stoppable from the UI: the send button turns
+// into Stop, which calls the stop route, and the composer comes back once the
+// server reports idle.
+test("Stop on a running turn calls the stop route and returns to Send when the server goes idle", async () => {
+  let status = "running";
+  apiFetch.mockImplementation(async (path: string, init: any) => {
+    if (path === "/chat/sessions") return [sess];
+    if (path === "/chat/models") return [];
+    if (path === "/chat/sessions/s1") return { session: sess, messages: [] };
+    if (path === "/chat/sessions/s1/stop" && init.method === "POST") { status = "idle"; return { ok: true, stopped: true }; }
+    if (path.startsWith("/chat/sessions/s1/output")) return { chunk: "", next: 0, status };
+    return {};
+  });
+
+  render(wrap(<ChatScreen />));
+  await waitFor(() => expect(screen.getByText("Mine")).toBeInTheDocument());
+  fireEvent.click(screen.getByText("Mine"));
+
+  const stop = await screen.findByRole("button", { name: /stop/i }, { timeout: 6000 });
+  fireEvent.click(stop);
+  await waitFor(() => expect(apiFetch).toHaveBeenCalledWith("/chat/sessions/s1/stop", expect.objectContaining({ method: "POST" })));
+  await act(async () => { await vi.advanceTimersByTimeAsync(1500); });
+  await waitFor(() => expect(screen.getByRole("button", { name: "Send" })).toBeInTheDocument());
+  expect(screen.queryByTestId("chat-pending")).toBeNull();
+});

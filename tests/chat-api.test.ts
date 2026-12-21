@@ -195,6 +195,41 @@ describe("chat API", () => {
     expect(detail.messages[1].role).toBe("assistant");
   });
 
+  it("POST /chat/sessions/:id/stop aborts a stuck turn, persists the partial reply and frees the session", async () => {
+    const h = await adminHeaders();
+    const { id } = await (await app.request("/chat/sessions", { method: "POST", headers: h, body: JSON.stringify({}) })).json();
+
+    setChatAgent((params) => new Promise((resolve) => {
+      params.onData?.("half an answer");
+      params.onAbort?.(() => resolve({ ok: false, text: "half an answer" }));
+    }));
+    await app.request(`/chat/sessions/${id}/messages`, { method: "POST", headers: h, body: JSON.stringify({ body: "go" }) });
+    await new Promise((r) => setTimeout(r, 50));
+
+    const stop = await app.request(`/chat/sessions/${id}/stop`, { method: "POST", headers: h });
+    expect(stop.status).toBe(200);
+    expect((await stop.json()).stopped).toBe(true);
+
+    let out: any = { status: "running" };
+    for (let i = 0; i < 30 && out.status === "running"; i++) {
+      await new Promise((r) => setTimeout(r, 100));
+      out = await (await app.request(`/chat/sessions/${id}/output?after=0`, { headers: h })).json();
+    }
+    expect(out.status).toBe("idle");
+    const detail = await (await app.request(`/chat/sessions/${id}`, { headers: h })).json();
+    expect(detail.messages.at(-1).body).toBe("half an answer\n[chat: stopped]");
+    expect((await app.request(`/chat/sessions/${id}`, { method: "DELETE", headers: h })).status).toBe(200);
+  });
+
+  it("POST /chat/sessions/:id/stop: idle session reports stopped:false, unknown 404, member 403", async () => {
+    const h = await adminHeaders();
+    const { id } = await (await app.request("/chat/sessions", { method: "POST", headers: h, body: JSON.stringify({}) })).json();
+    const idle = await app.request(`/chat/sessions/${id}/stop`, { method: "POST", headers: h });
+    expect(await idle.json()).toEqual({ ok: true, stopped: false });
+    expect((await app.request(`/chat/sessions/nope/stop`, { method: "POST", headers: h })).status).toBe(404);
+    expect((await app.request(`/chat/sessions/${id}/stop`, { method: "POST", headers: await memberHeaders() })).status).toBe(403);
+  });
+
   it("POST /chat/sessions/:id/messages returns 409 while turn is running", async () => {
     const h = await adminHeaders();
     const createRes = await app.request("/chat/sessions", {

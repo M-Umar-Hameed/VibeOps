@@ -8,7 +8,7 @@ import { roleStyle } from "../relay/style.js";
 import { getSetting } from "../services/settings.js";
 import { upsertSourceDoc } from "../services/knowledge.js";
 import { getEmbedder } from "../knowledge/embedder.js";
-import { runAgent } from "../relay/invoke.js";
+import { runAgent, killTree } from "../relay/invoke.js";
 import { runHttpTurn } from "./http-lane.js";
 import { toHttpTools } from "./openai-tools.js";
 import { fetchCatalog } from "./catalog.js";
@@ -60,10 +60,20 @@ export class ChatBusyError extends Error {
 }
 
 const running = new Set<string>();
+const stops = new Map<string, AbortController>();
 const live = new Map<string, { output: string; status: "running" | "idle" }>();
 
 export function isRunning(sessionId: string) {
   return running.has(sessionId);
+}
+
+// Stop button: aborts whichever lane is running. The turn still ends through
+// runTurn's normal path, so the partial reply is persisted and the session freed.
+export function stopTurn(sessionId: string): boolean {
+  const ac = stops.get(sessionId);
+  if (!ac) return false;
+  ac.abort();
+  return true;
 }
 
 export function getChatOutput(sessionId: string, after: number) {
@@ -84,6 +94,10 @@ export async function runTurn(
   }
   running.add(sessionId);
   live.set(sessionId, { output: "", status: "running" });
+  const ac = new AbortController();
+  stops.set(sessionId, ac);
+  const onStop = (fn: () => void) =>
+    ac.signal.aborted ? fn() : ac.signal.addEventListener("abort", fn, { once: true });
 
   try {
     const session = await store.getSession(sessionId);
@@ -146,11 +160,12 @@ export async function runTurn(
       try {
         res = await agentImpl({
           userBody, tools, model: modelName, systemPrompt, images,
-          resume: session.sdkSessionId ?? undefined, onData,
+          resume: session.sdkSessionId ?? undefined, onData, onAbort: onStop,
         });
       } catch (e) {
+        if (ac.signal.aborted) throw e;
         // C3: stale resume -> one fresh retry
-        res = await agentImpl({ userBody, tools, model: modelName, systemPrompt, images, onData });
+        res = await agentImpl({ userBody, tools, model: modelName, systemPrompt, images, onData, onAbort: onStop });
       }
       if (res.sessionId) {
         await store.updateSessionRuntime(sessionId, { sdkSessionId: res.sessionId });
@@ -183,7 +198,7 @@ export async function runTurn(
           baseUrl: agentDef.baseUrl!, apiKey: key, model: modelName,
           system: sysBase + (modelHasTools ? CHAT_CAPABILITIES : NO_TOOLS_CLAUSE),
           transcript, onData,
-          timeoutMs: agentDef.timeoutMs,
+          timeoutMs: agentDef.timeoutMs, signal: ac.signal,
           tools, images,
         });
       }
@@ -217,7 +232,7 @@ export async function runTurn(
       beginCliTurn(sessionId);
       let out;
       try {
-        out = await runAgent(cliAgent, prompt, config!.workdir, onData);
+        out = await runAgent(cliAgent, prompt, config!.workdir, onData, (child) => onStop(() => void killTree(child)));
       } finally {
         endCliTurn(sessionId);
       }
@@ -252,6 +267,12 @@ export async function runTurn(
       }
     }
 
+    if (ac.signal.aborted) {
+      const mark = "\n[chat: stopped]";
+      onData(mark);
+      res = { ...res, ok: false, text: res.text + mark };
+    }
+
     await store.appendMessage({
       sessionId,
       role: "assistant",
@@ -284,7 +305,7 @@ export async function runTurn(
     // The route calls runTurn fire-and-forget, so an exception here would
     // otherwise vanish: no assistant message, chat just sits there looking
     // ignored. Persist the failure where the user will actually see it.
-    const msg = `[chat: turn failed: ${(e as Error).message}]`;
+    const msg = ac.signal.aborted ? "[chat: stopped]" : `[chat: turn failed: ${(e as Error).message}]`;
     const b = live.get(sessionId);
     if (b) b.output += msg;
     await store.appendMessage({ sessionId, role: "assistant", body: msg }).catch(() => {});
@@ -292,5 +313,6 @@ export async function runTurn(
     const b = live.get(sessionId);
     if (b) b.status = "idle";
     running.delete(sessionId);
+    stops.delete(sessionId);
   }
 }

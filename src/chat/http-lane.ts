@@ -21,6 +21,7 @@ export type HttpTurnParams = {
   transcript: string;
   onData: (s: string) => void;
   timeoutMs?: number;
+  signal?: AbortSignal;
   tools?: ToolDef[];
   images?: { mediaType: string; data: string }[];
 };
@@ -28,6 +29,11 @@ export type HttpTurnParams = {
 export type HttpTurnResult = { ok: boolean; text: string };
 
 const MAX_TOOL_ROUNDS = 8;
+
+const requestSignal = (p: HttpTurnParams) => {
+  const timeout = AbortSignal.timeout(p.timeoutMs ?? 300_000);
+  return p.signal ? AbortSignal.any([p.signal, timeout]) : timeout;
+};
 
 // A blank assistant bubble reads as a hang, not a finished (if silent) turn.
 const NO_TEXT_REPLY = "[no text reply from the model; its tool calls are shown above]";
@@ -51,9 +57,10 @@ async function runToolLoop(p: HttpTurnParams, messages: any[]): Promise<HttpTurn
         method: "POST",
         headers: { "Content-Type": "application/json", Authorization: `Bearer ${p.apiKey}` },
         body: JSON.stringify({ model: p.model, stream: false, messages, tools: toolDefs }),
-        signal: AbortSignal.timeout(p.timeoutMs ?? 300_000),
+        signal: requestSignal(p),
       });
     } catch (e) {
+      if (p.signal?.aborted) return { ok: false, text: textSoFar };
       const cause = (e as Error & { cause?: Error }).cause?.message;
       return { ok: false, text: `[chat: request to ${p.baseUrl} failed: ${(e as Error).message}${cause ? ` (${cause})` : ""}]` };
     }
@@ -116,6 +123,7 @@ async function runToolLoop(p: HttpTurnParams, messages: any[]): Promise<HttpTurn
       p.onData(`[${call.function?.name ?? "tool"}] ${summary}\n`);
       messages.push({ role: "tool", tool_call_id: call.id ?? "", content: result });
     }
+    if (p.signal?.aborted) return { ok: false, text: textSoFar };
   }
 
   const capText = textSoFar + "\n[chat: tool loop exceeded 8 rounds]";
@@ -139,9 +147,10 @@ export async function runHttpTurn(p: HttpTurnParams): Promise<HttpTurnResult> {
       method: "POST",
       headers: { "Content-Type": "application/json", Authorization: `Bearer ${p.apiKey}` },
       body: JSON.stringify({ model: p.model, stream: true, messages }),
-      signal: AbortSignal.timeout(p.timeoutMs ?? 300_000),
+      signal: requestSignal(p),
     });
   } catch (e) {
+    if (p.signal?.aborted) return { ok: false, text: "" };
     const cause = (e as Error & { cause?: Error }).cause?.message;
     return { ok: false, text: `[chat: request to ${p.baseUrl} failed: ${(e as Error).message}${cause ? ` (${cause})` : ""}]` };
   }
@@ -183,6 +192,7 @@ export async function runHttpTurn(p: HttpTurnParams): Promise<HttpTurnResult> {
       }
     }
   } catch (e) {
+    if (p.signal?.aborted) return { ok: false, text };
     return { ok: false, text: text + `\n[chat: stream broke: ${(e as Error).message}]` };
   }
   // Stream ended without [DONE]: partial answer, marked failed so it is not

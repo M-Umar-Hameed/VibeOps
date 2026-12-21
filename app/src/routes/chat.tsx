@@ -45,6 +45,7 @@ export function ChatScreen() {
   // turn with no indicator - the original "is chat even working?" bug.
   const [serverRunning, setServerRunning] = useState(false);
   const [error, setError] = useState("");
+  const [stopping, setStopping] = useState(false);
   const [sessionMenu, setSessionMenu] = useState<{ items: MenuItemSpec[]; x: number; y: number; label: string } | null>(null);
   const [renamingId, setRenamingId] = useState<string | null>(null);
   const [renameValue, setRenameValue] = useState("");
@@ -81,6 +82,7 @@ export function ChatScreen() {
     setLiveChunks([]);
     nextOffsetRef.current = 0;
     setServerRunning(false); // the probe below re-detects an in-flight turn
+    setStopping(false);
   }, [selectedSessionId]);
 
   // Legacy 'sonnet'/'opus' (no '::') are the sdk lane and tool-capable. Below
@@ -113,6 +115,7 @@ export function ChatScreen() {
         if (nowRunning !== serverRunning) setServerRunning(nowRunning);
         if (!nowRunning && active) {
           setIsSending(false);
+          setStopping(false);
           setLiveChunks([]);
           nextOffsetRef.current = 0;
           refetchDetail();
@@ -256,6 +259,19 @@ export function ChatScreen() {
     if (await sendMessage(body)) {
       setInput("");
       clear();
+    }
+  };
+
+  const handleStop = async () => {
+    if (!selectedSessionId) return;
+    setError("");
+    setStopping(true);
+    try {
+      const res = (await api.post(`/chat/sessions/${selectedSessionId}/stop`)) as { stopped?: boolean };
+      if (!res?.stopped) setStopping(false);
+    } catch (e: any) {
+      setError(e.message || "Failed to stop");
+      setStopping(false);
     }
   };
 
@@ -504,13 +520,26 @@ export function ChatScreen() {
                 >
                   <span className="material-symbols-outlined text-lg">attach_file</span>
                 </button>
-                <button
-                  onClick={handleSend}
-                  disabled={isSending || serverRunning || (!input.trim() && attachments.length === 0)}
-                  className="px-4 py-2 bg-primary text-on-primary rounded font-medium hover:opacity-90 disabled:opacity-50"
-                >
-                  {isSending || serverRunning ? "..." : "Send"}
-                </button>
+                {isSending || serverRunning ? (
+                  <button
+                    type="button"
+                    onClick={handleStop}
+                    disabled={stopping}
+                    title={stopping ? "Stopping the reply" : "Stop the reply"}
+                    className="px-4 py-2 rounded border border-white/10 text-on-surface font-medium hover:bg-white/5 disabled:opacity-50 disabled:cursor-not-allowed flex items-center gap-1"
+                  >
+                    <span className={`material-symbols-outlined text-lg ${stopping ? "animate-spin" : ""}`}>{stopping ? "sync" : "stop"}</span>
+                    Stop
+                  </button>
+                ) : (
+                  <button
+                    onClick={handleSend}
+                    disabled={!input.trim() && attachments.length === 0}
+                    className="px-4 py-2 bg-primary text-on-primary rounded font-medium hover:opacity-90 disabled:opacity-50"
+                  >
+                    Send
+                  </button>
+                )}
                 <input
                   ref={fileInputRef}
                   type="file"

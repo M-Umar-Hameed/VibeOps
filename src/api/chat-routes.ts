@@ -2,7 +2,7 @@ import type { Hono } from "hono";
 import type { Actor } from "../db/schema.js";
 import { requireAdmin } from "./auth.js";
 import * as store from "../chat/store.js";
-import { isRunning, runTurn, getChatOutput } from "../chat/turns.js";
+import { isRunning, runTurn, getChatOutput, stopTurn } from "../chat/turns.js";
 import { loadRelayConfig } from "../relay/config.js";
 import { buildRoster } from "../chat/roster.js";
 import { fetchCatalog } from "../chat/catalog.js";
@@ -76,6 +76,14 @@ export function registerChatRoutes(app: Hono<AppEnv>): void {
     // Fire-and-forget; polled via /output
     runTurn(c.get("actor"), id, body.body, model).catch(() => {});
     return c.json({ ok: true }, 202);
+  });
+
+  app.post("/chat/sessions/:id/stop", requireAdmin, async (c) => {
+    const id = c.req.param("id");
+    if (!(await store.getSession(id))) {
+      return c.json({ error: "session not found" }, 404);
+    }
+    return c.json({ ok: true, stopped: stopTurn(id) });
   });
 
   app.get("/chat/sessions/:id/output", requireAdmin, async (c) => {

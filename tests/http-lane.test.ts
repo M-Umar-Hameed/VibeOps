@@ -384,3 +384,21 @@ test("the loop announces each provider request so a slow first call is visible",
   });
   expect(got[0]).toContain("[model] thinking");
 });
+
+test("an aborted signal ends a stalled stream with the partial text and closes the upstream request", async () => {
+  let closed = false;
+  handler = (req, res) => {
+    res.writeHead(200, { "Content-Type": "text/event-stream" });
+    res.write(`data: ${JSON.stringify({ choices: [{ delta: { content: "partial" } }] })}\n\n`);
+    res.on("close", () => { closed = true; });
+  };
+  const ac = new AbortController();
+  const turn = runHttpTurn({
+    baseUrl: BASE, apiKey: "k", model: "m", system: "", transcript: "user: hi",
+    onData: (s) => { if (s === "partial") ac.abort(); },
+    signal: ac.signal,
+  });
+  expect(await turn).toEqual({ ok: false, text: "partial" });
+  await new Promise((r) => setTimeout(r, 50));
+  expect(closed).toBe(true);
+});

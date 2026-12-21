@@ -191,3 +191,34 @@ test("Stop on a running turn calls the stop route and returns to Send when the s
   await waitFor(() => expect(screen.getByRole("button", { name: "Send" })).toBeInTheDocument());
   expect(screen.queryByTestId("chat-pending")).toBeNull();
 });
+
+// Double-clicking Send must not stop the reply it just started: the second
+// click has to land on the (now disabled) Send button, not on Stop.
+test("a double click on Send sends once and never hits Stop", async () => {
+  let status = "idle";
+  apiFetch.mockImplementation(async (path: string, opts?: any) => {
+    if (path === "/chat/sessions") return [sess];
+    if (path === "/chat/models") return [];
+    if (path === "/chat/sessions/s1") return { session: sess, messages: [] };
+    if (path.startsWith("/chat/sessions/s1/output")) return { chunk: "", next: 0, status };
+    if (path === "/chat/sessions/s1/messages" && opts?.method === "POST") { status = "running"; return { ok: true }; }
+    if (path === "/chat/sessions/s1/stop") return { ok: true, stopped: true };
+    return {};
+  });
+
+  render(wrap(<ChatScreen />));
+  await waitFor(() => expect(screen.getByText("Mine")).toBeInTheDocument());
+  fireEvent.click(screen.getByText("Mine"));
+  await waitFor(() => expect(screen.getByPlaceholderText(/Type a message/i)).toBeInTheDocument());
+  fireEvent.change(screen.getByPlaceholderText(/Type a message/i), { target: { value: "twice" } });
+
+  const send = screen.getByRole("button", { name: "Send" });
+  fireEvent.click(send);
+  fireEvent.click(send);
+  await act(async () => { await vi.advanceTimersByTimeAsync(1500); });
+
+  const posts = apiFetch.mock.calls.filter(([p, o]) => p === "/chat/sessions/s1/messages" && o?.method === "POST");
+  expect(posts).toHaveLength(1);
+  expect(apiFetch).not.toHaveBeenCalledWith("/chat/sessions/s1/stop", expect.anything());
+  expect(screen.getByRole("button", { name: /stop/i })).toBeInTheDocument();
+});

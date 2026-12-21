@@ -520,7 +520,7 @@ export function ChatScreen() {
                 >
                   <span className="material-symbols-outlined text-lg">attach_file</span>
                 </button>
-                {isSending || serverRunning ? (
+                {(isSending || serverRunning) && (
                   <button
                     type="button"
                     onClick={handleStop}
@@ -531,15 +531,14 @@ export function ChatScreen() {
                     <span className={`material-symbols-outlined text-lg ${stopping ? "animate-spin" : ""}`}>{stopping ? "sync" : "stop"}</span>
                     Stop
                   </button>
-                ) : (
-                  <button
-                    onClick={handleSend}
-                    disabled={!input.trim() && attachments.length === 0}
-                    className="px-4 py-2 bg-primary text-on-primary rounded font-medium hover:opacity-90 disabled:opacity-50"
-                  >
-                    Send
-                  </button>
                 )}
+                <button
+                  onClick={handleSend}
+                  disabled={isSending || serverRunning || (!input.trim() && attachments.length === 0)}
+                  className="px-4 py-2 bg-primary text-on-primary rounded font-medium hover:opacity-90 disabled:opacity-50"
+                >
+                  {isSending || serverRunning ? "..." : "Send"}
+                </button>
                 <input
                   ref={fileInputRef}
                   type="file"

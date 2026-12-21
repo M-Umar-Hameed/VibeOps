@@ -70,10 +70,10 @@ export function registerCouncilRoutes(app: Hono<AppEnv>): void {
   });
 
   app.post("/council/:id/create-ticket", requireAdmin, async (c) => {
-    const { projectId, force } = await c.req.json().catch(() => ({}));
+    const { projectId, force, requiresVerification } = await c.req.json().catch(() => ({}));
     if (!projectId) return c.json({ error: "projectId required" }, 400);
     try {
-      const ticket = await createTicketFromCouncil(c.get("actor").id, c.req.param("id"), projectId, !!force);
+      const ticket = await createTicketFromCouncil(c.get("actor").id, c.req.param("id"), projectId, !!force, requiresVerification === true);
       return c.json(ticket, 201);
     } catch (e: any) {
       if (e instanceof ConflictError || e instanceof NotFoundError) throw e;

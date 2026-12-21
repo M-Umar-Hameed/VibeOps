@@ -216,6 +216,8 @@ function CouncilPanel({ projects, activeProjectId, nav }: { projects: Project[];
     refetchInterval: 10_000,
   });
   const rows = Array.isArray(councilListQ.data) ? councilListQ.data : [];
+  const refetchList = councilListQ.refetch;
+  useEffect(() => { if (councilId) void refetchList(); }, [councilId, councilStatus, refetchList]);
   const activeRows = rows.filter((r) => r.status === "running" || r.status === "awaiting-answers");
 
   useEffect(() => {
@@ -496,6 +498,13 @@ function CouncilPanel({ projects, activeProjectId, nav }: { projects: Project[];
             <div className="text-xs uppercase tracking-widest text-on-surface-variant animate-pulse">Council in session...</div>
           )}
           <ConsoleToggle show={showConsole} onToggle={() => setShowConsole(s => !s)} chunks={councilChunks} />
+          <button
+            type="button"
+            onClick={() => handleStopCouncil(councilId)}
+            className="px-6 py-2 bg-surface-container-highest text-error font-code-label uppercase tracking-widest rounded-sm cursor-pointer"
+          >
+            Stop session
+          </button>
         </div>
       )}
 
@@ -522,6 +531,13 @@ function CouncilPanel({ projects, activeProjectId, nav }: { projects: Project[];
             className="w-full px-10 py-4 bg-primary-fixed-dim text-on-primary font-code-label font-bold uppercase tracking-[0.15em] rounded-sm disabled:opacity-50 cursor-pointer"
           >
             Submit answers
+          </button>
+          <button
+            type="button"
+            onClick={() => handleStopCouncil(councilId)}
+            className="px-6 py-2 bg-surface-container-highest text-error font-code-label uppercase tracking-widest rounded-sm cursor-pointer"
+          >
+            Dismiss session
           </button>
         </div>
       )}

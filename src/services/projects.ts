@@ -81,6 +81,14 @@ export async function updateProjectRepo(id: string, repoPath: string, executor: 
   return { ...p, isGit: p.repoPath ? isGit(p.repoPath) : false };
 }
 
+const PROJECT_ID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+export async function projectExists(projectId: string): Promise<boolean> {
+  if (!PROJECT_ID_RE.test(projectId)) return false;
+  const [p] = await db.select({ id: projects.id }).from(projects).where(eq(projects.id, projectId));
+  return !!p;
+}
+
 // Resolution for forge: the project's repoPath if set and still exists on disk, else null
 // (caller falls back to config.workdir).
 export async function projectWorkdir(projectId: string): Promise<string | null> {

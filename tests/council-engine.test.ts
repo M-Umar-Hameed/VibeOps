@@ -144,6 +144,26 @@ describe("council engine", () => {
     await expect(createTicketFromCouncil(actor.id, councilId, project.id)).rejects.toThrow(ConflictError);
   });
 
+  it("create-ticket carries requiresVerification onto the ticket", async () => {
+    const { actor } = await createActor({ name: uniq("council-actor"), kind: "human" });
+    const project = await createProject({ key: uniq("proj"), name: "Proj" });
+    setScript("persona,persona,persona,chairman-go");
+    const { councilId } = await startCouncil(actor.id, relayConfig(), { prompt: "a prompt long enough to pass" });
+    await waitForStatus(councilId, ["decided"]);
+    const ticket = await createTicketFromCouncil(actor.id, councilId, project.id, false, true);
+    expect((await getTicket(ticket.id)).requiresVerification).toBe(true);
+  });
+
+  it("create-ticket with a malformed or unknown projectId is a not-found, not a raw SQL error", async () => {
+    const { actor } = await createActor({ name: uniq("council-actor"), kind: "human" });
+    setScript("persona,persona,persona,chairman-go");
+    const { councilId } = await startCouncil(actor.id, relayConfig(), { prompt: "a prompt long enough to pass" });
+    await waitForStatus(councilId, ["decided"]);
+    await expect(createTicketFromCouncil(actor.id, councilId, "nope")).rejects.toThrow(/project not found/);
+    await expect(createTicketFromCouncil(actor.id, councilId, randomUUID())).rejects.toThrow(/project not found/);
+    expect(getCouncil(councilId).status).toBe("decided");
+  });
+
   it("(d) create-ticket on NEEDS-INFO without force -> ConflictError, with force -> ticket", async () => {
     const { actor } = await createActor({ name: uniq("council-actor"), kind: "human" });
     const project = await createProject({ key: uniq("proj"), name: "Proj" });

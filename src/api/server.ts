@@ -51,6 +51,9 @@ async function bootNormally() {
   // Vault indexing is on by default; never blocks or crashes boot.
   void startWatcher().catch((e) => console.warn(`vault watcher failed to start: ${(e as Error).message}`));
   void rescanProjectVaults().catch((e) => console.warn(`project vault watchers failed to start: ${(e as Error).message}`));
+  void import("../local-llm/engine-process.js")
+    .then((m) => m.killStaleEngine())
+    .catch((e) => console.warn(`stale engine cleanup failed: ${(e as Error).message}`));
   void reapStaleTickets().then(n => { if (n) console.log(`reaper: bounced ${n} stale ticket(s)`); }).catch(() => {});
 
   const runLogicalExport = isEmbedded

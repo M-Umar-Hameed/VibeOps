@@ -83,6 +83,7 @@ export function createEngineManager(deps: EngineDeps): {
   let child: EngineChild | null = null;
   let startP: Promise<void> | null = null;
   let startName: string | null = null;
+  let stopP: Promise<void> | null = null;
   let curLogPath = "";
   let idleTimer: ReturnType<typeof setTimeout> | null = null;
   let idleMinutes = 15;
@@ -145,45 +146,70 @@ export function createEngineManager(deps: EngineDeps): {
     set({ status: "off", reason, pid: null, inFlight: 0, blocked });
   }
 
+  function cancelled(name: string): EngineUnavailable {
+    return new EngineUnavailable(
+      st.blocked === name ? blockedCode : "start_failed",
+      st.reason ?? "engine stopped while loading",
+    );
+  }
+
   async function doStart(name: string): Promise<void> {
+    const myEpoch = epoch;
+    if (st.blocked === name) throw new EngineUnavailable(blockedCode, blockedReason);
     const lane = await readEngineLane(name);
     if (!lane) {
       throw new EngineUnavailable("start_failed", "no engine settings for lane " + name);
     }
+    if (epoch !== myEpoch) throw cancelled(name);
     idleMinutes = lane.idleMinutes;
     set({ lane: name, status: "loading", reason: null });
     const gate = await deps.runGate(lane.modelPath);
+    if (epoch !== myEpoch) throw cancelled(name);
     if (!gate.ok) {
       epoch++;
       set({ status: "off", reason: gate.message, pid: null });
       throw new EngineUnavailable("gate_failed", gate.message);
     }
     const port = await enginePort();
+    if (epoch !== myEpoch) throw cancelled(name);
     const args = buildServeArgs(name, lane, gate, port);
     const logPath = engineLogPath(name);
     curLogPath = logPath;
     const spawned = deps.spawnServer(args, childEnv(gate.env), logPath);
     child = spawned;
     spawned.on("exit", (code) => onExit(spawned, code));
+    const killSpawned = async () => {
+      if (child !== spawned) return;
+      child = null;
+      expectedExit.add(spawned);
+      await deps.killChild(spawned);
+    };
     try {
       await deps.waitHealthy(port, spawned, START_TIMEOUT_MS);
     } catch (err) {
-      epoch++;
-      expectedExit.add(spawned);
-      try {
-        await deps.killChild(spawned);
-      } finally {
-        child = null;
+      if (epoch !== myEpoch) {
+        await killSpawned();
+        throw cancelled(name);
       }
+      epoch++;
+      await killSpawned();
       const message = err instanceof Error ? err.message : String(err);
       set({ status: "off", reason: message, pid: null });
       throw new EngineUnavailable("start_failed", message);
+    }
+    if (epoch !== myEpoch) {
+      await killSpawned();
+      throw cancelled(name);
     }
     set({ status: "ready", pid: spawned.pid ?? null });
   }
 
   async function ensure(name: string): Promise<void> {
     while (true) {
+      if (stopP) {
+        await stopP.catch(() => {});
+        continue;
+      }
       if (startP) {
         if (startName === name) return startP;
         await startP.catch(() => {});
@@ -236,21 +262,18 @@ export function createEngineManager(deps: EngineDeps): {
   }
 
   async function stop(name: string, reason: string, opts?: { byUser?: boolean }): Promise<void> {
-    epoch++;
-    clearIdle();
-    if (child) {
-      const c = child;
-      expectedExit.add(c);
-      try {
-        await deps.killChild(c);
-      } finally {
-        child = null;
-      }
-    }
     if (opts?.byUser) {
       blockedCode = "stopped_by_user";
       blockedReason = "stopped by the user";
     }
+    if (st.lane !== null && st.lane !== name) {
+      if (opts?.byUser) set({ blocked: name });
+      return;
+    }
+    epoch++;
+    clearIdle();
+    const c = child;
+    child = null;
     set({
       status: "off",
       reason: opts?.byUser ? "stopped by the user" : reason,
@@ -258,6 +281,15 @@ export function createEngineManager(deps: EngineDeps): {
       inFlight: 0,
       blocked: opts?.byUser ? name : st.blocked,
     });
+    if (!c) return;
+    expectedExit.add(c);
+    const p = deps.killChild(c);
+    stopP = p;
+    try {
+      await p;
+    } finally {
+      if (stopP === p) stopP = null;
+    }
   }
 
   async function start(name: string): Promise<void> {

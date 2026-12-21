@@ -57,7 +57,7 @@ export async function startEventStream(client: QueryClient = queryClient): Promi
     if (es) return;
     es = new ESImpl(`${baseUrl}/events?access_token=${encodeURIComponent(apiKey)}`);
     // (Re)open: changes made while the stream was down were never pushed.
-    es.onopen = () => { setConnected(true); applyInvalidation(client, "ticket.changed"); };
+    es.onopen = () => { setConnected(true); applyInvalidation(client, "ticket.changed"); applyInvalidation(client, "engine.changed"); };
     es.onerror = () => setConnected(false); // EventSource auto-reconnects; onopen re-fires
     for (const type of Object.keys(INVALIDATIONS) as EventType[]) {
       es.addEventListener(type, () => applyInvalidation(client, type));

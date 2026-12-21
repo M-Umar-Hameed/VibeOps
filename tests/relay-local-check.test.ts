@@ -19,7 +19,7 @@ import {
 import { setRelayWriteGuard } from "../src/relay/bootstrap-config.js";
 import { createActor } from "../src/services/actors.js";
 import { getSetting } from "../src/services/settings.js";
-import { clearSetting } from "./helpers/settings.js";
+import { clearSetting, withSetting } from "./helpers/settings.js";
 
 function uniq(prefix: string) {
   return `${prefix}-${Date.now()}-${Math.random().toString(36).slice(2)}`;
@@ -351,6 +351,40 @@ describe("local model onboarding check", () => {
     expect(res.steps[0].name).toBe("server");
     expect(res.steps[0].ok).toBe(false);
     expect(res.steps[0].detail.length).toBeGreaterThan(0);
+  });
+
+  it("server starts the engine for an engine-managed lane and reports why it could not", async () => {
+    const baseUrl = await startMockServer((_req, res) => {
+      res.writeHead(200, { "Content-Type": "application/json" });
+      res.end(JSON.stringify({ data: [{ id: "qwen-test" }] }));
+    });
+    const missingDir = join(tempRoot, "no-engine");
+    const prevDir = process.env.VIBEOPS_ENGINE_DIR;
+    process.env.VIBEOPS_ENGINE_DIR = missingDir;
+    try {
+      const res = await withSetting(
+        "local-engine.lane-engine",
+        JSON.stringify({ modelPath: join(tempRoot, "m.gguf"), idleMinutes: 15 }),
+        () =>
+          runLocalCheck(
+            "lane-engine",
+            {
+              cmd: ["claude"],
+              roles: ["work"],
+              local: true,
+              baseUrl,
+              models: [{ name: "qwen-test", tier: "free", quality: 1 }],
+            },
+            (p, init) => app.request(p, init),
+          ),
+      );
+      expect(res.ok).toBe(false);
+      expect(res.steps).toHaveLength(1);
+      expect(res.steps[0]).toMatchObject({ name: "server", ok: false, detail: "engine not installed at " + missingDir });
+    } finally {
+      if (prevDir === undefined) delete process.env.VIBEOPS_ENGINE_DIR;
+      else process.env.VIBEOPS_ENGINE_DIR = prevDir;
+    }
   });
 
   it("speed fails when predicted_per_second is below 10 and stops before tools", async () => {

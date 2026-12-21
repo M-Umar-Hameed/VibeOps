@@ -210,6 +210,16 @@ describe("local engine routes", () => {
     expect(h.stopRun).toHaveBeenCalledWith(run.id, "local_model_stopped");
     expect(h.stop).toHaveBeenCalledWith("q4", "stopped by the user", { byUser: true });
 
+    await setSetting("local-engine.x", JSON.stringify({ modelPath: ggufFile, idleMinutes: 15 }));
+    const otherStart = await app.request("/local-engine/x/start", {
+      method: "POST",
+      headers,
+      body: JSON.stringify({}),
+    });
+    expect(otherStart.status).toBe(202);
+    expect(await otherStart.json()).toEqual({ resumeTickets: [] });
+
+    await setSetting("local-engine.q4", JSON.stringify({ modelPath: ggufFile, idleMinutes: 15 }));
     const startRes = await app.request("/local-engine/q4/start", {
       method: "POST",
       headers,
@@ -225,6 +235,17 @@ describe("local engine routes", () => {
     });
     expect(startAgain.status).toBe(202);
     expect(await startAgain.json()).toEqual({ resumeTickets: [] });
+  });
+
+  it("start for a lane without an engine setting is 404 and does not touch the engine", async () => {
+    const headers = await adminHeaders();
+    const res = await app.request("/local-engine/nosuch/start", {
+      method: "POST",
+      headers,
+      body: JSON.stringify({}),
+    });
+    expect(res.status).toBe(404);
+    expect(h.start).not.toHaveBeenCalled();
   });
 
   it("a stopped run settles with the stop cause it was given", async () => {

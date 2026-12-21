@@ -4,13 +4,13 @@ import type { Hono } from "hono";
 import type { Actor } from "../db/schema.js";
 import { activeRuns } from "../forge/run-state.js";
 import { stopRun } from "../forge/runs.js";
-import { enginePort } from "../local-llm/engine-config.js";
+import { enginePort, readEngineLane } from "../local-llm/engine-config.js";
 import { engine } from "../local-llm/engine.js";
 import { addLocalLane, DEFAULT_LOCAL_CONTEXT_TOKENS } from "../relay/local-lane.js";
 import { setSetting } from "../services/settings.js";
 import { requireAdmin } from "./auth.js";
 
-const resumeTickets = new Set<string>();
+const resumeTickets = new Map<string, Set<string>>();
 
 function readGpuMiB(): Promise<number | null> {
   return new Promise((resolve) => {
@@ -88,9 +88,12 @@ export function registerEngineRoutes(app: Hono<{ Variables: { actor: Actor } }>)
 
   app.post("/local-engine/:name/start", requireAdmin, async (c) => {
     const name = c.req.param("name");
+    if (!(await readEngineLane(name))) {
+      return c.json({ error: "no model file lane named " + name }, 404);
+    }
     void engine.start(name).catch(() => {});
-    const tickets = [...resumeTickets];
-    resumeTickets.clear();
+    const tickets = [...(resumeTickets.get(name) ?? [])];
+    resumeTickets.delete(name);
     return c.json({ resumeTickets: tickets }, 202);
   });
 
@@ -106,9 +109,11 @@ export function registerEngineRoutes(app: Hono<{ Variables: { actor: Actor } }>)
       return c.json({ activeRuns: ids }, 409);
     }
     if (force) {
+      const laneTickets = resumeTickets.get(name) ?? new Set<string>();
+      resumeTickets.set(name, laneTickets);
       for (const r of matching) {
         await stopRun(r.id, "local_model_stopped");
-        resumeTickets.add(r.ticketId);
+        laneTickets.add(r.ticketId);
       }
     }
     await engine.stop(name, "stopped by the user", { byUser: true });

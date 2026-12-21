@@ -3282,7 +3282,7 @@ describe("auto routing skips engine lanes that cannot run", () => {
   afterEach(() => {
     if (prior === undefined) delete process.env.VIBEOPS_ENGINE_DIR;
     else process.env.VIBEOPS_ENGINE_DIR = prior;
-    rmSync(dir, { recursive: true, force: true });
+    rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   });
 
   it("skips the lane when the engine is not installed, explicit picks still get it", async () => {

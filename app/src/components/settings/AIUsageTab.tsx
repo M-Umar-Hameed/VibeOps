@@ -30,13 +30,13 @@ function formatTokens(n: number): string {
 }
 
 export function AIUsageTab() {
-  const { data: realUsageData, isLoading } = useQuery({
+  const { data: realUsageData, isLoading, error: usageError, refetch: refetchUsage } = useQuery({
     queryKey: ["ai-usage"],
     // api.get returns the parsed JSON body directly (no axios-style .data).
     queryFn: () => api.get("/system/ai-usage"),
   });
 
-  const { data: agentsData, isLoading: agentsLoading } = useQuery({
+  const { data: agentsData, isLoading: agentsLoading, error: agentsError, refetch: refetchAgents } = useQuery({
     queryKey: ["agents"],
     queryFn: () => api.get("/system/agents"),
   });
@@ -61,6 +61,22 @@ export function AIUsageTab() {
 
   if (isLoading) {
     return <div className="text-on-surface-variant font-code-sm">Loading usage data...</div>;
+  }
+
+  const loadError = (!realUsageData && usageError) || (!agentsData && agentsError);
+  if (loadError) {
+    return (
+      <div className="glass-card rounded-xl p-6 border border-white/5 flex items-center justify-between gap-4 max-w-4xl">
+        <p className="text-error text-xs">Usage unavailable: {loadError.message}</p>
+        <button
+          type="button"
+          onClick={() => { refetchUsage(); refetchAgents(); }}
+          className="text-xs px-3 py-1.5 rounded border border-white/10 hover:border-white/20 text-on-surface"
+        >
+          Retry
+        </button>
+      </div>
+    );
   }
 
   return (

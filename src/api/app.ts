@@ -241,7 +241,9 @@ const TICKET_LIST_MAX = 200;
 app.get("/tickets", async (c) => {
   const n = Number(c.req.query("limit"));
   const limit = Number.isFinite(n) && n > 0 ? Math.min(n, TICKET_LIST_MAX) : undefined;
-  const list = await listTickets({ projectId: c.req.query("projectId"), status: c.req.query("status"), limit });
+  // Opt-in: the relay and the forge board read full bodies (prompts, GATE-OVERRIDE lines) from this list.
+  const bodyPreview = c.req.query("bodyPreview") === "1" ? 500 : undefined;
+  const list = await listTickets({ projectId: c.req.query("projectId"), status: c.req.query("status"), limit, bodyPreview });
   // Fold sandbox status for review rows so the forge screen needs no per-ticket
   // /sandbox poll (kills the client N+1). Bounded by the number of review
   // tickets; non-review rows are returned untouched.

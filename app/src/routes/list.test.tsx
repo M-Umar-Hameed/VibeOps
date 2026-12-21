@@ -174,3 +174,16 @@ test("status filter offers planned and review", async () => {
   fireEvent.change(statusSelect, { target: { value: "review" } });
   await waitFor(() => expect(tickets.list).toHaveBeenCalledWith(expect.objectContaining({ status: "review" })));
 });
+
+test("search results respect the status filter", async () => {
+  (tickets.search as any).mockResolvedValue([
+    { id: "s1", projectId: "p1", title: "Match open", status: "open", priority: "normal", assigneeId: null },
+    { id: "s2", projectId: "p1", title: "Match closed", status: "closed", priority: "normal", assigneeId: null },
+  ]);
+  render(<TestHarness />);
+  const statusSelect = await screen.findByDisplayValue("Any Status");
+  fireEvent.change(statusSelect, { target: { value: "closed" } });
+  fireEvent.change(screen.getByPlaceholderText("Filter active work orders..."), { target: { value: "Match" } });
+  await waitFor(() => expect(screen.getByText("Match closed")).toBeInTheDocument());
+  expect(screen.queryByText("Match open")).toBeNull();
+});

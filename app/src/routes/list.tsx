@@ -26,7 +26,10 @@ export function ListScreen() {
   
   const listQ = useQuery({
     queryKey: ["tickets", { activeProjectId, projectId, status, q }],
-    queryFn: () => q ? tickets.search(q) : tickets.list({ projectId: effectiveProjectId, status: status || undefined }),
+    // /search spans every project and status, so narrow it to the active filters here.
+    queryFn: () => q
+      ? tickets.search(q).then((r) => r.filter((t) => (!effectiveProjectId || t.projectId === effectiveProjectId) && (!status || t.status === status)))
+      : tickets.list({ projectId: effectiveProjectId, status: status || undefined }),
     refetchInterval: streamConnected ? false : 5000,
   });
   

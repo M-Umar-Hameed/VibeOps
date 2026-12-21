@@ -226,3 +226,96 @@ it("waitHealthy failure throws start_failed and kills the child", async () => {
     expect(m.state().status).toBe("off");
   });
 });
+
+function deferred<T>() {
+  let resolve!: (v: T) => void;
+  let reject!: (e: unknown) => void;
+  const promise = new Promise<T>((res, rej) => {
+    resolve = res;
+    reject = rej;
+  });
+  return { promise, resolve, reject };
+}
+
+it("a user stop while the gate runs cancels the start and keeps the stop reason", async () => {
+  await withSettings(Q_SETTINGS, async () => {
+    const { deps } = makeFakeDeps();
+    const gate = deferred<{ ok: true; args: string[]; env: Record<string, string>; message: string }>();
+    vi.mocked(deps.runGate).mockReturnValueOnce(gate.promise);
+    const m = createEngineManager(deps);
+    const p = m.acquire("q");
+    const settled = p.catch((e) => e);
+    await vi.waitFor(() => expect(deps.runGate).toHaveBeenCalled());
+    await m.stop("q", "stopped by the user", { byUser: true });
+    gate.resolve({ ok: true, args: [], env: {}, message: "ok" });
+    expect(await settled).toMatchObject({ code: "stopped_by_user" });
+    expect(deps.spawnServer).not.toHaveBeenCalled();
+    expect(m.state()).toMatchObject({ status: "off", reason: "stopped by the user", blocked: "q" });
+  });
+});
+
+it("a user stop while waiting for health kills the child and does not end Ready", async () => {
+  await withSettings(Q_SETTINGS, async () => {
+    const { deps } = makeFakeDeps();
+    const health = deferred<void>();
+    vi.mocked(deps.waitHealthy).mockReturnValueOnce(health.promise);
+    const m = createEngineManager(deps);
+    const settled = m.acquire("q").catch((e) => e);
+    await vi.waitFor(() => expect(deps.spawnServer).toHaveBeenCalled());
+    await m.stop("q", "stopped by the user", { byUser: true });
+    health.resolve();
+    expect(await settled).toMatchObject({ code: "stopped_by_user" });
+    expect(deps.killChild).toHaveBeenCalledTimes(1);
+    expect(m.state()).toMatchObject({ status: "off", reason: "stopped by the user" });
+  });
+});
+
+it("a health failure after a user stop keeps the stop reason", async () => {
+  await withSettings(Q_SETTINGS, async () => {
+    const { deps } = makeFakeDeps();
+    const health = deferred<void>();
+    vi.mocked(deps.waitHealthy).mockReturnValueOnce(health.promise);
+    const m = createEngineManager(deps);
+    const settled = m.acquire("q").catch((e) => e);
+    await vi.waitFor(() => expect(deps.spawnServer).toHaveBeenCalled());
+    await m.stop("q", "stopped by the user", { byUser: true });
+    health.reject(new Error("server exited with code null"));
+    expect(await settled).toMatchObject({ code: "stopped_by_user" });
+    expect(m.state()).toMatchObject({ status: "off", reason: "stopped by the user" });
+  });
+});
+
+it("a request arriving while stop awaits the kill starts a fresh engine", async () => {
+  await withSettings(Q_SETTINGS, async () => {
+    const { deps } = makeFakeDeps();
+    const m = createEngineManager(deps);
+    (await m.acquire("q"))();
+    const kill = deferred<void>();
+    vi.mocked(deps.killChild).mockImplementationOnce(async (c) => {
+      await kill.promise;
+      (c as EventEmitter).emit("exit", null);
+    });
+    const stopping = m.stop("q", "idle");
+    const next = m.acquire("q");
+    await vi.advanceTimersByTimeAsync(10);
+    expect(deps.spawnServer).toHaveBeenCalledTimes(1);
+    kill.resolve();
+    await stopping;
+    const release = await next;
+    expect(deps.spawnServer).toHaveBeenCalledTimes(2);
+    release();
+    expect(m.state()).toMatchObject({ lane: "q", status: "ready", pid: 4243 });
+  });
+});
+
+it("stopping a lane that is not running does not kill the running lane", async () => {
+  await withSettings(Q_R_SETTINGS, async () => {
+    const { deps } = makeFakeDeps();
+    const m = createEngineManager(deps);
+    (await m.acquire("q"))();
+    await m.stop("r", "stopped by the user", { byUser: true });
+    expect(deps.killChild).not.toHaveBeenCalled();
+    expect(m.state()).toMatchObject({ lane: "q", status: "ready", blocked: "r" });
+    await expect(m.acquire("r")).rejects.toMatchObject({ code: "stopped_by_user" });
+  });
+});

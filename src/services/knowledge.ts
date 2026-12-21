@@ -115,10 +115,13 @@ export async function prepareSourceDoc(
   // ponytail: match is position+content, so a prepend/reorder re-embeds the shifted
   // tail; append and in-place edits (the common paths) reuse. Add an LCS diff only if
   // reorder-heavy docs ever dominate.
-  const existing = await db.select({ id: embeddings.id, chunkIndex: embeddings.chunkIndex, content: embeddings.content })
+  // Compare md5 digests, not content: a large session's chunks read back in one
+  // SELECT pass embedded PGlite's ~16 MiB result limit and fault the database.
+  const existing = await db.select({ id: embeddings.id, chunkIndex: embeddings.chunkIndex, digest: dsql<string>`md5(${embeddings.content})` })
     .from(embeddings)
     .where(and(eq(embeddings.sourceKind, kind), eq(embeddings.sourceRef, ref)));
   const existingByIndex = new Map(existing.map((r) => [r.chunkIndex, r]));
+  const md5 = (s: string) => createHash("md5").update(s, "utf8").digest("hex");
 
   const incoming = chunks.map((c) => ({ index: c.index, content: redactSecrets(c.content) }));
   const reuseIds: string[] = [];
@@ -126,7 +129,7 @@ export async function prepareSourceDoc(
   const newChunks: { index: number; content: string }[] = [];
   for (const c of incoming) {
     const prev = existingByIndex.get(c.index);
-    if (prev && prev.content === c.content) { reuseIds.push(prev.id); reusedIndexes.add(c.index); }
+    if (prev && prev.digest === md5(c.content)) { reuseIds.push(prev.id); reusedIndexes.add(c.index); }
     else newChunks.push(c);
   }
   const deadIds = existing.filter((r) => !reusedIndexes.has(r.chunkIndex)).map((r) => r.id);
@@ -631,13 +634,20 @@ export async function listSessionDocs(limit = 50, projectId?: string): Promise<{
   }));
 }
 
-// Indexed chunks reassembled in order; null when the ref is not indexed.
+// Indexed chunks reassembled in order; null when the ref is not indexed. Paged:
+// an appended session can grow past embedded PGlite's ~16 MiB result limit.
 async function indexedText(kind: "session" | "chat" | "repo", ref: string): Promise<string | null> {
-  const rows = await db.select({ content: embeddings.content })
-    .from(embeddings)
-    .where(and(eq(embeddings.sourceKind, kind), eq(embeddings.sourceRef, ref)))
-    .orderBy(embeddings.chunkIndex);
-  return rows.length ? rows.map((r) => r.content).join("\n\n") : null;
+  const parts: string[] = [];
+  for (let offset = 0; ; offset += 1000) {
+    const rows = await db.select({ content: embeddings.content })
+      .from(embeddings)
+      .where(and(eq(embeddings.sourceKind, kind), eq(embeddings.sourceRef, ref)))
+      .orderBy(embeddings.chunkIndex, embeddings.id)
+      .limit(1000).offset(offset);
+    parts.push(...rows.map((r) => r.content));
+    if (rows.length < 1000) break;
+  }
+  return parts.length ? parts.join("\n\n") : null;
 }
 
 export async function getKnowledgeSource(kind: string, ref: string): Promise<string> {

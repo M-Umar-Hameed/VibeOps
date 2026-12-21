@@ -61,17 +61,18 @@ export type Run = {
   checksChild?: ChildProcess; // the concurrently-running checks command, if any
   abort?: () => void;   // in-loop sdk lane's AbortController.abort, if any
   stopped: boolean;
+  stopCause?: string;
   done: Promise<void>;
   persisted?: Promise<void>; // settle()'s history write; run.done awaits it
 };
 
 export const runs = new Map<string, Run>();
 
-export type RunSummary = Omit<Run, "output" | "child" | "checksChild" | "abort" | "stopped" | "done" | "persisted" | "pid" | "logPath" | "runToken" | "procStartedAt" | "lastLogSize" | "lastActivityAt" | "lastCpuMs" | "lastWorktreeFp" | "lastTranscriptSize" | "lastTranscriptMtimeMs" | "stallReason" | "declared">;
+export type RunSummary = Omit<Run, "output" | "child" | "checksChild" | "abort" | "stopped" | "stopCause" | "done" | "persisted" | "pid" | "logPath" | "runToken" | "procStartedAt" | "lastLogSize" | "lastActivityAt" | "lastCpuMs" | "lastWorktreeFp" | "lastTranscriptSize" | "lastTranscriptMtimeMs" | "stallReason" | "declared">;
 
 export function summarize(r: Run): RunSummary {
-  const { output, child, checksChild, abort, stopped, done, persisted, pid, logPath, runToken, procStartedAt, lastLogSize, lastActivityAt, lastCpuMs, lastWorktreeFp, lastTranscriptSize, lastTranscriptMtimeMs, stallReason, declared, ...rest } = r;
-  void output; void child; void checksChild; void abort; void stopped; void done; void persisted; void pid; void logPath; void runToken; void procStartedAt; void lastLogSize; void lastActivityAt; void lastCpuMs; void lastWorktreeFp; void lastTranscriptSize; void lastTranscriptMtimeMs; void stallReason; void declared;
+  const { output, child, checksChild, abort, stopped, stopCause, done, persisted, pid, logPath, runToken, procStartedAt, lastLogSize, lastActivityAt, lastCpuMs, lastWorktreeFp, lastTranscriptSize, lastTranscriptMtimeMs, stallReason, declared, ...rest } = r;
+  void output; void child; void checksChild; void abort; void stopped; void stopCause; void done; void persisted; void pid; void logPath; void runToken; void procStartedAt; void lastLogSize; void lastActivityAt; void lastCpuMs; void lastWorktreeFp; void lastTranscriptSize; void lastTranscriptMtimeMs; void stallReason; void declared;
   return rest;
 }
 

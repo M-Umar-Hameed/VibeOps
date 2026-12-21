@@ -301,7 +301,7 @@ export async function pipeline(
     let { result: res, strayPaths: planStray } = await runPlanAttempt();
     if (planStray.length) append(run, `\n[forge: planner changed files in its read-only copy; discarded: ${planStray.join(", ")}]\n`);
     run.child = undefined;
-    if (run.stopped) { setCause(run, "stopped"); return settle(run, "stopped"); }
+    if (run.stopped) { setCause(run, run.stopCause ?? "stopped"); return settle(run, "stopped"); }
     if (run.stallReason) { await bounce(run, actorId, run.stallReason, ""); setCause(run, "stall", run.stallReason); return settle(run, "failed"); }
     applyVerification(res, run.agents.plan, run, config);
     if (!res.ok) { const f = plannerFailure(res); await bounce(run, actorId, f.why, f.text); setCause(run, "planner", f.why); return settle(run, "failed"); }
@@ -314,7 +314,7 @@ export async function pipeline(
       ({ result: res, strayPaths: planStray } = await runPlanAttempt(correction));
       if (planStray.length) append(run, `\n[forge: planner changed files in its read-only copy; discarded: ${planStray.join(", ")}]\n`);
       run.child = undefined;
-      if (run.stopped) { setCause(run, "stopped"); return settle(run, "stopped"); }
+      if (run.stopped) { setCause(run, run.stopCause ?? "stopped"); return settle(run, "stopped"); }
       if (run.stallReason) { await bounce(run, actorId, run.stallReason, ""); setCause(run, "stall", run.stallReason); return settle(run, "failed"); }
       applyVerification(res, run.agents.plan, run, config);
       if (!res.ok) { const f = plannerFailure(res); await bounce(run, actorId, f.why, f.text); setCause(run, "planner", f.why); return settle(run, "failed"); }
@@ -501,7 +501,7 @@ export async function pipeline(
         ? "\n\n[forge: uncommitted work was saved to the sandbox branch as a WIP commit; promote or discard after review]"
         : "";
       await bounce(run, actorId, "run stopped", note);
-      setCause(run, "stopped");
+      setCause(run, run.stopCause ?? "stopped");
       settle(run, "stopped");
       return true;
     }

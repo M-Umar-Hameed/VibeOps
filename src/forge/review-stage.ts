@@ -106,7 +106,7 @@ export async function reviewStage(
   append(run, `\n=== FORGE review (${run.agents.review}) ===\n`);
   const onData = (c: string) => append(run, c);
 
-  if (run.stopped) { setCause(run, "stopped"); return settle(run, "stopped"); }
+  if (run.stopped) { setCause(run, run.stopCause ?? "stopped"); return settle(run, "stopped"); }
 
   const sync = await syncSandboxWithBase(workdir, ticket.id);
   append(run, baseSyncLine(sync));
@@ -197,7 +197,7 @@ export async function reviewStage(
   const gateBlocked = gate.findings.some(f => f.severity === "block");
   if (gate.report) append(run, `\n=== FORGE gate ===\n${gate.report}\n`);
 
-  if (run.stopped) { setCause(run, "stopped"); return settle(run, "stopped"); }
+  if (run.stopped) { setCause(run, run.stopCause ?? "stopped"); return settle(run, "stopped"); }
 
   const [diff, stat] = await Promise.all([
     sandboxDiff(workdir, ticket.id),
@@ -208,7 +208,7 @@ export async function reviewStage(
   // each carrying the whole-diff stat so the reviewer knows what it cannot see.
   const chunks = chunkReviewDiff(elideGeneratedDiffs(diff), stat, DIFF_PROMPT_CAP);
 
-  if (run.stopped) { setCause(run, "stopped"); return settle(run, "stopped"); }
+  if (run.stopped) { setCause(run, run.stopCause ?? "stopped"); return settle(run, "stopped"); }
 
   // Checks run BEFORE the review so the reviewer judges real results, not the diff alone.
   let checkResults: CheckResult[] = [];
@@ -228,7 +228,7 @@ export async function reviewStage(
     }
   }
   if (run.checksStartedAt !== undefined) run.checksDurationMs = Date.now() - run.checksStartedAt;
-  if (run.stopped) { setCause(run, "stopped"); return settle(run, "stopped"); }
+  if (run.stopped) { setCause(run, run.stopCause ?? "stopped"); return settle(run, "stopped"); }
   if (run.stallReason) { await bounce(run, actorId, run.stallReason, ""); setCause(run, "stall", run.stallReason); return settle(run, "failed"); }
 
   let checksText: string | undefined;
@@ -281,7 +281,7 @@ export async function reviewStage(
     return results;
   });
   run.child = undefined;
-  if (run.stopped) { setCause(run, "stopped"); return settle(run, "stopped"); }
+  if (run.stopped) { setCause(run, run.stopCause ?? "stopped"); return settle(run, "stopped"); }
   if (run.stallReason) { await bounce(run, actorId, run.stallReason, ""); setCause(run, "stall", run.stallReason); return settle(run, "failed"); }
 
   // A reviewer that never produced a verdict (non-zero exit, thrown error, an

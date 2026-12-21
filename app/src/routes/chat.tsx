@@ -336,7 +336,7 @@ export function ChatScreen() {
                       if (e.key === "Escape") { e.preventDefault(); setRenamingId(null); }
                     }}
                     onBlur={() => commitRename(s)}
-                    className="w-full bg-surface-container-highest text-on-surface rounded px-1 py-0.5 text-sm border border-primary/40 focus:outline-none"
+                    className="w-full bg-surface-container-highest text-on-surface rounded px-1 py-0.5 text-sm border border-primary/40 focus:outline-none focus-visible:ring-1 focus-visible:ring-primary-fixed-dim"
                   />
                 ) : (
                   <div className="truncate text-sm font-medium">{s.title}</div>

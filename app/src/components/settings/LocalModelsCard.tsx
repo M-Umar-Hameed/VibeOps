@@ -25,7 +25,7 @@ const STEP_LABELS: Record<string, string> = {
 const btnClass =
   "px-2 py-1 text-xs rounded border border-white/10 hover:border-white/20 text-on-surface disabled:opacity-50 disabled:cursor-not-allowed inline-flex items-center gap-1";
 const inputClass =
-  "bg-surface-container-highest border border-white/10 rounded px-2 py-1 text-sm text-on-surface focus:outline-none focus:border-primary";
+  "bg-surface-container-highest border border-white/10 rounded px-2 py-1 text-sm text-on-surface focus:outline-none focus:border-primary focus-visible:ring-1 focus-visible:ring-primary-fixed-dim";
 
 function parseCheckResult(raw: unknown): LocalCheckResult | null {
   if (typeof raw !== "string" || !raw.trim()) return null;

@@ -89,7 +89,7 @@ export function CreateScreen() {
               <>
                 <select
                   aria-label="Project"
-                  className="bg-surface-container-lowest border border-white/10 rounded px-2 py-1 text-xs text-on-surface outline-none cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
+                  className="bg-surface-container-lowest border border-white/10 rounded px-2 py-1 text-xs text-on-surface outline-none focus-visible:ring-1 focus-visible:ring-primary-fixed-dim cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
                   value={projectId}
                   onChange={(e) => setProjectId(e.target.value)}
                   disabled={!!activeProjectId}
@@ -99,7 +99,7 @@ export function CreateScreen() {
                 </select>
                 <select
                   aria-label="Priority"
-                  className="bg-surface-container-lowest border border-white/10 rounded px-2 py-1 text-xs text-on-surface outline-none cursor-pointer"
+                  className="bg-surface-container-lowest border border-white/10 rounded px-2 py-1 text-xs text-on-surface outline-none focus-visible:ring-1 focus-visible:ring-primary-fixed-dim cursor-pointer"
                   value={priority}
                   onChange={(e) => setPriority(e.target.value)}
                 >
@@ -118,7 +118,7 @@ export function CreateScreen() {
                     <Avatar actorId={assigneeId} size="md" />
                     <select
                       aria-label="Assignee"
-                      className="flex-1 bg-surface-container-lowest border border-white/10 rounded px-2 py-1 text-xs text-on-surface outline-none cursor-pointer"
+                      className="flex-1 bg-surface-container-lowest border border-white/10 rounded px-2 py-1 text-xs text-on-surface outline-none focus-visible:ring-1 focus-visible:ring-primary-fixed-dim cursor-pointer"
                       value={assigneeId}
                       onChange={(e) => setAssigneeId(e.target.value)}
                     >
@@ -488,7 +488,7 @@ function CouncilPanel({ projects, activeProjectId, nav }: { projects: Project[];
           <div className="space-y-2">
             <label className="font-code-sm text-on-surface-variant uppercase tracking-widest">Idea</label>
             <textarea
-              className="w-full bg-surface-container-lowest border border-white/5 p-6 font-code-label text-on-surface rounded-sm outline-none resize-y"
+              className="w-full bg-surface-container-lowest border border-white/5 p-6 font-code-label text-on-surface rounded-sm outline-none focus-visible:ring-1 focus-visible:ring-primary-fixed-dim resize-y"
               placeholder="Describe the idea for the council to evaluate..."
               rows={6}
               value={ideaPrompt}
@@ -498,7 +498,7 @@ function CouncilPanel({ projects, activeProjectId, nav }: { projects: Project[];
           <div className="space-y-2">
             <label className="font-code-sm text-on-surface-variant uppercase tracking-widest">Project</label>
             <select
-              className="w-full bg-surface-container-lowest border border-white/5 px-4 py-4 font-code-label text-on-surface rounded-sm outline-none cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
+              className="w-full bg-surface-container-lowest border border-white/5 px-4 py-4 font-code-label text-on-surface rounded-sm outline-none focus-visible:ring-1 focus-visible:ring-primary-fixed-dim cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
               value={councilProjectId}
               onChange={(e) => setCouncilProjectId(e.target.value)}
               disabled={!!activeProjectId}
@@ -552,7 +552,7 @@ function CouncilPanel({ projects, activeProjectId, nav }: { projects: Project[];
             <div key={i} className="space-y-1">
               <label className="text-sm text-on-surface-variant">{q}</label>
               <input
-                className="w-full bg-surface-container-lowest border border-white/5 px-4 py-3 text-on-surface rounded-sm outline-none"
+                className="w-full bg-surface-container-lowest border border-white/5 px-4 py-3 text-on-surface rounded-sm outline-none focus-visible:ring-1 focus-visible:ring-primary-fixed-dim"
                 value={answers[i] ?? ""}
                 onChange={(e) => setAnswers(prev => { const next = [...prev]; next[i] = e.target.value; return next; })}
               />

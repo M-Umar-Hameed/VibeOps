@@ -160,22 +160,35 @@ app.get("/events", (c) =>
 app.post("/tickets", async (c) => {
   const body = await jsonBody(c);
   if (body === BAD_JSON) return c.json({ error: "invalid JSON body" }, 400);
-  const { projectId, title, body: ticketBody } = (body ?? {}) as { projectId?: unknown; title?: unknown; body?: unknown };
+  const { projectId, title } = (body ?? {}) as { projectId?: unknown; title?: unknown };
   if (typeof projectId !== "string" || !UUID.test(projectId)) {
     return c.json({ error: "projectId must be a uuid" }, 400);
   }
-  if (typeof title !== "string" || !title.trim()) {
-    return c.json({ error: "title required" }, 400);
-  }
-  if (ticketBody !== undefined && typeof ticketBody !== "string") {
-    return c.json({ error: "body must be a string" }, 400);
-  }
+  if (typeof title !== "string") return c.json({ error: "title required" }, 400);
+  const invalid = ticketFieldError(body as Record<string, unknown>);
+  if (invalid) return c.json({ error: invalid }, 400);
   return c.json(await createTicket(c.get("actor").id, body as { projectId: string; title: string }), 201);
 });
 
+// Type checks the database would otherwise coerce ("42" title, blank title) or
+// throw on as a 500 (non-boolean requiresVerification). Enum/uuid values are
+// left to the database; onError maps its rejection to a 400.
+function ticketFieldError(b: Record<string, unknown>): string | null {
+  if (b.title !== undefined && (typeof b.title !== "string" || !b.title.trim())) return "title required";
+  if (b.body !== undefined && typeof b.body !== "string") return "body must be a string";
+  if (b.requiresVerification !== undefined && typeof b.requiresVerification !== "boolean") return "requiresVerification must be a boolean";
+  if (b.assigneeId !== undefined && b.assigneeId !== null && typeof b.assigneeId !== "string") return "assigneeId must be a string or null";
+  return null;
+}
+
 app.patch("/tickets/:id", async (c) => {
-  const { expectedVersion, ...patch } = await c.req.json();
-  const t = await updateTicket(c.get("actor").id, c.req.param("id"), expectedVersion, patch);
+  const parsed = await jsonBody(c);
+  if (parsed === BAD_JSON || typeof parsed !== "object" || parsed === null) return c.json({ error: "invalid JSON body" }, 400);
+  const { expectedVersion, ...patch } = parsed as Record<string, unknown>;
+  if (!Number.isInteger(expectedVersion)) return c.json({ error: "expectedVersion required" }, 400);
+  const invalid = ticketFieldError(patch);
+  if (invalid) return c.json({ error: invalid }, 400);
+  const t = await updateTicket(c.get("actor").id, c.req.param("id"), expectedVersion as number, patch);
   return c.json(t);
 });
 

@@ -15,16 +15,18 @@ import { humanizeBrowserError } from "../browser/refusal.js";
 import { recordBrowserCall } from "../browser/pending-grants.js";
 import { runMarks, marksAsText } from "../browser/marks-run.js";
 import { ConflictError } from "../services/errors.js";
+const title = z.string().refine((s) => s.trim().length > 0, "title required");
+
 export async function buildServer(apiKey: string) {
   const actor = await resolveActor(apiKey);
   const server = new McpServer({ name: "tickets", version: "0.1.0" });
 
   server.registerTool("create_ticket",
-    { inputSchema: { projectId: z.string(), title: z.string(), body: z.string().optional() } },
+    { inputSchema: { projectId: z.string(), title, body: z.string().optional() } },
     async (a) => ({ content: [{ type: "text", text: JSON.stringify(await createTicket(actor.id, a)) }] }));
 
   server.registerTool("update_ticket",
-    { inputSchema: { id: z.string(), expectedVersion: z.number(), status: z.enum(["open", "in_progress", "closed", "planned", "review"]).optional(), title: z.string().optional() } },
+    { inputSchema: { id: z.string(), expectedVersion: z.number(), status: z.enum(["open", "in_progress", "closed", "planned", "review"]).optional(), title: title.optional() } },
     async ({ id, expectedVersion, ...patch }) => {
       // A Forge pipeline owns its ticket's status while a run is live (incident:
       // agy closed its own ticket mid-run, failing a passing work stage). Humans

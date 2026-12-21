@@ -1,5 +1,5 @@
 import { expect, test, vi, beforeEach } from "vitest";
-import { render, screen, fireEvent, waitFor } from "@testing-library/react";
+import { render, screen, fireEvent, waitFor, within } from "@testing-library/react";
 import { QueryClientProvider, QueryClient } from "@tanstack/react-query";
 
 const apiFetch = vi.fn();
@@ -114,10 +114,11 @@ test("submit with blank context size creates lane and immediately calls check", 
   });
 
   render(wrap(<LocalModelsCard />));
-  fireEvent.change(screen.getByLabelText("Lane name"), { target: { value: "local-a" } });
-  fireEvent.change(screen.getByLabelText("Server URL"), { target: { value: "http://127.0.0.1:8080/v1" } });
-  fireEvent.change(screen.getByLabelText("Model name"), { target: { value: "qwen" } });
-  fireEvent.click(screen.getByRole("button", { name: "Add and check" }));
+  const serverForm = within(screen.getByRole("group", { name: "Add server" }));
+  fireEvent.change(serverForm.getByLabelText("Lane name"), { target: { value: "local-a" } });
+  fireEvent.change(serverForm.getByLabelText("Server URL"), { target: { value: "http://127.0.0.1:8080/v1" } });
+  fireEvent.change(serverForm.getByLabelText("Model name"), { target: { value: "qwen" } });
+  fireEvent.click(serverForm.getByRole("button", { name: "Add and check" }));
 
   await waitFor(() =>
     expect(apiFetch).toHaveBeenCalledWith("/relay/agents/local", {
@@ -146,11 +147,12 @@ test("filled context size sends contextTokens as a number", async () => {
   });
 
   render(wrap(<LocalModelsCard />));
-  fireEvent.change(screen.getByLabelText("Lane name"), { target: { value: "local-a" } });
-  fireEvent.change(screen.getByLabelText("Server URL"), { target: { value: "http://127.0.0.1:8080/v1" } });
-  fireEvent.change(screen.getByLabelText("Model name"), { target: { value: "qwen" } });
-  fireEvent.change(screen.getByLabelText("Context size (optional)"), { target: { value: "32768" } });
-  fireEvent.click(screen.getByRole("button", { name: "Add and check" }));
+  const serverForm = within(screen.getByRole("group", { name: "Add server" }));
+  fireEvent.change(serverForm.getByLabelText("Lane name"), { target: { value: "local-a" } });
+  fireEvent.change(serverForm.getByLabelText("Server URL"), { target: { value: "http://127.0.0.1:8080/v1" } });
+  fireEvent.change(serverForm.getByLabelText("Model name"), { target: { value: "qwen" } });
+  fireEvent.change(serverForm.getByLabelText("Context size (optional)"), { target: { value: "32768" } });
+  fireEvent.click(serverForm.getByRole("button", { name: "Add and check" }));
 
   await waitFor(() =>
     expect(apiFetch).toHaveBeenCalledWith("/relay/agents/local", {
@@ -170,13 +172,14 @@ test("create rejection shows error inline, keeps form values, and never calls ch
   });
 
   render(wrap(<LocalModelsCard />));
-  const nameInput = screen.getByLabelText("Lane name") as HTMLInputElement;
-  const urlInput = screen.getByLabelText("Server URL") as HTMLInputElement;
-  const modelInput = screen.getByLabelText("Model name") as HTMLInputElement;
+  const serverForm = within(screen.getByRole("group", { name: "Add server" }));
+  const nameInput = serverForm.getByLabelText("Lane name") as HTMLInputElement;
+  const urlInput = serverForm.getByLabelText("Server URL") as HTMLInputElement;
+  const modelInput = serverForm.getByLabelText("Model name") as HTMLInputElement;
   fireEvent.change(nameInput, { target: { value: "x" } });
   fireEvent.change(urlInput, { target: { value: "http://127.0.0.1:8080/v1" } });
   fireEvent.change(modelInput, { target: { value: "qwen" } });
-  fireEvent.click(screen.getByRole("button", { name: "Add and check" }));
+  fireEvent.click(serverForm.getByRole("button", { name: "Add and check" }));
 
   await waitFor(() => expect(screen.getByText('agent "x" already exists')).toBeInTheDocument());
   expect(nameInput.value).toBe("x");
@@ -304,4 +307,182 @@ test("renders task step with label edit task", async () => {
   render(wrap(<LocalModelsCard />));
   expect(await screen.findByText("edit task")).toBeInTheDocument();
   expect(screen.getByText("fixed; turns 3; 2s")).toBeInTheDocument();
+});
+
+const Q4_LANE = {
+  name: "q4",
+  roles: ["work"],
+  models: [{ name: "q4", tier: "free", quality: 1 }],
+  local: true,
+  baseUrl: "http://127.0.0.1:8090/v1",
+};
+
+const Q4_SETTING = JSON.stringify({ modelPath: "F:/m.gguf", idleMinutes: 15 });
+
+function mockEngine({
+  engine = { lane: "q4", status: "off", since: 0, reason: null, inFlight: 0, blocked: false, gpuMiB: null },
+  setting = { value: Q4_SETTING },
+  agents = [Q4_LANE],
+  post,
+}: {
+  engine?: Record<string, unknown>;
+  setting?: { value: string };
+  agents?: unknown[];
+  post?: (path: string, body: unknown) => Promise<unknown>;
+} = {}) {
+  apiFetch.mockReset().mockImplementation((path: string, opts?: any) => {
+    if (opts?.method === "POST" && post) return post(path, opts.body);
+    if (path === "/forge/agents" && !opts) return Promise.resolve(agents);
+    if (path === "/local-engine" && !opts) return Promise.resolve(engine);
+    if (path === "/settings/local-engine.q4" && !opts) return Promise.resolve(setting);
+    if (path === "/settings/forge.localCheck.q4" && !opts) return Promise.resolve({ value: "" });
+    return Promise.resolve({ value: "" });
+  });
+}
+
+test("prefills the lane name from the model file name", () => {
+  mockEngine({ agents: [] });
+  render(wrap(<LocalModelsCard />));
+  const form = within(screen.getByRole("group", { name: "Add model file" }));
+  fireEvent.change(form.getByLabelText("Model file (.gguf path)"), {
+    target: { value: "F:\\m\\Qwen4-35B-A3B.Q3_K.gguf" },
+  });
+  expect((form.getByLabelText("Lane name") as HTMLInputElement).value).toBe("qwen4-35b-a3b-q3_k");
+});
+
+test("shows Loading with elapsed time while loading", async () => {
+  mockEngine({
+    engine: { lane: "q4", status: "loading", since: Date.now() - 42000, reason: null, inFlight: 0, blocked: false, gpuMiB: null },
+  });
+  render(wrap(<LocalModelsCard />));
+  expect(await screen.findByText("Loading 0:42")).toBeInTheDocument();
+});
+
+test("shows the crash reason when off", async () => {
+  mockEngine({
+    engine: { lane: "q4", status: "off", since: 0, reason: "crashed: CUDA error", inFlight: 0, blocked: false, gpuMiB: null },
+  });
+  render(wrap(<LocalModelsCard />));
+  expect(await screen.findByText("Off: crashed: CUDA error")).toBeInTheDocument();
+});
+
+test("shows Ready with GPU memory and idle unload text", async () => {
+  mockEngine({
+    engine: { lane: "q4", status: "ready", since: 0, reason: null, inFlight: 0, blocked: false, gpuMiB: 12186 },
+  });
+  render(wrap(<LocalModelsCard />));
+  expect(await screen.findByText("Ready (GPU 11.9 GB)")).toBeInTheDocument();
+  expect(screen.getByText("unloads after 15 min idle")).toBeInTheDocument();
+});
+
+test("shows Busy with GPU memory", async () => {
+  mockEngine({
+    engine: { lane: "q4", status: "busy", since: 0, reason: null, inFlight: 1, blocked: false, gpuMiB: 12186 },
+  });
+  render(wrap(<LocalModelsCard />));
+  expect(await screen.findByText("Busy (GPU 11.9 GB)")).toBeInTheDocument();
+});
+
+test("shows Off when engine current lane is a different lane", async () => {
+  mockEngine({
+    engine: { lane: "other", status: "ready", since: 0, reason: null, inFlight: 0, blocked: false, gpuMiB: 12186 },
+  });
+  render(wrap(<LocalModelsCard />));
+  expect(await screen.findByText("Off")).toBeInTheDocument();
+  expect(screen.queryByText(/Ready/)).toBeNull();
+});
+
+test("asks before stopping a model that runs are using", async () => {
+  mockEngine({
+    post: (path, body) => {
+      if (path === "/local-engine/q4/stop" && !(body as any)?.force) {
+        return Promise.reject(Object.assign(new Error(""), { body: { activeRuns: ["a", "b"] } }));
+      }
+      return Promise.resolve({ stoppedRuns: ["a", "b"] });
+    },
+  });
+  render(wrap(<LocalModelsCard />));
+  fireEvent.click(await screen.findByRole("button", { name: "Stop q4" }));
+  await waitFor(() =>
+    expect(apiFetch).toHaveBeenCalledWith("/local-engine/q4/stop", { method: "POST", body: {} }),
+  );
+  expect(await screen.findByText("2 runs use this model. Stop them?")).toBeInTheDocument();
+  fireEvent.click(screen.getByRole("button", { name: "Stop runs and model" }));
+  await waitFor(() =>
+    expect(apiFetch).toHaveBeenCalledWith("/local-engine/q4/stop", { method: "POST", body: { force: true } }),
+  );
+});
+
+test("Cancel hides stop confirm", async () => {
+  mockEngine({
+    post: () => Promise.reject(Object.assign(new Error(""), { body: { activeRuns: ["a", "b"] } })),
+  });
+  render(wrap(<LocalModelsCard />));
+  fireEvent.click(await screen.findByRole("button", { name: "Stop q4" }));
+  expect(await screen.findByText("2 runs use this model. Stop them?")).toBeInTheDocument();
+  fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+  expect(screen.queryByText("2 runs use this model. Stop them?")).toBeNull();
+});
+
+test("offers to resume runs after Start", async () => {
+  mockEngine({
+    post: (path) => {
+      if (path === "/local-engine/q4/start") return Promise.resolve({ resumeTickets: ["t1", "t2"] });
+      return Promise.resolve({ ok: true });
+    },
+  });
+  render(wrap(<LocalModelsCard />));
+  fireEvent.click(await screen.findByRole("button", { name: "Start q4" }));
+  const resumeBtn = await screen.findByRole("button", { name: "Resume 2 runs that stopped with the model" });
+  fireEvent.click(resumeBtn);
+  await waitFor(() => {
+    expect(apiFetch).toHaveBeenCalledWith("/forge/tickets/t1/resume", { method: "POST", body: undefined });
+    expect(apiFetch).toHaveBeenCalledWith("/forge/tickets/t2/resume", { method: "POST", body: undefined });
+  });
+  await waitFor(() =>
+    expect(screen.queryByRole("button", { name: "Resume 2 runs that stopped with the model" })).toBeNull(),
+  );
+});
+
+test("non-engine lane shows no Start or Stop buttons", async () => {
+  mockEngine({ setting: { value: "" } });
+  render(wrap(<LocalModelsCard />));
+  expect(await screen.findByRole("button", { name: "Check again q4" })).toBeInTheDocument();
+  expect(screen.getByRole("button", { name: "Remove q4" })).toBeInTheDocument();
+  expect(screen.queryByRole("button", { name: "Start q4" })).toBeNull();
+  expect(screen.queryByRole("button", { name: "Stop q4" })).toBeNull();
+});
+
+test("add model file submits path, name, and idleMinutes", async () => {
+  mockEngine({
+    agents: [],
+    post: (path) => {
+      if (path === "/local-engine/lanes") return Promise.resolve({ name: "q4" });
+      return Promise.resolve({ ok: true, steps: [] });
+    },
+  });
+  render(wrap(<LocalModelsCard />));
+  const form = within(screen.getByRole("group", { name: "Add model file" }));
+  fireEvent.change(form.getByLabelText("Model file (.gguf path)"), { target: { value: "F:\\m\\q4.gguf" } });
+  fireEvent.change(form.getByLabelText("Lane name"), { target: { value: "q4" } });
+  fireEvent.click(form.getByRole("button", { name: "Add model file" }));
+  await waitFor(() =>
+    expect(apiFetch).toHaveBeenCalledWith("/local-engine/lanes", {
+      method: "POST",
+      body: { path: "F:\\m\\q4.gguf", name: "q4", idleMinutes: 15 },
+    }),
+  );
+});
+
+test("add model file shows server error inline under the form", async () => {
+  mockEngine({
+    agents: [],
+    post: () => Promise.reject(new Error("path must be an existing .gguf file")),
+  });
+  render(wrap(<LocalModelsCard />));
+  const form = within(screen.getByRole("group", { name: "Add model file" }));
+  fireEvent.change(form.getByLabelText("Model file (.gguf path)"), { target: { value: "F:\\m\\bad.bin" } });
+  fireEvent.change(form.getByLabelText("Lane name"), { target: { value: "bad" } });
+  fireEvent.click(form.getByRole("button", { name: "Add model file" }));
+  expect(await form.findByText("path must be an existing .gguf file")).toBeInTheDocument();
 });

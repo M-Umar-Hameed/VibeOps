@@ -31,10 +31,11 @@ export async function apiFetch(
     throw new ApiError(`cannot reach server: ${(e as Error).message}`, 0, true);
   }
   if (res.ok) return res.status === 204 ? null : res.json();
-  const msg = await res.json().then((b) => b.error).catch(() => res.statusText);
+  const body = await res.json().catch(() => null);
+  const msg = body?.error ?? res.statusText;
   if (res.status === 401) throw new AuthError(msg);
   if (res.status === 404) throw new NotFoundError(msg);
-  if (res.status === 409) throw new StaleVersionError(msg);
+  if (res.status === 409) throw Object.assign(new StaleVersionError(msg), { body });
   throw new ApiError(msg, res.status);
 }
 

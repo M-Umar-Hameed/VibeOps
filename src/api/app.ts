@@ -81,6 +81,9 @@ app.onError((err, c) => {
 });
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+// Settings hold keys, paths and small JSON blobs; the cap keeps one write far
+// below the size that faults the embedded database.
+const SETTING_VALUE_MAX = 100_000;
 
 const BAD_JSON = Symbol("bad json");
 async function jsonBody(c: Context): Promise<unknown> {
@@ -350,6 +353,7 @@ app.get("/projects/:id/settings", requireAdmin, async (c) => {
 app.put("/projects/:id/settings/:key", requireAdmin, async (c) => {
   const { value } = await c.req.json().catch(() => ({}));
   if (typeof value !== "string") return c.json({ error: "value must be a string" }, 400);
+  if (value.length > SETTING_VALUE_MAX) return c.json({ error: `value exceeds ${SETTING_VALUE_MAX} characters` }, 400);
   try {
     await setProjectSetting(c.req.param("id"), c.req.param("key"), value);
     if (c.req.param("key") === "vault.path") void rescanProjectVaults();
@@ -559,7 +563,11 @@ app.get("/recall", async (c) => {
 
 app.get("/settings/:key", requireAdmin, async (c) => c.json({ value: await getSetting(c.req.param("key")) }));
 app.patch("/settings/:key", requireAdmin, async (c) => {
-  const { value } = await c.req.json();
+  const parsed = await jsonBody(c);
+  if (parsed === BAD_JSON) return c.json({ error: "invalid JSON body" }, 400);
+  const { value } = (parsed ?? {}) as { value?: unknown };
+  if (typeof value !== "string") return c.json({ error: "value must be a string" }, 400);
+  if (value.length > SETTING_VALUE_MAX) return c.json({ error: `value exceeds ${SETTING_VALUE_MAX} characters` }, 400);
   await setSetting(c.req.param("key"), value);
   return c.json({ ok: true });
 });

@@ -1,5 +1,4 @@
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
-import { homedir } from "node:os";
 import { isAbsolute, join, relative, resolve } from "node:path";
 import { substituteCmd } from "./invoke.js";
 import { registerEnvSecrets } from "../forge/redact.js";
@@ -39,7 +38,7 @@ const SAMPLE_CONFIG = `{
 // Config lives in a local 0600 file, never the settings DB (see spec: any admin
 // API key could otherwise rewrite executable command templates into shell access).
 export function loadRelayConfig(path?: string): RelayConfig {
-  const configPath = path ?? join(homedir(), ".vibeops", "relay.json");
+  const configPath = path ?? join(vibeopsHome(), ".vibeops", "relay.json");
   let raw: string;
   try {
     raw = readFileSync(configPath, "utf-8");

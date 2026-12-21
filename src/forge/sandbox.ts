@@ -10,7 +10,7 @@ import { vibeopsHome } from "../runtime/home.js";
 import { restoreAgyHook } from "./agy-hook.js";
 
 export function attachmentsDir(): string {
-  return process.env.VIBEOPS_ATTACHMENTS_DIR ?? join(homedir(), ".vibeops", "attachments");
+  return process.env.VIBEOPS_ATTACHMENTS_DIR ?? join(vibeopsHome(), ".vibeops", "attachments");
 }
 
 // Candidate deps dirs to link from the base repo into a sandbox, so work agents
@@ -897,7 +897,7 @@ export function validateEvidencePath(p: string, workdir: string): string {
   let real: string;
   try { real = realpathSync(p); } catch { throw new Error("not found"); }
   validateExportPath(real, workdir);
-  if (overlaps(real, join(homedir(), ".vibeops"))) throw new Error("inside ~/.vibeops");
+  if ([homedir(), vibeopsHome()].some((h) => overlaps(real, join(h, ".vibeops")))) throw new Error("inside ~/.vibeops");
   return real;
 }
 

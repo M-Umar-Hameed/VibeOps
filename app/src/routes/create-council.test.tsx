@@ -587,3 +587,36 @@ test("session view offers Stop, and the sessions list refreshes at once on start
   await waitFor(() => expect(screen.getByText("Session stopped")).toBeInTheDocument());
   expect(listCalls).toBeGreaterThan(afterStart);
 });
+
+test("a failed session shows its cause and resumes from the view", async () => {
+  let resumed = false;
+  apiFetch.mockImplementation(async (path: string) => {
+    if (path === "/council") return [{ id: "f1", status: "failed", round: 1, startedAt: "2026-08-01T00:00:00Z", promptPreview: "failed idea" }];
+    if (path === "/council/f1/resume") { resumed = true; return { ok: true }; }
+    if (path === "/council/f1") return resumed ? { status: "running", round: 1 } : { status: "failed", round: 1, error: "believer failed: lane exploded" };
+    if (path.startsWith("/council/f1/output")) return { chunk: "", next: 0, status: "running" };
+    return {};
+  });
+  render(wrap(<CreateScreen />));
+  await waitFor(() => expect(screen.getByText("failed idea")).toBeInTheDocument());
+  fireEvent.click(screen.getByText("failed idea"));
+  await waitFor(() => expect(screen.getByText("believer failed: lane exploded")).toBeInTheDocument());
+  fireEvent.click(screen.getByRole("button", { name: "Resume" }));
+  await waitFor(() => expect(apiFetch).toHaveBeenCalledWith("/council/f1/resume", expect.objectContaining({ method: "POST" })));
+  await waitFor(() => expect(screen.getByText("Council in session...")).toBeInTheDocument());
+});
+
+test("a refused resume shows the server's reason in the failed view", async () => {
+  apiFetch.mockImplementation(async (path: string) => {
+    if (path === "/council") return [{ id: "f2", status: "failed", round: 1, startedAt: "2026-08-01T00:00:00Z", promptPreview: "full idea" }];
+    if (path === "/council/f2/resume") throw new Error("too many active council sessions");
+    if (path === "/council/f2") return { status: "failed", round: 1 };
+    return {};
+  });
+  render(wrap(<CreateScreen />));
+  await waitFor(() => expect(screen.getByText("full idea")).toBeInTheDocument());
+  fireEvent.click(screen.getByText("full idea"));
+  await waitFor(() => expect(screen.getByText("Council run failed.")).toBeInTheDocument());
+  fireEvent.click(screen.getByRole("button", { name: "Resume" }));
+  await waitFor(() => expect(screen.getByText("too many active council sessions")).toBeInTheDocument());
+});

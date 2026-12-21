@@ -1,5 +1,5 @@
 import { existsSync, readdirSync, statSync } from "node:fs";
-import { homedir } from "node:os";
+import { vibeopsHome } from "../../runtime/home.js";
 import { join } from "node:path";
 import { readJsonlDelta, TAIL_BYTES, MAX_TAIL_BYTES } from "./tail.js";
 import type { SessionSource, SessionDoc } from "./source.js";
@@ -33,7 +33,7 @@ function* walkJsonl(dir: string): Generator<string> {
 }
 
 export function makeCodexSource(
-  sessionsDir = join(homedir(), ".codex", "sessions"),
+  sessionsDir = join(vibeopsHome(), ".codex", "sessions"),
   opts: { tailBytes?: number; windowBytes?: number } = {},
 ): SessionSource {
   return {

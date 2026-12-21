@@ -1,5 +1,5 @@
 import { existsSync, readdirSync, statSync } from "node:fs";
-import { homedir } from "node:os";
+import { vibeopsHome } from "../../runtime/home.js";
 import { join } from "node:path";
 import { readIndexTail } from "./tail.js";
 import type { SessionSource, SessionDoc } from "./source.js";
@@ -53,9 +53,9 @@ export function conversationDirOf(ref: string): string | null {
 
 export function makeAntigravitySource(
   rootDirs = [
-    join(homedir(), ".gemini", "antigravity"),
-    join(homedir(), ".gemini", "antigravity-cli"),
-    join(homedir(), ".gemini", "antigravity-ide")
+    join(vibeopsHome(), ".gemini", "antigravity"),
+    join(vibeopsHome(), ".gemini", "antigravity-cli"),
+    join(vibeopsHome(), ".gemini", "antigravity-ide")
   ],
   opts: { resolveProject?: (convDir: string) => Promise<string | null> } = {}
 ): SessionSource {

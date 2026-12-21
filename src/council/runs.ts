@@ -31,6 +31,7 @@ type Session = {
   personaRounds?: { round: number; believer: string; investor: string; skeptic: string }[];
   qa?: { question: string; answer: string }[];
   verdict?: ReturnType<typeof parseChairman>;
+  error?: string;
   startedAt: string;
   finishedAt?: string;
 };
@@ -62,6 +63,7 @@ function fail(session: Session, e: Error): void {
   procs.delete(session.id);
   if (stopped(session)) return;
   append(session, `\ncouncil error: ${e.message}\n`);
+  session.error = redactSecrets(e.message).slice(0, 2000);
   session.status = "failed";
   session.finishedAt = new Date().toISOString();
   persist();
@@ -99,6 +101,7 @@ export async function restoreCouncilSessions(list?: Session[]): Promise<void> {
     if (s.status === "running") {
       s.status = "failed";
       s.finishedAt = s.finishedAt ?? new Date().toISOString();
+      s.error = "server restarted while the session was running";
     }
     s.output = "";
     sessions.set(s.id, s);
@@ -290,6 +293,7 @@ export async function resumeCouncil(councilId: string, config: RelayConfig): Pro
   const personasDone = (session.personaRounds ?? []).some((r) => r.round === session.round);
   session.status = "running";
   session.finishedAt = undefined;
+  session.error = undefined;
   persist();
 
   const resume = personasDone
@@ -330,6 +334,16 @@ export async function createTicketFromCouncil(
   session.finishedAt = new Date().toISOString();
   persist();
   return ticket;
+}
+
+export function deleteCouncil(id: string): void {
+  const session = sessions.get(id);
+  if (!session) throw new NotFoundError("council not found");
+  if (session.status === "running" || session.status === "awaiting-answers") {
+    throw new ConflictError(`council session is ${session.status}; stop it before deleting`);
+  }
+  sessions.delete(id);
+  persist();
 }
 
 export function getCouncil(id: string) {

@@ -1,7 +1,7 @@
 import { expect, test, vi } from "vitest";
 import { render, screen, fireEvent, waitFor } from "@testing-library/react";
 import { QueryClientProvider, QueryClient } from "@tanstack/react-query";
-import { StaleVersionError } from "../api/errors.js";
+import { StaleVersionError, NotFoundError } from "../api/errors.js";
 
 const update = vi.fn();
 vi.mock("../api/tickets.js", () => ({ tickets: {
@@ -16,6 +16,7 @@ vi.mock("@tanstack/react-router", () => ({ Link: (p: any) => <a onClick={p.onCli
 
 import { DetailScreen } from "./detail.js";
 import { SELECTED_TICKET_KEY } from "./forge/types.js";
+import { tickets } from "../api/tickets.js";
 const wrap = (ui: any) => <QueryClientProvider client={new QueryClient()}>{ui}</QueryClientProvider>;
 
 test("Changing status auto-saves with expectedVersion; a stale 409 shows the banner, reverts the select, and the same status can be retried", async () => {
@@ -121,4 +122,10 @@ test("The status select follows a status changed elsewhere", async () => {
 test("The project shows by name, not id", async () => {
   render(wrap(<DetailScreen id="t1" />));
   await waitFor(() => expect(screen.getByText("Alpha Project")).toBeInTheDocument());
+});
+
+test("An unknown ticket id shows Ticket not found", async () => {
+  (tickets.get as any).mockRejectedValueOnce(new NotFoundError("ticket not found"));
+  render(<QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}><DetailScreen id="t404" /></QueryClientProvider>);
+  expect(await screen.findByRole("alert")).toHaveTextContent("Ticket not found");
 });

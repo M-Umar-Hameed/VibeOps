@@ -1251,6 +1251,18 @@ it("explain-diff kills its agent when the caller goes away", async () => {
   expect(Date.now() - started).toBeLessThan(20_000);
 }, 60_000);
 
+it("concurrent pipeline starts on one ticket run it once", async () => {
+  const h = await adminHeaders();
+  const ticket = await seedTicket();
+  setScript("plan-hang");
+  const body = JSON.stringify({ ticketId: ticket.id, planAgent: "fake", workAgent: "fake", reviewAgent: "fake" });
+  const res = await Promise.all([1, 2, 3].map(() => app.request("/forge/pipeline", { method: "POST", headers: h, body })));
+  expect(res.map((r) => r.status).sort()).toEqual([201, 409, 409]);
+  const { runId } = await res.find((r) => r.status === 201)!.json();
+  await stopRun(runId);
+  await awaitRun(runId);
+});
+
 it("PATCH /relay/agents/:name returns 400 for bad payloads and extra fields", async () => {
   const h = await adminHeaders();
   

@@ -128,6 +128,9 @@ export const TicketListPane = memo(function TicketListPane({
                 <div
                   key={t.id}
                   onClick={() => onSelectTicket(t)}
+                  role="button"
+                  tabIndex={0}
+                  onKeyDown={(e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); onSelectTicket(t); } }}
                   className={`p-3 rounded border transition-colors cursor-pointer ${selectedTicketId === t.id ? 'bg-primary-fixed-dim/10 border-primary-fixed-dim text-primary' : 'bg-surface-container-lowest border-white/5 text-on-surface hover:border-white/20'}`}
                 >
                   <div className="text-sm font-medium truncate">{t.title}</div>
@@ -167,6 +170,9 @@ export const TicketListPane = memo(function TicketListPane({
                 <div
                   key={t.id}
                   onClick={() => onSelectTicket(t)}
+                  role="button"
+                  tabIndex={0}
+                  onKeyDown={(e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); onSelectTicket(t); } }}
                   className={`p-3 rounded border transition-colors cursor-pointer ${selectedTicketId === t.id ? 'bg-primary-fixed-dim/10 border-primary-fixed-dim text-primary' : 'bg-surface-container-lowest border-white/5 text-on-surface hover:border-white/20'}`}
                 >
                   <div className="text-sm font-medium truncate">{t.title}</div>

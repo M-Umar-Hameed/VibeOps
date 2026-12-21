@@ -171,3 +171,18 @@ test("a dropped output poll keeps Stop available while the run is still going", 
   expect(screen.getByRole("button", { name: "Stop" })).toBeInTheDocument();
   await waitFor(() => expect(screen.queryByText(/cannot reach server/)).not.toBeInTheDocument());
 });
+
+test("a work order can be opened from the keyboard", async () => {
+  apiFetch.mockImplementation(async (path: string) => {
+    if (path === "/tickets") return [{ id: "t1", title: "Keyboard Ticket", status: "open", version: 1, body: null }];
+    if (path.includes("/sandbox")) return { exists: false };
+    if (path.split("?")[0] === "/forge/runs") return [];
+    return baseMock(path) ?? {};
+  });
+  const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  render(wrapWith(qc, <ForgeScreen />));
+  const row = (await screen.findByText("Keyboard Ticket")).closest("[role=button]") as HTMLElement;
+  expect(row).toHaveAttribute("tabindex", "0");
+  fireEvent.keyDown(row, { key: "Enter" });
+  await screen.findByText(/Ticket ID: t1/);
+});

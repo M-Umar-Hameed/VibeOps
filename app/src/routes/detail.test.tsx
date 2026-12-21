@@ -54,3 +54,11 @@ test("A non-version 409 shows the server reason and reverts the status select", 
   expect(screen.queryByText(/changed elsewhere/)).toBeNull();
   expect((screen.getByRole("combobox") as HTMLSelectElement).value).toBe("open");
 });
+
+test("planned and review tickets show their real status in the select", async () => {
+  const { tickets } = await import("../api/tickets.js");
+  (tickets.get as any).mockResolvedValueOnce({ id: "t1", title: "T", body: "b", status: "review", priority: "normal", assigneeId: null, version: 1 });
+  render(wrap(<DetailScreen id="t1" />));
+  await waitFor(() => screen.getByText("T"));
+  expect((screen.getByRole("combobox") as HTMLSelectElement).value).toBe("review");
+});

@@ -137,6 +137,8 @@ export function DetailScreen({ id }: { id: string }) {
                 <option className="bg-surface text-on-surface" value="open">OPEN</option>
                 <option className="bg-surface text-on-surface" value="in_progress">IN_PROGRESS</option>
                 <option className="bg-surface text-on-surface" value="closed">CLOSED</option>
+                <option className="bg-surface text-on-surface" value="planned">PLANNED</option>
+                <option className="bg-surface text-on-surface" value="review">REVIEW</option>
               </select>
               <Link
                 to="/forge"

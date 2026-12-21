@@ -336,6 +336,10 @@ export async function startPipeline(
   const disk = checkSandboxDisk(minFreeBytes);
   if (!disk.ok) throw new ConflictError(diskFullMessage(disk, minFreeBytes));
 
+  // Re-check with no await before runs.set: concurrent starts all pass the check above.
+  if (activeRuns().some((r) => r.ticketId === opts.ticketId)) {
+    throw new ConflictError(`ticket ${opts.ticketId} already has an active run`);
+  }
   const id = randomUUID();
   const runToken = randomUUID();
   // Stable per-run log path under ~/.vibeops/runs — NOT the sandbox (per-ticket and

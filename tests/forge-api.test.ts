@@ -163,6 +163,20 @@ describe("forge API", () => {
     expect(opn.sandbox).toBeUndefined();
   });
 
+  it("malformed run and ticket ids get a clean 4xx, never a 500 or a raw query", async () => {
+    const h = await adminHeaders();
+    const start = await app.request("/forge/pipeline", { method: "POST", headers: h,
+      body: JSON.stringify({ ticketId: "not-a-uuid", planAgent: "fake", workAgent: "fake", reviewAgent: "fake" }) });
+    expect(start.status).toBe(400);
+    expect(await start.json()).toEqual({ error: "ticketId must be a uuid" });
+    const runs = await app.request("/forge/runs?ticketId=not-a-uuid", { headers: h });
+    expect(runs.status).toBe(400);
+    expect(await runs.json()).toEqual({ error: "ticketId must be a uuid" });
+    const out = await app.request("/forge/runs/not-a-uuid/output", { headers: h });
+    expect(out.status).toBe(404);
+    expect(await out.json()).toEqual({ error: "run not found" });
+  });
+
   it("GET /forge/agents lists agents by name/roles and never a cmd", async () => {
     const h = await adminHeaders();
     const res = await app.request("/forge/agents", { headers: h });
@@ -1210,6 +1224,43 @@ it("explain-diff caches by hash (fake agent) and 404s without sandbox", async ()
   const freshSummary = (await freshRes.json()).summary;
   expect(freshSummary).toContain("explain-result-counter-");
   expect(freshSummary).not.toContain(firstMarker);
+});
+
+it("explain-diff kills its agent when the caller goes away", async () => {
+  const h = await adminHeaders();
+  const ticket = await seedTicket();
+  setScript("plan,work,review-pass", true);
+  const startRes = await app.request("/forge/pipeline", {
+    method: "POST", headers: h,
+    body: JSON.stringify({ ticketId: ticket.id, planAgent: "fake", workAgent: "fake", reviewAgent: "fake" }),
+  });
+  await pollUntilDone(h, (await startRes.json()).runId);
+
+  writeFileSync(relayConfigPath, JSON.stringify({
+    workdir,
+    agents: { fake: { cmd: [process.execPath, FAKE_AGENT, "{prompt}"], roles: ["plan", "work", "review"], timeoutMs: 30_000 } },
+  }));
+  setScript("review-hang");
+  const ctrl = new AbortController();
+  const started = Date.now();
+  const pending = app.request(`/forge/tickets/${ticket.id}/explain-diff?fresh=true`, { method: "POST", headers: h, signal: ctrl.signal });
+  await new Promise((r) => setTimeout(r, 3000));
+  ctrl.abort();
+  const res = await pending;
+  expect(res.status).toBe(500);
+  expect(Date.now() - started).toBeLessThan(20_000);
+}, 60_000);
+
+it("concurrent pipeline starts on one ticket run it once", async () => {
+  const h = await adminHeaders();
+  const ticket = await seedTicket();
+  setScript("plan-hang");
+  const body = JSON.stringify({ ticketId: ticket.id, planAgent: "fake", workAgent: "fake", reviewAgent: "fake" });
+  const res = await Promise.all([1, 2, 3].map(() => app.request("/forge/pipeline", { method: "POST", headers: h, body })));
+  expect(res.map((r) => r.status).sort()).toEqual([201, 409, 409]);
+  const { runId } = await res.find((r) => r.status === 201)!.json();
+  await stopRun(runId);
+  await awaitRun(runId);
 });
 
 it("PATCH /relay/agents/:name returns 400 for bad payloads and extra fields", async () => {

@@ -687,7 +687,7 @@ describe("forge run resume", () => {
     expect(listRuns().find((r) => r.ticketId === ticket.id)).toBeUndefined();
   });
 
-  it("resume with an empty body reuses the failed run's picks", async () => {
+  it.each(["failed", "stopped"])("resume with an empty body reuses the %s run's picks", async (status) => {
     writeFileSync(process.env.VIBEOPS_RELAY_CONFIG!, JSON.stringify({
       workdir,
       agents: {
@@ -709,8 +709,8 @@ describe("forge run resume", () => {
     const t2 = await getTicket(ticket.id);
     await updateTicket(actorId, ticket.id, t2.version, { status: "planned" });
     await db.insert(forgeRuns).values({
-      id: randomUUID(), ticketId: ticket.id, status: "failed", stage: "work",
-      planAgent: "fake:smart", workAgent: "fake:smart", reviewAgent: "fake:smart",
+      id: randomUUID(), ticketId: ticket.id, status, stage: "work",
+      planAgent: "fake:fast", workAgent: "fake:fast", reviewAgent: "fake:fast",
       startedAt: new Date(), finishedAt: new Date(),
     });
 
@@ -721,7 +721,7 @@ describe("forge run resume", () => {
     const { runId } = await res.json();
     await awaitRun(runId);
     const run = listRuns().find((r) => r.id === runId);
-    expect(run?.agents).toEqual({ plan: "fake:smart", work: "fake:smart", review: "fake:smart" });
+    expect(run?.agents).toEqual({ plan: "fake:fast", work: "fake:fast", review: "fake:fast" });
   });
 
   // MUST be last test: closeDb ends the connection for subsequent tests

@@ -62,3 +62,20 @@ describe("chat store", () => {
     expect(nullSess.projectId).toBeNull();
   });
 });
+
+test("boot marks a turn cut off by a restart so the user message is not left unanswered", async () => {
+  const cut = await store.createSession("cut", "sonnet");
+  await store.appendMessage({ sessionId: cut.id, role: "user", body: "hi" });
+  const done = await store.createSession("done", "sonnet");
+  await store.appendMessage({ sessionId: done.id, role: "user", body: "hi" });
+  await store.appendMessage({ sessionId: done.id, role: "assistant", body: "hello" });
+  const empty = await store.createSession("empty", "sonnet");
+
+  expect(await store.markInterruptedChats()).toBeGreaterThanOrEqual(1);
+  const msgs = await store.getMessages(cut.id);
+  expect(msgs.map((m) => [m.role, m.body])).toEqual([["user", "hi"], ["assistant", "[chat: interrupted by a server restart]"]]);
+  expect(await store.getMessages(done.id)).toHaveLength(2);
+  expect(await store.getMessages(empty.id)).toHaveLength(0);
+  await store.markInterruptedChats();
+  expect(await store.getMessages(cut.id)).toHaveLength(2);
+});

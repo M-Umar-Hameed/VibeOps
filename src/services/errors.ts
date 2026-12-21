@@ -8,3 +8,19 @@ export class StaleVersionError extends Error {
 }
 export class ConflictError extends Error {}
 export class ValidationError extends Error {}
+
+// Errors whose message is safe to show a client, with their HTTP status. Client
+// input the database rejects (malformed uuid/enum, NUL byte, missing required
+// value, unknown referenced id) is a 400 carrying only the driver's message,
+// never the query text. null means an internal fault.
+export function clientError(err: unknown): { status: 400 | 401 | 403 | 404 | 409; message: string } | null {
+  if (err instanceof StaleVersionError || err instanceof ConflictError) return { status: 409, message: err.message };
+  if (err instanceof AuthError) return { status: 401, message: err.message };
+  if (err instanceof ForbiddenError) return { status: 403, message: err.message };
+  if (err instanceof NotFoundError) return { status: 404, message: err.message };
+  if (err instanceof ValidationError) return { status: 400, message: err.message };
+  const pg = err as { code?: unknown; message?: string; cause?: { code?: unknown; message?: string } };
+  const pgCode = String(pg?.code ?? pg?.cause?.code ?? "");
+  if (/^22|^2350[23]$/.test(pgCode)) return { status: 400, message: `invalid input: ${pg.cause?.message ?? pg.message}` };
+  return null;
+}

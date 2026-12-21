@@ -80,3 +80,13 @@ test("ticket.changed and stream (re)open refresh the open ticket detail and boar
   FakeES.last!.emit("ticket.changed");
   expect(keys()).toEqual(expect.arrayContaining([JSON.stringify(["ticket"]), JSON.stringify(["history"]), JSON.stringify(["tickets"])]));
 });
+
+test("ticket.changed refreshes open ticket comments", async () => {
+  setEventSourceImpl(FakeES as any);
+  const qc = new QueryClient();
+  const spy = vi.spyOn(qc, "invalidateQueries");
+  await startEventStream(qc);
+  FakeES.last!.emit("ticket.changed");
+  const keys = spy.mock.calls.map((c) => JSON.stringify((c[0] as any).queryKey));
+  expect(keys).toContain(JSON.stringify(["comments"]));
+});

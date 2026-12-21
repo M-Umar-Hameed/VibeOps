@@ -12,7 +12,7 @@ import { searchKnowledge, getKnowledgeSource, upsertSourceDoc, listSessionDocs, 
 import { recallBlock } from "../services/recall.js";
 import { fenceUntrusted, UNTRUSTED_CLAUSE } from "../relay/prompts.js";
 import { latestHandoff } from "../services/handoff.js";
-import { AuthError, ConflictError, ForbiddenError, NotFoundError, StaleVersionError, ValidationError } from "../services/errors.js";
+import { ConflictError, ForbiddenError, NotFoundError, clientError } from "../services/errors.js";
 import { listProjects, createProject, updateProjectRepo, gitInitProject, getProjectSettings, setProjectSetting, scanFolder, importProjects, deleteProject, normalizePath } from "../services/projects.js";
 import { clearProjectKnowledge } from "../services/knowledge.js";
 import { activeRunForProject, activeRunForTicket } from "../forge/runs.js";
@@ -50,19 +50,8 @@ import { registerLocalLlmRoutes } from "../local-llm/adapter.js";
 export const app = new Hono<{ Variables: { actor: Actor } }>();
 
 app.onError((err, c) => {
-  if (err instanceof StaleVersionError) return c.json({ error: err.message }, 409);
-  if (err instanceof AuthError) return c.json({ error: err.message }, 401);
-  if (err instanceof ForbiddenError) return c.json({ error: err.message }, 403);
-  if (err instanceof NotFoundError) return c.json({ error: err.message }, 404);
-  if (err instanceof ConflictError) return c.json({ error: err.message }, 409);
-  // Client input the database rejects (malformed uuid/enum, NUL byte, missing
-  // required value, unknown referenced id) is a 400, not a server fault.
-  const pg = err as { code?: unknown; message?: string; cause?: { code?: unknown; message?: string } };
-  const pgCode = String(pg.code ?? pg.cause?.code ?? "");
-  if (/^22|^2350[23]$/.test(pgCode)) {
-    return c.json({ error: `invalid input: ${pg.cause?.message ?? pg.message}` }, 400);
-  }
-  if (err instanceof ValidationError) return c.json({ error: err.message }, 400);
+  const known = clientError(err);
+  if (known) return c.json({ error: known.message }, known.status);
   const errorId = randomUUID().slice(0, 8);
   try {
     const e = err as Error & { cause?: unknown };
@@ -178,10 +167,12 @@ app.post("/tickets", async (c) => {
 // throw on as a 500 (non-boolean requiresVerification). Enum/uuid values are
 // left to the database; onError maps its rejection to a 400.
 const TITLE_MAX = 1000;
+const TICKET_BODY_MAX = 1_000_000;
 function ticketFieldError(b: Record<string, unknown>): string | null {
   if (b.title !== undefined && (typeof b.title !== "string" || !b.title.trim())) return "title required";
   if (typeof b.title === "string" && b.title.length > TITLE_MAX) return `title must be at most ${TITLE_MAX} characters`;
   if (b.body !== undefined && typeof b.body !== "string") return "body must be a string";
+  if (typeof b.body === "string" && b.body.length > TICKET_BODY_MAX) return `body must be at most ${TICKET_BODY_MAX} characters`;
   if (b.requiresVerification !== undefined && typeof b.requiresVerification !== "boolean") return "requiresVerification must be a boolean";
   if (b.assigneeId !== undefined && b.assigneeId !== null && typeof b.assigneeId !== "string") return "assigneeId must be a string or null";
   return null;
@@ -250,7 +241,9 @@ const TICKET_LIST_MAX = 200;
 app.get("/tickets", async (c) => {
   const n = Number(c.req.query("limit"));
   const limit = Number.isFinite(n) && n > 0 ? Math.min(n, TICKET_LIST_MAX) : undefined;
-  const list = await listTickets({ projectId: c.req.query("projectId"), status: c.req.query("status"), limit });
+  // Opt-in: the relay and the forge board read full bodies (prompts, GATE-OVERRIDE lines) from this list.
+  const bodyPreview = c.req.query("bodyPreview") === "1" ? 500 : undefined;
+  const list = await listTickets({ projectId: c.req.query("projectId"), status: c.req.query("status"), limit, bodyPreview });
   // Fold sandbox status for review rows so the forge screen needs no per-ticket
   // /sandbox poll (kills the client N+1). Bounded by the number of review
   // tickets; non-review rows are returned untouched.

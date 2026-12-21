@@ -52,6 +52,9 @@ export function ChatScreen() {
   const [decidedOrigins, setDecidedOrigins] = useState<Map<string, "once" | "always" | "deny">>(new Map());
   const [grantingOrigin, setGrantingOrigin] = useState<string | null>(null);
   const nextOffsetRef = useRef(0);
+  // A Stop that failed because the server was unreachable; the next poll that
+  // reaches the server proves it back, so that error is cleared then.
+  const stopErrorRef = useRef("");
   const { attachments, attachError, fileInputRef, uploadFiles, removeAttachment, clear, markdown: attachmentMarkdown } = useImageAttachments();
 
   const { data: sessions = [], isLoading: sessionsLoading } = useQuery<ChatSession[]>({
@@ -104,6 +107,11 @@ export function ChatScreen() {
           `/chat/sessions/${selectedSessionId}/output?after=${nextOffsetRef.current}`
         )) as { chunk: string; next: number; status: string };
         if (!alive) return;
+        if (stopErrorRef.current) {
+          const stale = stopErrorRef.current;
+          stopErrorRef.current = "";
+          setError((e) => (e === stale ? "" : e));
+        }
         const nowRunning = res.status === "running";
         // The server keeps a finished turn's buffer around; appending it while
         // idle painted a second, pulsing copy of the last reply next to the
@@ -155,7 +163,12 @@ export function ChatScreen() {
     const title = renameValue.trim();
     setRenamingId(null);
     if (!title || title === s.title) return;
-    await api.patch(`/chat/sessions/${s.id}`, { title });
+    try {
+      await api.patch(`/chat/sessions/${s.id}`, { title });
+    } catch (e: any) {
+      setError(e.message || "Failed to rename chat");
+      return;
+    }
     queryClient.invalidateQueries({ queryKey: ["chat", "sessions"] });
   };
 
@@ -270,7 +283,8 @@ export function ChatScreen() {
       const res = (await api.post(`/chat/sessions/${selectedSessionId}/stop`)) as { stopped?: boolean };
       if (!res?.stopped) setStopping(false);
     } catch (e: any) {
-      setError(e.message || "Failed to stop");
+      stopErrorRef.current = e.message || "Failed to stop";
+      setError(stopErrorRef.current);
       setStopping(false);
     }
   };
@@ -312,6 +326,7 @@ export function ChatScreen() {
                   <input
                     autoFocus
                     aria-label={`Rename ${s.title}`}
+                    maxLength={1000}
                     value={renameValue}
                     onChange={(e) => setRenameValue(e.target.value)}
                     onClick={(e) => e.stopPropagation()}

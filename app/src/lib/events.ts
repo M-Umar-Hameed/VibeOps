@@ -11,7 +11,7 @@ export type EventType = "run.stage" | "run.settled" | "ticket.changed";
 export const INVALIDATIONS: Record<EventType, QueryKey[]> = {
   "run.stage": [["forge", "runs"], ["forge", "tickets"], ["jobs"]],
   "run.settled": [["forge", "runs"], ["forge", "tickets"], ["forge", "sandbox"], ["forge", "recovery"], ["tickets"], ["jobs"]],
-  "ticket.changed": [["tickets"], ["ticket"], ["history"], ["forge", "tickets"], ["jobs"]],
+  "ticket.changed": [["tickets"], ["ticket"], ["history"], ["comments"], ["forge", "tickets"], ["jobs"]],
 };
 
 export function applyInvalidation(client: QueryClient, type: EventType): void {

@@ -14,16 +14,35 @@ import { hasActGrant, noActGrantReason } from "../browser/grants.js";
 import { humanizeBrowserError } from "../browser/refusal.js";
 import { recordBrowserCall } from "../browser/pending-grants.js";
 import { runMarks, marksAsText } from "../browser/marks-run.js";
-import { ConflictError } from "../services/errors.js";
+import { randomUUID } from "node:crypto";
+import { ConflictError, clientError } from "../services/errors.js";
+import { redactSecrets } from "../forge/redact.js";
 const title = z.string().max(1000).refine((s) => s.trim().length > 0, "title required");
 const text = z.string().refine((s) => s.trim().length > 0, "text required");
+
+// A thrown tool error reaches the client as its message. A database failure's
+// message is the SQL and params, so it is logged under an id instead.
+function toolErrorText(err: unknown): string {
+  const known = clientError(err);
+  if (known) return known.message;
+  const e = err as { query?: unknown; code?: unknown; cause?: { code?: unknown }; message?: unknown; stack?: unknown };
+  if (e?.query === undefined && e?.code === undefined && e?.cause?.code === undefined) return String(e?.message ?? err);
+  const errorId = randomUUID().slice(0, 8);
+  console.error(`${errorId} mcp tool ${redactSecrets(String(e.stack ?? err))}`);
+  return `internal error ${errorId}`;
+}
 
 export async function buildServer(apiKey: string) {
   const actor = await resolveActor(apiKey);
   const server = new McpServer({ name: "tickets", version: "0.1.0" });
+  const register = server.registerTool.bind(server) as (...a: unknown[]) => unknown;
+  (server as { registerTool: unknown }).registerTool = (name: string, config: unknown, cb: (...a: unknown[]) => unknown) =>
+    register(name, config, async (...args: unknown[]) => {
+      try { return await cb(...args); } catch (e) { return { isError: true, content: [{ type: "text", text: toolErrorText(e) }] }; }
+    });
 
   server.registerTool("create_ticket",
-    { inputSchema: { projectId: z.string(), title, body: z.string().optional() } },
+    { inputSchema: { projectId: z.string(), title, body: z.string().max(1_000_000).optional() } },
     async (a) => ({ content: [{ type: "text", text: JSON.stringify(await createTicket(actor.id, a)) }] }));
 
   server.registerTool("update_ticket",

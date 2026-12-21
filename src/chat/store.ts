@@ -1,4 +1,5 @@
-import { eq, asc, desc } from "drizzle-orm";
+import { and, eq, asc, desc, ne, gte, notExists, sql } from "drizzle-orm";
+import { alias } from "drizzle-orm/pg-core";
 import { db } from "../db/client.js";
 import { chatSessions, chatMessages, projects, type ChatSession, type ChatMessage } from "../db/schema.js";
 
@@ -75,4 +76,21 @@ export async function deleteSession(id: string): Promise<void> {
 export async function renameSession(id: string, title: string): Promise<ChatSession | undefined> {
   const [row] = await db.update(chatSessions).set({ title }).where(eq(chatSessions.id, id)).returning();
   return row;
+}
+
+// Every finished, failed or stopped turn ends with an assistant message, so at
+// boot (no turn can be running yet) a session whose last message is the user's
+// was cut off by a crash or restart. Say so instead of leaving it unanswered.
+export async function markInterruptedChats(): Promise<number> {
+  const later = alias(chatMessages, "later");
+  const cut = await db.selectDistinct({ sessionId: chatMessages.sessionId }).from(chatMessages).where(and(
+    eq(chatMessages.role, "user"),
+    notExists(db.select({ one: sql`1` }).from(later).where(and(
+      eq(later.sessionId, chatMessages.sessionId), ne(later.id, chatMessages.id), gte(later.createdAt, chatMessages.createdAt),
+    ))),
+  ));
+  for (const { sessionId } of cut) {
+    await appendMessage({ sessionId, role: "assistant", body: "[chat: interrupted by a server restart]" });
+  }
+  return cut.length;
 }

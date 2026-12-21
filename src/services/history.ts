@@ -1,4 +1,4 @@
-import { and, asc, desc, eq, ilike, or, sql, type SQL } from "drizzle-orm";
+import { and, asc, desc, eq, getTableColumns, ilike, or, sql, type SQL } from "drizzle-orm";
 import { db } from "../db/client.js";
 import { pageAll } from "../db/page-all.js";
 import type { Db } from "./backup.js";
@@ -16,12 +16,16 @@ export async function getTicketHistory(ticketId: string): Promise<Event[]> {
 }
 
 export async function listTickets(
-  filter: { projectId?: string; status?: string; limit?: number } = {},
+  filter: { projectId?: string; status?: string; limit?: number; bodyPreview?: number } = {},
 ): Promise<Ticket[]> {
   const conds: SQL[] = [];
   if (filter.projectId) conds.push(eq(tickets.projectId, filter.projectId));
   if (filter.status) conds.push(sql`${tickets.status} = ${filter.status}`);
-  const query = (source: Db) => source.select().from(tickets).where(and(...conds))
+  // Trimmed in SQL so a multi-MB body never leaves the database for a list view.
+  const cols = filter.bodyPreview
+    ? { ...getTableColumns(tickets), body: sql<string>`left(${tickets.body}, ${filter.bodyPreview}::int)` }
+    : getTableColumns(tickets);
+  const query = (source: Db) => source.select(cols).from(tickets).where(and(...conds))
     .orderBy(desc(tickets.updatedAt), tickets.id).$dynamic();
   if (filter.limit) return query(db).limit(filter.limit);
   return pageAll(db, (tx, limit, offset) => query(tx).limit(limit).offset(offset));

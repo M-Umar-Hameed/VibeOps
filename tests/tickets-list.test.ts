@@ -54,3 +54,14 @@ test("malformed id -> 400, well-formed unknown id -> 404", async () => {
   const unknown = await app.request(`/tickets/11111111-1111-1111-1111-111111111111`, { headers: h });
   expect(unknown.status).toBe(404);
 });
+
+test("bodyPreview=1 trims list bodies to 500 characters; the default and GET /tickets/:id stay full", async () => {
+  const { proj, h } = await setup(0);
+  const [t] = await db.insert(tickets).values({ projectId: proj.id, title: "big", body: "x".repeat(5000) }).returning();
+  const preview = await (await app.request(`/tickets?projectId=${proj.id}&bodyPreview=1`, { headers: h })).json();
+  expect(preview[0].body).toHaveLength(500);
+  const full = await (await app.request(`/tickets?projectId=${proj.id}`, { headers: h })).json();
+  expect(full[0].body).toHaveLength(5000);
+  const one = await (await app.request(`/tickets/${t.id}`, { headers: h })).json();
+  expect(one.body).toHaveLength(5000);
+});

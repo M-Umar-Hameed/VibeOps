@@ -139,7 +139,7 @@ function isLlamaServerPid(pid: number): Promise<boolean> {
         },
       );
     } else {
-      execFile("ps", ["-p", String(pid), "-o", "comm="], (err, stdout) => {
+      execFile("ps", ["-p", String(pid), "-o", "comm="], { windowsHide: true }, (err, stdout) => {
         resolve(!err && /llama-server/i.test(stdout ?? ""));
       });
     }

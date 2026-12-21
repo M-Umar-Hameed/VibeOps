@@ -1,5 +1,5 @@
 import { existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
-import { homedir } from "node:os";
+import { vibeopsHome } from "../runtime/home.js";
 import { join, relative, sep } from "node:path";
 import { pathToFileURL } from "node:url";
 import { and, eq } from "drizzle-orm";
@@ -63,7 +63,7 @@ let lastError: string | null = null;
 let vaultPath: string | null = null;
 let indexedCount = 0;
 
-export function defaultVaultPath(homeDir = homedir()): string {
+export function defaultVaultPath(homeDir = vibeopsHome()): string {
   return join(homeDir, ".vibeops", "vault");
 }
 

@@ -106,6 +106,8 @@ test("default vault dir is created, watched, and searchable for project with no 
   // Redirect homedir() to a temp dir so we don't pollute real ~/.vibeops.
   const fakeHome = mkdtempSync(join(tmpdir(), "home-"));
   mockHomeDir = fakeHome;
+  const prevVibeopsHome = process.env.VIBEOPS_HOME;
+  process.env.VIBEOPS_HOME = fakeHome;
   try {
     const p = await createProject({ key: `dvp-${Date.now()}`, name: "DefaultVault" });
     defaultVaultTestProjectIds.push(p.id);
@@ -140,6 +142,7 @@ test("default vault dir is created, watched, and searchable for project with no 
     const otherRefs = otherHits.map((h) => h.sourceRef);
     expect(otherRefs).not.toContain(`${p.id}:searchable.md`);
   } finally {
+    if (prevVibeopsHome === undefined) delete process.env.VIBEOPS_HOME; else process.env.VIBEOPS_HOME = prevVibeopsHome;
     await stopProjectVaults();
     rmSync(fakeHome, { recursive: true, force: true });
   }

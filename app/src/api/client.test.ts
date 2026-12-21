@@ -34,3 +34,12 @@ test("connection failure -> ApiError unreachable", async () => {
   setFetchImpl((async () => { throw new Error("refused"); }) as any);
   await expect(apiFetch("/x", {})).rejects.toMatchObject({ unreachable: true });
 });
+
+test("409 attaches parsed JSON body to StaleVersionError", async () => {
+  setFetchImpl((async () => mockRes(409, { activeRuns: ["a", "b"] })) as any);
+  await expect(apiFetch("/x", {})).rejects.toSatisfy((e: unknown) => {
+    return e instanceof StaleVersionError &&
+      JSON.stringify((e as StaleVersionError & { body?: unknown }).body) ===
+        JSON.stringify({ activeRuns: ["a", "b"] });
+  });
+});

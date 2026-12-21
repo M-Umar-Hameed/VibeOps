@@ -77,7 +77,7 @@ export function ObsidianIntegrationCard() {
                 <div className="flex gap-2">
                   <input 
                     type="text" 
-                    className="flex-1 bg-surface-container-lowest/50 border border-white/10 rounded px-3 py-2 text-sm text-on-surface focus:border-primary outline-none transition-colors"
+                    className="flex-1 bg-surface-container-lowest/50 border border-white/10 rounded px-3 py-2 text-sm text-on-surface focus:border-primary outline-none focus-visible:ring-1 focus-visible:ring-primary-fixed-dim transition-colors"
                     placeholder="Leave blank for the default ~/.vibeops/vault"
                     value={vaultPath}
                     onChange={(e) => setVaultPath(e.target.value)}

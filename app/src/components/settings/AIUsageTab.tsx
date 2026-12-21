@@ -30,13 +30,13 @@ function formatTokens(n: number): string {
 }
 
 export function AIUsageTab() {
-  const { data: realUsageData, isLoading } = useQuery({
+  const { data: realUsageData, isLoading, error: usageError, refetch: refetchUsage } = useQuery({
     queryKey: ["ai-usage"],
     // api.get returns the parsed JSON body directly (no axios-style .data).
     queryFn: () => api.get("/system/ai-usage"),
   });
 
-  const { data: agentsData, isLoading: agentsLoading } = useQuery({
+  const { data: agentsData, isLoading: agentsLoading, error: agentsError, refetch: refetchAgents } = useQuery({
     queryKey: ["agents"],
     queryFn: () => api.get("/system/agents"),
   });
@@ -63,6 +63,22 @@ export function AIUsageTab() {
     return <div className="text-on-surface-variant font-code-sm">Loading usage data...</div>;
   }
 
+  const loadError = (!realUsageData && usageError) || (!agentsData && agentsError);
+  if (loadError) {
+    return (
+      <div className="glass-card rounded-xl p-6 border border-white/5 flex items-center justify-between gap-4 max-w-4xl">
+        <p className="text-error text-xs">Usage unavailable: {loadError.message}</p>
+        <button
+          type="button"
+          onClick={() => { refetchUsage(); refetchAgents(); }}
+          className="text-xs px-3 py-1.5 rounded border border-white/10 hover:border-white/20 text-on-surface"
+        >
+          Retry
+        </button>
+      </div>
+    );
+  }
+
   return (
     <div className="space-y-6 max-w-4xl animate-in fade-in duration-300">
       
@@ -77,7 +93,7 @@ export function AIUsageTab() {
       {/* Autonomous Coding Agents Usage — from ai_usage_logs agent_sessions; no mock fallback */}
       <h3 className="font-code-sm uppercase tracking-widest text-on-surface-variant/70 text-xs mb-4 ml-1 mt-8">Autonomous Agents Usage</h3>
       {agentData ? (
-        <div className="grid grid-cols-1 md:grid-cols-2 gap-4 mb-8">
+        <div className="grid grid-cols-1 @3xl:grid-cols-2 gap-4 mb-8">
           <div className="glass-card rounded-xl p-6 border border-white/5 flex flex-col gap-4">
             <div className="flex justify-between items-center">
               <h4 className="font-headline-sm font-bold text-on-surface flex items-center gap-2">

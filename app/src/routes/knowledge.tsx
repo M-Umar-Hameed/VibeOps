@@ -248,7 +248,7 @@ export function KnowledgeScreen() {
                 <div className="relative flex items-center bg-surface-container-lowest border border-white/10 glow-border-primary px-4 md:px-6 py-3 md:py-5 rounded">
                   <span className="material-symbols-outlined text-primary-fixed-dim text-2xl md:text-3xl mr-2 md:mr-4">manage_search</span>
                   <input 
-                    className="bg-transparent border-none text-headline-sm md:text-headline-md font-headline-sm md:font-headline-md w-full focus:ring-0 placeholder:text-outline/40 text-on-surface outline-none" 
+                    className="bg-transparent border-none text-headline-sm md:text-headline-md font-headline-sm md:font-headline-md w-full focus:ring-0 placeholder:text-outline/40 text-on-surface outline-none focus-visible:ring-1 focus-visible:ring-primary-fixed-dim" 
                     placeholder="Search Obsidian Vault..." 
                     type="text"
                     value={q}
@@ -317,7 +317,7 @@ export function KnowledgeScreen() {
               <div className="relative flex items-center bg-surface-container-lowest border border-white/10 px-4 py-3 rounded">
                 <span className="material-symbols-outlined text-outline text-xl mr-3">filter_list</span>
                 <input
-                  className="bg-transparent border-none text-body-lg w-full focus:ring-0 placeholder:text-outline/40 text-on-surface outline-none"
+                  className="bg-transparent border-none text-body-lg w-full focus:ring-0 placeholder:text-outline/40 text-on-surface outline-none focus-visible:ring-1 focus-visible:ring-primary-fixed-dim"
                   placeholder="Filter by session ref..."
                   value={sessionFilter}
                   onChange={(e) => setSessionFilter(e.target.value)}
@@ -390,7 +390,7 @@ export function KnowledgeScreen() {
             <label className="text-on-surface-variant uppercase text-[10px]">Scope</label>
             <div className="relative">
               <select 
-                className="w-full bg-surface-container-lowest border border-white/5 px-3 py-2 pr-8 rounded text-on-surface appearance-none outline-none cursor-pointer"
+                className="w-full bg-surface-container-lowest border border-white/5 px-3 py-2 pr-8 rounded text-on-surface appearance-none outline-none focus-visible:ring-1 focus-visible:ring-primary-fixed-dim cursor-pointer"
                 value={scope} 
                 onChange={(e) => setScope(e.target.value)}
               >
@@ -406,7 +406,7 @@ export function KnowledgeScreen() {
             <div className="space-y-1">
               <label className="text-on-surface-variant uppercase text-[10px]">Reference ID</label>
               <input 
-                className="w-full bg-surface-container-lowest border border-white/5 px-3 py-2 rounded text-on-surface outline-none"
+                className="w-full bg-surface-container-lowest border border-white/5 px-3 py-2 rounded text-on-surface outline-none focus-visible:ring-1 focus-visible:ring-primary-fixed-dim"
                 value={refId} 
                 onChange={(e) => setRefId(e.target.value)} 
                 placeholder={`Enter ${scope} ID`} 
@@ -417,7 +417,7 @@ export function KnowledgeScreen() {
           <div className="space-y-1">
             <label className="text-on-surface-variant uppercase text-[10px]">Node Content</label>
             <textarea 
-              className="w-full bg-surface-container-lowest border border-white/5 px-3 py-2 rounded text-on-surface outline-none min-h-[100px] resize-y"
+              className="w-full bg-surface-container-lowest border border-white/5 px-3 py-2 rounded text-on-surface outline-none focus-visible:ring-1 focus-visible:ring-primary-fixed-dim min-h-[100px] resize-y"
               value={body} 
               onChange={(e) => setBody(e.target.value)} 
               placeholder="Enter markdown note..." 

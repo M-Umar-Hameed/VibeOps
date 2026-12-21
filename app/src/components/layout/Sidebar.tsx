@@ -272,7 +272,7 @@ export function Sidebar({ setIsOpen = (_v: boolean) => {} }) {
                   onChange={handleNameChange}
                   disabled={isSubmitting || !!needsGitInitFor}
                   required
-                  className="w-full bg-surface-container-lowest/50 border border-white/10 rounded px-2 py-1.5 text-sm text-on-surface focus:border-primary outline-none"
+                  className="w-full bg-surface-container-lowest/50 border border-white/10 rounded px-2 py-1.5 text-sm text-on-surface focus:border-primary outline-none focus-visible:ring-1 focus-visible:ring-primary-fixed-dim"
                 />
                 <input
                   type="text"
@@ -281,7 +281,7 @@ export function Sidebar({ setIsOpen = (_v: boolean) => {} }) {
                   onChange={(e) => { setAddKey(e.target.value); setKeyTouched(true); }}
                   disabled={isSubmitting || !!needsGitInitFor}
                   required
-                  className="w-full bg-surface-container-lowest/50 border border-white/10 rounded px-2 py-1.5 text-sm text-on-surface focus:border-primary outline-none font-code-sm"
+                  className="w-full bg-surface-container-lowest/50 border border-white/10 rounded px-2 py-1.5 text-sm text-on-surface focus:border-primary outline-none focus-visible:ring-1 focus-visible:ring-primary-fixed-dim font-code-sm"
                 />
                 <div className="flex gap-2">
                   <input
@@ -290,7 +290,7 @@ export function Sidebar({ setIsOpen = (_v: boolean) => {} }) {
                     value={addPath}
                     onChange={(e) => setAddPath(e.target.value)}
                     disabled={isSubmitting || !!needsGitInitFor}
-                    className="flex-1 min-w-0 bg-surface-container-lowest/50 border border-white/10 rounded px-2 py-1.5 text-sm text-on-surface focus:border-primary outline-none"
+                    className="flex-1 min-w-0 bg-surface-container-lowest/50 border border-white/10 rounded px-2 py-1.5 text-sm text-on-surface focus:border-primary outline-none focus-visible:ring-1 focus-visible:ring-primary-fixed-dim"
                   />
                   {canBrowse && (
                     <button

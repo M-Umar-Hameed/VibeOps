@@ -168,3 +168,12 @@ test("subscription accounts show runs and limit hits per account", async () => {
   await waitFor(() => expect(screen.getByText("claude • Main")).toBeInTheDocument());
   expect(screen.getByText("3 runs · 1 limit hits")).toBeInTheDocument();
 });
+
+test("a failed usage fetch shows an unavailable state instead of zero tokens", async () => {
+  apiFetch.mockReset().mockRejectedValue(new Error("Failed to fetch"));
+  render(<QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}><AIUsageTab /></QueryClientProvider>);
+  expect(await screen.findByText(/Usage unavailable: Failed to fetch/)).toBeInTheDocument();
+  expect(screen.queryByText(/Tokens observed/)).toBeNull();
+  expect(screen.queryByText("No coding agents detected")).toBeNull();
+  expect(screen.getByRole("button", { name: "Retry" })).toBeInTheDocument();
+});

@@ -96,9 +96,9 @@ function LaneAccounts({ lane, runsActive }: { lane: AccountLane; runsActive: boo
       <div className="p-3 rounded border border-white/5 space-y-2">
         <div className="flex gap-2 flex-wrap items-center">
           <input aria-label={`New account label for ${lane.agent}`} value={label} onChange={(e) => setLabel(e.target.value)} placeholder="Label"
-            className="bg-surface-container-highest border border-white/10 rounded px-2 py-1 text-sm text-on-surface focus:outline-none focus:border-primary" />
+            className="bg-surface-container-highest border border-white/10 rounded px-2 py-1 text-sm text-on-surface focus:outline-none focus-visible:ring-1 focus-visible:ring-primary-fixed-dim focus:border-primary" />
           <input aria-label={`Folder for ${lane.agent}`} value={folder} onChange={(e) => setFolder(e.target.value)} placeholder={`Default: ~/.vibeops/accounts/${lane.agent}/<id>`}
-            className="flex-1 bg-surface-container-highest border border-white/10 rounded px-2 py-1 text-sm text-on-surface font-code-sm focus:outline-none focus:border-primary" />
+            className="flex-1 bg-surface-container-highest border border-white/10 rounded px-2 py-1 text-sm text-on-surface font-code-sm focus:outline-none focus-visible:ring-1 focus-visible:ring-primary-fixed-dim focus:border-primary" />
           <button type="button" onClick={() => add.mutate()} disabled={runsActive || !label.trim() || add.isPending}
             title={runsActive ? RUNS_ACTIVE_TITLE : undefined} className={btn}>Add account</button>
         </div>

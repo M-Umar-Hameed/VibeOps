@@ -28,6 +28,10 @@ function DraftInput({ value, onCommit, ...rest }: { value: string; onCommit: (v:
   );
 }
 
+function SaveError({ error }: { error: Error | null }) {
+  return error ? <p className="text-error text-xs">{error.message}</p> : null;
+}
+
 const VOYAGE_MODELS = ["voyage-3", "voyage-3-lite", "voyage-3.5", "voyage-3.5-lite", "voyage-code-3", "voyage-4-large", "voyage-4", "voyage-4-lite", "voyage-3-large", "voyage-law-2", "voyage-finance-2"];
 
 function VoyageModelSelect() {
@@ -46,10 +50,11 @@ function VoyageModelSelect() {
       <select
         value={data ?? "voyage-3"}
         onChange={(e) => save.mutate(e.target.value)}
-        className="bg-surface-container-lowest/50 border border-white/10 rounded px-2 py-1 text-xs text-on-surface outline-none"
+        className="bg-surface-container-lowest/50 border border-white/10 rounded px-2 py-1 text-xs text-on-surface outline-none focus-visible:ring-1 focus-visible:ring-primary-fixed-dim"
       >
         {VOYAGE_MODELS.map((m) => <option key={m} value={m}>{m}</option>)}
       </select>
+      <SaveError error={save.error} />
     </div>
   );
 }
@@ -197,7 +202,7 @@ export function AIModelsTab() {
               <p className="text-xs text-on-surface-variant mt-1">Automatically utilize whichever provider is available and control costs.</p>
             </div>
 
-            <div className="grid grid-cols-1 md:grid-cols-2 gap-4 mt-2">
+            <div className="grid grid-cols-1 @3xl:grid-cols-2 gap-4 mt-2">
               <label className="flex items-start gap-3 cursor-pointer group">
                 <div className="mt-0.5 relative flex items-center justify-center">
                   <input
@@ -232,6 +237,7 @@ export function AIModelsTab() {
                 </div>
               </label>
             </div>
+            <SaveError error={setStrategy.error} />
             <p className="text-[11px] text-on-surface-variant/60 mt-1">Enforced with verification for supported CLIs; stored preference elsewhere.</p>
           </div>
 
@@ -252,21 +258,23 @@ export function AIModelsTab() {
                 <label className="text-sm text-on-surface">Per-work-order token cap</label>
                 <DraftInput
                   type="number"
-                  className="bg-surface-container-highest border border-white/10 rounded-md px-3 py-2 text-sm text-on-surface focus:outline-none focus:border-primary transition-colors"
+                  className="bg-surface-container-highest border border-white/10 rounded-md px-3 py-2 text-sm text-on-surface focus:outline-none focus-visible:ring-1 focus-visible:ring-primary-fixed-dim focus:border-primary transition-colors"
                   value={perTicketTokens ?? ""}
                   onCommit={(v) => setPerTicketTokens.mutate(v)}
                   placeholder="e.g. 500000"
                 />
+                <SaveError error={setPerTicketTokens.error} />
               </div>
               <div className="flex flex-col gap-1 w-1/2">
                 <label className="text-sm text-on-surface">Daily token cap</label>
                 <DraftInput
                   type="number"
-                  className="bg-surface-container-highest border border-white/10 rounded-md px-3 py-2 text-sm text-on-surface focus:outline-none focus:border-primary transition-colors"
+                  className="bg-surface-container-highest border border-white/10 rounded-md px-3 py-2 text-sm text-on-surface focus:outline-none focus-visible:ring-1 focus-visible:ring-primary-fixed-dim focus:border-primary transition-colors"
                   value={perDayTokens ?? ""}
                   onCommit={(v) => setPerDayTokens.mutate(v)}
                   placeholder="e.g. 2000000"
                 />
+                <SaveError error={setPerDayTokens.error} />
               </div>
             </div>
             <div className="flex flex-col gap-1 w-1/2">
@@ -274,11 +282,12 @@ export function AIModelsTab() {
               <DraftInput
                 type="number"
                 data-testid="maxActiveRuns"
-                className="bg-surface-container-highest border border-white/10 rounded-md px-3 py-2 text-sm text-on-surface focus:outline-none focus:border-primary transition-colors"
+                className="bg-surface-container-highest border border-white/10 rounded-md px-3 py-2 text-sm text-on-surface focus:outline-none focus-visible:ring-1 focus-visible:ring-primary-fixed-dim focus:border-primary transition-colors"
                 value={maxActiveRuns ?? ""}
                 onCommit={(v) => setMaxActiveRuns.mutate(v)}
                 placeholder="3"
               />
+              <SaveError error={setMaxActiveRuns.error} />
               <p className="text-[11px] text-on-surface-variant/60 mt-1">Max simultaneous forge runs. Empty/invalid defaults to 3.</p>
             </div>
             <div className="flex flex-col gap-1 w-1/2">
@@ -287,11 +296,12 @@ export function AIModelsTab() {
                 id="councilContextTokenBudget"
                 type="text"
                 data-testid="councilContextTokenBudget"
-                className="bg-surface-container-highest border border-white/10 rounded-md px-3 py-2 text-sm text-on-surface focus:outline-none focus:border-primary transition-colors"
+                className="bg-surface-container-highest border border-white/10 rounded-md px-3 py-2 text-sm text-on-surface focus:outline-none focus-visible:ring-1 focus-visible:ring-primary-fixed-dim focus:border-primary transition-colors"
                 value={councilContextBudget ?? ""}
                 onCommit={(v) => setCouncilContextBudget.mutate(v)}
                 placeholder="unlimited"
               />
+              <SaveError error={setCouncilContextBudget.error} />
               <p className="text-[11px] text-on-surface-variant/60 mt-1">Token cap for the repository briefing injected into council personas. Empty or "unlimited" means no cap; 0 disables context injection.</p>
             </div>
           </div>
@@ -308,13 +318,14 @@ export function AIModelsTab() {
             
             <div className="mt-2">
               <select
-                className="w-full sm:w-auto bg-surface-container-highest border border-white/10 rounded-md px-3 py-2 text-sm text-on-surface focus:outline-none focus:border-primary transition-colors"
+                className="w-full sm:w-auto bg-surface-container-highest border border-white/10 rounded-md px-3 py-2 text-sm text-on-surface focus:outline-none focus-visible:ring-1 focus-visible:ring-primary-fixed-dim focus:border-primary transition-colors"
                 value={commProfile === "off" ? "off" : "auto"}
                 onChange={(e) => setCommProfile.mutate(e.target.value as CommProfile)}
               >
                 <option value="auto">Auto (role-based)</option>
                 <option value="off">Off</option>
               </select>
+              <SaveError error={setCommProfile.error} />
             </div>
 
             <div className="mt-4 flex items-center gap-3">
@@ -331,6 +342,7 @@ export function AIModelsTab() {
                 </span>
               </label>
             </div>
+            <SaveError error={setSelfImprove.error} />
           </div>
           <div className="space-y-6">
             <div className="ml-2">

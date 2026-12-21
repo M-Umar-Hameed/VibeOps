@@ -130,3 +130,24 @@ test("a provider key that fails to save shows the server error next to the field
   fireEvent.click(within(card).getByText("Save"));
   expect(await within(card).findByText("value exceeds 100000 characters")).toBeInTheDocument();
 });
+
+test("every AI settings control that fails to save shows the server error", async () => {
+  apiFetch.mockImplementation((path: string, opts?: any) => {
+    if (opts?.method === "PATCH") return Promise.reject(new Error(`rejected ${path}`));
+    return Promise.resolve({ value: "" });
+  });
+  render(wrap(<AIModelsTab />));
+  await screen.findByText("Maximum Intelligence");
+  fireEvent.click(screen.getByText("Maximum Intelligence"));
+  const selects = screen.getAllByRole("combobox");
+  fireEvent.change(selects.find((el) => el.querySelector('option[value="auto"]'))!, { target: { value: "off" } });
+  fireEvent.change(selects.find((el) => el.querySelector('option[value="voyage-4"]'))!, { target: { value: "voyage-4" } });
+  fireEvent.click(screen.getByLabelText(/Self-improving prompts/));
+  for (const input of [screen.getByPlaceholderText("e.g. 500000"), screen.getByPlaceholderText("e.g. 2000000"), screen.getByTestId("maxActiveRuns"), screen.getByTestId("councilContextTokenBudget")]) {
+    fireEvent.change(input, { target: { value: "7" } });
+    fireEvent.blur(input);
+  }
+  for (const key of ["ai.routing_strategy", "agents.commProfile", "voyage.model", "prompts.selfImprove", "ai.budget.perTicketTokens", "ai.budget.perDayTokens", "forge.maxActiveRuns", "council.contextTokenBudget"]) {
+    expect(await screen.findByText(`rejected /settings/${key}`)).toBeInTheDocument();
+  }
+});

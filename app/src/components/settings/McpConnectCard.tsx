@@ -93,7 +93,7 @@ export function McpConnectCard() {
                 <input
                   type="text"
                   readOnly
-                  className="flex-1 bg-surface-container-lowest/50 border border-white/10 rounded px-3 py-2 text-xs text-on-surface font-code-sm outline-none"
+                  className="flex-1 bg-surface-container-lowest/50 border border-white/10 rounded px-3 py-2 text-xs text-on-surface font-code-sm outline-none focus-visible:ring-1 focus-visible:ring-primary-fixed-dim"
                   value={configQ.data.claudeCode.command}
                 />
                 <button

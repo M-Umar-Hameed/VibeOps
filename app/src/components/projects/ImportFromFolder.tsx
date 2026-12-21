@@ -124,7 +124,7 @@ export function ImportFromFolder() {
           value={folderPath}
           onChange={(e) => setFolderPath(e.target.value)}
           disabled={busy}
-          className="flex-1 min-w-0 bg-surface-container-lowest/50 border border-white/10 rounded px-2 py-1.5 text-sm text-on-surface focus:border-primary outline-none"
+          className="flex-1 min-w-0 bg-surface-container-lowest/50 border border-white/10 rounded px-2 py-1.5 text-sm text-on-surface focus:border-primary outline-none focus-visible:ring-1 focus-visible:ring-primary-fixed-dim"
         />
         {canBrowse ? (
           <button type="button" onClick={handleBrowse} disabled={busy} className="shrink-0 px-3 py-1.5 rounded bg-primary text-on-primary hover:opacity-90 text-sm font-medium disabled:opacity-50">

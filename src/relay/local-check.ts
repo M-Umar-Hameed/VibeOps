@@ -5,6 +5,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { promisify } from "node:util";
+import { readEngineLane } from "../local-llm/engine-config.js";
+import { engine } from "../local-llm/engine.js";
 import { resolveCmd, type RelayAgent } from "./config.js";
 import { runAgent } from "./invoke.js";
 
@@ -368,9 +370,10 @@ export async function runLocalCheck(
 
   const steps: CheckStep[] = [];
 
-  const serverStep = await execStep("server", () => {
-    if (!baseUrl) return Promise.resolve({ ok: false, detail: "missing baseUrl" });
-    if (!model) return Promise.resolve({ ok: false, detail: "missing model name" });
+  const serverStep = await execStep("server", async () => {
+    if (!baseUrl) return { ok: false, detail: "missing baseUrl" };
+    if (!model) return { ok: false, detail: "missing model name" };
+    if (await readEngineLane(name)) await engine.start(name);
     return runServerStep(baseUrl, model, serverTimeoutMs, upstreamKey);
   });
   steps.push(serverStep);

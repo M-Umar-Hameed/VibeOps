@@ -12,7 +12,7 @@ import { searchKnowledge, getKnowledgeSource, upsertSourceDoc, listSessionDocs, 
 import { recallBlock } from "../services/recall.js";
 import { fenceUntrusted, UNTRUSTED_CLAUSE } from "../relay/prompts.js";
 import { latestHandoff } from "../services/handoff.js";
-import { AuthError, ConflictError, ForbiddenError, NotFoundError, StaleVersionError } from "../services/errors.js";
+import { AuthError, ConflictError, ForbiddenError, NotFoundError, StaleVersionError, ValidationError } from "../services/errors.js";
 import { listProjects, createProject, updateProjectRepo, gitInitProject, getProjectSettings, setProjectSetting, scanFolder, importProjects, deleteProject, normalizePath } from "../services/projects.js";
 import { clearProjectKnowledge } from "../services/knowledge.js";
 import { activeRunForProject, activeRunForTicket } from "../forge/runs.js";
@@ -62,6 +62,7 @@ app.onError((err, c) => {
   if (/^22|^2350[23]$/.test(pgCode)) {
     return c.json({ error: `invalid input: ${pg.cause?.message ?? pg.message}` }, 400);
   }
+  if (err instanceof ValidationError) return c.json({ error: err.message }, 400);
   const errorId = randomUUID().slice(0, 8);
   try {
     const e = err as Error & { cause?: unknown };
@@ -399,17 +400,20 @@ app.post("/notes", async (c) => {
   const { body, scope, refId, title } = (parsed ?? {}) as { body?: any; scope?: any; refId?: any; title?: any };
   if (typeof body !== "string" || !body.trim()) return c.json({ error: "body required" }, 400);
   if (!["global", "project", "ticket"].includes(scope)) return c.json({ error: "scope must be global|project|ticket" }, 400);
-  if (title !== undefined && typeof title !== "string") return c.json({ error: "title must be a string" }, 400);
-  return c.json(await saveNote(c.get("actor").id, { body, scope, refId, title }), 201);
+  if (scope !== "global" && (typeof refId !== "string" || !UUID.test(refId))) return c.json({ error: "refId must be a uuid" }, 400);
+  if (title != null && typeof title !== "string") return c.json({ error: "title must be a string" }, 400);
+  return c.json(await saveNote(c.get("actor").id, { body, scope, refId: scope === "global" ? undefined : refId, title: title ?? undefined }), 201);
 });
+const NOTES_LIST_MAX = 100;
 app.get("/notes", async (c) => {
   const scope = c.req.query("scope");
   if (scope && !["global", "project", "ticket"].includes(scope)) {
     return c.json({ error: "invalid scope" }, 400);
   }
+  const n = Number(c.req.query("limit"));
   return c.json(await listNotes({
     scope: scope as never, refId: c.req.query("refId"),
-    limit: Number(c.req.query("limit")) || undefined,
+    limit: Number.isFinite(n) && n > 0 ? Math.min(Math.floor(n), NOTES_LIST_MAX) : undefined,
   }));
 });
 app.get("/notes/:id", async (c) => c.json(await getNote(c.req.param("id"))));

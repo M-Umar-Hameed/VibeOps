@@ -69,3 +69,29 @@ test("REST notes: validation errors return 400", async () => {
   const badScope = await app.request(`/notes?scope=bogus`, { headers: h });
   expect(badScope.status).toBe(400);
 });
+
+test("REST notes: malformed or oversized input is a 400, never a 500 or a stored note", async () => {
+  const { apiKey } = await createActor({ name: `notes-api-bad-${Date.now()}`, kind: "human" });
+  const h = { Authorization: `Bearer ${apiKey}`, "Content-Type": "application/json" };
+  const post = (body: string) => app.request("/notes", { method: "POST", headers: h, body });
+
+  for (const bad of [
+    "{}",
+    JSON.stringify({ body: "", scope: "global" }),
+    JSON.stringify({ body: 123, scope: "global" }),
+    JSON.stringify({ body: "x", scope: "bogus" }),
+    JSON.stringify({ body: "x", scope: "project" }),
+    JSON.stringify({ body: "x", scope: "project", refId: "not-a-uuid" }),
+    JSON.stringify({ body: "x", scope: "global", title: { a: 1 } }),
+    JSON.stringify({ body: "b".repeat(64_001), scope: "global" }),
+    "null",
+  ]) {
+    expect((await post(bad)).status, bad.slice(0, 60)).toBe(400);
+  }
+
+  const note = await (await post(JSON.stringify({ body: "ok", scope: "global" }))).json();
+  const patch = (body: string) => app.request(`/notes/${note.id}`, { method: "PATCH", headers: h, body });
+  expect((await patch("garbage")).status).toBe(400);
+  expect((await patch(JSON.stringify({ expectedVersion: 1, body: { a: 1 } }))).status).toBe(400);
+  expect((await patch(JSON.stringify({ expectedVersion: 1, body: "b".repeat(64_001) }))).status).toBe(400);
+});

@@ -7,3 +7,4 @@ export class StaleVersionError extends Error {
   }
 }
 export class ConflictError extends Error {}
+export class ValidationError extends Error {}

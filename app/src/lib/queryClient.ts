@@ -16,6 +16,8 @@ function setNetworkDown(v: boolean) {
   if (v === networkDown) return;
   networkDown = v;
   netSubs.forEach((f) => f());
+  // Screens without a poll of their own would stay on their "unavailable" error after the server is back.
+  if (!v) void queryClient.refetchQueries({ type: "active", predicate: (q) => q.state.status === "error" });
 }
 export function isNetworkDown(): boolean { return networkDown; }
 export function useNetworkDown(): boolean {

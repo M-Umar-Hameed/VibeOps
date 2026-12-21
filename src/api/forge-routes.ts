@@ -608,7 +608,7 @@ export function registerForgeRoutes(app: Hono<AppEnv>): void {
         await addComment(c.get("actor").id, ticketId,
           `forge: promote merge failed, ticket reopened to review — ${(e as Error).message}`, "comment");
         await updateTicket(c.get("actor").id, ticketId, closed.version, { status: "review" });
-        throw e;
+        throw e instanceof ConflictError ? e : new ConflictError(publicMessage(e));
       }
       // Merge landed — the code is on the base branch and the ticket stays CLOSED. Discarding
       // the sandbox is best-effort cleanup; on Windows an EBUSY lock (e.g. a test runner still

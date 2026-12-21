@@ -1009,7 +1009,8 @@ describe("forge API", () => {
       .mockRejectedValue(new Error("EBUSY: resource busy or locked"));
 
     const promoteRes = await app.request(`/forge/tickets/${ticket.id}/promote`, { method: "POST", headers: h });
-    expect(promoteRes.status).toBe(500);
+    expect(promoteRes.status).toBe(409);
+    expect((await promoteRes.json()).error).toContain("EBUSY: resource busy or locked");
     expect((await getTicket(ticket.id)).status).toBe("review");
     const reopen = (await listComments(ticket.id)).find((cm) => cm.body.includes("promote merge failed"));
     expect(reopen).toBeTruthy();

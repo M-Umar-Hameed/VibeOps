@@ -164,7 +164,7 @@ export const TicketListPane = memo(function TicketListPane({
                 placeholder="Filter by title"
                 value={closedFilter}
                 onChange={(e) => setClosedFilter(e.target.value)}
-                className="w-full bg-surface-container-lowest border border-white/10 rounded px-2 py-1 text-sm text-on-surface outline-none focus:border-primary-fixed-dim"
+                className="w-full bg-surface-container-lowest border border-white/10 rounded px-2 py-1 text-sm text-on-surface outline-none focus-visible:ring-1 focus-visible:ring-primary-fixed-dim focus:border-primary-fixed-dim"
               />
               <PagedTickets list={closedTickets.filter(t => t.title.toLowerCase().includes(closedFilter.toLowerCase()))} resetKey={closedFilter} selectedId={selectedTicketId} render={t => (
                 <div

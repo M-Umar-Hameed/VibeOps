@@ -92,7 +92,7 @@ export function PipelineSettingsPane({
       <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
         <div className="flex flex-col gap-1 min-w-0">
           <label className="text-xs font-code-sm text-on-surface-variant uppercase">Plan Model</label>
-          <select value={planAgent} onChange={e => setPlanAgent(e.target.value)} className="bg-surface-container/50 border border-white/10 rounded px-3 py-2 text-sm text-on-surface outline-none cursor-pointer">
+          <select value={planAgent} onChange={e => setPlanAgent(e.target.value)} className="bg-surface-container/50 border border-white/10 rounded px-3 py-2 text-sm text-on-surface outline-none focus-visible:ring-1 focus-visible:ring-primary-fixed-dim cursor-pointer">
             <option value="auto::">Auto (routing strategy)</option>
             {roleOptions(planAgents).map(o => (
               <option key={`${o.agent}::${o.model}`} value={`${o.agent}::${o.model}`}>{o.label}</option>
@@ -110,7 +110,7 @@ export function PipelineSettingsPane({
         </div>
         <div className="flex flex-col gap-1 min-w-0">
           <label className="text-xs font-code-sm text-on-surface-variant uppercase">Work Model</label>
-          <select value={workAgent} onChange={e => setWorkAgent(e.target.value)} className="bg-surface-container/50 border border-white/10 rounded px-3 py-2 text-sm text-on-surface outline-none cursor-pointer">
+          <select value={workAgent} onChange={e => setWorkAgent(e.target.value)} className="bg-surface-container/50 border border-white/10 rounded px-3 py-2 text-sm text-on-surface outline-none focus-visible:ring-1 focus-visible:ring-primary-fixed-dim cursor-pointer">
             <option value="auto::">Auto (routing strategy)</option>
             {roleOptions(workAgents).map(o => (
               <option key={`${o.agent}::${o.model}`} value={`${o.agent}::${o.model}`}>{o.label}</option>
@@ -128,7 +128,7 @@ export function PipelineSettingsPane({
         </div>
         <div className="flex flex-col gap-1 min-w-0">
           <label className="text-xs font-code-sm text-on-surface-variant uppercase">Review Model</label>
-          <select value={reviewAgent} onChange={e => setReviewAgent(e.target.value)} className="bg-surface-container/50 border border-white/10 rounded px-3 py-2 text-sm text-on-surface outline-none cursor-pointer">
+          <select value={reviewAgent} onChange={e => setReviewAgent(e.target.value)} className="bg-surface-container/50 border border-white/10 rounded px-3 py-2 text-sm text-on-surface outline-none focus-visible:ring-1 focus-visible:ring-primary-fixed-dim cursor-pointer">
             <option value="auto::">Auto (routing strategy)</option>
             {roleOptions(reviewAgents).map(o => (
               <option key={`${o.agent}::${o.model}`} value={`${o.agent}::${o.model}`}>{o.label}</option>

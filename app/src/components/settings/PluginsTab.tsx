@@ -195,7 +195,7 @@ export function PluginsTab() {
               <input
                 type="text"
                 required
-                className="flex-1 bg-surface-container-lowest/50 border border-white/10 rounded px-3 py-2 text-sm text-on-surface font-code-sm outline-none"
+                className="flex-1 bg-surface-container-lowest/50 border border-white/10 rounded px-3 py-2 text-sm text-on-surface font-code-sm outline-none focus-visible:ring-1 focus-visible:ring-primary-fixed-dim"
                 placeholder="https://github.com/owner/repo"
                 value={newUrl}
                 onChange={(e) => setNewUrl(e.target.value)}
@@ -222,7 +222,7 @@ export function PluginsTab() {
           <form onSubmit={handleSearch} className="flex gap-2 mb-4">
             <input
               type="text"
-              className="flex-1 bg-surface-container-lowest/50 border border-white/10 rounded px-3 py-2 text-sm text-on-surface font-code-sm outline-none"
+              className="flex-1 bg-surface-container-lowest/50 border border-white/10 rounded px-3 py-2 text-sm text-on-surface font-code-sm outline-none focus-visible:ring-1 focus-visible:ring-primary-fixed-dim"
               placeholder="Search skills (e.g. testing, deploy, react)"
               value={query}
               onChange={(e) => setQuery(e.target.value)}

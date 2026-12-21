@@ -47,7 +47,7 @@ export function ListScreen() {
       <div className="flex flex-col sm:flex-row gap-4 mb-4">
         <div className="relative w-full sm:w-auto">
           <select 
-            className="w-full bg-surface-container-highest border border-white/10 rounded px-3 py-1.5 pr-8 text-xs text-on-surface appearance-none outline-none cursor-pointer focus:border-primary-fixed-dim disabled:opacity-50 disabled:cursor-not-allowed" 
+            className="w-full bg-surface-container-highest border border-white/10 rounded px-3 py-1.5 pr-8 text-xs text-on-surface appearance-none outline-none focus-visible:ring-1 focus-visible:ring-primary-fixed-dim cursor-pointer focus:border-primary-fixed-dim disabled:opacity-50 disabled:cursor-not-allowed" 
             value={activeProjectId ?? projectId} 
             onChange={(e) => setProjectId(e.target.value)}
             disabled={!!activeProjectId}
@@ -58,7 +58,7 @@ export function ListScreen() {
           <span className="absolute right-2 top-1/2 -translate-y-1/2 material-symbols-outlined text-sm opacity-50 pointer-events-none">expand_more</span>
         </div>
         <div className="relative w-full sm:w-auto">
-          <select className="w-full bg-surface-container-highest border border-white/10 rounded px-3 py-1.5 pr-8 text-xs text-on-surface appearance-none outline-none cursor-pointer focus:border-primary-fixed-dim" value={status} onChange={(e) => setStatus(e.target.value)}>
+          <select className="w-full bg-surface-container-highest border border-white/10 rounded px-3 py-1.5 pr-8 text-xs text-on-surface appearance-none outline-none focus-visible:ring-1 focus-visible:ring-primary-fixed-dim cursor-pointer focus:border-primary-fixed-dim" value={status} onChange={(e) => setStatus(e.target.value)}>
             <option value="">Any Status</option><option value="open">Open</option><option value="in_progress">In Progress</option><option value="closed">Closed</option><option value="planned">Planned</option><option value="review">Review</option>
           </select>
           <span className="absolute right-2 top-1/2 -translate-y-1/2 material-symbols-outlined text-sm opacity-50 pointer-events-none">expand_more</span>

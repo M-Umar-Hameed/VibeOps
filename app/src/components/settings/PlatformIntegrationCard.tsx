@@ -96,7 +96,7 @@ export function PlatformIntegrationCard({ id, title, subtitle, icon, borderColor
                 </label>
                 <input 
                   type={field.type || "text"} 
-                  className="w-full bg-surface-container-lowest/50 border border-white/10 rounded px-3 py-2 text-sm text-on-surface focus:border-primary outline-none transition-colors"
+                  className="w-full bg-surface-container-lowest/50 border border-white/10 rounded px-3 py-2 text-sm text-on-surface focus:border-primary outline-none focus-visible:ring-1 focus-visible:ring-primary-fixed-dim transition-colors"
                   placeholder={field.placeholder}
                   value={values[field.key] || ""}
                   onChange={(e) => setValues(prev => ({ ...prev, [field.key]: e.target.value }))}

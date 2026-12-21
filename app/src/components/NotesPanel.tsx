@@ -5,7 +5,7 @@ import { StaleVersionError } from "../api/errors.js";
 import type { Note } from "../api/types.js";
 
 const badgeClass = "px-2 py-0.5 rounded border font-code-sm text-[10px] uppercase tracking-wider border-secondary/30 bg-secondary/10 text-secondary shrink-0";
-const inputClass = "w-full bg-surface-container-lowest border border-white/5 px-3 py-2 rounded text-on-surface outline-none text-sm";
+const inputClass = "w-full bg-surface-container-lowest border border-white/5 px-3 py-2 rounded text-on-surface outline-none focus-visible:ring-1 focus-visible:ring-primary-fixed-dim text-sm";
 
 export function NotesPanel() {
   const qc = useQueryClient();

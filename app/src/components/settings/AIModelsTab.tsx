@@ -46,7 +46,7 @@ function VoyageModelSelect() {
       <select
         value={data ?? "voyage-3"}
         onChange={(e) => save.mutate(e.target.value)}
-        className="bg-surface-container-lowest/50 border border-white/10 rounded px-2 py-1 text-xs text-on-surface outline-none"
+        className="bg-surface-container-lowest/50 border border-white/10 rounded px-2 py-1 text-xs text-on-surface outline-none focus-visible:ring-1 focus-visible:ring-primary-fixed-dim"
       >
         {VOYAGE_MODELS.map((m) => <option key={m} value={m}>{m}</option>)}
       </select>
@@ -252,7 +252,7 @@ export function AIModelsTab() {
                 <label className="text-sm text-on-surface">Per-work-order token cap</label>
                 <DraftInput
                   type="number"
-                  className="bg-surface-container-highest border border-white/10 rounded-md px-3 py-2 text-sm text-on-surface focus:outline-none focus:border-primary transition-colors"
+                  className="bg-surface-container-highest border border-white/10 rounded-md px-3 py-2 text-sm text-on-surface focus:outline-none focus-visible:ring-1 focus-visible:ring-primary-fixed-dim focus:border-primary transition-colors"
                   value={perTicketTokens ?? ""}
                   onCommit={(v) => setPerTicketTokens.mutate(v)}
                   placeholder="e.g. 500000"
@@ -262,7 +262,7 @@ export function AIModelsTab() {
                 <label className="text-sm text-on-surface">Daily token cap</label>
                 <DraftInput
                   type="number"
-                  className="bg-surface-container-highest border border-white/10 rounded-md px-3 py-2 text-sm text-on-surface focus:outline-none focus:border-primary transition-colors"
+                  className="bg-surface-container-highest border border-white/10 rounded-md px-3 py-2 text-sm text-on-surface focus:outline-none focus-visible:ring-1 focus-visible:ring-primary-fixed-dim focus:border-primary transition-colors"
                   value={perDayTokens ?? ""}
                   onCommit={(v) => setPerDayTokens.mutate(v)}
                   placeholder="e.g. 2000000"
@@ -274,7 +274,7 @@ export function AIModelsTab() {
               <DraftInput
                 type="number"
                 data-testid="maxActiveRuns"
-                className="bg-surface-container-highest border border-white/10 rounded-md px-3 py-2 text-sm text-on-surface focus:outline-none focus:border-primary transition-colors"
+                className="bg-surface-container-highest border border-white/10 rounded-md px-3 py-2 text-sm text-on-surface focus:outline-none focus-visible:ring-1 focus-visible:ring-primary-fixed-dim focus:border-primary transition-colors"
                 value={maxActiveRuns ?? ""}
                 onCommit={(v) => setMaxActiveRuns.mutate(v)}
                 placeholder="3"
@@ -287,7 +287,7 @@ export function AIModelsTab() {
                 id="councilContextTokenBudget"
                 type="text"
                 data-testid="councilContextTokenBudget"
-                className="bg-surface-container-highest border border-white/10 rounded-md px-3 py-2 text-sm text-on-surface focus:outline-none focus:border-primary transition-colors"
+                className="bg-surface-container-highest border border-white/10 rounded-md px-3 py-2 text-sm text-on-surface focus:outline-none focus-visible:ring-1 focus-visible:ring-primary-fixed-dim focus:border-primary transition-colors"
                 value={councilContextBudget ?? ""}
                 onCommit={(v) => setCouncilContextBudget.mutate(v)}
                 placeholder="unlimited"
@@ -308,7 +308,7 @@ export function AIModelsTab() {
             
             <div className="mt-2">
               <select
-                className="w-full sm:w-auto bg-surface-container-highest border border-white/10 rounded-md px-3 py-2 text-sm text-on-surface focus:outline-none focus:border-primary transition-colors"
+                className="w-full sm:w-auto bg-surface-container-highest border border-white/10 rounded-md px-3 py-2 text-sm text-on-surface focus:outline-none focus-visible:ring-1 focus-visible:ring-primary-fixed-dim focus:border-primary transition-colors"
                 value={commProfile === "off" ? "off" : "auto"}
                 onChange={(e) => setCommProfile.mutate(e.target.value as CommProfile)}
               >

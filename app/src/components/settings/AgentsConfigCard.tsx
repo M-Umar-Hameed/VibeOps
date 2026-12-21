@@ -216,7 +216,7 @@ function AgentEditor({ agent, queryClient }: { agent: AgentConfig; queryClient: 
                   aria-label={`Model ${idx + 1} for ${agent.name}`}
                   value={m.name}
                   onChange={e => handleModelNameChange(idx, e.target.value)}
-                  className="flex-1 bg-surface-container-highest border border-white/10 rounded px-2 py-1 text-sm text-on-surface focus:outline-none focus:border-primary"
+                  className="flex-1 bg-surface-container-highest border border-white/10 rounded px-2 py-1 text-sm text-on-surface focus:outline-none focus-visible:ring-1 focus-visible:ring-primary-fixed-dim focus:border-primary"
                 >
                   {!catalogModels.some((c: any) => (c.id || c.name) === m.name) && (
                     <option value={m.name}>{m.name}</option>
@@ -228,7 +228,7 @@ function AgentEditor({ agent, queryClient }: { agent: AgentConfig; queryClient: 
                 <select 
                   value={m.tier} 
                   onChange={e => updateModel(idx, "tier", e.target.value)}
-                  className="bg-surface-container-highest border border-white/10 rounded px-2 py-1 text-sm text-on-surface focus:outline-none focus:border-primary"
+                  className="bg-surface-container-highest border border-white/10 rounded px-2 py-1 text-sm text-on-surface focus:outline-none focus-visible:ring-1 focus-visible:ring-primary-fixed-dim focus:border-primary"
                 >
                   <option value="free">free</option>
                   <option value="cheap">cheap</option>
@@ -237,7 +237,7 @@ function AgentEditor({ agent, queryClient }: { agent: AgentConfig; queryClient: 
                 <select 
                   value={m.quality} 
                   onChange={e => updateModel(idx, "quality", parseInt(e.target.value))}
-                  className="bg-surface-container-highest border border-white/10 rounded px-2 py-1 text-sm text-on-surface focus:outline-none focus:border-primary"
+                  className="bg-surface-container-highest border border-white/10 rounded px-2 py-1 text-sm text-on-surface focus:outline-none focus-visible:ring-1 focus-visible:ring-primary-fixed-dim focus:border-primary"
                 >
                   {[1, 2, 3, 4, 5].map(q => <option key={q} value={q}>Q{q}</option>)}
                 </select>
@@ -270,7 +270,7 @@ function AgentEditor({ agent, queryClient }: { agent: AgentConfig; queryClient: 
                     setIsDirty(true);
                   }
                 }}
-                className="text-xs bg-surface-container-highest/80 hover:bg-surface-container-highest border border-white/10 rounded px-2 py-1 text-primary focus:outline-none cursor-pointer"
+                className="text-xs bg-surface-container-highest/80 hover:bg-surface-container-highest border border-white/10 rounded px-2 py-1 text-primary focus:outline-none focus-visible:ring-1 focus-visible:ring-primary-fixed-dim cursor-pointer"
               >
                 <option value="">+ Add model from dropdown...</option>
                 {catalogModels.map((c: any) => (
@@ -331,7 +331,7 @@ function RoleDefaultSelect({ role, agents }: { role: "plan" | "work" | "review";
         aria-label={`Default model for ${role}`}
         value={data ?? ""}
         onChange={e => save.mutate(e.target.value)}
-        className="flex-1 bg-surface-container-highest border border-white/10 rounded px-2 py-1 text-sm text-on-surface focus:outline-none focus:border-primary"
+        className="flex-1 bg-surface-container-highest border border-white/10 rounded px-2 py-1 text-sm text-on-surface focus:outline-none focus-visible:ring-1 focus-visible:ring-primary-fixed-dim focus:border-primary"
       >
         <option value="">Auto (routing strategy)</option>
         {options.map(o => <option key={o.value} value={o.value}>{o.label}</option>)}

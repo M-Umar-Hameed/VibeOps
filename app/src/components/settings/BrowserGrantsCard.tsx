@@ -41,7 +41,7 @@ export function BrowserGrantsCard() {
       <div className="flex gap-2 mb-4">
         <input
           type="text"
-          className="flex-1 bg-surface-container-lowest/50 border border-white/10 rounded px-3 py-2 text-sm text-on-surface focus:border-primary outline-none"
+          className="flex-1 bg-surface-container-lowest/50 border border-white/10 rounded px-3 py-2 text-sm text-on-surface focus:border-primary outline-none focus-visible:ring-1 focus-visible:ring-primary-fixed-dim"
           placeholder="https://github.com"
           value={origin}
           onChange={(e) => setOrigin(e.target.value)}

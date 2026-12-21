@@ -384,3 +384,41 @@ test("the loop announces each provider request so a slow first call is visible",
   });
   expect(got[0]).toContain("[model] thinking");
 });
+
+test("an aborted signal ends a stalled stream with the partial text and closes the upstream request", async () => {
+  let closed = false;
+  handler = (req, res) => {
+    res.writeHead(200, { "Content-Type": "text/event-stream" });
+    res.write(`data: ${JSON.stringify({ choices: [{ delta: { content: "partial" } }] })}\n\n`);
+    res.on("close", () => { closed = true; });
+  };
+  const ac = new AbortController();
+  const turn = runHttpTurn({
+    baseUrl: BASE, apiKey: "k", model: "m", system: "", transcript: "user: hi",
+    onData: (s) => { if (s === "partial") ac.abort(); },
+    signal: ac.signal,
+  });
+  expect(await turn).toEqual({ ok: false, text: "partial" });
+  await new Promise((r) => setTimeout(r, 50));
+  expect(closed).toBe(true);
+});
+
+test("streaming: a 200 JSON error body instead of SSE surfaces the provider error", async () => {
+  handler = (_req, res) => {
+    res.writeHead(200, { "Content-Type": "application/json" });
+    res.end(JSON.stringify({ error: { message: "upstream overloaded" } }));
+  };
+  const got: string[] = [];
+  const res = await runHttpTurn({ baseUrl: BASE, apiKey: "k", model: "m", system: "", transcript: "user: hi", onData: (s) => got.push(s) });
+  expect(res).toEqual({ ok: false, text: "[chat: provider returned an error: upstream overloaded]" });
+  expect(got.join("")).toBe(res.text);
+});
+
+test("streaming: a provider that ignores stream:true and answers JSON still yields the reply", async () => {
+  handler = (_req, res) => {
+    res.writeHead(200, { "Content-Type": "application/json" });
+    res.end(JSON.stringify({ choices: [{ message: { content: "whole reply" } }] }));
+  };
+  const res = await runHttpTurn({ baseUrl: BASE, apiKey: "k", model: "m", system: "", transcript: "user: hi", onData: () => {} });
+  expect(res).toEqual({ ok: true, text: "whole reply" });
+});

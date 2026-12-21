@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useState, type InputHTMLAttributes } from "react";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { api } from "../../lib/api.js";
 import { ProviderCard } from "./ProviderCard.js";
@@ -11,6 +11,22 @@ import { LocalModelsCard } from "./LocalModelsCard.js";
 type SubTab = "providers" | "usage";
 type Strategy = "cost" | "max";
 type CommProfile = "off" | "auto" | "caveman" | "humanizer";
+
+// Saves on blur/Enter, not per keystroke: a PATCH per character raced its own
+// refetches, so typing 2000000 under normal latency could store "0".
+function DraftInput({ value, onCommit, ...rest }: { value: string; onCommit: (v: string) => void } & Omit<InputHTMLAttributes<HTMLInputElement>, "value" | "onChange" | "onBlur">) {
+  const [draft, setDraft] = useState<string | null>(null);
+  useEffect(() => { setDraft(null); }, [value]);
+  return (
+    <input
+      {...rest}
+      value={draft ?? value}
+      onChange={(e) => setDraft(e.target.value)}
+      onBlur={() => { if (draft !== null && draft !== value) onCommit(draft); else setDraft(null); }}
+      onKeyDown={(e) => { if (e.key === "Enter") e.currentTarget.blur(); }}
+    />
+  );
+}
 
 const VOYAGE_MODELS = ["voyage-3", "voyage-3-lite", "voyage-3.5", "voyage-3.5-lite", "voyage-code-3", "voyage-4-large", "voyage-4", "voyage-4-lite", "voyage-3-large", "voyage-law-2", "voyage-finance-2"];
 
@@ -234,46 +250,46 @@ export function AIModelsTab() {
             <div className="flex gap-4">
               <div className="flex flex-col gap-1 w-1/2">
                 <label className="text-sm text-on-surface">Per-work-order token cap</label>
-                <input
+                <DraftInput
                   type="number"
                   className="bg-surface-container-highest border border-white/10 rounded-md px-3 py-2 text-sm text-on-surface focus:outline-none focus:border-primary transition-colors"
                   value={perTicketTokens ?? ""}
-                  onChange={(e) => setPerTicketTokens.mutate(e.target.value)}
+                  onCommit={(v) => setPerTicketTokens.mutate(v)}
                   placeholder="e.g. 500000"
                 />
               </div>
               <div className="flex flex-col gap-1 w-1/2">
                 <label className="text-sm text-on-surface">Daily token cap</label>
-                <input
+                <DraftInput
                   type="number"
                   className="bg-surface-container-highest border border-white/10 rounded-md px-3 py-2 text-sm text-on-surface focus:outline-none focus:border-primary transition-colors"
                   value={perDayTokens ?? ""}
-                  onChange={(e) => setPerDayTokens.mutate(e.target.value)}
+                  onCommit={(v) => setPerDayTokens.mutate(v)}
                   placeholder="e.g. 2000000"
                 />
               </div>
             </div>
             <div className="flex flex-col gap-1 w-1/2">
               <label className="text-sm text-on-surface">Concurrent run cap</label>
-              <input
+              <DraftInput
                 type="number"
                 data-testid="maxActiveRuns"
                 className="bg-surface-container-highest border border-white/10 rounded-md px-3 py-2 text-sm text-on-surface focus:outline-none focus:border-primary transition-colors"
                 value={maxActiveRuns ?? ""}
-                onChange={(e) => setMaxActiveRuns.mutate(e.target.value)}
+                onCommit={(v) => setMaxActiveRuns.mutate(v)}
                 placeholder="3"
               />
               <p className="text-[11px] text-on-surface-variant/60 mt-1">Max simultaneous forge runs. Empty/invalid defaults to 3.</p>
             </div>
             <div className="flex flex-col gap-1 w-1/2">
               <label htmlFor="councilContextTokenBudget" className="text-sm text-on-surface">Council codebase context budget</label>
-              <input
+              <DraftInput
                 id="councilContextTokenBudget"
                 type="text"
                 data-testid="councilContextTokenBudget"
                 className="bg-surface-container-highest border border-white/10 rounded-md px-3 py-2 text-sm text-on-surface focus:outline-none focus:border-primary transition-colors"
                 value={councilContextBudget ?? ""}
-                onChange={(e) => setCouncilContextBudget.mutate(e.target.value)}
+                onCommit={(v) => setCouncilContextBudget.mutate(v)}
                 placeholder="unlimited"
               />
               <p className="text-[11px] text-on-surface-variant/60 mt-1">Token cap for the repository briefing injected into council personas. Empty or "unlimited" means no cap; 0 disables context injection.</p>

@@ -75,6 +75,7 @@ test("concurrent run cap renders fetched value and patches on change", async () 
   await waitFor(() => expect(input).toHaveValue(5));
 
   fireEvent.change(input, { target: { value: "2" } });
+  fireEvent.blur(input);
   await waitFor(() =>
     expect(apiFetch).toHaveBeenCalledWith("/settings/forge.maxActiveRuns", { method: "PATCH", body: { value: "2" } }),
   );
@@ -94,6 +95,7 @@ test("council context budget renders fetched value and patches on change", async
   await waitFor(() => expect(input).toHaveValue("unlimited"));
 
   fireEvent.change(input, { target: { value: "0" } });
+  fireEvent.blur(input);
   await waitFor(() =>
     expect(apiFetch).toHaveBeenCalledWith("/settings/council.contextTokenBudget", { method: "PATCH", body: { value: "0" } }),
   );
@@ -102,4 +104,17 @@ test("council context budget renders fetched value and patches on change", async
 test("Local models heading renders", async () => {
   render(wrap(<AIModelsTab />));
   expect(await screen.findByRole("heading", { name: /Local models/ })).toBeInTheDocument();
+});
+
+test("a cap typed digit by digit is saved once, as typed, when the field loses focus", async () => {
+  render(wrap(<AIModelsTab />));
+  const input = await screen.findByTestId("maxActiveRuns");
+  for (const v of ["1", "12"]) fireEvent.change(input, { target: { value: v } });
+  expect(apiFetch).not.toHaveBeenCalledWith("/settings/forge.maxActiveRuns", expect.objectContaining({ method: "PATCH" }));
+  expect(input).toHaveValue(12);
+  fireEvent.blur(input);
+  await waitFor(() =>
+    expect(apiFetch).toHaveBeenCalledWith("/settings/forge.maxActiveRuns", { method: "PATCH", body: { value: "12" } }),
+  );
+  expect(apiFetch.mock.calls.filter(([p, o]) => p === "/settings/forge.maxActiveRuns" && o?.method === "PATCH")).toHaveLength(1);
 });

@@ -192,6 +192,34 @@ test("Stop on a running turn calls the stop route and returns to Send when the s
   expect(screen.queryByTestId("chat-pending")).toBeNull();
 });
 
+// A Stop that fails while the server is down must not leave its error behind
+// once the server answers again.
+test("a failed Stop error clears on the next successful poll", async () => {
+  let down = false;
+  apiFetch.mockImplementation(async (path: string, init: any) => {
+    if (path === "/chat/sessions") return [sess];
+    if (path === "/chat/models") return [];
+    if (path === "/chat/sessions/s1") return { session: sess, messages: [] };
+    if (path === "/chat/sessions/s1/stop" && init.method === "POST") { down = true; throw new Error("cannot reach server: fetch failed"); }
+    if (path.startsWith("/chat/sessions/s1/output")) {
+      if (down) throw new Error("cannot reach server: fetch failed");
+      return { chunk: "", next: 0, status: "running" };
+    }
+    return {};
+  });
+
+  render(wrap(<ChatScreen />));
+  await waitFor(() => expect(screen.getByText("Mine")).toBeInTheDocument());
+  fireEvent.click(screen.getByText("Mine"));
+  fireEvent.click(await screen.findByRole("button", { name: /stop/i }, { timeout: 6000 }));
+  await waitFor(() => expect(screen.getByText("cannot reach server: fetch failed")).toBeInTheDocument());
+  await act(async () => { await vi.advanceTimersByTimeAsync(1500); });
+  expect(screen.getByText("cannot reach server: fetch failed")).toBeInTheDocument();
+  down = false;
+  await act(async () => { await vi.advanceTimersByTimeAsync(1500); });
+  await waitFor(() => expect(screen.queryByText("cannot reach server: fetch failed")).toBeNull());
+});
+
 // Double-clicking Send must not stop the reply it just started: the second
 // click has to land on the (now disabled) Send button, not on Stop.
 test("a double click on Send sends once and never hits Stop", async () => {

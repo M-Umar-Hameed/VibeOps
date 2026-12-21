@@ -117,3 +117,26 @@ test("a project or ticket note without refId is a 400 on REST and MCP", async ()
     expect((r.content as { text: string }[])[0].text).toMatch(/refId required for scope (project|ticket)/);
   }
 });
+
+test("MCP tool errors never leak SQL text", async () => {
+  const { Client } = await import("@modelcontextprotocol/sdk/client/index.js");
+  const { InMemoryTransport } = await import("@modelcontextprotocol/sdk/inMemory.js");
+  const { buildServer } = await import("../src/mcp/server.js");
+  const { apiKey } = await createActor({ name: "mcp-sql", kind: "agent" });
+  const server = await buildServer(apiKey);
+  const [c, s] = InMemoryTransport.createLinkedPair();
+  const client = new Client({ name: "t", version: "0.0.0" });
+  await Promise.all([server.connect(s), client.connect(c)]);
+  for (const [name, args] of [
+    ["create_ticket", { projectId: "abc", title: "x" }],
+    ["get_ticket_history", { ticketId: "abc" }],
+    ["update_ticket", { id: "abc", expectedVersion: 1, title: "y" }],
+    ["comment", { ticketId: "abc", body: "x" }],
+  ] as const) {
+    const r = await client.callTool({ name, arguments: args });
+    const text = (r.content as { text: string }[])[0].text;
+    expect(r.isError, `${name}: ${text}`).toBe(true);
+    expect(text, name).not.toMatch(/Failed query|select |insert |params:/i);
+    expect(text, name).toMatch(/invalid input/);
+  }
+});

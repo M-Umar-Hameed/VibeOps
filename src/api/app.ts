@@ -12,7 +12,7 @@ import { searchKnowledge, getKnowledgeSource, upsertSourceDoc, listSessionDocs, 
 import { recallBlock } from "../services/recall.js";
 import { fenceUntrusted, UNTRUSTED_CLAUSE } from "../relay/prompts.js";
 import { latestHandoff } from "../services/handoff.js";
-import { AuthError, ConflictError, ForbiddenError, NotFoundError, StaleVersionError, ValidationError } from "../services/errors.js";
+import { ConflictError, ForbiddenError, NotFoundError, clientError } from "../services/errors.js";
 import { listProjects, createProject, updateProjectRepo, gitInitProject, getProjectSettings, setProjectSetting, scanFolder, importProjects, deleteProject, normalizePath } from "../services/projects.js";
 import { clearProjectKnowledge } from "../services/knowledge.js";
 import { activeRunForProject, activeRunForTicket } from "../forge/runs.js";
@@ -50,20 +50,8 @@ import { registerLocalLlmRoutes } from "../local-llm/adapter.js";
 export const app = new Hono<{ Variables: { actor: Actor } }>();
 
 app.onError((err, c) => {
-  if (err instanceof StaleVersionError) return c.json({ error: err.message }, 409);
-  if (err instanceof AuthError) return c.json({ error: err.message }, 401);
-  if (err instanceof ForbiddenError) return c.json({ error: err.message }, 403);
-  if (err instanceof NotFoundError) return c.json({ error: err.message }, 404);
-  if (err instanceof ConflictError) return c.json({ error: err.message }, 409);
-  if (err instanceof ValidationError) return c.json({ error: err.message }, 400);
-  // Client input the database rejects (malformed uuid/enum, NUL byte, missing
-  // required value, unknown referenced id) is a 400, not a server fault.
-  const pg = err as { code?: unknown; message?: string; cause?: { code?: unknown; message?: string } };
-  const pgCode = String(pg.code ?? pg.cause?.code ?? "");
-  if (/^22|^2350[23]$/.test(pgCode)) {
-    return c.json({ error: `invalid input: ${pg.cause?.message ?? pg.message}` }, 400);
-  }
-  if (err instanceof ValidationError) return c.json({ error: err.message }, 400);
+  const known = clientError(err);
+  if (known) return c.json({ error: known.message }, known.status);
   const errorId = randomUUID().slice(0, 8);
   try {
     const e = err as Error & { cause?: unknown };

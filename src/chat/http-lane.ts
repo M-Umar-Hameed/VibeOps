@@ -162,6 +162,18 @@ export async function runHttpTurn(p: HttpTurnParams): Promise<HttpTurnResult> {
     return { ok: false, text: `[chat: provider returned ${res.status}: ${detail}]` };
   }
 
+  // A 200 JSON body instead of SSE: an error object (rate limits, upstream
+  // failures) or a provider that ignored stream:true.
+  if (res.headers.get("content-type")?.includes("application/json")) {
+    const data = (await res.json().catch(() => null)) as any;
+    const content = data?.choices?.[0]?.message?.content;
+    if (typeof content === "string" && content) { p.onData(content); return { ok: true, text: content }; }
+    const err = data?.error;
+    const text = `[chat: provider returned an error: ${typeof err === "string" ? err : err?.message ?? JSON.stringify(err ?? data)}]`;
+    p.onData(text);
+    return { ok: false, text };
+  }
+
   // SSE: frames are "data: <json>\n\n"; a frame can split across reads, so
   // buffer and only consume up to the last complete delimiter.
   let text = "";

@@ -558,3 +558,32 @@ test("the council pollers skip ticks while the document is hidden and resume whe
     setHidden(false);
   }
 });
+
+test("session view offers Stop, and the sessions list refreshes at once on start and on stop", async () => {
+  let listCalls = 0;
+  apiFetch.mockImplementation(async (path: string) => {
+    if (path === "/council/evaluate") return { councilId: "c1" };
+    if (path === "/council") { listCalls++; return []; }
+    if (path.startsWith("/council/c1/output")) return { chunk: "", next: 0, status: "running" };
+    if (path === "/council/c1/stop") return { status: "stopped" };
+    if (path === "/council/c1") return { status: "running", round: 1 };
+    return {};
+  });
+
+  render(wrap(<CreateScreen />));
+  await waitFor(() => screen.getByText("Proj"));
+  await waitFor(() => expect(listCalls).toBeGreaterThan(0));
+  const beforeStart = listCalls;
+
+  fireEvent.change(screen.getByPlaceholderText(/Describe the idea/i), { target: { value: "Build a thing" } });
+  fireEvent.change(screen.getAllByRole("combobox")[0], { target: { value: "p1" } });
+  fireEvent.click(screen.getByText(/Convene council/i));
+
+  await waitFor(() => expect(listCalls).toBeGreaterThan(beforeStart));
+  const afterStart = listCalls;
+
+  fireEvent.click(await screen.findByRole("button", { name: /stop session/i }));
+  await waitFor(() => expect(apiFetch).toHaveBeenCalledWith("/council/c1/stop", expect.objectContaining({ method: "POST" })));
+  await waitFor(() => expect(screen.getByText("Session stopped")).toBeInTheDocument());
+  expect(listCalls).toBeGreaterThan(afterStart);
+});

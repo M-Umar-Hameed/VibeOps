@@ -18,7 +18,7 @@ import { DetailScreen } from "./detail.js";
 import { SELECTED_TICKET_KEY } from "./forge/types.js";
 const wrap = (ui: any) => <QueryClientProvider client={new QueryClient()}>{ui}</QueryClientProvider>;
 
-test("Changing status auto-saves with expectedVersion; a 409 shows the banner and keeps the edit", async () => {
+test("Changing status auto-saves with expectedVersion; a stale 409 shows the banner, reverts the select, and the same status can be retried", async () => {
   update.mockRejectedValueOnce(new StaleVersionError("stale version: expected 1, actual 2"));
   render(wrap(<DetailScreen id="t1" />));
   await waitFor(() => screen.getByText("T"));
@@ -26,8 +26,13 @@ test("Changing status auto-saves with expectedVersion; a 409 shows the banner an
   fireEvent.change(screen.getByRole("combobox"), { target: { value: "closed" } });
   await waitFor(() => expect(update).toHaveBeenCalledWith("t1", 1, { status: "closed" }));
   await waitFor(() => expect(screen.getByText(/changed elsewhere/)).toBeInTheDocument());
-  // edit preserved:
-  expect((screen.getByRole("combobox") as HTMLSelectElement).value).toBe("closed");
+  const select = screen.getByRole("combobox") as HTMLSelectElement;
+  await waitFor(() => expect(select.value).toBe("open"));
+  await waitFor(() => expect(select.disabled).toBe(false));
+  update.mockResolvedValueOnce({ id: "t1", status: "closed", version: 2 });
+  fireEvent.change(select, { target: { value: "closed" } });
+  await waitFor(() => expect(update).toHaveBeenCalledTimes(2));
+  expect(update).toHaveBeenLastCalledWith("t1", 1, { status: "closed" });
 });
 
 test("Open in Forge writes SELECTED_TICKET_KEY", async () => {

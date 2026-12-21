@@ -30,15 +30,16 @@ export function DetailScreen({ id }: { id: string }) {
   const [conflict, setConflict] = useState(false);
   const [error, setError] = useState<string | undefined>();
   useEffect(() => { setStatus(undefined); }, [id]);
-  // Follow the server's status on every refetch (another tab, the forge) unless a conflicting edit is being kept.
-  useEffect(() => { if (tq.data && (status === undefined || !conflict)) setStatus(tq.data.status); }, [tq.data]);
+  // Follow the server's status on every refetch (another tab, the forge).
+  useEffect(() => { if (tq.data) setStatus(tq.data.status); }, [tq.data]);
 
   const save = useMutation({
     mutationFn: () => tickets.update(id, tq.data!.version, { status }),
     onSuccess: () => { setConflict(false); setError(undefined); qc.invalidateQueries({ queryKey: ["ticket", id] }); qc.invalidateQueries({ queryKey: ["history", id] }); },
     onError: (e) => {
       // 409 also carries refusals like "verification required before close"; only a version clash is a conflict.
-      if (e instanceof StaleVersionError && e.message.startsWith("stale version")) { setConflict(true); qc.invalidateQueries({ queryKey: ["ticket", id] }); }
+      // Revert to the server's status: a kept edit would leave the select on a value that cannot be re-picked to retry.
+      if (e instanceof StaleVersionError && e.message.startsWith("stale version")) { setConflict(true); setStatus(tq.data?.status); qc.invalidateQueries({ queryKey: ["ticket", id] }); }
       else { setStatus(tq.data?.status); setError(e instanceof Error ? e.message : "Failed to save ticket"); }
     },
   });

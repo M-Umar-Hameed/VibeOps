@@ -55,6 +55,13 @@ app.onError((err, c) => {
   if (err instanceof ForbiddenError) return c.json({ error: err.message }, 403);
   if (err instanceof NotFoundError) return c.json({ error: err.message }, 404);
   if (err instanceof ConflictError) return c.json({ error: err.message }, 409);
+  // Client input the database rejects (malformed uuid/enum, NUL byte, missing
+  // required value, unknown referenced id) is a 400, not a server fault.
+  const pg = err as { code?: unknown; message?: string; cause?: { code?: unknown; message?: string } };
+  const pgCode = String(pg.code ?? pg.cause?.code ?? "");
+  if (/^22|^2350[23]$/.test(pgCode)) {
+    return c.json({ error: `invalid input: ${pg.cause?.message ?? pg.message}` }, 400);
+  }
   const errorId = randomUUID().slice(0, 8);
   try {
     const e = err as Error & { cause?: unknown };

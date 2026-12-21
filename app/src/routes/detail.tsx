@@ -127,7 +127,7 @@ export function DetailScreen({ id }: { id: string }) {
                 {t.priority}
               </span>
               <select 
-                className="bg-transparent text-primary-fixed-dim text-xs font-code-label uppercase outline-none cursor-pointer hover:bg-white/5 rounded px-2 py-1 disabled:opacity-50 disabled:cursor-not-allowed"
+                className="bg-transparent text-primary-fixed-dim text-xs font-code-label uppercase outline-none focus-visible:ring-1 focus-visible:ring-primary-fixed-dim cursor-pointer hover:bg-white/5 rounded px-2 py-1 disabled:opacity-50 disabled:cursor-not-allowed"
                 value={status ?? t.status} 
                 // A second change before the first save lands would send the old version and 409 against itself.
                 disabled={save.isPending}

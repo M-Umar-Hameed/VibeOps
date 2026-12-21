@@ -94,3 +94,9 @@ test("The status select is locked while a status save is in flight", async () =>
   release({ id: "t1", version: 2 });
   await waitFor(() => expect(screen.getByRole("combobox")).not.toBeDisabled());
 });
+
+test("The status select keeps a visible keyboard focus ring", async () => {
+  render(wrap(<DetailScreen id="t1" />));
+  await waitFor(() => screen.getByText("T"));
+  expect(screen.getByRole("combobox").className).toContain("focus-visible:ring-1");
+});

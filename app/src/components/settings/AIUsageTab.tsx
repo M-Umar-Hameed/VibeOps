@@ -93,7 +93,7 @@ export function AIUsageTab() {
       {/* Autonomous Coding Agents Usage — from ai_usage_logs agent_sessions; no mock fallback */}
       <h3 className="font-code-sm uppercase tracking-widest text-on-surface-variant/70 text-xs mb-4 ml-1 mt-8">Autonomous Agents Usage</h3>
       {agentData ? (
-        <div className="grid grid-cols-1 md:grid-cols-2 gap-4 mb-8">
+        <div className="grid grid-cols-1 @3xl:grid-cols-2 gap-4 mb-8">
           <div className="glass-card rounded-xl p-6 border border-white/5 flex flex-col gap-4">
             <div className="flex justify-between items-center">
               <h4 className="font-headline-sm font-bold text-on-surface flex items-center gap-2">

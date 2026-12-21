@@ -202,7 +202,7 @@ export function AIModelsTab() {
               <p className="text-xs text-on-surface-variant mt-1">Automatically utilize whichever provider is available and control costs.</p>
             </div>
 
-            <div className="grid grid-cols-1 md:grid-cols-2 gap-4 mt-2">
+            <div className="grid grid-cols-1 @3xl:grid-cols-2 gap-4 mt-2">
               <label className="flex items-start gap-3 cursor-pointer group">
                 <div className="mt-0.5 relative flex items-center justify-center">
                   <input

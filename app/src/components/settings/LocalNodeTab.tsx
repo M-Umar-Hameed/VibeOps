@@ -81,7 +81,7 @@ export function LocalNodeTab({ rejected }: { rejected: boolean }) {
 
       <div className="space-y-6">
         <div className="glass-card p-6 md:p-8 rounded-2xl border border-white/5 relative overflow-hidden group hover:border-primary/30 transition-all duration-300">
-          <div className="relative z-10 grid grid-cols-1 lg:grid-cols-2 gap-8">
+          <div className="relative z-10 grid grid-cols-1 @3xl:grid-cols-2 gap-8">
             <div className="space-y-6">
               <div>
                 <label className="text-xs font-code-sm text-on-surface-variant/70 mb-2 block flex items-center gap-2">

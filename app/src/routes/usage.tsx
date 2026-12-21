@@ -7,7 +7,7 @@ export function UsageScreen() {
         <h1 className="font-headline-sm text-on-surface font-bold">Usage</h1>
         <p className="text-sm text-on-surface-variant/70 mt-1">AI token usage observed from local session logs.</p>
       </div>
-      <div className="flex-1 overflow-y-auto px-6 md:px-8 pb-8 terminal-scroll">
+      <div className="@container flex-1 overflow-y-auto px-6 md:px-8 pb-8 terminal-scroll">
         <AIUsageTab />
       </div>
     </div>

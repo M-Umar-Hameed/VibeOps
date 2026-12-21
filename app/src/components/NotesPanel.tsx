@@ -32,7 +32,7 @@ export function NotesPanel() {
   }
 
   const save = useMutation({
-    mutationFn: () => notes.update(current!.id, current!.version, { title: draftTitle || undefined, body: draftBody }),
+    mutationFn: () => notes.update(current!.id, current!.version, { title: draftTitle !== (current!.title ?? "") ? draftTitle : undefined, body: draftBody }),
     onSuccess: () => { setConflict(false); setExpandedId(null); qc.invalidateQueries({ queryKey: ["notes"] }); },
     onError: (e) => {
       if (e instanceof StaleVersionError) { setConflict(true); qc.invalidateQueries({ queryKey: ["notes"] }); }

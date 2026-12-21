@@ -470,3 +470,12 @@ test("sessions list pages at 50 per page after filtering", async () => {
   expect(screen.getAllByText(/^sess-11/)).toHaveLength(10);
   expect(screen.queryByRole("button", { name: "Next" })).toBeNull();
 });
+
+test("clearing a note title sends the empty title so it is removed", async () => {
+  notesList.mockResolvedValue([{ ...note, title: "Old title" }]);
+  render(wrap(<KnowledgeScreen />));
+  fireEvent.click(await screen.findByText("Old title"));
+  fireEvent.change(await screen.findByDisplayValue("Old title"), { target: { value: "" } });
+  fireEvent.click(screen.getByText("Save"));
+  await waitFor(() => expect(notesUpdate).toHaveBeenCalledWith("n1", 1, { title: "", body: note.body }));
+});

@@ -28,7 +28,8 @@ export function DetailScreen({ id }: { id: string }) {
   const [conflict, setConflict] = useState(false);
   const [error, setError] = useState<string | undefined>();
   useEffect(() => { setStatus(undefined); }, [id]);
-  useEffect(() => { if (tq.data && status === undefined) setStatus(tq.data.status); }, [tq.data]);
+  // Follow the server's status on every refetch (another tab, the forge) unless a conflicting edit is being kept.
+  useEffect(() => { if (tq.data && (status === undefined || !conflict)) setStatus(tq.data.status); }, [tq.data]);
 
   const save = useMutation({
     mutationFn: () => tickets.update(id, tq.data!.version, { status }),

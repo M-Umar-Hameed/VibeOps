@@ -100,3 +100,14 @@ test("The status select keeps a visible keyboard focus ring", async () => {
   await waitFor(() => screen.getByText("T"));
   expect(screen.getByRole("combobox").className).toContain("focus-visible:ring-1");
 });
+
+test("The status select follows a status changed elsewhere", async () => {
+  const { tickets } = await import("../api/tickets.js");
+  const qc = new QueryClient();
+  render(<QueryClientProvider client={qc}><DetailScreen id="t1" /></QueryClientProvider>);
+  await waitFor(() => screen.getByText("T"));
+  expect((screen.getByRole("combobox") as HTMLSelectElement).value).toBe("open");
+  (tickets.get as any).mockResolvedValueOnce({ id: "t1", title: "T", body: "b", status: "in_progress", priority: "normal", assigneeId: null, version: 2 });
+  await qc.invalidateQueries({ queryKey: ["ticket"] });
+  await waitFor(() => expect((screen.getByRole("combobox") as HTMLSelectElement).value).toBe("in_progress"));
+});

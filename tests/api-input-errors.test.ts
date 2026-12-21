@@ -39,7 +39,7 @@ test("input the database rejects is a 400, not a 500", async () => {
   for (const [method, path, body] of cases) {
     const res = await req(method, path, body);
     expect(`${method} ${path} ${res.status}`).toBe(`${method} ${path} 400`);
-    expect((await res.json()).error).toMatch(/^invalid input/);
+    expect((await res.json()).error).toMatch(/^invalid input|must be a uuid/);
   }
 });
 

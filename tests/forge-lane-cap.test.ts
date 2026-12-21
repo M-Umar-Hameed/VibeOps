@@ -184,6 +184,23 @@ describe("startPipeline per-lane concurrency cap", () => {
     });
   }, 15_000);
 
+  it("simultaneous starts cannot exceed the lane cap or the global cap", async () => {
+    const seeds = await Promise.all([1, 2, 3].map((i) => seedTicket(`Race ${i}`)));
+    const startAll = (tag: string, workAgent: string) => Promise.allSettled(seeds.map(({ actorId, ticket }, i) =>
+      startPipeline(actorId, laneConfig(`${tag}${i}`), { ticketId: ticket.id, planAgent: "fake", workAgent, reviewAgent: "fake" })));
+    const stopAll = async (rs: PromiseSettledResult<{ runId: string }>[]) => {
+      for (const r of rs) if (r.status === "fulfilled") { await stopRun(r.value.runId); await awaitRun(r.value.runId); }
+    };
+    const lane = await startAll("lr", "deepseek");
+    await stopAll(lane);
+    expect(lane.filter((r) => r.status === "fulfilled")).toHaveLength(1);
+    await withSetting("forge.maxActiveRuns", "1", async () => {
+      const global = await startAll("gr", "fake");
+      await stopAll(global);
+      expect(global.filter((r) => r.status === "fulfilled")).toHaveLength(1);
+    });
+  }, 30_000);
+
   it("respects forge.maxActivePerLane overrides", async () => {
     const { actorId: a1, ticket: t1 } = await seedTicket("Override 1");
     const { actorId: a2, ticket: t2 } = await seedTicket("Override 2");

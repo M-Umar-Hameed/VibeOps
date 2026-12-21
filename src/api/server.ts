@@ -10,6 +10,7 @@ import { startSessionAutoSync } from "../ingest/sessions/auto-sync.js";
 import { reapStaleTickets } from "../services/reaper.js";
 import { markInterruptedRuns, reconcileMergedTickets, sweepStalledRunsWithConfig } from "../forge/runs.js";
 import { restoreCouncilSessions } from "../council/runs.js";
+import { markInterruptedChats } from "../chat/store.js";
 import { configureExport } from "../services/export-debounce.js";
 import { timing } from "../services/metrics.js";
 import { installSdkTransportGuard } from "../relay/invoke-sdk.js";
@@ -45,6 +46,7 @@ async function bootNormally() {
     timing("boot.recovery", Date.now() - t);
   }
   await applyEnvSettings();
+  await markInterruptedChats().catch((e) => console.warn(`chat: marking interrupted turns failed: ${(e as Error).message}`));
   await restoreCouncilSessions();
   // Vault indexing is on by default; never blocks or crashes boot.
   void startWatcher().catch((e) => console.warn(`vault watcher failed to start: ${(e as Error).message}`));

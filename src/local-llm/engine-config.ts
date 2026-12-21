@@ -1,4 +1,5 @@
 import { execFile } from "node:child_process";
+import { existsSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { vibeopsHome } from "../runtime/home.js";
@@ -67,6 +68,9 @@ export function engineDir(): string {
 }
 
 export function runGate(dir: string, modelPath: string): Promise<GateResult> {
+  if (!existsSync(join(dir, "gate.mjs"))) {
+    return Promise.resolve({ ok: false, message: "engine not installed at " + dir });
+  }
   return new Promise((resolve) => {
     execFile(
       process.execPath,

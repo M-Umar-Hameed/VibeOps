@@ -89,6 +89,11 @@ it("runGate reports a gate that prints no JSON", async () => {
   expect(await runGate(dir, "F:/m.gguf")).toEqual({ ok: false, message: "gate produced no result: boom" });
 });
 
+it("runGate reports a missing engine install", async () => {
+  const missing = join(dir, "nope");
+  expect(await runGate(missing, "F:/m.gguf")).toEqual({ ok: false, message: "engine not installed at " + missing });
+});
+
 it("runGate passes TITAN_TBO to the gate", async () => {
   writeGate(
     'console.log(JSON.stringify({ ok: true, args: [], env: {}, message: process.env.TITAN_TBO ?? "" }));\n',

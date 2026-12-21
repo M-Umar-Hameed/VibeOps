@@ -28,6 +28,10 @@ function DraftInput({ value, onCommit, ...rest }: { value: string; onCommit: (v:
   );
 }
 
+function SaveError({ error }: { error: Error | null }) {
+  return error ? <p className="text-error text-xs">{error.message}</p> : null;
+}
+
 const VOYAGE_MODELS = ["voyage-3", "voyage-3-lite", "voyage-3.5", "voyage-3.5-lite", "voyage-code-3", "voyage-4-large", "voyage-4", "voyage-4-lite", "voyage-3-large", "voyage-law-2", "voyage-finance-2"];
 
 function VoyageModelSelect() {
@@ -50,6 +54,7 @@ function VoyageModelSelect() {
       >
         {VOYAGE_MODELS.map((m) => <option key={m} value={m}>{m}</option>)}
       </select>
+      <SaveError error={save.error} />
     </div>
   );
 }
@@ -232,6 +237,7 @@ export function AIModelsTab() {
                 </div>
               </label>
             </div>
+            <SaveError error={setStrategy.error} />
             <p className="text-[11px] text-on-surface-variant/60 mt-1">Enforced with verification for supported CLIs; stored preference elsewhere.</p>
           </div>
 
@@ -257,6 +263,7 @@ export function AIModelsTab() {
                   onCommit={(v) => setPerTicketTokens.mutate(v)}
                   placeholder="e.g. 500000"
                 />
+                <SaveError error={setPerTicketTokens.error} />
               </div>
               <div className="flex flex-col gap-1 w-1/2">
                 <label className="text-sm text-on-surface">Daily token cap</label>
@@ -267,6 +274,7 @@ export function AIModelsTab() {
                   onCommit={(v) => setPerDayTokens.mutate(v)}
                   placeholder="e.g. 2000000"
                 />
+                <SaveError error={setPerDayTokens.error} />
               </div>
             </div>
             <div className="flex flex-col gap-1 w-1/2">
@@ -279,6 +287,7 @@ export function AIModelsTab() {
                 onCommit={(v) => setMaxActiveRuns.mutate(v)}
                 placeholder="3"
               />
+              <SaveError error={setMaxActiveRuns.error} />
               <p className="text-[11px] text-on-surface-variant/60 mt-1">Max simultaneous forge runs. Empty/invalid defaults to 3.</p>
             </div>
             <div className="flex flex-col gap-1 w-1/2">
@@ -292,6 +301,7 @@ export function AIModelsTab() {
                 onCommit={(v) => setCouncilContextBudget.mutate(v)}
                 placeholder="unlimited"
               />
+              <SaveError error={setCouncilContextBudget.error} />
               <p className="text-[11px] text-on-surface-variant/60 mt-1">Token cap for the repository briefing injected into council personas. Empty or "unlimited" means no cap; 0 disables context injection.</p>
             </div>
           </div>
@@ -315,6 +325,7 @@ export function AIModelsTab() {
                 <option value="auto">Auto (role-based)</option>
                 <option value="off">Off</option>
               </select>
+              <SaveError error={setCommProfile.error} />
             </div>
 
             <div className="mt-4 flex items-center gap-3">
@@ -331,6 +342,7 @@ export function AIModelsTab() {
                 </span>
               </label>
             </div>
+            <SaveError error={setSelfImprove.error} />
           </div>
           <div className="space-y-6">
             <div className="ml-2">

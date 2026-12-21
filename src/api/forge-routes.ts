@@ -123,7 +123,7 @@ export async function lastVerdict(ticketId: string, adminSet?: Set<string>): Pro
 }
 
 export function registerForgeRoutes(app: Hono<AppEnv>): void {
-  app.post("/forge/attachments", async (c) => {
+  app.post("/forge/attachments", requireAdmin, async (c) => {
     const { dataBase64, name } = await c.req.json().catch(() => ({}));
     if (typeof dataBase64 !== "string" || !dataBase64) return c.json({ error: "dataBase64 required" }, 400);
     const buf = Buffer.from(dataBase64, "base64");

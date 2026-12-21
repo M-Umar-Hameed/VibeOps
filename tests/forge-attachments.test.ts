@@ -1,5 +1,5 @@
 import { describe, it, expect, beforeEach, afterEach } from "vitest";
-import { mkdtempSync, rmSync, existsSync } from "node:fs";
+import { mkdtempSync, rmSync, existsSync, readdirSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createActor } from "../src/services/actors.js";
@@ -28,7 +28,7 @@ afterEach(() => { delete process.env.VIBEOPS_ATTACHMENTS_DIR; rmSync(dir, { recu
 
 describe("POST /forge/attachments", () => {
   it("stores a valid png and returns absolute-path markdown; file exists on disk", async () => {
-    const h = await memberHeaders();
+    const h = await adminHeaders();
     const res = await app.request("/forge/attachments", {
       method: "POST", headers: h,
       body: JSON.stringify({ dataBase64: PNG.toString("base64"), name: "shot.png" }),
@@ -41,7 +41,7 @@ describe("POST /forge/attachments", () => {
   });
 
   it("rejects non-image bytes (400)", async () => {
-    const h = await memberHeaders();
+    const h = await adminHeaders();
     const res = await app.request("/forge/attachments", {
       method: "POST", headers: h,
       body: JSON.stringify({ dataBase64: Buffer.from("hello world not an image").toString("base64") }),
@@ -50,12 +50,21 @@ describe("POST /forge/attachments", () => {
   });
 
   it("rejects oversized upload (400)", async () => {
-    const h = await memberHeaders();
+    const h = await adminHeaders();
     const big = Buffer.concat([PNG, Buffer.alloc(10 * 1024 * 1024 + 1)]).toString("base64");
     const res = await app.request("/forge/attachments", {
       method: "POST", headers: h, body: JSON.stringify({ dataBase64: big }),
     });
     expect(res.status).toBe(400);
+  });
+
+  it("is admin-only: a member key gets 403 and nothing is written", async () => {
+    const res = await app.request("/forge/attachments", {
+      method: "POST", headers: await memberHeaders(),
+      body: JSON.stringify({ dataBase64: PNG.toString("base64"), name: "x.png" }),
+    });
+    expect(res.status).toBe(403);
+    expect(existsSync(dir) ? readdirSync(dir) : []).toEqual([]);
   });
 
   it("requires auth (401)", async () => {

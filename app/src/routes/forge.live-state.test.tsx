@@ -147,3 +147,27 @@ test("a spec edit started before another change still sends the version it start
   fireEvent.click(screen.getByText("Save"));
   await waitFor(() => expect(apiFetch).toHaveBeenCalledWith("/tickets/t1", expect.objectContaining({ method: "PATCH", body: expect.objectContaining({ expectedVersion: 1, body: "my draft" }) })));
 });
+
+test("a dropped output poll keeps Stop available while the run is still going", async () => {
+  const { ApiError } = await import("../api/errors.js");
+  let outputCalls = 0;
+  apiFetch.mockImplementation(async (path: string) => {
+    if (path === "/tickets") return [{ id: "t1", title: "My Ticket", status: "in_progress", version: 1, body: "b" }];
+    if (path.includes("/sandbox")) return { exists: false };
+    if (path.split("?")[0] === "/forge/runs") return [
+      { id: "run1", ticketId: "t1", status: "running", stage: "work", startedAt: "2026-07-18T00:00:00Z" },
+    ];
+    if (path.startsWith("/forge/runs/run1/output")) {
+      if (++outputCalls === 1) throw new ApiError("cannot reach server: Failed to fetch", 0, true);
+      return { chunk: "", next: 0, stage: "work", status: "running" };
+    }
+    return baseMock(path) ?? {};
+  });
+  const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  render(wrapWith(qc, <ForgeScreen />));
+  fireEvent.click(await screen.findByText("My Ticket"));
+  await screen.findByText(/cannot reach server/);
+  await waitFor(() => expect(outputCalls).toBeGreaterThan(1), { timeout: 3000 });
+  expect(screen.getByRole("button", { name: "Stop" })).toBeInTheDocument();
+  await waitFor(() => expect(screen.queryByText(/cannot reach server/)).not.toBeInTheDocument());
+});

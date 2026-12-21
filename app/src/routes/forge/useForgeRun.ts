@@ -1,7 +1,7 @@
 import { useState, useEffect, useRef } from "react";
 import type { QueryClient } from "@tanstack/react-query";
 import { api } from "../../lib/api.js";
-import { NotFoundError } from "../../api/errors.js";
+import { AuthError, NotFoundError } from "../../api/errors.js";
 import { parseSel, type Ticket, type SandboxActivityData } from "./types.js";
 
 export function useForgeRun(
@@ -84,10 +84,12 @@ export function useForgeRun(
     if (!activeRunId) return;
     prevStageRef.current = "";
     let running = true;
+    let pollFailed = false;
     const poll = async () => {
       try {
         const res = await api.get(`/forge/runs/${activeRunId}/output?after=${nextOffsetRef.current}`) as { chunk: string, next: number, stage: string, status: string };
         if (!running) return;
+        if (pollFailed) { pollFailed = false; setRunError(""); }
         if (res.chunk) setRunChunks(prev => [...prev, res.chunk]);
         if (res.next !== undefined) nextOffsetRef.current = res.next;
         if (res.stage !== undefined) setRunStage(res.stage);
@@ -113,7 +115,10 @@ export function useForgeRun(
       } catch (e: any) {
         if (!running) return;
         setRunError(e.message || "Failed to poll output");
-        setActiveRunId(null);
+        // A dropped poll (network blip, server restart) must not hide Stop while the
+        // run is still going; keep polling and only give up when the run is gone.
+        if (e instanceof NotFoundError || e instanceof AuthError) setActiveRunId(null);
+        else pollFailed = true;
       }
     };
     const interval = setInterval(() => { if (!document.hidden) poll(); }, 1000);

@@ -4,5 +4,13 @@ import { defineConfig } from "vitest/config";
 export default defineConfig({
   // 30s default: this suite is integration-heavy (shared Postgres, spawned
   // servers, embeddings) — 5s starves ordinary API tests under parallel load.
-  test: { include: ["tests/**/*.test.ts"], globalSetup: "tests/global-setup.ts", testTimeout: 30_000 },
+  // The embedded PGlite lane must be serial: parallel workers race for one data
+  // dir and the loser's db stays undefined (EmbeddedDbLockedError). Enforced here,
+  // not only by test-lane.mjs, so a bare `npx vitest` with the flag set is safe too.
+  test: {
+    include: ["tests/**/*.test.ts"],
+    globalSetup: "tests/global-setup.ts",
+    testTimeout: 30_000,
+    fileParallelism: process.env.VIBEOPS_TEST_EMBEDDED !== "1",
+  },
 });

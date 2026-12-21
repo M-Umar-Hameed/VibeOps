@@ -11,7 +11,7 @@ export type EventType = "run.stage" | "run.settled" | "ticket.changed";
 export const INVALIDATIONS: Record<EventType, QueryKey[]> = {
   "run.stage": [["forge", "runs"], ["forge", "tickets"], ["jobs"]],
   "run.settled": [["forge", "runs"], ["forge", "tickets"], ["forge", "sandbox"], ["forge", "recovery"], ["tickets"], ["jobs"]],
-  "ticket.changed": [["tickets"], ["forge", "tickets"], ["jobs"]],
+  "ticket.changed": [["tickets"], ["ticket"], ["history"], ["forge", "tickets"], ["jobs"]],
 };
 
 export function applyInvalidation(client: QueryClient, type: EventType): void {
@@ -55,7 +55,8 @@ export async function startEventStream(client: QueryClient = queryClient): Promi
     const { baseUrl, apiKey } = await getSettings();
     if (es) return;
     es = new ESImpl(`${baseUrl}/events?access_token=${encodeURIComponent(apiKey)}`);
-    es.onopen = () => { setConnected(true); client.invalidateQueries({ queryKey: ["jobs"] }); };
+    // (Re)open: changes made while the stream was down were never pushed.
+    es.onopen = () => { setConnected(true); applyInvalidation(client, "ticket.changed"); };
     es.onerror = () => setConnected(false); // EventSource auto-reconnects; onopen re-fires
     for (const type of Object.keys(INVALIDATIONS) as EventType[]) {
       es.addEventListener(type, () => applyInvalidation(client, type));

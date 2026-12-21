@@ -15,7 +15,7 @@ import { stripGateDirectives } from "../forge/policy.js";
 import { loadCouncilSessions, saveCouncilSessions } from "./store.js";
 import { buildRepoBriefing, resolveContextBudget } from "./briefing.js";
 import { estimateTokens } from "../services/usage.js";
-import { projectWorkdir } from "../services/projects.js";
+import { projectExists, projectWorkdir } from "../services/projects.js";
 import { repoIndexed, searchKnowledge } from "../services/knowledge.js";
 
 type Session = {
@@ -127,6 +127,9 @@ export async function startCouncil(
 ): Promise<{ councilId: string }> {
   if (!opts.prompt || opts.prompt.length < 10 || opts.prompt.length > 10000) {
     throw new Error("prompt must be between 10 and 10000 characters");
+  }
+  if (opts.projectId !== undefined && !(await projectExists(opts.projectId))) {
+    throw new NotFoundError("project not found");
   }
   if (activeCount() >= MAX_ACTIVE) {
     throw new ConflictError("too many active council sessions");
@@ -299,7 +302,8 @@ export async function createTicketFromCouncil(
   actorId: string,
   councilId: string,
   projectId: string,
-  force = false
+  force = false,
+  requiresVerification = false
 ): Promise<any> {
   const session = sessions.get(councilId);
   if (!session) throw new NotFoundError("council not found");
@@ -312,6 +316,8 @@ export async function createTicketFromCouncil(
     throw new ConflictError("verdict is not GO and force is not set");
   }
 
+  if (!(await projectExists(projectId))) throw new NotFoundError("project not found");
+
   const spec = session.verdict?.spec || "";
   const rating = session.verdict?.rating || 0;
   const decision = session.verdict?.decision || "NEEDS-INFO";
@@ -319,7 +325,7 @@ export async function createTicketFromCouncil(
 
   const formatPersona = (text?: string) => text ? text.split("\n")[0].trim().substring(0, 100) : "N/A";
   const body = `${spec}\n\n---\nCouncil verdict: ${rating}/10 ${decision} (round ${session.round})\n- Believer: ${formatPersona(session.believer)}\n- Investor: ${formatPersona(session.investor)}\n- Skeptic: ${formatPersona(session.skeptic)}`;  
-  const ticket = await createTicket(actorId, { projectId, title, body: stripGateDirectives(body), status: "open" });
+  const ticket = await createTicket(actorId, { projectId, title, body: stripGateDirectives(body), status: "open", requiresVerification });
   session.status = "consumed";
   session.finishedAt = new Date().toISOString();
   persist();

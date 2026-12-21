@@ -253,4 +253,11 @@ describe("council stop", () => {
     await expect(submitAnswers(id, config, ["x"])).rejects.toThrow(/not awaiting/);
     await expect(createTicketFromCouncil("a", id, "p", true)).rejects.toThrow(/not decided/);
   });
+
+  it("start rejects a projectId that is not an existing project", async () => {
+    const before = listCouncils().length;
+    await expect(startCouncil("a", config, { prompt: PROMPT, projectId: "nope" })).rejects.toThrow(/project not found/);
+    await expect(startCouncil("a", config, { prompt: PROMPT, projectId: "00000000-0000-0000-0000-000000000000" })).rejects.toThrow(/project not found/);
+    expect(listCouncils().length).toBe(before);
+  });
 });

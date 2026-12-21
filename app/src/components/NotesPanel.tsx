@@ -36,6 +36,7 @@ export function NotesPanel() {
     onSuccess: () => { setConflict(false); setExpandedId(null); qc.invalidateQueries({ queryKey: ["notes"] }); },
     onError: (e) => {
       if (e instanceof StaleVersionError) { setConflict(true); qc.invalidateQueries({ queryKey: ["notes"] }); }
+      else setActionError(e instanceof Error ? e.message : "Failed to save note");
     },
   });
 

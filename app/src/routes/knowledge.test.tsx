@@ -479,3 +479,20 @@ test("clearing a note title sends the empty title so it is removed", async () =>
   fireEvent.click(screen.getByText("Save"));
   await waitFor(() => expect(notesUpdate).toHaveBeenCalledWith("n1", 1, { title: "", body: note.body }));
 });
+
+test("a failing note edit shows the error instead of doing nothing", async () => {
+  notesList.mockResolvedValue([note]);
+  notesUpdate.mockRejectedValueOnce(new Error("title exceeds 500 characters"));
+  render(wrap(<KnowledgeScreen />));
+  fireEvent.click(await screen.findByText("First line"));
+  fireEvent.click(screen.getByText("Save"));
+  expect(await screen.findByText("title exceeds 500 characters")).toBeInTheDocument();
+});
+
+test("a failing save from the side panel shows the error", async () => {
+  notesSave.mockRejectedValueOnce(new Error("refId must be a uuid"));
+  render(wrap(<KnowledgeScreen />));
+  fireEvent.change(screen.getByPlaceholderText("Enter markdown note..."), { target: { value: "panel note" } });
+  fireEvent.click(screen.getByText("Write to Vault"));
+  expect(await screen.findByText("refId must be a uuid")).toBeInTheDocument();
+});

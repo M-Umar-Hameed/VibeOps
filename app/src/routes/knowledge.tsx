@@ -90,6 +90,7 @@ export function KnowledgeScreen() {
     mutationFn: () => notes.save({ body, scope, refId: scope === "global" ? undefined : refId }),
     onSuccess: () => { setSaved(true); setBody(""); setTimeout(() => setSaved(false), 3000); qc.invalidateQueries({ queryKey: ["notes"] }); },
   });
+  const saveError = save.error ? (save.error instanceof Error ? save.error.message : "Failed to save note") : null;
 
   const [syncResult, setSyncResult] = useState<string | null>(null);
   const [syncError, setSyncError] = useState<string | null>(null);
@@ -378,6 +379,9 @@ export function KnowledgeScreen() {
         <div className="p-4 space-y-4 font-code-sm">
           {saved && (
             <div className="bg-primary-fixed-dim/20 text-primary-fixed-dim border border-primary-fixed-dim p-2 rounded text-center">Node synchronized to Vault</div>
+          )}
+          {saveError && (
+            <div className="bg-error-container/20 border border-error p-2 rounded text-error text-center">{saveError}</div>
           )}
           <div className="space-y-1">
             <label className="text-on-surface-variant uppercase text-[10px]">Scope</label>

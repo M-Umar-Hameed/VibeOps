@@ -248,6 +248,14 @@ export async function bounce(run: Run, actorId: string, why: string, output: str
   } catch { /* never mask the original failure */ }
 }
 
+// A stop hands the ticket back as planned (like a work-stage stop) so a stop in
+// review does not leave it sitting in review with no verdict.
+export async function settleStopped(run: Run, actorId: string): Promise<void> {
+  await bounce(run, actorId, "run stopped", "");
+  setCause(run, run.stopCause ?? "stopped");
+  settle(run, "stopped");
+}
+
 export function trim(): void {
   const finished = [...runs.values()].filter((r) => r.status !== "running")
     .sort((a, b) => (b.finishedAt ?? "").localeCompare(a.finishedAt ?? ""));

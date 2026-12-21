@@ -531,7 +531,9 @@ describe("forge run manager", () => {
       expect(await stopRun(runId)).toBe(true);
       await awaitRun(runId);
       expect(getRunOutput(runId, 0)?.status).toBe("stopped");
-      expect((await waitForPersistedRun(runId)).cause).toBe("stopped");
+      const persisted = await waitForPersistedRun(runId);
+      expect(persisted.cause).toBe("stopped");
+      expect((await getTicket(ticket.id)).status).toBe("planned");
     });
   }, 15_000);
 

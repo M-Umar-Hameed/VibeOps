@@ -90,3 +90,13 @@ test("ticket.changed refreshes open ticket comments", async () => {
   const keys = spy.mock.calls.map((c) => JSON.stringify((c[0] as any).queryKey));
   expect(keys).toContain(JSON.stringify(["comments"]));
 });
+
+test("stream (re)open refreshes the local engine state", async () => {
+  setEventSourceImpl(FakeES as any);
+  const qc = new QueryClient();
+  const spy = vi.spyOn(qc, "invalidateQueries");
+  await startEventStream(qc);
+  FakeES.last!.onopen?.();
+  const keys = spy.mock.calls.map((c) => JSON.stringify((c[0] as any).queryKey));
+  expect(keys).toContain(JSON.stringify(["local-engine"]));
+});

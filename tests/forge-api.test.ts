@@ -1226,6 +1226,31 @@ it("explain-diff caches by hash (fake agent) and 404s without sandbox", async ()
   expect(freshSummary).not.toContain(firstMarker);
 });
 
+it("explain-diff kills its agent when the caller goes away", async () => {
+  const h = await adminHeaders();
+  const ticket = await seedTicket();
+  setScript("plan,work,review-pass", true);
+  const startRes = await app.request("/forge/pipeline", {
+    method: "POST", headers: h,
+    body: JSON.stringify({ ticketId: ticket.id, planAgent: "fake", workAgent: "fake", reviewAgent: "fake" }),
+  });
+  await pollUntilDone(h, (await startRes.json()).runId);
+
+  writeFileSync(relayConfigPath, JSON.stringify({
+    workdir,
+    agents: { fake: { cmd: [process.execPath, FAKE_AGENT, "{prompt}"], roles: ["plan", "work", "review"], timeoutMs: 30_000 } },
+  }));
+  setScript("review-hang");
+  const ctrl = new AbortController();
+  const started = Date.now();
+  const pending = app.request(`/forge/tickets/${ticket.id}/explain-diff?fresh=true`, { method: "POST", headers: h, signal: ctrl.signal });
+  await new Promise((r) => setTimeout(r, 3000));
+  ctrl.abort();
+  const res = await pending;
+  expect(res.status).toBe(500);
+  expect(Date.now() - started).toBeLessThan(20_000);
+}, 60_000);
+
 it("PATCH /relay/agents/:name returns 400 for bad payloads and extra fields", async () => {
   const h = await adminHeaders();
   

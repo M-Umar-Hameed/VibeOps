@@ -1,5 +1,6 @@
 import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { randomUUID } from "node:crypto";
+import type { ChildProcess } from "node:child_process";
 import { homedir } from "node:os";
 import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import type { Hono } from "hono";
@@ -21,7 +22,7 @@ import { listSkillDir } from "../forge/skills.js";
 import { forgeMetrics, findRecurringFailures } from "../forge/metrics.js";
 import { indexRepoDocs } from "../services/knowledge.js";
 import { pickAgents, pairsForRole } from "../forge/router.js";
-import { runAgent } from "../relay/invoke.js";
+import { runAgent, killTree } from "../relay/invoke.js";
 import { resolveCmd } from "../relay/config.js";
 import { createTicket, updateTicket } from "../services/tickets.js";
 import { getTicket } from "../services/history.js";
@@ -507,7 +508,13 @@ export function registerForgeRoutes(app: Hono<AppEnv>): void {
     const agent = { ...agentDef, cmd: resolveCmd(agentDef, pick.model) };
     const prompt = `Summarize this diff for a non-programmer: what changed, where, and why it matters. No jargon, max 10 bullet-free sentences.\n\n${payload}`;
     
-    const { result: res } = await withReadOnlyView(workdir, ticketId, "explain", branchName(ticketId), (view) => runAgent(agent, prompt, view));
+    // A closed tab or cancelled request must not leave the agent running until its timeout.
+    const signal = c.req.raw.signal;
+    const killOnAbort = (child: ChildProcess) => {
+      if (signal.aborted) void killTree(child);
+      else signal.addEventListener("abort", () => void killTree(child), { once: true });
+    };
+    const { result: res } = await withReadOnlyView(workdir, ticketId, "explain", branchName(ticketId), (view) => runAgent(agent, prompt, view, undefined, killOnAbort));
     if (!res.ok) return c.json({ error: "agent failed to explain diff" }, 500);
 
     const summary = res.output;

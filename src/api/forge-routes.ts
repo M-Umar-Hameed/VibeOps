@@ -431,7 +431,7 @@ export function registerForgeRoutes(app: Hono<AppEnv>): void {
     // No interrupted run recorded: fall back to a normal open/planned start.
     if (item && !item.resumable) return c.json({ error: item.reason }, 409);
     const body = (await c.req.json().catch(() => null)) ?? {};
-    const picks = agentPicks(await inheritPicks(ticketId, body, ["interrupted", "failed"]));
+    const picks = agentPicks(await inheritPicks(ticketId, body, ["interrupted", "failed", "stopped"]));
     if ("error" in picks) return c.json({ error: picks.error }, 400);
     const operatorNotes = typeof body.operatorNotes === "string" ? body.operatorNotes : undefined;
     const requestedStage = typeof body.resumeStage === "string" && ["plan", "work", "review"].includes(body.resumeStage)

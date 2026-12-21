@@ -496,3 +496,16 @@ test("a failing save from the side panel shows the error", async () => {
   fireEvent.click(screen.getByText("Write to Vault"));
   expect(await screen.findByText("refId must be a uuid")).toBeInTheDocument();
 });
+
+test("a failed search or graph load shows the error, not the empty state", async () => {
+  knowledgeSearch.mockRejectedValue(new Error("cannot reach server: Failed to fetch"));
+  apiFetch.mockRejectedValue(new Error("graph failed: 500"));
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  render(<QueryClientProvider client={client}><KnowledgeScreen /></QueryClientProvider>);
+  fireEvent.change(screen.getByPlaceholderText(/Search Obsidian Vault/i), { target: { value: "x" } });
+  fireEvent.click(screen.getByText("Scan"));
+  expect(await screen.findByText("cannot reach server: Failed to fetch")).toBeInTheDocument();
+  expect(screen.queryByText(/Knowledge is your centralized graph/)).toBeNull();
+  fireEvent.click(screen.getByText("Graph"));
+  expect(await screen.findByText("graph failed: 500")).toBeInTheDocument();
+});

@@ -175,6 +175,7 @@ export function KnowledgeScreen() {
             <>
             <div className="w-full mt-12 bg-surface-container-lowest border border-white/10 rounded-lg p-4 relative overflow-hidden" style={{ height: "600px" }}>
               {graphQuery.isPending && <div className="text-center mt-8 text-primary-fixed-dim neon-pulse font-code-sm uppercase tracking-widest">Loading graph...</div>}
+              {graphQuery.isError && <div className="text-center mt-8 text-error text-xs">{graphQuery.error.message}</div>}
               {graphQuery.data && (
                 <>
                   <svg width="100%" height="100%" viewBox="-400 -400 800 800" className="w-full h-full">
@@ -266,6 +267,7 @@ export function KnowledgeScreen() {
               </div>
 
               {sq.isLoading && <div className="text-center mt-12 text-primary-fixed-dim neon-pulse font-code-sm uppercase tracking-widest">Scanning vector space...</div>}
+              {sq.isError && <div className="text-center mt-12 text-error text-xs">{sq.error.message}</div>}
 
               {/* Rich Knowledge Cards Grid */}
               {sq.data && sq.data.length > 0 && (
@@ -300,7 +302,7 @@ export function KnowledgeScreen() {
               {sq.data && sq.data.length === 0 && (
                 <div className="text-center mt-12 text-on-surface-variant font-code-sm uppercase tracking-widest opacity-50">0 matches found</div>
               )}
-              {!sq.data && !sq.isLoading && (
+              {!sq.data && !sq.isLoading && !sq.isError && (
                 <div className="text-center mt-24 flex flex-col items-center">
                   <span className="material-symbols-outlined text-6xl text-on-surface-variant/30 mb-6">analytics</span>
                   <div className="text-on-surface-variant max-w-md">

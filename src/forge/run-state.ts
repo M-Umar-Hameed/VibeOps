@@ -1,4 +1,5 @@
-import { readFileSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { dirname } from "node:path";
 import { harvestLessons } from "./lessons.js";
 import { sandboxExists, sandboxDiffNames } from "./sandbox.js";
 import { loadRelayConfig } from "../relay/config.js";
@@ -118,6 +119,18 @@ export function recordSpawn(run: Run, child: ChildProcess): void {
   run.procStartedAt = child.pid != null ? (startTimeReader.read(child.pid) ?? undefined) : undefined;
   void persistRun(run);
   if (run.stopped) void killTree(child);
+}
+
+// A check shell is not a run agent, so nothing persists its pid; a server that
+// dies mid-checks would leave it running. Boot (markInterruptedRuns) reads this
+// file and kills the tree when the pid still has the same start time.
+export function recordChecksSpawn(run: Run, child: ChildProcess): void {
+  run.checksChild = child;
+  if (child.pid == null) return;
+  try {
+    mkdirSync(dirname(run.logPath), { recursive: true });
+    writeFileSync(`${run.logPath}.checks`, `${child.pid} ${startTimeReader.read(child.pid) ?? ""}`);
+  } catch { /* best effort: the check still runs */ }
 }
 
 export function activeRuns(): Run[] {

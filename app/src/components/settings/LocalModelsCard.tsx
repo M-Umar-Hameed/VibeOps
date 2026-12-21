@@ -21,7 +21,7 @@ type EngineState = {
   since: number;
   reason: string | null;
   inFlight: number;
-  blocked: boolean;
+  blocked: string | null;
   gpuMiB: number | null;
 };
 type EngineLaneSetting = { modelPath: string; idleMinutes: number };
@@ -48,7 +48,9 @@ function parseEngineLane(raw: unknown): EngineLaneSetting | null {
 function formatEngineStatus(engine: EngineState | undefined, laneName: string, now: number): string {
   if (!engine || engine.lane !== laneName || engine.status === "off") {
     const reason = engine && engine.lane === laneName ? engine.reason : null;
-    return reason ? `Off: ${reason}` : "Off";
+    if (!reason) return "Off";
+    if (reason === "stopped by the user") return "Off: stopped by you";
+    return `Off: ${reason.replace(/^(crashed[^:]*): ([\s\S]*)$/, "$1 ($2)")}`;
   }
   if (engine.status === "loading") {
     const secs = Math.max(0, Math.floor((now - engine.since) / 1000));

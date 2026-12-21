@@ -320,7 +320,7 @@ const Q4_LANE = {
 const Q4_SETTING = JSON.stringify({ modelPath: "F:/m.gguf", idleMinutes: 15 });
 
 function mockEngine({
-  engine = { lane: "q4", status: "off", since: 0, reason: null, inFlight: 0, blocked: false, gpuMiB: null },
+  engine = { lane: "q4", status: "off", since: 0, reason: null, inFlight: 0, blocked: null, gpuMiB: null },
   setting = { value: Q4_SETTING },
   agents = [Q4_LANE],
   post,
@@ -352,7 +352,7 @@ test("prefills the lane name from the model file name", () => {
 
 test("shows Loading with elapsed time while loading", async () => {
   mockEngine({
-    engine: { lane: "q4", status: "loading", since: Date.now() - 42000, reason: null, inFlight: 0, blocked: false, gpuMiB: null },
+    engine: { lane: "q4", status: "loading", since: Date.now() - 42000, reason: null, inFlight: 0, blocked: null, gpuMiB: null },
   });
   render(wrap(<LocalModelsCard />));
   expect(await screen.findByText("Loading 0:42")).toBeInTheDocument();
@@ -360,15 +360,23 @@ test("shows Loading with elapsed time while loading", async () => {
 
 test("shows the crash reason when off", async () => {
   mockEngine({
-    engine: { lane: "q4", status: "off", since: 0, reason: "crashed: CUDA error", inFlight: 0, blocked: false, gpuMiB: null },
+    engine: { lane: "q4", status: "off", since: 0, reason: "crashed: CUDA error", inFlight: 0, blocked: null, gpuMiB: null },
   });
   render(wrap(<LocalModelsCard />));
-  expect(await screen.findByText("Off: crashed: CUDA error")).toBeInTheDocument();
+  expect(await screen.findByText("Off: crashed (CUDA error)")).toBeInTheDocument();
+});
+
+test("shows Off: stopped by you after a user stop", async () => {
+  mockEngine({
+    engine: { lane: "q4", status: "off", since: 0, reason: "stopped by the user", inFlight: 0, blocked: "q4", gpuMiB: null },
+  });
+  render(wrap(<LocalModelsCard />));
+  expect(await screen.findByText("Off: stopped by you")).toBeInTheDocument();
 });
 
 test("shows Ready with GPU memory and idle unload text", async () => {
   mockEngine({
-    engine: { lane: "q4", status: "ready", since: 0, reason: null, inFlight: 0, blocked: false, gpuMiB: 12186 },
+    engine: { lane: "q4", status: "ready", since: 0, reason: null, inFlight: 0, blocked: null, gpuMiB: 12186 },
   });
   render(wrap(<LocalModelsCard />));
   expect(await screen.findByText("Ready (GPU 11.9 GB)")).toBeInTheDocument();
@@ -377,7 +385,7 @@ test("shows Ready with GPU memory and idle unload text", async () => {
 
 test("shows Busy with GPU memory", async () => {
   mockEngine({
-    engine: { lane: "q4", status: "busy", since: 0, reason: null, inFlight: 1, blocked: false, gpuMiB: 12186 },
+    engine: { lane: "q4", status: "busy", since: 0, reason: null, inFlight: 1, blocked: null, gpuMiB: 12186 },
   });
   render(wrap(<LocalModelsCard />));
   expect(await screen.findByText("Busy (GPU 11.9 GB)")).toBeInTheDocument();
@@ -385,7 +393,7 @@ test("shows Busy with GPU memory", async () => {
 
 test("shows Off when engine current lane is a different lane", async () => {
   mockEngine({
-    engine: { lane: "other", status: "ready", since: 0, reason: null, inFlight: 0, blocked: false, gpuMiB: 12186 },
+    engine: { lane: "other", status: "ready", since: 0, reason: null, inFlight: 0, blocked: null, gpuMiB: 12186 },
   });
   render(wrap(<LocalModelsCard />));
   expect(await screen.findByText("Off")).toBeInTheDocument();

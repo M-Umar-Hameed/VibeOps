@@ -195,6 +195,15 @@ describe("chat API", () => {
     expect(detail.messages[1].role).toBe("assistant");
   });
 
+  it("POST /chat/sessions with an unknown projectId is a 400, not a 500", async () => {
+    const h = await adminHeaders();
+    for (const projectId of ["does-not-exist", "00000000-0000-4000-8000-000000000000"]) {
+      const res = await app.request("/chat/sessions", { method: "POST", headers: h, body: JSON.stringify({ projectId }) });
+      expect(res.status).toBe(400);
+      expect((await res.json()).error).toBe("project not found");
+    }
+  });
+
   it("POST /chat/sessions/:id/stop aborts a stuck turn, persists the partial reply and frees the session", async () => {
     const h = await adminHeaders();
     const { id } = await (await app.request("/chat/sessions", { method: "POST", headers: h, body: JSON.stringify({}) })).json();

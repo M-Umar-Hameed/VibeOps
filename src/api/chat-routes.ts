@@ -47,6 +47,9 @@ export function registerChatRoutes(app: Hono<AppEnv>): void {
     const title = typeof body.title === "string" ? body.title : undefined;
     const model = typeof body.model === "string" && body.model ? body.model : "sonnet";
     const projectId = typeof body.projectId === "string" ? body.projectId : null;
+    if (projectId && !(await store.projectExists(projectId))) {
+      return c.json({ error: "project not found" }, 400);
+    }
     return c.json(await store.createSession(title, model, projectId), 201);
   });
 

@@ -34,8 +34,9 @@ export function DetailScreen({ id }: { id: string }) {
     mutationFn: () => tickets.update(id, tq.data!.version, { status }),
     onSuccess: () => { setConflict(false); setError(undefined); qc.invalidateQueries({ queryKey: ["ticket", id] }); qc.invalidateQueries({ queryKey: ["history", id] }); },
     onError: (e) => {
-      if (e instanceof StaleVersionError) { setConflict(true); qc.invalidateQueries({ queryKey: ["ticket", id] }); }
-      else { setError(e instanceof Error ? e.message : "Failed to save ticket"); }
+      // 409 also carries refusals like "verification required before close"; only a version clash is a conflict.
+      if (e instanceof StaleVersionError && e.message.startsWith("stale version")) { setConflict(true); qc.invalidateQueries({ queryKey: ["ticket", id] }); }
+      else { setStatus(tq.data?.status); setError(e instanceof Error ? e.message : "Failed to save ticket"); }
     },
   });
 

@@ -18,7 +18,7 @@ import { SELECTED_TICKET_KEY } from "./forge/types.js";
 const wrap = (ui: any) => <QueryClientProvider client={new QueryClient()}>{ui}</QueryClientProvider>;
 
 test("Changing status auto-saves with expectedVersion; a 409 shows the banner and keeps the edit", async () => {
-  update.mockRejectedValueOnce(new StaleVersionError("stale"));
+  update.mockRejectedValueOnce(new StaleVersionError("stale version: expected 1, actual 2"));
   render(wrap(<DetailScreen id="t1" />));
   await waitFor(() => screen.getByText("T"));
   // Status select auto-saves on change (no separate Save button in this UI).
@@ -43,4 +43,14 @@ test("Post Update sits in a sticky bar outside the comments list", async () => {
   const btn = screen.getByRole("button", { name: "Post Update" });
   expect(btn.closest(".sticky")).not.toBeNull();
   expect(btn.closest(".sticky")?.contains(screen.getByPlaceholderText(/Comment/))).toBe(true);
+});
+
+test("A non-version 409 shows the server reason and reverts the status select", async () => {
+  update.mockRejectedValueOnce(new StaleVersionError("verification required before close"));
+  render(wrap(<DetailScreen id="t1" />));
+  await waitFor(() => screen.getByText("T"));
+  fireEvent.change(screen.getByRole("combobox"), { target: { value: "closed" } });
+  await waitFor(() => expect(screen.getByText("verification required before close")).toBeInTheDocument());
+  expect(screen.queryByText(/changed elsewhere/)).toBeNull();
+  expect((screen.getByRole("combobox") as HTMLSelectElement).value).toBe("open");
 });

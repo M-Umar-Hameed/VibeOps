@@ -173,8 +173,10 @@ app.post("/tickets", async (c) => {
 // Type checks the database would otherwise coerce ("42" title, blank title) or
 // throw on as a 500 (non-boolean requiresVerification). Enum/uuid values are
 // left to the database; onError maps its rejection to a 400.
+const TITLE_MAX = 1000;
 function ticketFieldError(b: Record<string, unknown>): string | null {
   if (b.title !== undefined && (typeof b.title !== "string" || !b.title.trim())) return "title required";
+  if (typeof b.title === "string" && b.title.length > TITLE_MAX) return `title must be at most ${TITLE_MAX} characters`;
   if (b.body !== undefined && typeof b.body !== "string") return "body must be a string";
   if (b.requiresVerification !== undefined && typeof b.requiresVerification !== "boolean") return "requiresVerification must be a boolean";
   if (b.assigneeId !== undefined && b.assigneeId !== null && typeof b.assigneeId !== "string") return "assigneeId must be a string or null";

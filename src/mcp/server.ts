@@ -15,7 +15,7 @@ import { humanizeBrowserError } from "../browser/refusal.js";
 import { recordBrowserCall } from "../browser/pending-grants.js";
 import { runMarks, marksAsText } from "../browser/marks-run.js";
 import { ConflictError } from "../services/errors.js";
-const title = z.string().refine((s) => s.trim().length > 0, "title required");
+const title = z.string().max(1000).refine((s) => s.trim().length > 0, "title required");
 const text = z.string().refine((s) => s.trim().length > 0, "text required");
 
 export async function buildServer(apiKey: string) {

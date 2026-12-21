@@ -44,7 +44,7 @@ test("input the database rejects is a 400, not a 500", async () => {
 });
 
 test("ticket fields are type-checked on create and update", async () => {
-  for (const extra of [{ requiresVerification: "yes" }, { body: 5 }, { assigneeId: 7 }, { title: "   " }]) {
+  for (const extra of [{ requiresVerification: "yes" }, { body: 5 }, { assigneeId: 7 }, { title: "   " }, { title: "T".repeat(1001) }]) {
     const res = await req("POST", "/tickets", { projectId, title: "ok", ...extra });
     expect(`${JSON.stringify(extra)} ${res.status}`).toBe(`${JSON.stringify(extra)} 400`);
   }
@@ -72,6 +72,8 @@ test("MCP create_ticket and update_ticket refuse a blank title", async () => {
   await Promise.all([server.connect(s), client.connect(c)]);
   const blank = await client.callTool({ name: "create_ticket", arguments: { projectId, title: "  " } });
   expect(blank.isError).toBe(true);
+  const long = await client.callTool({ name: "create_ticket", arguments: { projectId, title: "T".repeat(1001) } });
+  expect(long.isError).toBe(true);
   const made = await client.callTool({ name: "create_ticket", arguments: { projectId, title: "mcp ok" } });
   const t = JSON.parse((made.content as { text: string }[])[0].text);
   const upd = await client.callTool({ name: "update_ticket", arguments: { id: t.id, expectedVersion: 1, title: "" } });

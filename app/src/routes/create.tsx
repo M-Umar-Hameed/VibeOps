@@ -147,7 +147,7 @@ type CouncilRow = { id: string; status: CouncilStatus; round: number; startedAt:
 type CouncilDetail = {
   status: CouncilStatus; round?: number; rating?: number; decision?: Decision;
   questions?: string[]; title?: string; spec?: string;
-  believer?: string; investor?: string; skeptic?: string;
+  believer?: string; investor?: string; skeptic?: string; error?: string;
 };
 
 const POLL_BACKOFF_MS = [1000, 2000, 5000, 10000];
@@ -205,6 +205,8 @@ function CouncilPanel({ projects, activeProjectId, nav }: { projects: Project[];
   const [submittingAnswers, setSubmittingAnswers] = useState(false);
   const [creatingTicket, setCreatingTicket] = useState(false);
   const [councilError, setCouncilError] = useState("");
+  const [councilFailure, setCouncilFailure] = useState("");
+  const [resuming, setResuming] = useState(false);
   const [reconnecting, setReconnecting] = useState(false);
   const nextOffsetRef = useRef(0);
 
@@ -237,10 +239,11 @@ function CouncilPanel({ projects, activeProjectId, nav }: { projects: Project[];
       const res = await api.get(`/council/${councilId}`) as {
         status: CouncilStatus; round?: number; rating?: number; decision?: Decision;
         questions?: string[]; title?: string; spec?: string;
-        believer?: string; investor?: string; skeptic?: string;
+        believer?: string; investor?: string; skeptic?: string; error?: string;
       };
       if (!live()) return true;
       setCouncilStatus(res.status);
+      setCouncilFailure(res.error ?? "");
       if (res.round !== undefined) setCouncilRound(res.round);
       if (res.rating !== undefined) setCouncilRating(res.rating);
       if (res.decision !== undefined) setCouncilDecision(res.decision);
@@ -260,6 +263,7 @@ function CouncilPanel({ projects, activeProjectId, nav }: { projects: Project[];
     setCouncilId(id);
     localStorage.setItem(COUNCIL_KEY, id);
     setCouncilStatus(res.status);
+    setCouncilFailure(res.error ?? "");
     if (res.round !== undefined) setCouncilRound(res.round);
     if (res.rating !== undefined) setCouncilRating(res.rating);
     if (res.decision !== undefined) setCouncilDecision(res.decision);
@@ -369,6 +373,7 @@ function CouncilPanel({ projects, activeProjectId, nav }: { projects: Project[];
     setCouncilTitle("");
     setForceCreate(false);
     setCouncilError("");
+    setCouncilFailure("");
     nextOffsetRef.current = 0;
   };
 
@@ -395,6 +400,19 @@ function CouncilPanel({ projects, activeProjectId, nav }: { projects: Project[];
     setCouncilStatus("running");
     localStorage.setItem(COUNCIL_KEY, id);
     councilListQ.refetch();
+  };
+
+  const resumeFromView = async () => {
+    if (!councilId) return;
+    setResuming(true);
+    setCouncilError("");
+    try {
+      await handleResumeCouncil(councilId);
+    } catch (e: any) {
+      setCouncilError(e.message || "Failed to resume session");
+    } finally {
+      setResuming(false);
+    }
   };
 
   const handleStopCouncil = async (id: string) => {
@@ -571,14 +589,29 @@ function CouncilPanel({ projects, activeProjectId, nav }: { projects: Project[];
 
       {councilId && councilStatus === "failed" && (
         <div className="space-y-4">
-          <div className="text-error text-sm">{councilError || "Council run failed."}</div>
-          <button
-            type="button"
-            onClick={handleStartOver}
-            className="px-6 py-2 bg-surface-container-highest text-on-surface font-code-label uppercase tracking-widest rounded-sm cursor-pointer"
-          >
-            Start over
-          </button>
+          <div className="text-error text-sm">Council run failed.</div>
+          {councilFailure && (
+            <pre className="text-error text-xs whitespace-pre-wrap break-words max-h-40 overflow-y-auto">{councilFailure}</pre>
+          )}
+          <div className="flex flex-wrap gap-2">
+            <button
+              type="button"
+              onClick={resumeFromView}
+              disabled={resuming}
+              title={resuming ? "Resuming" : undefined}
+              className="px-6 py-2 bg-primary-fixed-dim text-on-primary font-code-label uppercase tracking-widest rounded-sm cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
+            >
+              {resuming ? "Resuming..." : "Resume"}
+            </button>
+            <button
+              type="button"
+              onClick={handleStartOver}
+              className="px-6 py-2 bg-surface-container-highest text-on-surface font-code-label uppercase tracking-widest rounded-sm cursor-pointer"
+            >
+              Start over
+            </button>
+          </div>
+          {councilError && <div className="text-error text-xs">{councilError}</div>}
         </div>
       )}
 

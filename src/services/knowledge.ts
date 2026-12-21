@@ -653,12 +653,9 @@ export async function getKnowledgeSource(kind: string, ref: string): Promise<str
       return `Error: Could not read vault file ${ref}.`;
     }
   } else if (kind === "note") {
-    try {
-      const [noteRow] = await db.select({ body: notes.body }).from(notes).where(and(eq(notes.id, ref), isNull(notes.deletedAt))).limit(1);
-      return noteRow ? noteRow.body : `Error: Note ${ref} not found.`;
-    } catch (e: any) {
-      return `Error: DB query failed: ${e.message}`;
-    }
+    if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(ref)) return `Error: Note ${ref} not found.`;
+    const [noteRow] = await db.select({ body: notes.body }).from(notes).where(and(eq(notes.id, ref), isNull(notes.deletedAt))).limit(1);
+    return noteRow ? noteRow.body : `Error: Note ${ref} not found.`;
   } else if (kind === "session") {
     return (await indexedText("session", ref)) ?? `Error: Session ${ref} not found in the index.`;
   } else if (kind === "chat") {

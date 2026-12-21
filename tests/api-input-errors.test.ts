@@ -160,3 +160,19 @@ test("a ticket body over 1,000,000 characters is a 400 on REST and MCP", async (
   const r = await client.callTool({ name: "create_ticket", arguments: { projectId, title: "big", body: big } });
   expect(r.isError).toBe(true);
 });
+
+test("database errors never put query text in a response", async () => {
+  const cases: [string, string, unknown?][] = [
+    ["PATCH", "/projects/abc", { repoPath: process.cwd() }],
+    ["PUT", "/projects/abc/settings/vault.path", { value: "x" }],
+  ];
+  for (const [method, path, body] of cases) {
+    const res = await req(method, path, body);
+    const text = await res.text();
+    expect(`${method} ${path} ${res.status}`).toMatch(new RegExp(`^${method} ${path.replace(/[?]/g, "\\?")} 40[04]$`));
+    expect(text).not.toMatch(/Failed query|select |params:/i);
+  }
+  // Every missing source on this route answers 200 with an "Error:" text the UI shows as-is.
+  const src = await req("GET", "/knowledge/source?kind=note&ref=abc");
+  expect(await src.json()).toEqual({ text: "Error: Note abc not found." });
+});

@@ -1,3 +1,5 @@
+import { DrizzleQueryError } from "drizzle-orm";
+
 export class AuthError extends Error {}
 export class ForbiddenError extends Error {}
 export class NotFoundError extends Error {}
@@ -23,4 +25,10 @@ export function clientError(err: unknown): { status: 400 | 401 | 403 | 404 | 409
   const pgCode = String(pg?.code ?? pg?.cause?.code ?? "");
   if (/^22|^2350[23]$/.test(pgCode)) return { status: 400, message: `invalid input: ${pg.cause?.message ?? pg.message}` };
   return null;
+}
+
+// A failed query's message carries the SQL text and its parameters; never echo it.
+export function publicMessage(e: unknown): string {
+  if (!(e instanceof DrizzleQueryError)) return (e as Error).message;
+  return clientError(e)?.message ?? "invalid input: rejected by the database";
 }

@@ -1,6 +1,7 @@
 import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { randomUUID } from "node:crypto";
 import { homedir } from "node:os";
+import { vibeopsHome } from "../runtime/home.js";
 import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import type { Hono } from "hono";
 import { and, eq, ne } from "drizzle-orm";
@@ -813,7 +814,7 @@ export function registerForgeRoutes(app: Hono<AppEnv>): void {
       }
     }
 
-    const configPath = process.env.VIBEOPS_RELAY_CONFIG ?? join(homedir(), ".vibeops", "relay.json");
+    const configPath = process.env.VIBEOPS_RELAY_CONFIG ?? join(vibeopsHome(), ".vibeops", "relay.json");
     let raw: string;
     try {
       raw = readFileSync(configPath, "utf-8");

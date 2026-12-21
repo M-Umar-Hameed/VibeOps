@@ -1,7 +1,7 @@
 import { spawn } from "node:child_process";
 import { createHash } from "node:crypto";
 import { cpSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync } from "node:fs";
-import { homedir } from "node:os";
+import { vibeopsHome } from "../runtime/home.js";
 import { basename, dirname, join, resolve, sep } from "node:path";
 import { getSetting, setSetting } from "../services/settings.js";
 import { ConflictError, NotFoundError } from "../services/errors.js";
@@ -21,7 +21,7 @@ interface MarketplaceEntry { url: string; addedAt: string }
 export interface InstalledSkillEntry { name: string; dir: string; url: string; installedAt: string }
 
 function skillsRoot(): string {
-  return process.env.VIBEOPS_SKILLS_HOME ?? homedir();
+  return process.env.VIBEOPS_SKILLS_HOME ?? vibeopsHome();
 }
 
 function marketplacesRoot(): string {

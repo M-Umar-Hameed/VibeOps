@@ -1,4 +1,4 @@
-import { readFileSync, writeFileSync, mkdtempSync, rmSync, readdirSync, copyFileSync } from "node:fs";
+import { readFileSync, writeFileSync, mkdtempSync, rmSync, readdirSync, copyFileSync, existsSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expect, test, describe, it, vi } from "vitest";
@@ -1033,5 +1033,22 @@ test("runAgent: a worker never inherits the server's VIBEOPS_HOME or DATABASE_UR
   } finally {
     if (saved.home === undefined) delete process.env.VIBEOPS_HOME; else process.env.VIBEOPS_HOME = saved.home;
     if (saved.db === undefined) delete process.env.DATABASE_URL; else process.env.DATABASE_URL = saved.db;
+  }
+});
+
+test("runAgent removes the throwaway home it made and never a lane's own", async () => {
+  const own = mkdtempSync(join(tmpdir(), "vibeops-own-home-"));
+  const write = "const p=process.env.VIBEOPS_HOME; require('fs').writeFileSync(p + '/db', 'x'); console.log('home=' + p)";
+  try {
+    const made = await runAgent({ cmd: [process.execPath, "-e", write], roles: [], timeoutMs: 60_000 }, "unused", process.cwd());
+    const home = /home=(.+)/.exec(made.output)![1].trim();
+    expect(home).toContain("vibeops-worker-home-");
+    await vi.waitFor(() => expect(existsSync(home)).toBe(false), { timeout: 10_000 });
+
+    const lane = await runAgent({ cmd: [process.execPath, "-e", write], roles: [], timeoutMs: 60_000, env: { VIBEOPS_HOME: own } }, "unused", process.cwd());
+    expect(lane.output).toContain(`home=${own}`);
+    expect(existsSync(join(own, "db"))).toBe(true);
+  } finally {
+    rmSync(own, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
   }
 });

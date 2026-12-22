@@ -1,6 +1,6 @@
-import { describe, it, expect } from "vitest";
+import { describe, it, expect, vi } from "vitest";
 import { resolveChecks, runChecks, selectChecks, filterCheckOutputToChanged, isEnvironmentFailure, environmentFailure, reviewerSaysEnvironment, resolveRequiredTools, missingRequiredTools } from "../src/forge/checks.js";
-import { mkdtempSync, writeFileSync, rmSync, mkdirSync } from "node:fs";
+import { mkdtempSync, writeFileSync, rmSync, mkdirSync, readdirSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -93,6 +93,26 @@ describe("forge checks", () => {
       for (const [k, v] of [["VIBEOPS_HOME", saved.home], ["DATABASE_URL", saved.db], ["VIBEOPS_TEST_EMBEDDED", saved.emb]] as const) {
         if (v === undefined) delete process.env[k]; else process.env[k] = v;
       }
+      rmSync(tmp, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
+    }
+  });
+
+  it.each([
+    ["passes", `node -e "require('fs').writeFileSync(process.env.VIBEOPS_HOME + '/db', 'x')"`, 0, undefined],
+    ["fails", `node -e "require('fs').writeFileSync(process.env.VIBEOPS_HOME + '/db', 'x'); process.exit(3)"`, 3, undefined],
+    ["times out", `node "${join(__dirname, "fixtures", "check-hang.mjs")}"`, 1, 500],
+  ])("runChecks removes the throwaway home of a check that %s", async (_name, command, code, timeoutMs) => {
+    const tmp = mkdtempSync(join(tmpdir(), "forge-checks-home-"));
+    const homes = () => readdirSync(tmp).filter((n) => n.startsWith("vibeops-check-home-"));
+    for (const k of ["TEMP", "TMP", "TMPDIR"]) vi.stubEnv(k, tmp);
+    try {
+      let during: string[] = [];
+      const [r] = await runChecks([command], tmp, timeoutMs, () => { during = homes(); });
+      expect(during).toHaveLength(1);
+      expect(r.code === 0).toBe(code === 0);
+      await vi.waitFor(() => expect(homes()).toEqual([]), { timeout: 10_000 });
+    } finally {
+      vi.unstubAllEnvs();
       rmSync(tmp, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
     }
   });

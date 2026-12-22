@@ -1,7 +1,7 @@
-import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, mkdirSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { describe, it, expect } from "vitest";
+import { describe, it, expect, vi } from "vitest";
 import { checkToolPermission, runAgentSdk, hasCredentials, buildSdkOptions, sdkEnv, riskHook } from "../src/relay/invoke-sdk.js";
 
 describe("checkToolPermission", () => {
@@ -85,10 +85,13 @@ describe("runAgentSdk credentials", () => {
     const emptyHome = mkdtempSync(join(tmpdir(), "sdk-home-"));
     process.env.HOME = emptyHome; process.env.USERPROFILE = emptyHome;
     try {
+      for (const k of ["TEMP", "TMP", "TMPDIR"]) vi.stubEnv(k, emptyHome);
       const res = await runAgentSdk({ type: "sdk", roles: ["work"] } as any, "hi", emptyHome);
       expect(res.ok).toBe(false);
       expect(res.output).toContain("claude setup-token");
+      expect(readdirSync(emptyHome).filter((n) => n.startsWith("vibeops-worker-home-"))).toEqual([]);
     } finally {
+      vi.unstubAllEnvs();
       if (prevTok !== undefined) process.env.CLAUDE_CODE_OAUTH_TOKEN = prevTok;
       if (prevCfg !== undefined) process.env.CLAUDE_CONFIG_DIR = prevCfg;
       if (prevHome !== undefined) process.env.HOME = prevHome; else delete process.env.HOME;

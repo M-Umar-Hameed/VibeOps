@@ -2,7 +2,7 @@ import { spawn, type ChildProcess } from "node:child_process";
 import { existsSync, readFileSync, mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { isAbsolute, join, normalize } from "node:path";
-import { killTree } from "../relay/invoke.js";
+import { killTree, dropTestHome } from "../relay/invoke.js";
 import { matchAny } from "./policy.js";
 
 export type CheckResult = { command: string; code: number; tail: string; timedOut: boolean };
@@ -67,7 +67,8 @@ function runOne(
     // shell:true — commands are operator-authored strings like "npm run typecheck".
     // A check runs project tests; it must never reach the server's own home or database.
     const { DATABASE_URL: _db, ...serverEnv } = process.env;
-    const env = { ...serverEnv, VIBEOPS_HOME: mkdtempSync(join(tmpdir(), "vibeops-check-home-")), VIBEOPS_TEST_EMBEDDED: process.env.VIBEOPS_TEST_EMBEDDED ?? "1" };
+    const home = mkdtempSync(join(tmpdir(), "vibeops-check-home-"));
+    const env = { ...serverEnv, VIBEOPS_HOME: home, VIBEOPS_TEST_EMBEDDED: process.env.VIBEOPS_TEST_EMBEDDED ?? "1" };
     const child = spawn(command, { cwd, env, shell: true, stdio: ["ignore", "pipe", "pipe"], windowsHide: true });
     onSpawn?.(child);
     let out = "";
@@ -85,6 +86,7 @@ function runOne(
       settled = true;
       clearTimeout(timer);
       if (exitTimer) clearTimeout(exitTimer);
+      dropTestHome(home);
       if (timedOut) out += `\n[forge: check timed out after ${timeoutMs / 1000}s]`;
       resolve({ command, code: timedOut ? (code || 124) : code, tail: tailLines(out), timedOut });
     };

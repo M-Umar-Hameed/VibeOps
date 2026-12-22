@@ -4,7 +4,7 @@ import { randomUUID } from "node:crypto";
 import path, { join } from "node:path";
 import type { RelayAgent } from "./config.js";
 import type { AgentResult } from "./invoke.js";
-import { substituteCmd } from "./invoke.js";
+import { substituteCmd, dropTestHome } from "./invoke.js";
 import { query, type PermissionResult, type HookCallback } from "@anthropic-ai/claude-agent-sdk";
 import { loadWall, allowRules, DENY_RULES } from "./wall.js";
 import { registerEnvSecrets } from "../forge/redact.js";
@@ -72,7 +72,10 @@ export function hasCredentials(configDir = path.join(homedir(), ".claude")): boo
 }
 
 // Merge order matches invoke.ts: process.env < agent.env ({workdir} substituted) < account env.
-export function sdkEnv(agent: RelayAgent, workdir: string, acctEnv: Record<string, string>): Record<string, string> {
+export function sdkEnv(
+  agent: RelayAgent, workdir: string, acctEnv: Record<string, string>,
+  testHome = join(tmpdir(), `vibeops-worker-home-${randomUUID()}`),
+): Record<string, string> {
   let laneEnv: Record<string, string> = {};
   if (agent.env) {
     const keys = Object.keys(agent.env);
@@ -87,11 +90,7 @@ export function sdkEnv(agent: RelayAgent, workdir: string, acctEnv: Record<strin
   env.BASH_DEFAULT_TIMEOUT_MS ??= BASH_TIMEOUT_MS;
   env.BASH_MAX_TIMEOUT_MS ??= BASH_TIMEOUT_MS;
   env.VIBEOPS_TEST_EMBEDDED ??= "1";
-  if (!env.VIBEOPS_HOME) {
-    const workerTestHome = join(tmpdir(), `vibeops-worker-home-${randomUUID()}`);
-    mkdirSync(workerTestHome, { recursive: true });
-    env.VIBEOPS_HOME = workerTestHome;
-  }
+  env.VIBEOPS_HOME ||= testHome;
   return env;
 }
 
@@ -163,7 +162,8 @@ export async function runAgentSdk(
 ): Promise<AgentResult> {
   const acct = await chooseAccount(agent);
   if (acct.allExhaustedUntil) return allExhaustedResult(acct.allExhaustedUntil, onData);
-  const env = sdkEnv(agent, workdir, acct.env);
+  const testHome = join(tmpdir(), `vibeops-worker-home-${randomUUID()}`);
+  const env = sdkEnv(agent, workdir, acct.env, testHome);
   if (!env.CLAUDE_CODE_OAUTH_TOKEN && !hasCredentials(env.CLAUDE_CONFIG_DIR)) {
     const msg = "\n[forge: SDK lane has no Claude credentials on this machine. Run `claude setup-token` (or `claude login`) and retry.]\n";
     onData?.(msg);
@@ -181,6 +181,7 @@ export async function runAgentSdk(
   let ok = false;
   let cliVersion = "unknown";
   try {
+    mkdirSync(testHome, { recursive: true });
     const response = query({
       prompt,
       options: { ...buildSdkOptions(env, workdir, wall.on, wall.allowed, onData, model, agent), abortController: controller },
@@ -213,6 +214,7 @@ export async function runAgentSdk(
     ok = false;
   } finally {
     clearTimeout(timer);
+    dropTestHome(testHome);
   }
   return settleAccountResult(agent, { ok, output: output.slice(0, OUTPUT_CAP), usage }, acct.account);
 }

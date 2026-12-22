@@ -3,6 +3,7 @@ import { mkdirSync } from "node:fs";
 import type { RelayConfig } from "../relay/config.js";
 import { resolveCmd } from "../relay/config.js";
 import { pickAgents } from "../forge/router.js";
+import { downEngineLanes } from "../forge/runs.js";
 import type { ChildProcess } from "node:child_process";
 import { runAgent, killTree } from "../relay/invoke.js";
 import { composeChairmanPrompt, composePersonaPrompt, parseChairman } from "./personas.js";
@@ -178,7 +179,7 @@ async function runPersonas(session: Session, config: RelayConfig): Promise<void>
     append(session, `\nCOUNCIL briefing skipped: ${(e as Error).message}\n`);
   }
   if (stopped(session)) return;
-  const personasPick = pickAgents(config, "cheapest-first").plan;
+  const personasPick = pickAgents(config, "cheapest-first", await downEngineLanes(config)).plan;
   const personaAgent = { ...config.agents[personasPick.agent] };
   personaAgent.cmd = resolveCmd(personaAgent, personasPick.model);
 
@@ -226,7 +227,7 @@ async function runCouncilPipeline(session: Session, config: RelayConfig): Promis
 
 async function runChairman(session: Session, config: RelayConfig): Promise<void> {
   if (stopped(session)) return;
-  const chairmanPick = pickAgents(config, "quality-first").plan;
+  const chairmanPick = pickAgents(config, "quality-first", await downEngineLanes(config)).plan;
   const chairmanAgent = { ...config.agents[chairmanPick.agent] };
   chairmanAgent.cmd = resolveCmd(chairmanAgent, chairmanPick.model);
 

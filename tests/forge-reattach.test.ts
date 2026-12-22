@@ -9,6 +9,11 @@ import { markInterruptedRuns, getRunOutput, awaitRun, stopRun, startTimeReader }
 import { pidAlive } from "../src/db/lifecycle.js";
 import { db } from "../src/db/client.js";
 import { forgeRuns } from "../src/db/schema.js";
+import { createActor } from "../src/services/actors.js";
+import { createProject } from "../src/services/projects.js";
+import { createTicket } from "../src/services/tickets.js";
+import { getTicket } from "../src/services/history.js";
+import { listComments } from "../src/services/comments.js";
 
 process.env.EMBED_PROVIDER = "fake";
 
@@ -40,15 +45,22 @@ function tmpLog(): string {
   return p;
 }
 
-async function insertRow(v: { pid: number | null; logPath: string; runToken: string; procStartedAt: string | null }): Promise<string> {
+async function insertRow(v: { pid: number | null; logPath: string; runToken: string; procStartedAt: string | null; ticketId?: string }): Promise<string> {
   const id = randomUUID();
   await db.insert(forgeRuns).values({
-    id, ticketId: randomUUID(), status: "running", stage: "work",
+    id, ticketId: v.ticketId ?? randomUUID(), status: "running", stage: "work",
     planAgent: "auto", workAgent: "auto", reviewAgent: "auto",
     pid: v.pid, logPath: v.logPath, runToken: v.runToken, procStartedAt: v.procStartedAt,
     startedAt: new Date(), finishedAt: null,
   });
   return id;
+}
+
+async function seedInProgressTicket() {
+  const id = randomUUID();
+  const { actor } = await createActor({ name: `reattach-${id}`, kind: "human", role: "admin" });
+  const project = await createProject({ key: `reattach-${id}`, name: "Reattach" });
+  return createTicket(actor.id, { projectId: project.id, title: "reattach test", status: "in_progress" });
 }
 
 afterEach(() => {
@@ -127,10 +139,11 @@ describe("forge boot reattach", () => {
   });
 
   it("stopping a reattached run actually kills the process", async () => {
+    const ticket = await seedInProgressTicket();
     const pid = sleeper(); // Real live pid
     const logPath = tmpLog();
     const started = "424242";
-    const id = await insertRow({ pid, logPath, runToken: randomUUID(), procStartedAt: started });
+    const id = await insertRow({ pid, logPath, runToken: randomUUID(), procStartedAt: started, ticketId: ticket.id });
 
     startTimeReader.read = (p: number) => (p === pid ? started : null);
 
@@ -147,5 +160,32 @@ describe("forge boot reattach", () => {
     await awaitRun(id);
     const [settled] = await db.select().from(forgeRuns).where(eq(forgeRuns.id, id));
     expect(settled.status).toBe("stopped");
+    const afterTicket = await getTicket(ticket.id);
+    expect(afterTicket.status).toBe("planned");
+    const ticketComments = await listComments(ticket.id);
+    expect(ticketComments.some((c) => c.kind === "report" && c.body.includes("forge: run stopped"))).toBe(true);
+  });
+
+  it("reattached run exiting on its own settles interrupted and leaves ticket unchanged", async () => {
+    const ticket = await seedInProgressTicket();
+    const pid = sleeper();
+    const logPath = tmpLog();
+    const started = "434343";
+    const id = await insertRow({ pid, logPath, runToken: randomUUID(), procStartedAt: started, ticketId: ticket.id });
+
+    startTimeReader.read = (p: number) => (p === pid ? started : null);
+
+    const marked = await markInterruptedRuns();
+    const [row] = await db.select().from(forgeRuns).where(eq(forgeRuns.id, id));
+    expect(row.status).toBe("running");
+    expect(marked).not.toContain(row.ticketId);
+
+    kill(pid);
+    await poll(() => getRunOutput(id, 0)?.status !== "running");
+    await awaitRun(id);
+    const [settled] = await db.select().from(forgeRuns).where(eq(forgeRuns.id, id));
+    expect(settled.status).toBe("interrupted");
+    expect((await getTicket(ticket.id)).status).toBe("in_progress");
+    expect((await listComments(ticket.id)).some((c) => c.body.includes("forge: run stopped"))).toBe(false);
   });
 });

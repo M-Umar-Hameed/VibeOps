@@ -170,7 +170,7 @@ export async function cleanupMergedSandboxes(config: RelayConfig): Promise<Sandb
 
 // Engine-managed local lanes that cannot start right now (engine not installed,
 // or blocked after a user stop / repeated crash). Auto routing skips them.
-async function downEngineLanes(config: RelayConfig): Promise<Set<string>> {
+export async function downEngineLanes(config: RelayConfig): Promise<Set<string>> {
   const down = new Set<string>();
   const installed = existsSync(join(engineDir(), "gate.mjs"));
   const blocked = engine.state().blocked;

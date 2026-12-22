@@ -14,7 +14,7 @@ import { engine } from "../local-llm/engine.js";
 import { runLocalCheck } from "../relay/local-check.js";
 import { runDoctor } from "../relay/doctor.js";
 import { parseVerdict } from "../relay/prompts.js";
-import { startPipeline, resolvePicks, composite, listRunsWithHistory, getRunOutput, getSettledRunOutput, stopRun, resolveWorkdir, hasActiveRun, latestRunStatus, reviewDiffPayload, activeStageForTicket, latestRunPolicy, markPolicyWaived, listInterruptedRuns, cleanupMergedSandboxes, parsePair, RUN_STATUSES, type RunListOpts, resolveMinFreeBytes } from "../forge/runs.js";
+import { startPipeline, resolvePicks, downEngineLanes, composite, listRunsWithHistory, getRunOutput, getSettledRunOutput, stopRun, resolveWorkdir, hasActiveRun, latestRunStatus, reviewDiffPayload, activeStageForTicket, latestRunPolicy, markPolicyWaived, listInterruptedRuns, cleanupMergedSandboxes, parsePair, RUN_STATUSES, type RunListOpts, resolveMinFreeBytes } from "../forge/runs.js";
 import {
   sandboxExists, branchName, sandboxDiff, promoteSandbox, discardSandbox, assertTicketId, hasCommitsToPromote, sandboxDiffSummary, sandboxHeadHash, sandboxActivity, sandboxWorkingDiff, withReadOnlyView,
   attachmentsDir, exportOutputs, validateExportPath, workdirDirtyFiles, checkSandboxDisk, listSandboxTicketIds, sandboxSizeBytes,
@@ -502,7 +502,7 @@ export function registerForgeRoutes(app: Hono<AppEnv>): void {
     const stat = await sandboxDiffSummary(workdir, ticketId);
     const payload = reviewDiffPayload(diff, stat);
     
-    const pick = pickAgents(config, "cheapest-first").review;
+    const pick = pickAgents(config, "cheapest-first", await downEngineLanes(config)).review;
     const agentDef = config.agents[pick.agent];
     if (!agentDef) return c.json({ error: "no review agent configured" }, 500);
 

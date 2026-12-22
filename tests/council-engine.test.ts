@@ -1,4 +1,4 @@
-import { describe, it, expect, beforeEach, afterEach } from "vitest";
+import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
 import { existsSync, mkdtempSync, writeFileSync, rmSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
@@ -14,6 +14,8 @@ import { getTicket } from "../src/services/history.js";
 import { randomUUID } from "node:crypto";
 import { restoreCouncilSessions } from "../src/council/runs.js";
 import { loadCouncilSessions, saveCouncilSessions } from "../src/council/store.js";
+import { engine } from "../src/local-llm/engine.js";
+import { withSetting } from "./helpers/settings.js";
 
 process.env.EMBED_PROVIDER = "fake";
 
@@ -273,5 +275,56 @@ describe("council engine", () => {
     expect((c as any).decision).toBe("GO");
     expect(existsSync(missing)).toBe(true);
     expect(getCouncilOutput(councilId, 0)!.chunk).not.toContain("could not be started");
+  });
+
+  it("skips a down engine lane for both personas and chairman", async () => {
+    const engDir = mkdtempSync(join(tmpdir(), "council-eng-dir-"));
+    const priorEngDir = process.env.VIBEOPS_ENGINE_DIR;
+    process.env.VIBEOPS_ENGINE_DIR = engDir;
+    const lane = JSON.stringify({ modelPath: "C:/m.gguf" });
+    const cfg: RelayConfig = {
+      workdir,
+      agents: {
+        eng: {
+          cmd: [process.execPath, "-e", "console.log('picked:eng'); process.exit(1);", "{model}"],
+          roles: ["plan", "work", "review"],
+          models: [{ name: "m", tier: "free", quality: 5 }],
+        },
+        cloud: {
+          cmd: [process.execPath, FAKE_AGENT, "{prompt}", "--model", "{model}"],
+          roles: ["plan", "work", "review"],
+          models: [{ name: "n", tier: "cheap", quality: 3 }],
+        },
+      },
+    };
+    try {
+      const { actor } = await createActor({ name: uniq("council-actor"), kind: "human" });
+      await withSetting("local-engine.eng", lane, async () => {
+        setScript("persona,persona,persona,chairman-go");
+        const { councilId } = await startCouncil(actor.id, cfg, { prompt: "a prompt long enough to pass" });
+        const c = await waitForStatus(councilId, ["decided", "failed"]);
+        expect(c.status).toBe("decided");
+        expect(getCouncilOutput(councilId, 0)?.chunk).not.toContain("picked:eng");
+      });
+
+      writeFileSync(join(engDir, "gate.mjs"), "");
+      const spy = vi.spyOn(engine, "state").mockReturnValue({ ...engine.state(), blocked: "eng" });
+      try {
+        await withSetting("local-engine.eng", lane, async () => {
+          rmSync(counterFile, { force: true });
+          setScript("persona,persona,persona,chairman-go");
+          const { councilId } = await startCouncil(actor.id, cfg, { prompt: "a prompt long enough to pass" });
+          const c = await waitForStatus(councilId, ["decided", "failed"]);
+          expect(c.status).toBe("decided");
+          expect(getCouncilOutput(councilId, 0)?.chunk).not.toContain("picked:eng");
+        });
+      } finally {
+        spy.mockRestore();
+      }
+    } finally {
+      if (priorEngDir === undefined) delete process.env.VIBEOPS_ENGINE_DIR;
+      else process.env.VIBEOPS_ENGINE_DIR = priorEngDir;
+      rmSync(engDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
+    }
   });
 });

@@ -7,7 +7,8 @@ import { pidAlive } from "../db/lifecycle.js";
 import { forgeRuns, type ForgeRun } from "../db/schema.js";
 import { isNull, eq } from "drizzle-orm";
 import { bump } from "../services/metrics.js";
-import { type Run, type Stage, type Effort, runs, append, setCause, settle } from "./run-state.js";
+import { listActors } from "../services/actors.js";
+import { type Run, type Stage, type Effort, runs, append, setCause, settle, settleStopped } from "./run-state.js";
 
 const REATTACH_POLL_MS = 200;
 
@@ -62,8 +63,22 @@ function tailUntilExit(run: Run): Promise<void> {
         clearInterval(timer);
         drain();
         if (readFd !== undefined) { try { closeSync(readFd); } catch { /* best effort */ } }
-        setCause(run, run.stopped ? "stopped" : "interrupted");
-        settle(run, run.stopped ? "stopped" : "interrupted");
+        if (run.stopped) {
+          void (async () => {
+            try {
+              const admin = (await listActors()).find((a) => a.role === "admin");
+              if (admin) {
+                await settleStopped(run, admin.id);
+                return;
+              }
+            } catch { /* fall back to settling without bouncing the ticket */ }
+            setCause(run, "stopped");
+            settle(run, "stopped");
+          })().finally(resolve);
+          return;
+        }
+        setCause(run, "interrupted");
+        settle(run, "interrupted");
         resolve();
       }
     }, REATTACH_POLL_MS);

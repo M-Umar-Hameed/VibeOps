@@ -1,6 +1,6 @@
 import { expect, test, vi } from "vitest";
-import { createActor, resolveActor } from "../src/services/actors.js";
-import { setSetting } from "../src/services/settings.js";
+import { createActor, resolveActor, revokeActor } from "../src/services/actors.js";
+import { getSetting, setSetting } from "../src/services/settings.js";
 
 // Stub the file writer so the install route never touches a real home directory.
 const install = vi.hoisted(() => vi.fn((_client: string, _url: string, _key: string) => ({ path: "/unused", backedUp: false })));
@@ -52,4 +52,25 @@ test("GET /mcp/extension-key: admin gets the member key, member gets 403", async
   const denied = await app.request("/mcp/extension-key", { headers: { Authorization: `Bearer ${memberKey}` } });
   expect(denied.status).toBe(403);
   expect(await denied.json()).toEqual({ error: "forbidden" });
+});
+
+test("a member that asks for its MCP config gets its own key", async () => {
+  const { apiKey } = await createActor({ name: uniq("mcp-own"), kind: "agent" });
+  const cfg = await (await app.request("/mcp/config", { headers: { Authorization: `Bearer ${apiKey}` } })).json();
+  expect(cfg.cursor.snippet.mcpServers.vibeops.headers.Authorization).toBe(`Bearer ${apiKey}`);
+});
+
+test("a revoked shared key is replaced and not handed out again", async () => {
+  const { apiKey: adminKey } = await createActor({ name: uniq("mcp-rev-admin"), kind: "human", role: "admin" });
+  const { actor, apiKey: dead } = await createActor({ name: uniq("mcp-rev-lane"), kind: "agent" });
+  await setSetting("mcp.laneKey", dead);
+  await revokeActor(actor.id);
+
+  const res = await app.request("/mcp/extension-key", { headers: { Authorization: `Bearer ${adminKey}` } });
+  const { apiKey } = await res.json();
+  expect(apiKey).not.toBe(dead);
+  const fresh = await resolveActor(apiKey);
+  expect(fresh.role).toBe("member");
+  expect(fresh.revoked).toBe(false);
+  expect(await getSetting("mcp.laneKey")).toBe(apiKey);
 });

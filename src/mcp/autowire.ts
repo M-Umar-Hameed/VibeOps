@@ -5,7 +5,7 @@ import { writeRelayConfig } from "../relay/bootstrap-config.js";
 import { mcpRegistration, binBasename, PROBE_TIMEOUT_MS } from "../relay/doctor.js";
 import { winCommand } from "../relay/win-bin.js";
 import { installClientConfig, clientEntryCurrent, clientEntryUrl } from "./clients.js";
-import { createActor } from "../services/actors.js";
+import { createActor, resolveActor } from "../services/actors.js";
 import { getSetting, setSetting } from "../services/settings.js";
 
 const execFileAsync = promisify(execFile);
@@ -35,7 +35,8 @@ async function serverIsLive(mcpUrl: string): Promise<string | undefined> {
 // the upgrade path if that's ever wanted.
 export async function getLaneKey(): Promise<string> {
   const saved = await getSetting("mcp.laneKey");
-  if (saved) return saved;
+  // A revoked key is replaced, else every new connection would get a dead one.
+  if (saved && !(await resolveActor(saved).then((a) => a.revoked, () => false))) return saved;
   const { apiKey } = await createActor({ name: "mcp-lanes", kind: "agent", role: "member" });
   await setSetting("mcp.laneKey", apiKey);
   return apiKey;
@@ -89,7 +90,7 @@ export async function ensureMcpWiring(opts: { homeDir?: string } = {}): Promise<
       // hand-registered (by the user or a different install); leave it alone.
       if (!needsInstall && (bin === "agy" || bin === "gemini" || bin === "claude")) {
         const stored = await getSetting("mcp.laneKey");
-        if (stored && !clientEntryCurrent(bin, url, stored, opts.homeDir)) needsInstall = true;
+        if (stored && !clientEntryCurrent(bin, url, await laneKey(), opts.homeDir)) needsInstall = true;
       }
 
       // The registration check can read false for a live entry (the claude

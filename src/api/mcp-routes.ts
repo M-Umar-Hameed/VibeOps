@@ -14,10 +14,12 @@ function bearer(authHeader: string | undefined): string {
 
 export function registerMcpRoutes(app: Hono<AppEnv>): void {
   // Order matters: /mcp/config, /mcp/install and /mcp/extension-key BEFORE the catch-all /mcp.
-  // Configs carry the shared member lane key, never the caller's own key.
+  // An admin gets the shared member lane key, never the admin key. A member gets
+  // its own key back, so an agent with its own actor stays apart in the audit trail.
   app.get("/mcp/config", async (c) => {
     const url = `http://127.0.0.1:${process.env.PORT ?? 8787}/mcp`;
-    return c.json(buildMcpConfig(url, await getLaneKey()));
+    const key = c.get("actor").role === "admin" ? await getLaneKey() : bearer(c.req.header("authorization"));
+    return c.json(buildMcpConfig(url, key));
   });
 
   app.get("/mcp/extension-key", requireAdmin, async (c) => c.json({ apiKey: await getLaneKey() }));

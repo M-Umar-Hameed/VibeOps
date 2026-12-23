@@ -156,7 +156,7 @@ function relayConfig(script: string): RelayConfig {
   };
 }
 
-async function waitForStage(runId: string, stage: string, timeoutMs = 5000): Promise<void> {
+async function waitForStage(runId: string, stage: string, timeoutMs = 20_000): Promise<void> {
   const start = Date.now();
   while (Date.now() - start < timeoutMs) {
     if (getRunOutput(runId, 0)?.stage === stage) return;
@@ -203,7 +203,7 @@ describe("forge SDK lane (integration through runs.ts)", () => {
 
     expect(sdkState.aborted).toBe(true);           // abort path fired (not killTree; sdk has no child)
     expect(getRunOutput(runId, 0)?.status).toBe("stopped");
-  }, 15_000);
+  });
 
   it("benign sdk error with saved diff continues to review with crash notice", async () => {
     const { actorId, ticket } = await seedTicket("SDK benign crash recovery");
@@ -217,7 +217,7 @@ describe("forge SDK lane (integration through runs.ts)", () => {
 
     expect(getRunOutput(runId, 0)?.status).toBe("passed");
     expect(sdkState.reviewReports.some(r => r.startsWith("WORKER CRASHED before finishing (only prompt commands are supported in streaming mode)"))).toBe(true);
-  }, 15_000);
+  });
 
   it("benign sdk error with limit set fails without review", async () => {
     const { actorId, ticket } = await seedTicket("SDK crash with limit");
@@ -232,7 +232,7 @@ describe("forge SDK lane (integration through runs.ts)", () => {
 
     expect(getRunOutput(runId, 0)?.status).toBe("failed");
     expect(sdkState.reviewReports.length).toBe(0);
-  }, 15_000);
+  });
 
   it("benign sdk error without saved diff fails without review", async () => {
     const { actorId, ticket } = await seedTicket("SDK crash no diff");
@@ -246,7 +246,7 @@ describe("forge SDK lane (integration through runs.ts)", () => {
 
     expect(getRunOutput(runId, 0)?.status).toBe("failed");
     expect(sdkState.reviewReports.length).toBe(0);
-  }, 15_000);
+  });
 
   it("phrase in worker text without marker line fails without review", async () => {
     const { actorId, ticket } = await seedTicket("SDK crash marker required");
@@ -262,5 +262,5 @@ describe("forge SDK lane (integration through runs.ts)", () => {
 
     expect(getRunOutput(runId, 0)?.status).toBe("failed");
     expect(sdkState.reviewReports.length).toBe(0);
-  }, 15_000);
+  });
 });

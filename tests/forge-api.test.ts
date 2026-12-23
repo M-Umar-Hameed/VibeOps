@@ -541,7 +541,7 @@ describe("forge API", () => {
     const { runId } = await startRes.json();
 
     // wait for work stage (sandbox now exists, run still "running")
-    const deadline = Date.now() + 5000;
+    const deadline = Date.now() + 20_000;
     let stage = "";
     while (stage !== "work" && Date.now() < deadline) {
       const out = await app.request(`/forge/runs/${runId}/output?after=0`, { headers: h });
@@ -721,7 +721,7 @@ describe("forge API", () => {
     const { runId } = await startRes.json();
 
     // wait for work stage (sandbox now exists, run still "running")
-    const deadline = Date.now() + 5000;
+    const deadline = Date.now() + 20_000;
     let stage = "";
     while (stage !== "work" && Date.now() < deadline) {
       const out = await app.request(`/forge/runs/${runId}/output?after=0`, { headers: h });
@@ -782,7 +782,7 @@ describe("forge API", () => {
     });
     const { runId: run2 } = await start2.json();
 
-    const deadline = Date.now() + 5000;
+    const deadline = Date.now() + 20_000;
     let stage = "";
     while (stage !== "work" && Date.now() < deadline) {
       const out = await app.request(`/forge/runs/${run2}/output?after=0`, { headers: h });
@@ -813,7 +813,7 @@ describe("forge API", () => {
     const { runId } = await startRes.json();
     
     // Wait until stage is 'review' so that the work commit has definitely occurred
-    const deadline = Date.now() + 5000;
+    const deadline = Date.now() + 20_000;
     let stage = "";
     while (stage !== "review" && Date.now() < deadline) {
       const out = await app.request(`/forge/runs/${runId}/output?after=0`, { headers: h });

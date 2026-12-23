@@ -214,16 +214,13 @@ describe("council stop", () => {
     spawned.personaMode = "late-spawn";
     const open = gateControl();
     const before = spawned.children.length;
+    const calls = spawned.calls;
     const { councilId } = await startCouncil("a", config, { prompt: PROMPT });
-    for (let i = 0; i < 500 && spawned.calls < 1000 && spawned.children.length < before; i++) await sleep(10);
-    await sleep(150);
+    await vi.waitFor(() => expect(spawned.calls).toBe(calls + 3), { timeout: 10_000 });
     stopCouncil(councilId);
     open();
-    await waitSpawned(before + 1);
-    await sleep(300);
-    const late = spawned.children.slice(before);
-    expect(late.length).toBeGreaterThan(0);
-    expect(late.every(dead)).toBe(true);
+    await waitSpawned(before + 3);
+    await vi.waitFor(() => expect(spawned.children.slice(before).every(dead)).toBe(true), { timeout: 10_000 });
     expect(getCouncil(councilId).status).toBe("stopped");
   });
 

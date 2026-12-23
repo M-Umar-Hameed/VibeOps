@@ -590,18 +590,16 @@ test("runAgent settles immediately via close in the normal case, not waiting for
   // Companion to the above: when close fires normally (no pipe held open), runAgent
   // settles immediately — it does NOT wait the full EXIT_DRAIN_MS. This proves the
   // fix doesn't regress the common case.
-  const start = Date.now();
   const result = await runAgent(
-    { cmd: [process.execPath, "-e", "console.log('fast');process.exit(0)"], roles: [] },
+    { cmd: [process.execPath, "-e", "console.log('fast', Date.now());process.exit(0)"], roles: [] },
     "unused", process.cwd(),
   );
-  const elapsed = Date.now() - start;
-
-  expect(result.output).toContain("fast");
+  // Counted from the exit of the child: a slow process start is not a slow settle.
+  const elapsed = Date.now() - Number(/fast (\d+)/.exec(result.output)?.[1]);
   expect(result.ok).toBe(true);
   // Normal case: close fires immediately, well under EXIT_DRAIN_MS.
   expect(elapsed).toBeLessThan(EXIT_DRAIN_MS - 500);
-}, 5_000);
+});
 
 describe("parseReason", () => {
   it("extracts the explicit REASON line", () => {

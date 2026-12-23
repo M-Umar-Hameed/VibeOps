@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { statSync, readdirSync, readFileSync } from "node:fs";
+import { statSync, readdirSync, readFileSync, existsSync } from "node:fs";
 import { readFile, realpath } from "node:fs/promises";
 import { isAbsolute, join, relative, sep } from "node:path";
 import { resolveProjectVaultPath } from "../ingest/vault-path.js";
@@ -388,11 +388,17 @@ export function parseGitignoreDirs(text: string): GitignoreDirs {
 }
 
 function readGitignoreDirs(root: string): GitignoreDirs {
-  try {
-    return parseGitignoreDirs(readFileSync(join(root, ".gitignore"), "utf-8"));
-  } catch {
-    return { anyDepth: new Set(), rooted: new Set() };
+  const out: GitignoreDirs = { anyDepth: new Set(), rooted: new Set() };
+  for (const file of [join(root, ".gitignore"), join(root, ".git", "info", "exclude")]) {
+    try {
+      const parsed = parseGitignoreDirs(readFileSync(file, "utf-8"));
+      parsed.anyDepth.forEach((d) => out.anyDepth.add(d));
+      parsed.rooted.forEach((d) => out.rooted.add(d));
+    } catch {
+      // missing file, or .git is a file (worktree): nothing to read
+    }
   }
+  return out;
 }
 
 export function walkRepoDocs(
@@ -409,6 +415,7 @@ export function walkRepoDocs(
       const name = entry.name;
       if (entry.isDirectory()) {
         if (name === "node_modules" || name === ".git" || name === "coverage" || name === "build" || /^dist/.test(name)) continue;
+        if (existsSync(join(currentDir, name, ".git"))) continue; // nested worktree, submodule or clone
         if (ignore.anyDepth.has(name)) continue;
         if (ignore.rooted.size && ignore.rooted.has(relative(root, join(currentDir, name)).split(sep).join("/"))) continue;
         walkRepoDocs(root, join(currentDir, name), depth + 1, files, ignore);

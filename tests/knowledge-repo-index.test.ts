@@ -67,6 +67,35 @@ test("walkRepoDocs without .gitignore changes nothing", () => {
   }
 });
 
+test("a nested worktree is not indexed", () => {
+  const root = mkdtempSync(join(tmpdir(), "repo-walk-wt-"));
+  try {
+    writeFileSync(join(root, "README.md"), "# root");
+    mkdirSync(join(root, "wt"));
+    writeFileSync(join(root, "wt", ".git"), "gitdir: x");
+    writeFileSync(join(root, "wt", "README.md"), "# wt");
+    mkdirSync(join(root, "clone", ".git"), { recursive: true });
+    writeFileSync(join(root, "clone", "README.md"), "# clone");
+    expect(rels(root)).toEqual(["README.md"]);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("paths in .git/info/exclude are skipped", () => {
+  const root = mkdtempSync(join(tmpdir(), "repo-walk-exclude-"));
+  try {
+    makeTree(root);
+    mkdirSync(join(root, ".git", "info"), { recursive: true });
+    writeFileSync(join(root, ".git", "info", "exclude"), "scratch/\n");
+    mkdirSync(join(root, "scratch"));
+    writeFileSync(join(root, "scratch", "a.md"), "# a");
+    expect(rels(root)).toEqual(["README.md", "data/a.md", "docs/data/b.md", "docs/keep.md", "docs/out/d.md", "out/c.md"]);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
 test("indexRepoDocs removes rows of newly ignored folders", async () => {
   const root = mkdtempSync(join(tmpdir(), "repo-index-gi-"));
   try {

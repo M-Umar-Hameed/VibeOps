@@ -1,4 +1,4 @@
-import { and, eq, sql } from "drizzle-orm";
+import { and, eq, like, sql } from "drizzle-orm";
 import { db } from "../../db/client.js";
 import { embeddings, sessionCursors } from "../../db/schema.js";
 import { upsertSourceDocsBatched, appendSourceDoc, EMBED_BATCH } from "../../services/knowledge.js";
@@ -50,6 +50,10 @@ export async function ingestSessions(
     }
     const seenRefs = new Set<string>();
     docs = docs.filter((d) => (seenRefs.has(d.ref) ? false : (seenRefs.add(d.ref), true)));
+    if (src.source === "antigravity") {
+      // Raw tool output (see isRawToolOutput) is no longer listed; drop rows indexed before that.
+      await db.delete(embeddings).where(and(eq(embeddings.sourceKind, "session"), like(embeddings.sourceRef, "brain/%/.system_generated/steps/%/output.txt")));
+    }
 
     ctx?.progress({ phase: `${tag}: checking`, done: 0, total: docs.length });
     let done = 0;

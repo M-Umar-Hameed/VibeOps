@@ -1,10 +1,44 @@
 import { expect, test } from "vitest";
+import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { and, eq, like } from "drizzle-orm";
 import { upsertSourceDoc, listSessionDocs } from "../src/services/knowledge.js";
 import { app } from "../src/api/app.js";
 import { FakeEmbedder } from "../src/knowledge/embedder.js";
 import { createActor } from "../src/services/actors.js";
+import { ingestSessions } from "../src/ingest/sessions/ingest.js";
+import { makeAntigravitySource } from "../src/ingest/sessions/antigravity.js";
+import { db } from "../src/db/client.js";
+import { embeddings } from "../src/db/schema.js";
 
 const emb = new FakeEmbedder(1024);
+
+test("raw tool output is not indexed as a session", async () => {
+  const root = mkdtempSync(join(tmpdir(), "ag-raw-"));
+  try {
+    const conv = `c-${Date.now()}-${Math.random().toString(36).slice(2)}`;
+    const steps = join(root, "brain", conv, ".system_generated", "steps", "1");
+    mkdirSync(steps, { recursive: true });
+    writeFileSync(join(steps, "output.txt"), "OK");
+    writeFileSync(join(root, "brain", conv, "plan.md"), "# Plan\nThis plan has more than forty characters in it.");
+    writeFileSync(join(root, "brain", conv, "notes.txt"), "Notes: ordinary text kept as an artifact.");
+
+    // Stale row from before raw output was excluded: the next ingest must remove it.
+    const rawRef = `brain/${conv}/.system_generated/steps/1/output.txt`;
+    await upsertSourceDoc("session", rawRef, "stale raw OK", emb);
+
+    const res = await ingestSessions([makeAntigravitySource([root], { resolveProject: async () => null })], emb);
+    expect(res.antigravity.indexed).toBe(2);
+
+    const rows = await db.select({ ref: embeddings.sourceRef }).from(embeddings)
+      .where(and(eq(embeddings.sourceKind, "session"), like(embeddings.sourceRef, `brain/${conv}/%`)));
+    expect([...new Set(rows.map((r) => r.ref))].sort()).toEqual([`brain/${conv}/notes.txt`, `brain/${conv}/plan.md`].sort());
+    expect(rows.some((r) => r.ref === rawRef)).toBe(false);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
 
 test("listSessionDocs returns distinct session docs ordered by latest", async () => {
   const ref1 = `session-a-${Date.now()}`;

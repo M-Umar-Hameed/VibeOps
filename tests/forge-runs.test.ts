@@ -2472,8 +2472,9 @@ const file2 = "run2-output.txt";
       },
     });
 
+    const release = join(counterDir, "release-checks");
     await withSettings({
-      "forge.checks": JSON.stringify([`node "${join(__dirname, "fixtures", "check-slow.mjs")}"`]),
+      "forge.checks": JSON.stringify([`node "${join(__dirname, "fixtures", "check-slow.mjs")}" "${release}"`]),
       "forge.maxConcurrentChecks": "1"
     }, async () => {
       const origLogRead = logSizeReader.read;
@@ -2502,9 +2503,14 @@ const file2 = "run2-output.txt";
         }
         expect(waiter).not.toBe("");
 
-        await sweepStalledRuns(Date.now(), 1000);
+        // The other run holds the slot until the release file exists. The window reaches back to the
+        // first sweep, so one sign of life since then is enough, however slow the machine is.
+        const firstSweep = Date.now();
+        await sweepStalledRuns(firstSweep, 1000);
         await new Promise((r) => setTimeout(r, 1200));
-        const killed = await sweepStalledRuns(Date.now(), 1000);
+        const now = Date.now();
+        const killed = await sweepStalledRuns(now, now - firstSweep - 1);
+        writeFileSync(release, "");
         expect(killed).not.toContain(waiter);
 
         await Promise.all([awaitRun(r1.runId), awaitRun(r2.runId)]);

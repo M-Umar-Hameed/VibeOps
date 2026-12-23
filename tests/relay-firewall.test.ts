@@ -1,3 +1,4 @@
+import { spawnSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -173,6 +174,15 @@ describe("relay-firewall", () => {
       expect(commandRisk(cmd, ws, [], dialect), cmd).not.toBeNull();
     }
   });
+
+  it("reads a heredoc with an unquoted delimiter", () => {
+    // In its own process: the loop this guards against never returns.
+    const r = spawnSync(process.execPath, ["--max-old-space-size=200", "--import", "tsx", "-e",
+      `import("./src/relay/risk.ts").then(({ commandRisk: r }) => console.log(JSON.stringify([
+        r("cat <<EOF\\nhi\\nEOF", "/w", []), r("cat <<-EOF > a.txt\\nhi\\nEOF\\ngit push", "/w", [])?.id ?? null])))`],
+      { cwd: path.join(import.meta.dirname, ".."), encoding: "utf8", timeout: 60_000 });
+    expect(r.stdout.trim(), r.stderr).toBe('[null,"git-push"]');
+  }, 90_000);
 
   it("harmless local calls stay allowed", () => {
     const allowed: [cmd: string, dialect?: "powershell"][] = [

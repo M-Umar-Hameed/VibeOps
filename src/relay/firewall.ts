@@ -366,6 +366,7 @@ function lex(src: string, ps: boolean, start = 0, inSub = false): Lexed {
                 i += 2;
               } else {
                 dl += ch;
+                i++;
               }
             }
             pend.push({ d: dl, strip, raw });

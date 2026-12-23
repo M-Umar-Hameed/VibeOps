@@ -62,6 +62,8 @@ In the **Integrations** tab of **Settings**, open the active project. Enter a **
 
 The sync also pushes. It creates GitHub issues for tickets that have no link yet. When you close a linked ticket here, the next **Sync now** closes its GitHub issue.
 
+The first sync of a repository reads all its issues, also the old ones. Later syncs read only what changed. If you cancel a sync, it stops after the current issue, and the next sync continues from there.
+
 ## Knowledge & vault
 Each project has its own vault, so knowledge stays separate per repo. Drop markdown or PDF files into a project's vault folder (default `~/.vibeops/vaults/<projectId>`). They are indexed automatically and scoped to that project. A search run for project A never returns project B's vault content. To change a project's vault path, open **Settings > Integrations** while that project is active.
 
@@ -72,6 +74,7 @@ The original shared vault at `~/.vibeops/vault` still works and is indexed as a 
 - **Red dot in Agent Doctor:** The CLI is either not installed or not authenticated. Run the vendor login command again, then click **Run checks**.
 - **Empty diff on forge run:** This is often caused by missing agent permission flags (e.g., missing `--sandbox` or dangerously flags).
 - **Where usage is shown:** Open **Usage** in the sidebar, or scroll to the usage section at the bottom of **Settings > AI Models**. It reads token usage from local session logs for all projects.
+- **Slow answers:** Keep the data folder on an SSD. One search reads several hundred small blocks of the search index, and indexing one text chunk reads about 1,800. On a hard disk this can block the server for minutes when Windows has not cached the files.
 - **Desktop server log:** The desktop app writes the embedded server's output (startup, recovery reports, crashes, database aborts) and one line per server start and exit to `~/.vibeops/logs/sidecar.log` (under `$VIBEOPS_HOME` if set). When it passes 10 MB it is moved to `sidecar.log.1` at the next app start; attach both files when reporting a database failure.
 
 ## Backups and restore

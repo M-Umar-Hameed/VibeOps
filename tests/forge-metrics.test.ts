@@ -25,6 +25,27 @@ describe("forgeMetrics", () => {
     expect(isoWeekKey(w49Date)).toBe("2026-W49");
   });
 
+  it("passed runs do not appear in the causes", async () => {
+    const admin = await createActor({ name: uniq("admin"), kind: "human", role: "admin" });
+    const proj = await createProject({ key: uniq("pc"), name: uniq("proj-c") });
+    const tickets3 = await Promise.all([1, 2, 3, 4].map((i) => createTicket(admin.actor.id, { projectId: proj.id, title: `C${i}` })));
+    const at = new Date("2026-11-25T12:00:00Z");
+    const mk = (ticketId: string, status: string, cause: string | null) => ({
+      id: randomUUID(), ticketId, status, stage: "review", planAgent: "fake", workAgent: "fake", reviewAgent: "fake",
+      cause, startedAt: new Date(at.getTime() - 60_000), finishedAt: at,
+    });
+    await db.insert(forgeRuns).values([
+      mk(tickets3[0].id, "passed", null),
+      mk(tickets3[1].id, "passed", "x"),
+      mk(tickets3[2].id, "failed", null),
+      mk(tickets3[3].id, "rejected", "review_fail"),
+    ]);
+    const rows = await forgeMetrics({ projectId: proj.id, weeks: 8, now });
+    expect(rows).toHaveLength(1);
+    expect(rows[0].causes).toEqual({ none: 1, review_fail: 1 });
+    expect(rows[0].tickets).toBe(4);
+  });
+
   it("computes per-week metrics, excludes member reviews, filters by project, and enforces auth/validation", async () => {
     const admin = await createActor({ name: uniq("admin"), kind: "human", role: "admin" });
     const member = await createActor({ name: uniq("member"), kind: "human", role: "member" });
@@ -104,7 +125,7 @@ describe("forgeMetrics", () => {
         tickets: 3,
         firstReviewPassRate: 2 / 3,
         meanReviewRounds: null,
-        causes: { none: 1, check_fail: 1, review_fail: 1 },
+        causes: { review_fail: 1 },
         promoted: 0,
       },
       {
@@ -112,7 +133,7 @@ describe("forgeMetrics", () => {
         tickets: 1,
         firstReviewPassRate: 0,
         meanReviewRounds: 2,
-        causes: { review_fail: 1, none: 1 },
+        causes: { review_fail: 1 },
         promoted: 1,
       },
     ]);
@@ -124,7 +145,7 @@ describe("forgeMetrics", () => {
         tickets: 1,
         firstReviewPassRate: 1,
         meanReviewRounds: null,
-        causes: { b_cause: 1 },
+        causes: {},
         promoted: 0,
       },
     ]);

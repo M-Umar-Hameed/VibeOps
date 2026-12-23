@@ -792,9 +792,23 @@ describe("forge run manager", () => {
     expect(persisted.status).toBe("failed");
     expect(persisted.finishedAt).toBeTruthy();
     expect(persisted.cause).toBe("crash");
-    expect(persisted.causeDetail).toBe("worker failed");
+    expect(persisted.causeDetail).toBe("worker failed: boom");
     const item = (await listRunsWithHistory(ticket.id)).find((r) => r.id === runId);
-    expect(item?.failureReason).toBe("worker failed");
+    expect(item?.failureReason).toBe("worker failed: boom");
+  });
+
+  it("a crashed worker stores the error line as the cause detail", async () => {
+    const { actorId, ticket } = await seedTicket("Crash detail");
+    setScript("plan,exit");
+
+    const { runId } = await startPipeline(actorId, relayConfig(), {
+      ticketId: ticket.id, planAgent: "fake", workAgent: "fake", reviewAgent: "fake",
+    });
+    await awaitRun(runId);
+
+    const persisted = await waitForPersistedRun(runId);
+    expect(persisted.cause).toBe("crash");
+    expect(persisted.causeDetail).toBe("worker failed: boom");
   });
 
   it("worker failure with uncommitted work: saves as WIP commit, note in report", async () => {

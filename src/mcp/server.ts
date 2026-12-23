@@ -4,11 +4,8 @@ import { resolveActor } from "../services/actors.js";
 import { createTicket, updateTicket } from "../services/tickets.js";
 import { addComment } from "../services/comments.js";
 import { getTicketHistory, searchTickets } from "../services/history.js";
-import { saveNote, updateNote, deleteNote, listNotes, noteIndexText } from "../services/notes.js";
+import { saveNote, updateNote, deleteNote, listNotes, similarActiveDecisions } from "../services/notes.js";
 import { searchKnowledge } from "../services/knowledge.js";
-import { db } from "../db/client.js";
-import { notes, type Note } from "../db/schema.js";
-import { inArray } from "drizzle-orm";
 import { listProjects } from "../services/projects.js";
 import { fetchDocs } from "../knowledge/docs.js";
 import { exists, list, submitBatch, type ActionStep } from "../browser/channel.js";
@@ -33,30 +30,6 @@ function toolErrorText(err: unknown): string {
   const errorId = randomUUID().slice(0, 8);
   console.error(`${errorId} mcp tool ${redactSecrets(String(e.stack ?? err))}`);
   return `internal error ${errorId}`;
-}
-
-// Active decisions in the same scope and refId that read like the one just saved,
-// so the caller can see a decision it may have reversed. Never supersedes anything.
-// A failed search yields none; the save has already happened.
-async function similarActiveDecisions(saved: Note): Promise<{ id: string; text: string; date: string }[]> {
-  try {
-    const hits = await searchKnowledge(noteIndexText(saved), {
-      limit: 10, projectId: saved.scope === "project" ? saved.refId ?? undefined : undefined, caller: "mcp:save_decision",
-    });
-    const ids = hits.filter((h) => h.sourceKind === "note" && h.sourceRef !== saved.id).map((h) => h.sourceRef);
-    if (ids.length === 0) return [];
-    const byId = new Map((await db.select().from(notes).where(inArray(notes.id, ids))).map((r) => [r.id, r]));
-    const out: { id: string; text: string; date: string }[] = [];
-    for (const id of ids) {
-      const r = byId.get(id);
-      if (!r || r.kind !== "decision" || r.status !== "active" || r.deletedAt || r.scope !== saved.scope || (r.refId ?? null) !== (saved.refId ?? null)) continue;
-      out.push({ id: r.id, text: r.body.slice(0, 200), date: r.createdAt.toISOString() });
-      if (out.length === 3) break;
-    }
-    return out;
-  } catch {
-    return [];
-  }
 }
 
 export async function buildServer(apiKey: string) {
@@ -108,7 +81,8 @@ export async function buildServer(apiKey: string) {
       inputSchema: { text, rationale: z.string(), domain: z.string().optional(), scope: z.enum(["global", "project", "ticket"]).default("global"), refId: z.string().optional(), supersedesId: z.string().optional() } },
     async ({ text, rationale, domain, scope, refId, supersedesId }) => {
       const saved = await saveNote(actor.id, { body: text, rationale, domain, kind: "decision", scope, refId, supersedesId });
-      const similarActive = await similarActiveDecisions(saved);
+      // The decision is already saved; a failed lookup must not turn that into an error.
+      const similarActive = await similarActiveDecisions(saved).catch(() => []);
       return { content: [{ type: "text", text: JSON.stringify(similarActive.length ? { ...saved, similarActive } : saved) }] };
     });
 

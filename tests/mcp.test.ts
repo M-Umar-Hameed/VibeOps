@@ -1,45 +1,18 @@
 import { afterEach, expect, test, vi } from "vitest";
-import { eq, like } from "drizzle-orm";
+import { randomUUID } from "node:crypto";
+import { eq, sql } from "drizzle-orm";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { createActor } from "../src/services/actors.js";
+import { createProject } from "../src/services/projects.js";
+import { deleteNote, saveNote, similarActiveDecisions } from "../src/services/notes.js";
 import { buildServer } from "../src/mcp/server.js";
-import { saveNote } from "../src/services/notes.js";
 import { db } from "../src/db/client.js";
-import { notes } from "../src/db/schema.js";
+import { embeddings, notes } from "../src/db/schema.js";
 
-process.env.EMBED_PROVIDER = "fake";
-const uniq = (p: string) => `${p}-${Date.now()}-${Math.random().toString(36).slice(2)}`;
-
-// Passthrough unless a test sets override. The fake embedder only matches identical
-// text, so tests drive the similarity hits directly.
-const search = vi.hoisted(() => ({ override: undefined as undefined | ((query: string) => Promise<unknown[]>) }));
-vi.mock("../src/services/knowledge.js", async (importOriginal) => {
-  const actual = await importOriginal<typeof import("../src/services/knowledge.js")>();
-  return {
-    ...actual,
-    searchKnowledge: (...args: Parameters<typeof actual.searchKnowledge>) =>
-      search.override ? search.override(args[0]) : actual.searchKnowledge(...args),
-  };
-});
-
-// Every note whose body starts with the marker is a hit, as a real search would return it.
-const hitsFor = (marker: string) => async () => {
-  const rows = await db.select().from(notes).where(like(notes.body, `${marker}%`));
-  return rows.map((n) => ({
-    content: n.body, sourceKind: "note", sourceRef: n.id, score: 1, citation: n.id, createdAt: n.createdAt.toISOString(),
-  }));
-};
-
-async function connect(apiKey: string) {
-  const server = await buildServer(apiKey);
-  const [c, s] = InMemoryTransport.createLinkedPair();
-  const client = new Client({ name: "t", version: "0.0.0" });
-  await Promise.all([server.connect(s), client.connect(c)]);
-  return client;
-}
-
-afterEach(() => { search.override = undefined; });
+// The fake embedder gives equal text an equal vector and other text an unrelated one.
+vi.stubEnv("EMBED_PROVIDER", "fake");
+afterEach(() => { vi.restoreAllMocks(); });
 
 test("mcp server builds for a valid actor key", async () => {
   const { apiKey } = await createActor({ name: "mcp-agent", kind: "agent" });
@@ -47,55 +20,70 @@ test("mcp server builds for a valid actor key", async () => {
   expect(server).toBeDefined();
 });
 
+async function setup() {
+  const { actor, apiKey } = await createActor({ name: `mcp-${randomUUID()}`, kind: "agent" });
+  const [a, b] = InMemoryTransport.createLinkedPair();
+  const client = new Client({ name: "t", version: "0.0.0" });
+  await Promise.all([(await buildServer(apiKey)).connect(b), client.connect(a)]);
+  const decision = { text: `Forge bills the API key ${randomUUID()}`, rationale: "why" };
+  return {
+    actor, decision,
+    old: (over: Partial<Parameters<typeof saveNote>[1]> = {}) =>
+      saveNote(actor.id, { body: decision.text, rationale: decision.rationale, scope: "global", kind: "decision", ...over }),
+    save: async (args: Record<string, unknown> = {}) => {
+      const res = await client.callTool({ name: "save_decision", arguments: { ...decision, ...args } });
+      expect(res.isError).toBeFalsy();
+      return JSON.parse((res.content as any)[0].text);
+    },
+  };
+}
+
 test("save_decision returns similar active decisions", async () => {
-  const { actor, apiKey } = await createActor({ name: uniq("mcp-sim"), kind: "agent" });
-  const client = await connect(apiKey);
-  const marker = uniq("sim");
-  const oldIds: string[] = [];
-  for (let i = 0; i < 4; i++) {
-    oldIds.push((await saveNote(actor.id, { body: `${marker} old ${i} ${"x".repeat(300)}`, scope: "global", kind: "decision" })).id);
-  }
-  search.override = hitsFor(marker);
+  const { actor, old, save } = await setup();
+  const project = await createProject({ key: `sim-${randomUUID()}`, name: "Sim" });
+  await old({ kind: "note" });
+  await old({ scope: "project", refId: project.id });
+  await saveNote(actor.id, { body: `Unrelated ${randomUUID()}`, scope: "global", kind: "decision" });
+  const gone = await old();
+  await deleteNote(actor.id, gone.id, gone.version);
+  const first = await old();
+  expect((await save()).similarActive).toEqual([{ id: first.id, text: first.body, date: first.createdAt.toISOString() }]);
+  await old(); await old();
+  const third = await save();
+  expect(third.similarActive).toHaveLength(3);
+  expect(third.similarActive.map((s: { id: string }) => s.id)).not.toContain(third.id);
+});
 
-  const res = await client.callTool({ name: "save_decision", arguments: { text: `${marker} new`, rationale: "why" } });
-  const saved = JSON.parse((res.content as any)[0].text);
-
-  expect(saved.similarActive).toHaveLength(3);
-  for (const s of saved.similarActive) {
-    expect(oldIds).toContain(s.id);
-    expect(s.id).not.toBe(saved.id);
-    expect(s.text.length).toBeLessThanOrEqual(200);
-    expect(Number.isNaN(Date.parse(s.date))).toBe(false);
-  }
+test("only close decisions are similar", async () => {
+  const { old, save } = await setup();
+  const near = await old(), far = await old();
+  // Cosine 0.8 and 0.6 to the unit vector that the new decision gets below.
+  const unit = (cos: number) => `[${cos},${Math.sqrt(1 - cos * cos)}${",0".repeat(1022)}]`;
+  await db.execute(sql`update embeddings set embedding = ${unit(0.8)}::vector where source_ref = ${near.id}`);
+  await db.execute(sql`update embeddings set embedding = ${unit(0.6)}::vector where source_ref = ${far.id}`);
+  const mine = await save();
+  await db.execute(sql`update embeddings set embedding = ${unit(1)}::vector where source_ref = ${mine.id}`);
+  const [row] = await db.select().from(notes).where(eq(notes.id, mine.id));
+  expect((await similarActiveDecisions(row)).map((s) => s.id)).toEqual([near.id]);
 });
 
 test("a superseded decision is not suggested", async () => {
-  const { actor, apiKey } = await createActor({ name: uniq("mcp-sup"), kind: "agent" });
-  const client = await connect(apiKey);
-  const marker = uniq("sup");
-  const old = await saveNote(actor.id, { body: `${marker} old`, scope: "global", kind: "decision" });
-  search.override = hitsFor(marker);
-
-  const res = await client.callTool({
-    name: "save_decision",
-    arguments: { text: `${marker} new`, rationale: "why", supersedesId: old.id },
-  });
-  const saved = JSON.parse((res.content as any)[0].text);
-
-  expect(saved.similarActive ?? []).toEqual([]);
+  const { old, save } = await setup();
+  const before = await old();
+  expect(await save({ supersedesId: before.id })).not.toHaveProperty("similarActive");
 });
 
 test("a failed similarity search still saves the decision", async () => {
-  const { apiKey } = await createActor({ name: uniq("mcp-fail"), kind: "agent" });
-  const client = await connect(apiKey);
-  const marker = uniq("fail");
-  search.override = async () => { throw new Error("embedder down"); };
-
-  const res = await client.callTool({ name: "save_decision", arguments: { text: marker, rationale: "why" } });
-
-  expect(res.isError).toBeFalsy();
-  const saved = JSON.parse((res.content as any)[0].text);
-  expect(saved.similarActive).toBeUndefined();
+  const { old, save, decision } = await setup();
+  await old();
+  const select = db.select.bind(db);
+  vi.spyOn(db, "select").mockImplementation(((fields: any) => {
+    if (fields?.vector === embeddings.embedding) throw new Error("search failed");
+    return select(fields);
+  }) as any);
+  const saved = await save();
+  expect(saved).not.toHaveProperty("similarActive");
+  vi.restoreAllMocks();
   const [row] = await db.select().from(notes).where(eq(notes.id, saved.id));
-  expect(row.body).toBe(marker);
+  expect(row.body).toBe(decision.text);
 });

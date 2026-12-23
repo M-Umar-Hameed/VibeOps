@@ -8,6 +8,7 @@ import { NotesPanel } from "../components/NotesPanel.js";
 import { useProject } from "../context/project.js";
 import { usePaged } from "../components/Pager.js";
 import { useJobs, isActive, JobProgress } from "../components/JobProgress.js";
+import type { Hit } from "../api/types.js";
 
 function formatSummary(summary: any) {
   if (!summary || typeof summary !== "object") return "";
@@ -57,6 +58,40 @@ function nodeShape(shape: NodeShape, x: number, y: number) {
     default:
       return <circle cx={x} cy={y} r={6} />;
   }
+}
+
+function parseDate(iso?: string): Date | null {
+  if (!iso) return null;
+  const d = new Date(iso);
+  return isNaN(d.getTime()) ? null : d;
+}
+
+export function hitTitle(h: Hit): string {
+  if (h.sourceKind === "vault" || h.sourceKind === "repo") return h.sourceRef.replace(/^[0-9a-f-]{36}:/, "");
+  if (h.sourceKind === "note") {
+    const line = h.content.split("\n").map((l) => l.trim()).find((l) => l.length > 0) ?? "";
+    const plain = line.replace(/^(?:[#>*+-]+|\d+\.)\s*/, "").replace(/[`*_[\]]/g, "").trim().slice(0, 80);
+    return plain || "Untitled note";
+  }
+  if (h.sourceKind === "session" || h.sourceKind === "chat") {
+    const label = h.sourceKind === "session" ? "Session" : "Chat";
+    const d = parseDate(h.createdAt);
+    return d ? `${label} · ${d.toLocaleDateString()}` : label;
+  }
+  return h.sourceRef;
+}
+
+export function formatAge(iso?: string): string {
+  const d = parseDate(iso);
+  if (!d) return "";
+  const days = Math.floor((Date.now() - d.getTime()) / 86400000);
+  if (days <= 0) return "today";
+  if (days < 30) return `${days}d ago`;
+  return d.toLocaleDateString();
+}
+
+export function scorePct(score: number): string {
+  return `${Math.round(Math.min(Math.max(score, 0), 1) * 100)}%`;
 }
 
 export function KnowledgeScreen() {
@@ -119,6 +154,14 @@ export function KnowledgeScreen() {
     },
   });
 
+  const openHit = (h: Hit) => {
+    if (h.sourceKind === "ticket") {
+      nav({ to: "/tickets/$id", params: { id: h.sourceRef } });
+    } else {
+      setActiveSource({ kind: h.sourceKind, ref: h.sourceRef, citation: h.citation });
+    }
+  };
+
   return (
     <div className="relative min-h-[calc(100vh-64px)] flex flex-col">
       {/* Command Center Search */}
@@ -126,7 +169,6 @@ export function KnowledgeScreen() {
         <div className="w-full max-w-3xl space-y-6">
           <div className="text-center space-y-2 mb-8">
             <h2 className="font-headline-lg text-headline-lg text-on-surface">Universal Knowledge Index</h2>
-            <p className="font-code-sm text-on-surface-variant/70 uppercase tracking-widest">Accessing local vault: //{typeof window !== 'undefined' ? window.location.host : 'sys'}/obsidian_core</p>
             <div className="flex justify-center gap-8 mt-4 border-b border-white/10 w-full max-w-sm mx-auto">
               <button 
                 className={`font-code-label text-sm uppercase tracking-widest pb-2 border-b-2 transition-colors cursor-pointer ${tab === "Search" ? "border-primary text-primary" : "border-transparent text-on-surface-variant hover:text-on-surface"}`}
@@ -249,7 +291,7 @@ export function KnowledgeScreen() {
                   <span className="material-symbols-outlined text-primary-fixed-dim text-2xl md:text-3xl mr-2 md:mr-4">manage_search</span>
                   <input 
                     className="bg-transparent border-none text-headline-sm md:text-headline-md font-headline-sm md:font-headline-md w-full focus:ring-0 placeholder:text-outline/40 text-on-surface outline-none focus-visible:ring-1 focus-visible:ring-primary-fixed-dim" 
-                    placeholder="Search Obsidian Vault..." 
+                    placeholder="Search knowledge"
                     type="text"
                     value={q}
                     onChange={(e) => setQ(e.target.value)}
@@ -266,41 +308,46 @@ export function KnowledgeScreen() {
                 </div>
               </div>
 
-              {sq.isLoading && <div className="text-center mt-12 text-primary-fixed-dim neon-pulse font-code-sm uppercase tracking-widest">Scanning vector space...</div>}
+              {sq.isLoading && <div role="status" className="text-center mt-12 text-primary-fixed-dim neon-pulse font-code-sm uppercase tracking-widest">Searching...</div>}
               {sq.isError && <div className="text-center mt-12 text-error text-xs">{sq.error.message}</div>}
 
               {/* Rich Knowledge Cards Grid */}
               {sq.data && sq.data.length > 0 && (
                 <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-2 gap-6 mt-12 w-full">
-                  {sq.data.map((h, i) => (
-                    <div 
-                      key={i} 
-                      className="glass-card group relative p-6 hover:shadow-[0_0_20px_rgba(0,219,233,0.1)] transition-all duration-300 overflow-hidden cursor-pointer rounded-lg"
-                      onClick={() => {
-                        if (h.sourceKind === "ticket") {
-                          nav({ to: "/tickets/$id", params: { id: h.sourceRef } });
-                        } else {
-                          setActiveSource({ kind: h.sourceKind, ref: h.sourceRef, citation: h.citation });
-                        }
+                  {sq.data.map((h, i) => {
+                    const age = formatAge(h.createdAt);
+                    return (
+                    <button
+                      key={i}
+                      type="button"
+                      aria-label={hitTitle(h)}
+                      title={h.citation}
+                      className="glass-card group relative block w-full text-left p-6 hover:shadow-[0_0_20px_rgba(0,219,233,0.1)] transition-all duration-300 overflow-hidden cursor-pointer rounded-lg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary-fixed-dim"
+                      onClick={() => openHit(h)}
+                      onKeyDown={(e) => {
+                        if (e.key === "Enter") { e.preventDefault(); openHit(h); }
                       }}
                     >
-                      <div className="absolute top-0 right-0 p-2 opacity-30 group-hover:opacity-100 transition-opacity">
-                        <span className="material-symbols-outlined text-primary-fixed-dim text-sm">open_in_new</span>
-                      </div>
-                      <h3 className="font-headline-md text-headline-md text-primary mb-3 leading-tight">{h.citation}</h3>
-                      <p className="text-on-surface-variant text-sm line-clamp-4 mb-4 leading-relaxed font-body-md whitespace-pre-wrap">
+                      <span className="absolute top-0 right-0 p-2 opacity-30 group-hover:opacity-100 transition-opacity">
+                        <span aria-hidden="true" className="material-symbols-outlined text-primary-fixed-dim text-sm">open_in_new</span>
+                      </span>
+                      <span className="block font-headline-md text-headline-md text-primary mb-3 leading-tight">{hitTitle(h)}</span>
+                      <span className="block text-on-surface-variant text-sm line-clamp-4 mb-4 leading-relaxed font-body-md whitespace-pre-wrap">
                         {h.content}
-                      </p>
-                      <div className="pt-4 border-t border-white/5 flex justify-between items-center text-outline">
-                        <span className="font-code-sm text-[10px] text-primary-fixed-dim/60">INDEX_MATCH</span>
-                        <span className="material-symbols-outlined text-sm" style={{ fontVariationSettings: "'FILL' 1" }}>star</span>
-                      </div>
-                    </div>
-                  ))}
+                      </span>
+                      <span className="pt-4 border-t border-white/5 flex justify-between items-center gap-3 text-outline">
+                        <span className="font-code-label text-[10px] uppercase tracking-widest text-primary-fixed-dim/70">{h.sourceKind}</span>
+                        <span className="font-code-sm text-[10px] text-on-surface-variant/70">
+                          {age && <>{age} · </>}{scorePct(h.score)}
+                        </span>
+                      </span>
+                    </button>
+                    );
+                  })}
                 </div>
               )}
               {sq.data && sq.data.length === 0 && (
-                <div className="text-center mt-12 text-on-surface-variant font-code-sm uppercase tracking-widest opacity-50">0 matches found</div>
+                <p className="text-center mt-12 font-code-sm italic text-on-surface-variant/70">No results for "{submitted}" in this project. Add markdown or PDF files to the project vault, or write a note, then search again.</p>
               )}
               {!sq.data && !sq.isLoading && !sq.isError && (
                 <div className="text-center mt-24 flex flex-col items-center">
@@ -330,24 +377,25 @@ export function KnowledgeScreen() {
               {sessionsQuery.data && (
                 <div className="flex flex-col gap-4 mt-8">
                   {pagedSessions.rows.map((s, i) => (
-                    <div 
+                    <button
                       key={i}
-                      className="glass-card p-4 hover:bg-white/5 transition-colors cursor-pointer rounded flex flex-col gap-2"
+                      type="button"
+                      className="glass-card w-full text-left p-4 hover:bg-white/5 transition-colors cursor-pointer rounded flex flex-col gap-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary-fixed-dim"
                       onClick={() => setActiveSource({ kind: "session", ref: s.ref, citation: s.ref })}
                     >
-                      <div className="flex justify-between items-center">
+                      <span className="flex justify-between items-center">
                         <span className="font-code-sm text-primary max-w-[60%] truncate" title={s.ref}>
                           {s.ref.length > 40 ? s.ref.slice(0, 20) + "..." + s.ref.slice(-20) : s.ref}
                         </span>
-                        <div className="flex items-center gap-3">
+                        <span className="flex items-center gap-3">
                           <span className="text-[10px] uppercase font-code-sm text-on-surface-variant/70">{new Date(s.created_at).toLocaleString()}</span>
                           <span className="bg-surface-container-highest text-on-surface text-[10px] px-2 py-0.5 rounded-full font-code-label">
                             {s.chunkCount} {s.chunkCount === 1 ? "chunk" : "chunks"}
                           </span>
-                        </div>
-                      </div>
-                      <div className="text-sm text-on-surface-variant/60 truncate" title={s.excerpt}>{s.excerpt}</div>
-                    </div>
+                        </span>
+                      </span>
+                      <span className="block text-sm text-on-surface-variant/60 truncate" title={s.excerpt}>{s.excerpt}</span>
+                    </button>
                   ))}
                   {filteredSessions.length === 0 && (
                     <div className="text-center mt-8 text-on-surface-variant font-code-sm uppercase tracking-widest opacity-50">No sessions match filter</div>

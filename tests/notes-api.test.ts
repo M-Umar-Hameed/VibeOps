@@ -3,7 +3,7 @@ import { createActor } from "../src/services/actors.js";
 import { app } from "../src/api/app.js";
 
 test("REST notes: create, patch (stale + ok), delete, get-after-delete, list", async () => {
-  const { apiKey } = await createActor({ name: `notes-api-${Date.now()}`, kind: "human" });
+  const { apiKey } = await createActor({ name: `notes-api-${Date.now()}`, kind: "human", role: "admin" });
   const h = { Authorization: `Bearer ${apiKey}`, "Content-Type": "application/json" };
 
   const created = await app.request("/notes", {
@@ -48,7 +48,7 @@ test("REST notes: create, patch (stale + ok), delete, get-after-delete, list", a
 });
 
 test("REST notes: validation errors return 400", async () => {
-  const { apiKey } = await createActor({ name: `notes-api-val-${Date.now()}`, kind: "human" });
+  const { apiKey } = await createActor({ name: `notes-api-val-${Date.now()}`, kind: "human", role: "admin" });
   const h = { Authorization: `Bearer ${apiKey}`, "Content-Type": "application/json" };
 
   const created = await app.request("/notes", {
@@ -71,7 +71,7 @@ test("REST notes: validation errors return 400", async () => {
 });
 
 test("REST notes: malformed or oversized input is a 400, never a 500 or a stored note", async () => {
-  const { apiKey } = await createActor({ name: `notes-api-bad-${Date.now()}`, kind: "human" });
+  const { apiKey } = await createActor({ name: `notes-api-bad-${Date.now()}`, kind: "human", role: "admin" });
   const h = { Authorization: `Bearer ${apiKey}`, "Content-Type": "application/json" };
   const post = (body: string) => app.request("/notes", { method: "POST", headers: h, body });
 

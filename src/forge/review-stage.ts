@@ -15,7 +15,7 @@ import { getSetting } from "../services/settings.js";
 import { desc, eq, and, ne } from "drizzle-orm";
 import { db } from "../db/client.js";
 import { forgeRuns, type Ticket } from "../db/schema.js";
-import { resolveChecks, runChecks, formatChecks, selectChecks, CHECK_TIMEOUT_MS, environmentFailure, reviewerSaysEnvironment, type CheckResult } from "./checks.js";
+import { resolveChecks, runChecks, formatChecks, selectChecks, resolveCheckTimeoutMs, environmentFailure, reviewerSaysEnvironment, type CheckResult } from "./checks.js";
 import { runGate, resolveMutationCmd } from "./gate.js";
 import { type Run, append, enterStage, recordSpawn, recordChecksSpawn, setCause, settle, settleStopped, bounce, setStatus } from "./run-state.js";
 import { track, noteAccount, modelOf, applyVerification } from "./run-agents.js";
@@ -29,7 +29,7 @@ let checkSlotsHeld = 0;
 const checkSlotQueue: Run[] = [];
 const CHECK_SLOT_POLL_MS = 500;
 
-async function acquireCheckSlot(run: Run): Promise<boolean> {
+export async function acquireCheckSlot(run: Run): Promise<boolean> {
   checkSlotQueue.push(run);
   let lastAhead = -1;
   try {
@@ -47,6 +47,7 @@ async function acquireCheckSlot(run: Run): Promise<boolean> {
     checkSlotQueue.splice(checkSlotQueue.indexOf(run), 1);
   }
 }
+export function releaseCheckSlot(): void { checkSlotsHeld--; }
 export const DIFF_PROMPT_CAP = 40_000;
 
 // Large diffs blow the reviewer's context for little benefit; past the cap, a
@@ -83,16 +84,6 @@ async function previousRunTimedOut(run: Run): Promise<boolean> {
     .where(and(eq(forgeRuns.ticketId, run.ticketId), ne(forgeRuns.id, run.id)))
     .orderBy(desc(forgeRuns.startedAt)).limit(1);
   return row?.cause === "check_timeout";
-}
-
-const CHECK_TIMEOUT_MIN_MS = 60_000;
-const CHECK_TIMEOUT_MAX_MS = 3_600_000;
-function resolveCheckTimeoutMs(...settings: (string | null)[]): number {
-  for (const s of settings) {
-    const n = s === null ? NaN : Number(s.trim());
-    if (Number.isInteger(n) && n > 0) return Math.min(CHECK_TIMEOUT_MAX_MS, Math.max(CHECK_TIMEOUT_MIN_MS, n));
-  }
-  return CHECK_TIMEOUT_MS;
 }
 
 // Extracted for resume-to-review: runs the review stage against an existing sandbox.
@@ -223,7 +214,7 @@ export async function reviewStage(
         run.checksChild = undefined;
         run.checksEndedAt = Date.now();
       } finally {
-        checkSlotsHeld--;
+        releaseCheckSlot();
       }
     }
   }

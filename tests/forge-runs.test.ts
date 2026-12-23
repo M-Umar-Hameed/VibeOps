@@ -4,7 +4,7 @@ import { mkdtempSync, writeFileSync, existsSync, rmSync, mkdirSync, readFileSync
 import { tmpdir, homedir } from "node:os";
 import { dirname, join, basename } from "node:path";
 import { fileURLToPath } from "node:url";
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawn, type ChildProcess } from "node:child_process";
 import { eq } from "drizzle-orm";
 import {
   startPipeline,
@@ -733,6 +733,92 @@ describe("forge run manager", () => {
       expect(out).not.toContain("(pre-review fix)");
     });
     spy.mockRestore();
+  });
+
+  it("a pre-review check that times out starts no repair round", async () => {
+    const spy = vi.spyOn(checksMod, "runChecks").mockImplementation(async (cmds) => cmds.map((command) => ({ command, code: 124, timedOut: true, tail: "[forge: check timed out after 300s]" })));
+    const { actorId, ticket } = await seedTicket("Pre-review timeout");
+    await withSettings({ "forge.preReviewCheck": "true", "forge.checks": JSON.stringify(["chk-a"]) }, async () => {
+      setScript("plan,work,review-pass", true);
+      const { runId } = await startPipeline(actorId, relayConfig(), {
+        ticketId: ticket.id, planAgent: "fake", workAgent: "fake", reviewAgent: "fake",
+      });
+      await awaitRun(runId);
+      await waitForPersistedRun(runId);
+
+      const out = getRunOutput(runId, 0)?.chunk ?? "";
+      expect(out).toContain("timed out after 300s");
+      expect(out).toContain("chk-a");
+      expect(out).toContain("skipping worker retry");
+      expect(out).not.toContain("(pre-review fix)");
+    });
+    spy.mockRestore();
+  });
+
+  it("the pre-review check uses the project's time limit", async () => {
+    const spy = vi.spyOn(checksMod, "runChecks").mockImplementation(async (cmds) => cmds.map((command) => ({ command, code: 0, timedOut: false, tail: "" })));
+    const { actorId, ticket } = await seedTicket("Pre-review time limit");
+    await withSettings({ "forge.preReviewCheck": "true", "forge.checks": JSON.stringify(["chk-a"]), [`forge.checkTimeoutMs.${ticket.projectId}`]: "120000" }, async () => {
+      setScript("plan,work,review-pass", true);
+      const { runId } = await startPipeline(actorId, relayConfig(), {
+        ticketId: ticket.id, planAgent: "fake", workAgent: "fake", reviewAgent: "fake",
+      });
+      await awaitRun(runId);
+      await waitForPersistedRun(runId);
+
+      expect(spy.mock.calls[0][2]).toBe(120000);
+    });
+    spy.mockRestore();
+  });
+
+  it("a pre-review check that fails still starts a repair round", async () => {
+    const spy = vi.spyOn(checksMod, "runChecks").mockImplementation(async (cmds) => cmds.map((command) => ({ command, code: 1, timedOut: false, tail: "generic exit 1" })));
+    const { actorId, ticket } = await seedTicket("Pre-review real failure");
+    await withSettings({ "forge.preReviewCheck": "true", "forge.checks": JSON.stringify(["chk-a"]) }, async () => {
+      setScript("plan,work,review-pass", true);
+      const { runId } = await startPipeline(actorId, relayConfig(), {
+        ticketId: ticket.id, planAgent: "fake", workAgent: "fake", reviewAgent: "fake",
+      });
+      await awaitRun(runId);
+      await waitForPersistedRun(runId);
+
+      const out = getRunOutput(runId, 0)?.chunk ?? "";
+      expect(out).toContain("running local rework retry before review");
+      expect(out).not.toContain("skipping worker retry");
+    });
+    spy.mockRestore();
+  });
+
+  it("stopping during the pre-review check ends the check and starts no repair round", async () => {
+    const state: { child?: ChildProcess } = {};
+    const spy = vi.spyOn(checksMod, "runChecks").mockImplementation(async (cmds, _cwd, _t, onSpawn) => {
+      const c = spawn(process.execPath, ["-e", "setInterval(()=>{},1000)"]);
+      state.child = c;
+      onSpawn?.(c);
+      await new Promise((r) => c.once("exit", r));
+      return cmds.map((command) => ({ command, code: 1, timedOut: false, tail: "killed" }));
+    });
+    const { actorId, ticket } = await seedTicket("Pre-review stop");
+    try {
+      await withSettings({ "forge.preReviewCheck": "true", "forge.checks": JSON.stringify(["chk-a"]) }, async () => {
+        setScript("plan,work,review-pass", true);
+        const { runId } = await startPipeline(actorId, relayConfig(), {
+          ticketId: ticket.id, planAgent: "fake", workAgent: "fake", reviewAgent: "fake",
+        });
+        while (!state.child) await new Promise((r) => setTimeout(r, 20));
+        expect(await stopRun(runId)).toBe(true);
+        await awaitRun(runId);
+
+        const child = state.child as ChildProcess;
+        expect(child.exitCode !== null || child.signalCode !== null).toBe(true);
+        const out = getRunOutput(runId, 0)?.chunk ?? "";
+        expect(out).not.toContain("(pre-review fix)");
+        expect(getRunOutput(runId, 0)?.status).toBe("stopped");
+      });
+    } finally {
+      state.child?.kill();
+      spy.mockRestore();
+    }
   });
 
   it("check timeout setting resolution", async () => {

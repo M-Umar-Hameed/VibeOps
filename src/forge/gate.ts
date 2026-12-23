@@ -39,6 +39,11 @@ export function extractDeclaredPaths(planText: string): Set<string> {
     set.add(t);
     set.add(t.split("/").pop()!);
   }
+  // Planned names without an extension (CREDITS, .gitignore, Dockerfile) never match the regex.
+  for (const p of plannedFiles(planText)) {
+    set.add(p);
+    set.add(p.split("/").pop()!);
+  }
   return set;
 }
 
@@ -259,7 +264,7 @@ export async function runGate(deps: {
       findings.push({
         check: "file-set",
         severity: "block",
-        detail: `File(s) outside the plan-declared set: ${unexpected.join(", ")}`,
+        detail: `File(s) outside the plan-declared set: ${unexpected.join(", ")}. To clear this block, either list each file in the plan's "Files:" line, or add an "ALLOW-FILES: <glob>" line to the ticket body (admin only).`,
       });
     }
   } catch (e) {

@@ -2695,6 +2695,31 @@ describe("read-only stage views", () => {
     }
   });
 
+  it("a second plan is told which files the branch already changes", async () => {
+    const { actorId, ticket } = await seedTicket("Second plan names branch files");
+    await ensureSandbox(workdir, ticket.id);
+    writeFileSync(join(sandboxRoot, ticket.id, "result.txt"), "first pass");
+    await forgeCommit(ticket.id, "first work");
+
+    setScript("echo-prompt");
+    const withBranch = await startPipeline(actorId, relayConfig(), {
+      ticketId: ticket.id, planAgent: "fake", workAgent: "fake", reviewAgent: "fake",
+    });
+    await awaitRun(withBranch.runId);
+    const chunk = getRunOutput(withBranch.runId, 0)?.chunk ?? "";
+    expect(chunk).toContain("result.txt");
+    expect(chunk).toContain("must list each of them that stays");
+
+    const { actorId: actor2, ticket: fresh } = await seedTicket("Plan on a clean branch");
+    await ensureSandbox(workdir, fresh.id);
+    setScript("echo-prompt");
+    const clean = await startPipeline(actor2, relayConfig(), {
+      ticketId: fresh.id, planAgent: "fake", workAgent: "fake", reviewAgent: "fake",
+    });
+    await awaitRun(clean.runId);
+    expect(getRunOutput(clean.runId, 0)?.chunk ?? "").not.toContain("already changes");
+  });
+
   // Seeds a planned ticket whose sandbox branch already holds one unreviewed commit (result.txt).
   async function seedReworkBranch(title: string) {
     const { actorId, ticket } = await seedTicket(title);

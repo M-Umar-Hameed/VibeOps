@@ -8,7 +8,7 @@ import { substituteCmd, dropTestHome } from "./invoke.js";
 import { query, type PermissionResult, type HookCallback } from "@anthropic-ai/claude-agent-sdk";
 import { loadWall, allowRules, DENY_RULES } from "./wall.js";
 import { registerEnvSecrets } from "../forge/redact.js";
-import { commandRisk } from "./risk.js";
+import { commandRisk, guard } from "./risk.js";
 import { chooseAccount, allExhaustedResult, settleAccountResult } from "./accounts.js";
 
 const OUTPUT_CAP = 100_000;
@@ -23,7 +23,7 @@ const STDERR_CAP = 4000;
 // Realpath the nearest existing ancestor, then rejoin the missing tail, so a
 // not-yet-created Write target and any symlinked ancestor both resolve
 // truthfully before the sandbox prefix check.
-function realBoundary(p: string): string {
+function realBoundary(p: string, realpath: (p: string) => string = realpathSync): string {
   let cur = path.resolve(p);
   const tail: string[] = [];
   while (!existsSync(cur)) {
@@ -32,8 +32,29 @@ function realBoundary(p: string): string {
     tail.unshift(path.basename(cur));
     cur = parent;
   }
-  const real = realpathSync(cur);
+  const real = realpath(cur);
   return tail.length ? path.join(real, ...tail) : real;
+}
+
+// The path a read-only tool would open inside the VibeOps folder, if any.
+function guardedRead(toolName: string, input: Record<string, unknown>, sandbox: string): string | undefined {
+  const str = (v: unknown) => (typeof v === "string" ? v : "");
+  const base = str(toolName === "Read" ? input.file_path : input.path);
+  const asked = [base];
+  // The literal head of a Glob pattern, absolute or relative to its path.
+  if (toolName === "Glob") asked.push(path.resolve(sandbox, base, str(input.pattern).split(/[*?[{]/)[0]));
+  const real = (p: string) => realBoundary(p, realpathSync.native);
+  const fold = (p: string) => (process.platform === "win32" ? p.toLowerCase() : p);
+  const under = (p: string, dirs: string[]) =>
+    dirs.some((d) => fold(p) === fold(d) || fold(p).startsWith(fold(d.endsWith(path.sep) ? d : d + path.sep)));
+  const { dir, allow } = guard();
+  const dirs = [path.resolve(dir), real(dir)];
+  return asked.find((p) => {
+    const given = path.resolve(sandbox, p.replace(/^~(?=$|[/\\])/, homedir()));
+    const target = real(given);
+    if (!under(given, dirs) && !under(target, dirs)) return false;
+    return !under(given, [path.resolve(sandbox)]) && !under(target, [sandbox, ...allow].map(real));
+  });
 }
 
 // EXPORTED for unit tests. The load-bearing sandbox-write guard.
@@ -42,7 +63,12 @@ export function checkToolPermission(
   onData?: (chunk: string) => void,
   walled = false,
 ): PermissionResult {
-  if (READ_ONLY.has(toolName)) return { behavior: "allow", updatedInput: input };
+  if (READ_ONLY.has(toolName)) {
+    const hit = guardedRead(toolName, input, sandbox);
+    if (hit === undefined) return { behavior: "allow", updatedInput: input };
+    onData?.(`\n[forge: permission-denied ${toolName} ${hit}]\n`);
+    return { behavior: "deny", message: `reading the VibeOps folder is not permitted: ${hit}` };
+  }
   // Bash runs with cwd = sandbox. We do NOT parse shell strings for paths; a
   // `cd /elsewhere && ...` is out of scope for Phase 1 (documented limitation).
   if (toolName === "Bash") {
@@ -114,6 +140,16 @@ export function riskHook(workdir: string, lifted: readonly string[], onData?: (c
   };
 }
 
+// allow rules in a user's settings approve before canUseTool, so reads are checked in a hook too.
+function readHook(workdir: string, onData?: (chunk: string) => void): HookCallback {
+  return async (input) => {
+    const i = input as { tool_name?: string; tool_input?: Record<string, unknown> };
+    if (!READ_ONLY.has(i.tool_name ?? "")) return {};
+    const r = checkToolPermission(i.tool_name!, i.tool_input ?? {}, workdir, onData);
+    return r.behavior === "deny" ? { hookSpecificOutput: { hookEventName: "PreToolUse", permissionDecision: "deny", permissionDecisionReason: r.message } } : {};
+  };
+}
+
 export function buildSdkOptions(
   env: Record<string, string>, workdir: string, wallOn: boolean, allowed: string[],
   onData?: (chunk: string) => void, model?: string,
@@ -141,6 +177,7 @@ export function buildSdkOptions(
     hooks: {
       PreToolUse: [
         { matcher: "Bash|PowerShell", hooks: [denyBackground, riskHook(workdir, lifted, onData)] },
+        { matcher: "Read|Grep|Glob", hooks: [readHook(workdir, onData)] },
       ],
     },
     stderr: (data: string) => {

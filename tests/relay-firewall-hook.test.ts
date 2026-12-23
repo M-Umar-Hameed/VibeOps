@@ -72,6 +72,14 @@ describe("relay-firewall-hook", () => {
     expect(res.status).toBe(0);
   });
 
+  it("denies a path in the guarded folder although VIBEOPS_HOME points elsewhere", () => {
+    const guarded = join(ws + "-guard", ".vibeops").replace(/\\/g, "/");
+    const env = { VIBEOPS_GUARD_HOME: guarded, VIBEOPS_HOME: ws };
+    const res = run(`cat ${guarded}/credentials.json`, "Bash", env);
+    expect(res.status).toBe(2);
+    expect(res.stderr).toContain("vibeops-home");
+  });
+
   it("fails closed on missing script", () => {
     const cmd = firewallHookCommand().replace("firewall-hook.ts", "firewall-hook-missing.ts");
     const res = spawnSync(cmd, {

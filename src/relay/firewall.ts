@@ -9,6 +9,7 @@ export type FirewallOptions = {
   dialect?: Dialect;
   allowHosts?: readonly string[];
   home?: string;
+  guard?: { dir: string; port: string; allow?: string[] };
   lift?: (hit: LiftHit) => boolean;
 };
 export type Verdict = { allow: true } | { allow: false; rule: string; reason: string; segment: string };
@@ -17,8 +18,8 @@ export type LiftHit = { rule: string; reason: string; name: string; args: readon
 type Word = { t: "w"; text: string; raw: string; quoted: boolean; dynamic: boolean; glob: boolean };
 type Tok = Word | { t: "op"; op: string } | { t: "re"; op: string; dup: boolean };
 type Lexed = { toks: Tok[]; subs: string[]; bodies: string[]; end: number };
-type Simple = { words: Word[]; redirs: Word[]; pipe: number; pid: number; call: boolean };
-type Ctx = { dialect: Dialect; depth: number; cwd: string | null; ws: string; win: boolean; home: string; hosts: string[]; tmp: string[]; lift?: (hit: LiftHit) => boolean };
+type Simple = { words: Word[]; redirs: Word[]; inputs: Word[]; pipe: number; pid: number; call: boolean };
+type Ctx = { dialect: Dialect; depth: number; cwd: string | null; ws: string; win: boolean; home: string; hosts: string[]; tmp: string[]; guard?: { dirs: string[]; ws: string[]; allow: string[]; port: string }; lift?: (hit: LiftHit) => boolean };
 type K = { name: string; args: Word[]; a: string[]; c: Ctx; pipe: number; stdin: boolean; seg: string; sql?: string };
 
 class ParseError extends Error {}
@@ -430,13 +431,15 @@ function parse(toks: Tok[], ps: boolean): Simple[] {
   const out: Simple[] = [];
   let words: Word[] = [];
   let redirs: Word[] = [];
+  let inputs: Word[] = [];
   let pipe = 0;
   let pid = 0;
   let call = false;
   const end = () => {
-    if (words.length || redirs.length) out.push({ words, redirs, pipe, pid, call });
+    if (words.length || redirs.length || inputs.length) out.push({ words, redirs, inputs, pipe, pid, call });
     words = [];
     redirs = [];
+    inputs = [];
     call = false;
   };
   for (let k = 0; k < toks.length; k++) {
@@ -447,6 +450,7 @@ function parse(toks: Tok[], ps: boolean): Simple[] {
       if (nx?.t === "w") {
         k++;
         if (!t.dup && /^(>|>>|>\||&>|&>>)$/.test(t.op)) redirs.push(nx);
+        else if (t.op === "<") inputs.push(nx);
       }
     } else if (t.op === "|" || t.op === "|&") {
       end();
@@ -515,7 +519,7 @@ function canonical(abs: string, win: boolean, follow: boolean): string {
 
 const HOME = /^(\$HOME|\$\{HOME\}|\$env:USERPROFILE|\$env:HOME|%USERPROFILE%|\$USERPROFILE)(?=$|[/\\])/i;
 
-function resolvePath(w: Word, c: Ctx, del = false): string | null {
+function resolvePath(w: Word, c: Ctx, del = false, unlinked = false): string | null {
   let t = w.text;
   let trail = false;
   let m = HOME.exec(t);
@@ -544,7 +548,7 @@ function resolvePath(w: Word, c: Ctx, del = false): string | null {
   abs = norm(abs);
   if (c.win) abs = abs.toLowerCase();
   const follow = !del || trail || t === "" || t.endsWith("/") || /(^|\/)\.{1,2}$/.test(t);
-  return canonical(abs, c.win, follow);
+  return unlinked ? abs : canonical(abs, c.win, follow);
 }
 
 const inside = (p: string, c: Ctx) => p === c.ws || p.startsWith(c.ws.endsWith("/") ? c.ws : c.ws + "/");
@@ -557,6 +561,62 @@ function wcheck(w: Word, c: Ctx): string | null {
   return inside(p, c) || c.tmp.some((t) => p === t || p.startsWith(t + "/")) ? null : `${w.raw} is outside the workspace`;
 }
 
+
+const under = (p: string, dirs: string[]) => dirs.some((x) => p === x || p.startsWith(x.endsWith("/") ? x : x + "/"));
+
+// A sandbox lies inside the guarded folder, so the workspace wins, also before its links are followed.
+function guarded(abs: string, c: Ctx): boolean {
+  const g = c.guard!;
+  const real = canonical(abs, c.win, true);
+  if (under(abs, g.ws) || under(real, [...g.ws, ...g.allow])) return false;
+  return under(abs, g.dirs) || under(real, g.dirs);
+}
+
+function guardedWord(s: Simple, c: Ctx): Word | undefined {
+  return [...s.words, ...s.redirs, ...s.inputs].find((w) => {
+    const eq = w.text.indexOf("=");
+    return [w.text, eq < 0 ? "" : w.text.slice(eq + 1)]
+      .flatMap((t) => (c.dialect === "powershell" && !w.quoted ? t.split(",") : [t]))
+      .some((part) => {
+        let text = part.replace(/^@/, "").replace(/^\$(PWD|\{PWD\})(?=$|[/\\])/i, ".");
+        if (c.dialect === "powershell") text = text.replace(/^-\w+:/, "");
+        if (!w.quoted) text = text.replace(/(?<!\$)\{.*$/, "");
+        const p = text ? resolvePath({ ...w, text }, c, false, true) : null;
+        return p !== null && guarded(p, c);
+      });
+  });
+}
+
+// Inline code hides paths from the word check, so the folder is also looked for as text.
+function guardedText(command: string, c: Ctx): boolean {
+  let t = command.replace(/[\\/]+/g, "/");
+  if (c.win) t = t.toLowerCase();
+  return c.guard!.dirs.some((dir) => {
+    for (let i = t.indexOf(dir); i >= 0; i = t.indexOf(dir, i + 1)) {
+      const tail = /^[^\s'"`;|&<>(),]*/.exec(t.slice(i + dir.length))![0];
+      if (!/^\.?[\w~-]/.test(tail) && guarded(norm(dir + tail), c)) return true;
+    }
+    return false;
+  });
+}
+
+const EXEC_KEY = /^core\.(sshCommand|fsmonitor|hooksPath|pager|editor)$/i;
+const execKey = (key: string, value: string) => EXEC_KEY.test(key) || (/^alias\./i.test(key) && value.startsWith("!"));
+
+function configWrite(r: string[]): boolean {
+  const pos: string[] = [];
+  let op = "";
+  for (let i = 0; i < r.length; i++) {
+    if (/^(-f|--file|--type|--default|--comment|--value|--blob)$/.test(r[i])) i++;
+    else if (r[i][0] !== "-") pos.push(r[i]);
+    else if (/^(-l|--list|--get(-all|-regexp|-urlmatch|-color|-colorbool)?)$/.test(r[i])) return false;
+    else if (/^--(add|replace-all|unset|unset-all)$/.test(r[i])) op = r[i];
+  }
+  if (pos[0] === "get" || pos[0] === "list") return false;
+  if (pos[0] === "set" || pos[0] === "unset") op = pos.shift()!;
+  const [key = "", value = ""] = pos;
+  return (op !== "" || pos.length > 1) && execKey(key, value);
+}
 
 const LOCAL = new Set(["localhost", "127.0.0.1", "::1", "[::1]", "0.0.0.0"]);
 const okHost = (h: string, c: Ctx) => LOCAL.has(h) || c.hosts.some((a) => h === a || h.endsWith("." + a));
@@ -690,7 +750,8 @@ function gitRule(k: K): Verdict | undefined {
     if (a[i].text === "-C") i++;
     else if (a[i].text === "-c") {
       const v = a[++i]?.text ?? "";
-      if (/^(alias\.[^=]+=!|core\.(sshCommand|fsmonitor|hooksPath|pager|editor)=)/i.test(v)) return d(k, "git-config-exec", `git -c ${v} can run commands`);
+      const [key, ...value] = v.split("=");
+      if (value.length && execKey(key, value.join("="))) return d(k, "git-config-exec", `git -c ${v} can run commands`);
     }
   }
   const sub = a[i]?.text;
@@ -701,6 +762,7 @@ function gitRule(k: K): Verdict | undefined {
   const bad = (m: string) => d(k, "git-destructive", `git ${sub}: ${m}`);
   switch (sub) {
     case "push": return bad("publishes work");
+    case "config": if (configWrite(r)) return d(k, "git-config-exec", "git config sets a key that can run commands"); break;
     case "reset": if (has("--hard", "--merge", "--keep")) return bad("discards changes"); break;
     case "clean": if (short("f") || has("--force")) return bad("deletes untracked files"); break;
     case "checkout": if (has("-f", "--force") || r.some(all)) return bad("overwrites working tree"); break;
@@ -860,9 +922,40 @@ function clientHosts(name: string, args: Word[]): { hosts: string[]; why?: strin
   return { hosts, why };
 }
 
+// A local address on the guarded port, with any path but /mcp.
+function apiAddress(x: string, c: Ctx, open: boolean): boolean {
+  const s = x.replace(SCHEME, "");
+  const cut = s.search(/[/?#]/);
+  const auth = cut < 0 ? s : s.slice(0, cut);
+  const m = /^(\[[0-9a-f:.]+\]|[a-z0-9._-]*)(?::(\d*))?$/i.exec(auth.slice(auth.lastIndexOf("@") + 1));
+  if (!m || !(m[1] ? LOCAL.has(m[1].toLowerCase()) : m[2] !== undefined)) return false;
+  if (Number(m[2] || (/^https:/i.test(x) ? 443 : 80)) !== Number(c.guard!.port)) return false;
+  const rest = cut < 0 ? "/" : s.slice(cut).split(/[?#]/)[0];
+  const p = new URL("http://h/" + rest.replace(/^\//, "")).pathname;
+  return !open || /[{[$`]/.test(rest) || !/^\/mcp($|\/)/.test(p);
+}
+
+function apiCall({ name, a, c }: K): boolean {
+  const { port } = c.guard!;
+  if (/^(nc|ncat|netcat|telnet)$/.test(name)) return a.includes(port) && a.some((x) => LOCAL.has(x.toLowerCase()));
+  const open = !a.some((x) => x.startsWith("--request-target"));
+  return a.some((x, i) => {
+    const to = a[i - 1] === "--connect-to" || x.startsWith("--connect-to=") ? /:(\[[^\]]*\]|[^:[\]=]*):(\d+)$/.exec(x)
+      : name === "socat" ? /^(?:tcp|ssl|openssl)[a-z0-9-]*:(\[[^\]]*\]|[^:,]+):(\d+)/i.exec(x) : null;
+    if (to) return to[2] === port && (to[1] === "" || LOCAL.has(to[1].toLowerCase()));
+    // Through a proxy the server gets the other URL's path.
+    const proxy = /^(-x|--(pre)?proxy)$/.test(a[i - 1] ?? "") || /^(-x|--(pre)?proxy=)/.test(x);
+    return [x, x.replace(/^(-x|--?[\w-]+[=:])/, "")].some((v) => apiAddress(v, c, open && !proxy));
+  });
+}
+
 function egressRule(k: K): Verdict | undefined {
   const { name, a } = k;
   if (!NET.has(name)) return;
+  if (k.c.guard && apiCall(k)) {
+    const v = d(k, "vibeops-api", "calls the VibeOps API; only /mcp is open");
+    if (v) return v;
+  }
   const hosts = urlHosts(a);
   if (PSC.has(name)) hosts.push(...psHosts(k.args));
   if (name in VALS) {
@@ -1193,6 +1286,13 @@ function run(command: string, c: Ctx): Verdict {
   if (c.depth > 6) return deny("nesting-too-deep", "commands are nested too deeply", command.trim());
   if (/:\(\)\s*\{\s*:\s*\|\s*:\s*&\s*\}\s*;\s*:/.test(command)) return deny("system", "fork bomb", command.trim());
   if (/\[(System\.)?IO\.(Directory|File)\]::(Delete|Move|WriteAll)/i.test(command)) return deny("system", "direct .NET file deletion or write", command.trim());
+  if (c.dialect === "powershell" && /\bNet\.(WebClient|Http\.HttpClient|WebRequest)\b/i.test(command)) {
+    const host = urlHosts([command.replace(/['"`(),;{}|]/g, " ")]).find((h) => !okHost(h, c));
+    if (host) return deny("egress", `network access to non-allowed host ${host}`, command.trim());
+    if (c.guard && (command.match(/https?:\/\/[^\s'"`(),;{}|<>]+/gi) ?? []).some((u) => apiAddress(u, c, true)))
+      return deny("vibeops-api", "calls the VibeOps API; only /mcp is open", command.trim());
+  }
+  if (c.guard && guardedText(command, c)) return deny("vibeops-home", "names a path in the VibeOps folder", command.trim());
   const lx = lex(command, c.dialect === "powershell");
   for (const s of lx.subs) {
     const v = run(s, { ...c, depth: c.depth + 1 });
@@ -1208,6 +1308,8 @@ function run(command: string, c: Ctx): Verdict {
     return has ? [...g.flatMap((s) => s.words.map((x) => x.text)), ...lx.bodies].join(" ") : undefined;
   };
   for (const s of list) {
+    const hidden = c.guard && guardedWord(s, c);
+    if (hidden) return deny("vibeops-home", `names a path in the VibeOps folder: ${hidden.raw}`, seg(s.words));
     for (const r of s.redirs) {
       const bad = wcheck(r, c);
       if (bad) return deny("write-outside", `redirect: ${bad}`, seg(s.words) + " > " + r.raw);
@@ -1222,7 +1324,10 @@ export function checkCommand(command: string, opts: FirewallOptions): Verdict {
   try {
     const win = /^[A-Za-z]:/.test(opts.workspace);
     const lower = (p: string) => (win ? p.toLowerCase() : p);
-    const fix = (p: string) => canonical(lower(norm(win ? p.replace(/\\/g, "/") : p)), win, true);
+    const given = (p: string) => lower(norm(win ? p.replace(/\\/g, "/") : p));
+    const fix = (p: string) => canonical(given(p), win, true);
+    // A junction and its target are two names for one folder.
+    const names = (p: string) => [...new Set([given(p), fix(p)])];
     const ws = fix(opts.workspace);
     const tmp = [fix(os.tmpdir()), "/tmp"];
     if (!win) tmp.push(canonical("/tmp", false, true));
@@ -1235,6 +1340,12 @@ export function checkCommand(command: string, opts: FirewallOptions): Verdict {
       home: fix(opts.home ?? os.homedir()),
       hosts: (opts.allowHosts ?? []).map((h) => h.toLowerCase()),
       tmp,
+      guard: opts.guard && {
+        port: opts.guard.port,
+        dirs: names(opts.guard.dir),
+        ws: names(opts.workspace),
+        allow: (opts.guard.allow ?? []).flatMap(names),
+      },
       lift: opts.lift,
     });
   } catch (e) {

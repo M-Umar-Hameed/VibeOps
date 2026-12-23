@@ -1,7 +1,7 @@
 import { mkdtempSync, mkdirSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { describe, it, expect, vi } from "vitest";
+import { describe, it, expect, vi, beforeAll, afterAll } from "vitest";
 import { checkToolPermission, runAgentSdk, hasCredentials, buildSdkOptions, sdkEnv, riskHook } from "../src/relay/invoke-sdk.js";
 
 describe("checkToolPermission", () => {
@@ -186,5 +186,54 @@ describe("sdkEnv", () => {
       if (saved.home === undefined) delete process.env.VIBEOPS_HOME; else process.env.VIBEOPS_HOME = saved.home;
       if (saved.db === undefined) delete process.env.DATABASE_URL; else process.env.DATABASE_URL = saved.db;
     }
+  });
+});
+
+describe("VibeOps folder reads", () => {
+  const saved = process.env.VIBEOPS_GUARD_HOME;
+  const root = mkdtempSync(join(tmpdir(), "sdk-guard-"));
+  const dir = join(root, ".vibeops");
+  const sandbox = join(dir, "sandbox", "t1");
+  const secret = join(dir, "credentials.json");
+  mkdirSync(sandbox, { recursive: true });
+  mkdirSync(join(dir, "attachments"), { recursive: true });
+  writeFileSync(secret, "x");
+
+  beforeAll(() => { process.env.VIBEOPS_GUARD_HOME = dir; });
+  afterAll(() => {
+    if (saved === undefined) delete process.env.VIBEOPS_GUARD_HOME;
+    else process.env.VIBEOPS_GUARD_HOME = saved;
+    rmSync(root, { recursive: true, force: true });
+  });
+
+  const read = (tool: string, input: Record<string, unknown>) => checkToolPermission(tool, input, sandbox).behavior;
+
+  it("denies reads of guarded paths", () => {
+    const marks: string[] = [];
+    const r = checkToolPermission("Read", { file_path: secret }, sandbox, (c) => marks.push(c));
+    expect(r).toEqual({ behavior: "deny", message: `reading the VibeOps folder is not permitted: ${secret}` });
+    expect(marks.join("")).toContain("[forge: permission-denied Read");
+    expect(read("Read", { file_path: "../../credentials.json" })).toBe("deny");
+    expect(read("Grep", { path: dir })).toBe("deny");
+    expect(read("Glob", { pattern: dir.replace(/\\/g, "/") + "/**/*.json" })).toBe("deny");
+    expect(read("Glob", { pattern: "../../*.json" })).toBe("deny");
+    expect(read("Glob", { pattern: "*", path: dir })).toBe("deny");
+    if (process.platform === "win32") expect(read("Read", { file_path: secret.toUpperCase() })).toBe("deny");
+  });
+
+  it("allows the sandbox, attachments and other files", () => {
+    expect(read("Read", { file_path: join(sandbox, "a.ts") })).toBe("allow");
+    expect(read("Read", { file_path: join(dir, "attachments", "e.png") })).toBe("allow");
+    expect(read("Read", { file_path: "/etc/hosts" })).toBe("allow");
+    expect(read("Grep", {})).toBe("allow");
+    expect(read("Glob", { pattern: "**/*.ts" })).toBe("allow");
+  });
+
+  it("denies through the PreToolUse hook as well", async () => {
+    const hooks = buildSdkOptions({}, sandbox, false, []).hooks.PreToolUse;
+    const hook = hooks.find((h) => h.matcher === "Read|Grep|Glob")!.hooks[0];
+    const call = (file_path: string) => hook({ tool_name: "Read", tool_input: { file_path } } as never, undefined, { signal: new AbortController().signal });
+    expect(await call(secret)).toMatchObject({ hookSpecificOutput: { permissionDecision: "deny" } });
+    expect(await call(join(sandbox, "a.ts"))).toEqual({});
   });
 });

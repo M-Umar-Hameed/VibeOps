@@ -43,6 +43,7 @@ Member (any valid key):
 Prompt injection via untrusted text (ticket bodies, synced comments, RAG knowledge chunks, session transcripts) concatenated into plan/work/review/council prompts is the primary injection surface here, not SQLi (parameterized queries throughout via drizzle).
 
 ## Defenses in place
+- Command firewall for AI workers (`src/relay/firewall.ts`): a worker command may not name a path in the VibeOps folder outside its sandbox and the attachments, or call the local API except `/mcp`. It reads command text only, so a path built at run time or a search of a parent folder gets past it; it is not an OS sandbox.
 - Arg-vector `spawn` for git, relay agents and project setup (`src/relay/invoke.ts:270-273`, `src/forge/sandbox.ts:173`, `src/services/projects.ts:107`). Exception: forge checks run with `shell: true` (`src/forge/checks.ts:72`). Their commands come from the `forge.checks` setting, which only an admin key can write (`src/api/app.ts:347`, `564`).
 - Fail-closed, line-anchored, last-match `VERDICT`/`VERIFICATION` parsing (`src/relay/prompts.ts`);
 - Admin-authored-only gate on both the promote path (`src/api/forge-routes.ts` `lastVerdict()`) and the close-with-verification path (`src/services/tickets.ts`);

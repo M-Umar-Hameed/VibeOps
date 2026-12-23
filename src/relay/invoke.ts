@@ -13,6 +13,7 @@ import { withAgyHook, needsAgyHook } from "../forge/agy-hook.js";
 import { registerEnvSecrets } from "../forge/redact.js";
 import { chooseAccount, allExhaustedResult, settleAccountResult, laneKind } from "./accounts.js";
 import { parseUsageJson } from "./usage-json.js";
+import { guard } from "./risk.js";
 
 const OUTPUT_CAP = 100_000;
 const DEFAULT_TIMEOUT_MS = 30 * 60_000;
@@ -235,12 +236,15 @@ async function runAgentInner(
     childEnv = { ...(childEnv ?? baseEnv), ENABLE_PROMPT_CACHING_1H: "1" };
   }
   const workerTestHome = join(tmpdir(), `vibeops-worker-home-${randomUUID()}`);
+  const guarded = guard();
   childEnv = {
     ...(childEnv ?? baseEnv),
     [ALLOW_COMMAND_ENV]: (agent.liftedRules ?? []).join(","),
     VIBEOPS_TEST_EMBEDDED: childEnv?.VIBEOPS_TEST_EMBEDDED ?? process.env.VIBEOPS_TEST_EMBEDDED ?? "1",
     // Only the lane's own env may point a worker at a real home or database; the server's must never leak in.
     VIBEOPS_HOME: (agent.env?.VIBEOPS_HOME ? childEnv?.VIBEOPS_HOME : undefined) ?? workerTestHome,
+    VIBEOPS_GUARD_HOME: guarded.dir,
+    VIBEOPS_GUARD_PORT: guarded.port,
   };
   if (!agent.env?.DATABASE_URL) delete childEnv.DATABASE_URL;
 

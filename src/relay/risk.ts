@@ -1,4 +1,6 @@
 import { existsSync } from "node:fs";
+import { join } from "node:path";
+import { vibeopsHome } from "../runtime/home.js";
 import { checkCommand, type Dialect, type LiftHit } from "./firewall.js";
 
 export type RiskHit = { id: string; reason: string };
@@ -8,6 +10,16 @@ type Rule = {
   reason: string;
   globs: string[] | ((drives: readonly string[]) => string[]);
 };
+
+// The folder workers may not read and the port of the API beside it. A hook process gets both from invoke.ts.
+export function guard() {
+  const dir = process.env.VIBEOPS_GUARD_HOME || join(vibeopsHome(), ".vibeops");
+  return {
+    dir,
+    port: process.env.VIBEOPS_GUARD_PORT || process.env.PORT || "8787",
+    allow: [process.env.VIBEOPS_ATTACHMENTS_DIR || join(dir, "attachments")],
+  };
+}
 
 const RM_FLAGS = ["-r", "-R", "-rf", "-fr", "-Rf"];
 const RM_TARGETS = ["/", "~", "..", "$HOME"];
@@ -79,7 +91,7 @@ export function commandRisk(cmd: string, workdir: string, lifted: readonly strin
   let last: LiftHit | undefined;
   try {
     const v = checkCommand(cmd, {
-      workspace: workdir, dialect,
+      workspace: workdir, dialect, guard: guard(),
       lift: (h) => {
         const id = legacyId(h, cmd);
         if (id !== undefined && skip.has(id)) return true;

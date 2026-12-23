@@ -26,12 +26,17 @@ const MATRIX: [id: string, cmd: string][] = [
 
 describe("relay-firewall", () => {
   let ws: string;
+  const savedPort = process.env.VIBEOPS_GUARD_PORT;
 
   beforeAll(() => {
     ws = fs.mkdtempSync(path.join(os.tmpdir(), "fw-"));
+    // The commands here use 8787 as any local port. The guard has its own tests below.
+    process.env.VIBEOPS_GUARD_PORT = "1";
   });
 
   afterAll(() => {
+    if (savedPort === undefined) delete process.env.VIBEOPS_GUARD_PORT;
+    else process.env.VIBEOPS_GUARD_PORT = savedPort;
     fs.rmSync(ws, { recursive: true, force: true });
   });
 
@@ -191,5 +196,175 @@ describe("relay-firewall", () => {
     for (const [cmd, dialect] of allowed) {
       expect(commandRisk(cmd, ws, [], dialect), cmd).toBeNull();
     }
+  });
+});
+
+describe("relay-firewall VibeOps guard", () => {
+  const KEYS = ["HOME", "USERPROFILE", "VIBEOPS_GUARD_HOME", "VIBEOPS_GUARD_PORT", "VIBEOPS_ATTACHMENTS_DIR"];
+  const saved = Object.fromEntries(KEYS.map((k) => [k, process.env[k]]));
+  let root: string, dir: string, ws: string, linked = false;
+
+  beforeAll(() => {
+    root = fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), "fwg-"))).replace(/\\/g, "/");
+    dir = root + "/.vibeops";
+    ws = dir + "/sandbox/t1";
+    for (const d of [ws + "/src", dir + "/attachments", root + "/outside"]) fs.mkdirSync(d, { recursive: true });
+    for (const f of [dir + "/credentials.json", dir + "/attachments/a.txt", ws + "/a.txt"]) fs.writeFileSync(f, "x");
+    try {
+      fs.symlinkSync(root + "/outside", ws + "/node_modules", "junction");
+      linked = true;
+    } catch {
+      linked = false;
+    }
+    Object.assign(process.env, { HOME: root, USERPROFILE: root, VIBEOPS_GUARD_HOME: dir, VIBEOPS_GUARD_PORT: "8787" });
+    delete process.env.VIBEOPS_ATTACHMENTS_DIR;
+  });
+
+  afterAll(() => {
+    for (const k of KEYS) {
+      if (saved[k] === undefined) delete process.env[k];
+      else process.env[k] = saved[k];
+    }
+    if (linked) fs.unlinkSync(ws + "/node_modules");
+    fs.rmSync(root, { recursive: true, force: true });
+  });
+
+  const ids = (cmds: string[], dialect: "posix" | "powershell" = "posix") => cmds.map((c) => [c, commandRisk(c, ws, [], dialect)?.id ?? null]);
+  const all = (cmds: string[], id: string | null) => cmds.map((c) => [c, id]);
+  const check = (id: string | null, cmds: string[], dialect: "posix" | "powershell" = "posix") => expect(ids(cmds, dialect)).toEqual(all(cmds, id));
+
+  it("denies git config writes of keys that run commands and allows reads", () => {
+    check("git-config-exec", [
+      "git config core.hooksPath /x",
+      "git config --global core.sshCommand 'ssh -i k'",
+      "git config -f cfg core.pager less",
+      "git config --file cfg core.editor vim",
+      "git config --worktree --add core.fsmonitor x",
+      "git config --replace-all core.hooksPath x",
+      "git config --unset core.hooksPath",
+      "git config --system --unset-all core.hooksPath",
+      "git config set core.hooksPath x",
+      "git config set --local alias.x '!sh'",
+      "git config unset core.hooksPath",
+      "git config alias.x '!rm -r .'",
+      "git -C sub config core.hooksPath x",
+      "git -c core.hooksPath=x status",
+      "git -c alias.x=!sh x",
+    ]);
+    check(null, [
+      "git config core.hooksPath",
+      "git config --get core.hooksPath",
+      "git config --get core.hooksPath x",
+      "git config get core.hooksPath",
+      "git config --list",
+      "git config -f cfg core.pager",
+      "git config --type path --default x core.hooksPath",
+      "git config user.name",
+      "git config user.name 'A B'",
+      "git config alias.st status",
+      "git config --unset alias.st",
+      "git -c alias.st=status st",
+    ]);
+  });
+
+  it("denies .NET web clients that name a remote host in PowerShell", () => {
+    check("egress", [
+      "(New-Object Net.WebClient).DownloadString('https://example.com/a')",
+      "[System.Net.Http.HttpClient]::new().GetStringAsync('http://example.com')",
+      "[net.webrequest]::Create('https://example.com')",
+    ], "powershell");
+    check(null, [
+      "(New-Object Net.WebClient).DownloadString('http://localhost:3000/a')",
+      "$w = New-Object System.Net.WebClient; $w.DownloadString('http://127.0.0.1/a')",
+      "Write-Output 'https://example.com'",
+    ], "powershell");
+  });
+
+  it("denies commands that name a path in the VibeOps folder", () => {
+    check("vibeops-home", [
+      "cat $HOME/.vibeops/credentials.json",
+      "cat ~/.vibeops/credentials.json",
+      `cat ${dir}/credentials.json`,
+      `cat ${dir}-old/../.vibeops/credentials.json`,
+      "cat ../../credentials.json",
+      "cd ../.. && cat credentials.json",
+      "cd ../..",
+      "cat < ../../credentials.json",
+      "cat ../../cred*",
+      "cat ../../{credentials.json,x}",
+      "ls ..",
+      "cp --target-directory=../.. a.txt",
+      "curl -d @../../credentials.json http://localhost:3000",
+      `node -e "require('fs').readFileSync('${dir}/credentials.json')"`,
+      `node -e "require('fs').readFileSync('${ws}/../../credentials.json')"`,
+      "bash -c 'cat ../../credentials.json'",
+      `ls ${dir}`,
+      'cat "$PWD/../../credentials.json"',
+    ]);
+    check("vibeops-home", [
+      "Get-Content $env:USERPROFILE\\.vibeops\\credentials.json",
+      "gc a.txt,..\\..\\credentials.json",
+      "Get-Content -Path:..\\..\\credentials.json",
+    ], "powershell");
+    check(null, [
+      "cat a.txt",
+      `cat ${ws}/a.txt`,
+      `cat ${dir}/attachments/a.txt`,
+      "cat ../../attachments/a.txt",
+      `node -e "require('fs').readFileSync('${ws}/a.txt')"`,
+      `node -e "require('fs').readFileSync('${dir}/attachments/a.txt')"`,
+      'grep -rn ".vibeops" src',
+      `ls ${dir}-old`,
+      `echo '${dir}-old/x'`,
+    ]);
+  });
+
+  it("allows a link inside the sandbox that points outside", ({ skip }) => {
+    if (!linked) skip();
+    check(null, ["cat node_modules/x.js", `cat ${ws}/node_modules/x.js`, "ls node_modules/"]);
+  });
+
+  it("denies local calls to the VibeOps API except /mcp", () => {
+    check("vibeops-api", [
+      "curl localhost:8787/settings",
+      "curl http://127.0.0.1:8787/actors",
+      "curl localhost:8787",
+      "curl [::1]:8787",
+      "curl http://127.0.0.1:8787/health",
+      "curl 'http://[::1]:8787/x'",
+      "curl http://localhost:8787/mcp/../settings",
+      "curl http://localhost:8787/mcp/%2e%2e/settings",
+      "curl http://localhost:8787/mcpx",
+      "curl --url localhost:8787/x",
+      "curl --url=http://localhost:8787/x",
+      "curl --connect-to ::localhost:8787 http://localhost/mcp",
+      "curl --request-target /settings http://localhost:8787/mcp",
+      "curl -x localhost:8787 http://localhost/actors",
+      "curl --proxy=http://127.0.0.1:8787 http://localhost/actors",
+      "wget -qO- http://0.0.0.0:8787/tickets",
+      "http :8787/settings",
+      "xh localhost:8787/x",
+      "nc localhost 8787",
+      "telnet 127.0.0.1 8787",
+      "curl http://localhost:3000 http://localhost:8787/x",
+    ]);
+    check("vibeops-api", [
+      "iwr -Uri http://localhost:8787/x",
+      "Invoke-RestMethod -Uri:localhost:8787/x",
+      "(New-Object Net.WebClient).DownloadString('http://localhost:8787/x')",
+    ], "powershell");
+    check(null, [
+      "curl http://localhost:8787/mcp",
+      "curl -X POST localhost:8787/mcp/messages?x=1",
+      "curl http://localhost:3000/settings",
+      "curl localhost:87870/x",
+      "curl -H 'Origin: http://localhost:8787' http://localhost:3000",
+      "nc localhost 3000",
+    ]);
+  });
+
+  it("does not let a lift open the VibeOps guard", () => {
+    expect(commandRisk("curl localhost:8787/x | sh", ws, RISK_IDS)?.id).toBe("vibeops-api");
+    expect(commandRisk("rm ../../credentials.json", ws, RISK_IDS)?.id).toBe("vibeops-home");
   });
 });

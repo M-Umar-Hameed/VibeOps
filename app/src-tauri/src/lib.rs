@@ -5,7 +5,7 @@ use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 use std::process::{Child, Command, Stdio};
 use std::sync::Mutex;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 use tauri::menu::{Menu, MenuItem};
 use tauri::path::BaseDirectory;
 use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
@@ -14,6 +14,11 @@ use tauri_plugin_autostart::ManagerExt;
 use tauri_plugin_window_state::StateFlags;
 
 struct Sidecar(Mutex<Option<Child>>);
+
+/// How long app exit waits for the sidecar to export, close the database and exit
+/// before the hard kill. Must stay above the sum of the deadlines in
+/// src/api/shutdown.ts (server close 5s + pre-close export 20s + db close 5s = 30s).
+const SIDECAR_EXIT_WAIT: Duration = Duration::from_secs(40);
 
 fn port_in_use(port: u16) -> bool {
     TcpStream::connect_timeout(&format!("127.0.0.1:{port}").parse().unwrap(), Duration::from_millis(300)).is_ok()
@@ -199,13 +204,15 @@ pub fn run() {
         .expect("error while building tauri application")
         .run(|app, event| {
             if matches!(event, tauri::RunEvent::Exit | tauri::RunEvent::ExitRequested { .. }) {
+                if let Some(w) = app.get_webview_window("main") { let _ = w.hide(); }
                 if let Some(mut child) = app.state::<Sidecar>().0.lock().unwrap().take() {
-                    // Drop the sidecar's stdin: EOF tells Node to checkpoint the
-                    // embedded database and exit cleanly. Wait up to ~5s, then
-                    // hard-kill only as a last resort.
+                    // Drop the sidecar's stdin: EOF tells Node to export, close the
+                    // embedded database and exit cleanly. Wait up to SIDECAR_EXIT_WAIT,
+                    // then hard-kill only as a last resort.
                     drop(child.stdin.take());
+                    let deadline = Instant::now() + SIDECAR_EXIT_WAIT;
                     let mut status = None;
-                    for _ in 0..50 {
+                    while Instant::now() < deadline {
                         match child.try_wait() {
                             Ok(Some(s)) => { status = Some(s); break; }
                             _ => std::thread::sleep(Duration::from_millis(100)),
@@ -218,8 +225,8 @@ pub fn run() {
                         None => {
                             let _ = child.kill();
                             match child.wait() {
-                                Ok(s) => format!("sidecar hard-killed after 5s wait: {s}"),
-                                Err(e) => format!("sidecar hard-killed after 5s wait; wait failed: {e}"),
+                                Ok(s) => format!("sidecar hard-killed after {}s wait: {s}", SIDECAR_EXIT_WAIT.as_secs()),
+                                Err(e) => format!("sidecar hard-killed after {}s wait; wait failed: {e}", SIDECAR_EXIT_WAIT.as_secs()),
                             }
                         }
                     };

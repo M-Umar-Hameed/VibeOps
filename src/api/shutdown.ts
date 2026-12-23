@@ -6,16 +6,21 @@ import { releasePollers } from "../browser/channel.js";
 // Single idempotent shutdown: stop accepting connections, checkpoint the DB by
 // closing it, then exit 0. Exposed as a factory so it can be unit-tested without
 // real signals.
-// A hung server close or closeDb must never trap the process. Bound both: 5s
-// (matches the sql.end timeout; a clean PGlite checkpoint is sub-second). Hit
-// deadline on server close -> log, proceed anyway. Hit deadline or close error
-// on db close -> log, exit 1 anyway. Clean -> exit 0.
+// A hung server close, pre-close export or closeDb must never trap the process.
+// Bound each: server close 5s (matches the sql.end timeout; a clean PGlite
+// checkpoint is sub-second), pre-close export 20s (a logical export can take
+// minutes on a large database; past the deadline it is skipped and the
+// database is closed anyway), db close 5s. Hit deadline on server close -> log,
+// proceed anyway. Hit deadline or close error on db close -> log, exit 1 anyway.
+// Clean -> exit 0. The desktop shell's SIDECAR_EXIT_WAIT (app/src-tauri/src/lib.rs)
+// must stay above the sum of these deadlines (5s + 20s + 5s).
 const CLOSE_DEADLINE_MS = 5000;
+const BEFORE_CLOSE_DEADLINE_MS = 20000;
 
-// Race p against CLOSE_DEADLINE_MS; resolves "timeout" on deadline, clears its timer either way.
-async function withDeadline<T>(p: Promise<T>): Promise<T | "timeout"> {
+// Race p against ms (default CLOSE_DEADLINE_MS); resolves "timeout" on deadline, clears its timer either way.
+async function withDeadline<T>(p: Promise<T>, ms = CLOSE_DEADLINE_MS): Promise<T | "timeout"> {
   let timer: ReturnType<typeof setTimeout> | undefined;
-  const deadline = new Promise<"timeout">((r) => { timer = setTimeout(() => r("timeout"), CLOSE_DEADLINE_MS); });
+  const deadline = new Promise<"timeout">((r) => { timer = setTimeout(() => r("timeout"), ms); });
   try { return await Promise.race([p, deadline]); }
   finally { clearTimeout(timer); }
 }
@@ -39,8 +44,13 @@ export function makeShutdown(server: ServerType, closeDb: () => Promise<void>, o
     }
     clearTimeout(grace);
     if (onBeforeClose) {
-      try { await onBeforeClose(); }
-      catch (e) { console.warn(`pre-close backup failed: ${(e as Error).message}`); }
+      // A dump still running past the deadline is abandoned; its late rejection
+      // (db closed under it) is absorbed by withDeadline's Promise.race.
+      try {
+        if (await withDeadline(onBeforeClose(), BEFORE_CLOSE_DEADLINE_MS) === "timeout") {
+          console.error(`pre-close export exceeded ${BEFORE_CLOSE_DEADLINE_MS}ms deadline; skipped, closing database anyway`);
+        }
+      } catch (e) { console.warn(`pre-close backup failed: ${(e as Error).message}`); }
     }
     let code = 0;
     try {

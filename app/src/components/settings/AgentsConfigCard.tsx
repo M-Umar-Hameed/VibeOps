@@ -227,6 +227,7 @@ function AgentEditor({ agent, queryClient }: { agent: AgentConfig; queryClient: 
                 </select>
                 <select 
                   value={m.tier} 
+                  aria-label={`Tier for model ${idx + 1} of ${agent.name}`}
                   onChange={e => updateModel(idx, "tier", e.target.value)}
                   className="bg-surface-container-highest border border-white/10 rounded px-2 py-1 text-sm text-on-surface focus:outline-none focus-visible:ring-1 focus-visible:ring-primary-fixed-dim focus:border-primary"
                 >
@@ -236,6 +237,7 @@ function AgentEditor({ agent, queryClient }: { agent: AgentConfig; queryClient: 
                 </select>
                 <select 
                   value={m.quality} 
+                  aria-label={`Quality for model ${idx + 1} of ${agent.name}`}
                   onChange={e => updateModel(idx, "quality", parseInt(e.target.value))}
                   className="bg-surface-container-highest border border-white/10 rounded px-2 py-1 text-sm text-on-surface focus:outline-none focus-visible:ring-1 focus-visible:ring-primary-fixed-dim focus:border-primary"
                 >

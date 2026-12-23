@@ -91,7 +91,7 @@ export const RunStatusPane = memo(function RunStatusPane({
                 ) : checks.map((ck) => (
                   <span
                     key={ck.command}
-                    className={`px-2 py-0.5 rounded text-[10px] font-code-label uppercase ${ck.code === 0 ? "bg-green-500/20 text-green-400" : "bg-red-500/20 text-red-400"}`}
+                    className={`px-2 py-0.5 rounded text-[11px] font-code-label uppercase ${ck.code === 0 ? "bg-green-500/20 text-green-400" : "bg-red-500/20 text-red-400"}`}
                   >
                     {ck.command} {ck.code === 0 ? "pass" : "fail"}
                   </span>
@@ -140,7 +140,7 @@ export const RunStatusPane = memo(function RunStatusPane({
                 <span className="text-green-400">+{sandboxActivity.totalAdditions ?? 0}</span>{" "}
                 <span className="text-red-400">-{sandboxActivity.totalDeletions ?? 0}</span>
               </span>
-              <span className="px-2 py-1 bg-surface-container border border-white/10 rounded text-[10px] font-code-label text-on-surface-variant uppercase">{sandboxActivity.stage}</span>
+              <span className="px-2 py-1 bg-surface-container border border-white/10 rounded text-[11px] font-code-label text-on-surface-variant uppercase">{sandboxActivity.stage}</span>
             </div>
           </div>
           {(sandboxActivity.files ?? []).length === 0 ? (

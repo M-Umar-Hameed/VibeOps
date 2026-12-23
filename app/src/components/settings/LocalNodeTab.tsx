@@ -72,6 +72,27 @@ export function LocalNodeTab({ rejected }: { rejected: boolean }) {
         </p>
       </div>
 
+      <div className="sticky top-0 z-10 bg-background py-3 flex gap-3">
+        <button
+          className="flex-1 py-3 rounded-lg border border-white/10 font-medium text-sm text-on-surface hover:bg-surface-container-highest hover:border-white/20 transition-all flex items-center justify-center gap-2 disabled:opacity-50"
+          onClick={test}
+          disabled={testing}
+        >
+          <span className={`material-symbols-outlined text-[18px] ${testing ? 'animate-spin text-primary' : ''}`}>
+            {testing ? 'refresh' : 'wifi_tethering'}
+          </span>
+          Test Link
+        </button>
+        <button
+          className="flex-1 py-3 rounded-lg bg-primary text-on-primary font-bold text-sm hover:brightness-110 active:scale-[0.98] transition-all flex items-center justify-center gap-2 shadow-[0_0_20px_rgba(0,219,233,0.3)] hover:shadow-[0_0_25px_rgba(0,219,233,0.5)] disabled:opacity-50"
+          onClick={save}
+          disabled={saving}
+        >
+          <span className={`material-symbols-outlined text-[18px] ${saving ? "animate-spin" : ""}`}>{saving ? "refresh" : saved ? "check" : "save"}</span>
+          {saving ? "Saving..." : saved ? "Saved" : "Save Config"}
+        </button>
+      </div>
+
       {rejected && (
         <div className="bg-error-container/20 border border-error p-4 rounded-xl text-error text-sm font-code-sm mb-8 flex items-center gap-3 shadow-[0_0_15px_rgba(255,84,73,0.2)]">
           <span className="material-symbols-outlined">warning</span>
@@ -84,11 +105,12 @@ export function LocalNodeTab({ rejected }: { rejected: boolean }) {
           <div className="relative z-10 grid grid-cols-1 @3xl:grid-cols-2 gap-8">
             <div className="space-y-6">
               <div>
-                <label className="text-xs font-code-sm text-on-surface-variant/70 mb-2 block flex items-center gap-2">
+                <label htmlFor="local-node-token" className="text-xs font-code-sm text-on-surface-variant/70 mb-2 block flex items-center gap-2">
                   <span className="material-symbols-outlined text-[16px] text-primary">key</span>
                   Security Token
                 </label>
-                <input 
+                <input
+                  id="local-node-token"
                   type="password"
                   className="w-full bg-surface-container-lowest/80 border border-white/10 rounded-lg px-4 py-3 text-sm text-on-surface focus:border-primary focus:ring-1 focus:ring-primary/50 outline-none transition-all shadow-inner font-code-sm"
                   placeholder="Paste your API key here..."
@@ -98,11 +120,12 @@ export function LocalNodeTab({ rejected }: { rejected: boolean }) {
               </div>
 
               <div>
-                <label className="text-xs font-code-sm text-on-surface-variant/70 mb-2 block flex items-center gap-2">
+                <label htmlFor="local-node-url" className="text-xs font-code-sm text-on-surface-variant/70 mb-2 block flex items-center gap-2">
                   <span className="material-symbols-outlined text-[16px] text-secondary">terminal</span>
                   Node URL
                 </label>
-                <input 
+                <input
+                  id="local-node-url"
                   type="text"
                   className="w-full bg-surface-container-lowest/80 border border-white/10 rounded-lg px-4 py-3 text-sm text-on-surface focus:border-secondary focus:ring-1 focus:ring-secondary/50 outline-none transition-all shadow-inner font-code-sm"
                   placeholder="http://localhost:8787"
@@ -138,26 +161,6 @@ export function LocalNodeTab({ rejected }: { rejected: boolean }) {
                   <span className="material-symbols-outlined text-[18px]">radar</span>
                   Detect local node
                 </button>
-                <div className="flex gap-3">
-                  <button
-                    className="flex-1 py-3 rounded-lg border border-white/10 font-medium text-sm text-on-surface hover:bg-surface-container-highest hover:border-white/20 transition-all flex items-center justify-center gap-2 disabled:opacity-50"
-                    onClick={test}
-                    disabled={testing}
-                  >
-                    <span className={`material-symbols-outlined text-[18px] ${testing ? 'animate-spin text-primary' : ''}`}>
-                      {testing ? 'refresh' : 'wifi_tethering'}
-                    </span>
-                    Test Link
-                  </button>
-                  <button 
-                    className="flex-1 py-3 rounded-lg bg-primary text-on-primary font-bold text-sm hover:brightness-110 active:scale-[0.98] transition-all flex items-center justify-center gap-2 shadow-[0_0_20px_rgba(0,219,233,0.3)] hover:shadow-[0_0_25px_rgba(0,219,233,0.5)] disabled:opacity-50"
-                    onClick={save}
-                    disabled={saving}
-                  >
-                    <span className={`material-symbols-outlined text-[18px] ${saving ? "animate-spin" : ""}`}>{saving ? "refresh" : saved ? "check" : "save"}</span>
-                    {saving ? "Saving..." : saved ? "Saved" : "Save Config"}
-                  </button>
-                </div>
               </div>
             </div>
           </div>

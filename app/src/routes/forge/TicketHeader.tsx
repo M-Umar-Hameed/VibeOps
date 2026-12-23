@@ -38,9 +38,9 @@ export function TicketHeader({ selectedTicket, runActiveForTicket, onTicketUpdat
         <div className="text-xs text-on-surface-variant font-code-sm mt-1">Ticket ID: {selectedTicket.id}</div>
       </div>
       <div className="flex items-center gap-2 shrink-0">
-        {statusError && <span className="text-error text-[10px]">{statusError}</span>}
+        {statusError && <span className="text-error text-[11px]">{statusError}</span>}
         {(selectedTicket.status === "planned" || selectedTicket.status === "review") ? (
-          <span className="px-2 py-0.5 rounded border font-code-sm text-[10px] uppercase tracking-wider border-secondary/30 bg-secondary/10 text-secondary">
+          <span className="px-2 py-0.5 rounded border font-code-sm text-[11px] uppercase tracking-wider border-secondary/30 bg-secondary/10 text-secondary">
             {selectedTicket.status}
           </span>
         ) : (

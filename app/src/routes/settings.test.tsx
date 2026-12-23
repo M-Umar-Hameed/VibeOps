@@ -10,6 +10,14 @@ const withClient = (ui: React.ReactElement) => (
 vi.mock("../lib/api.js", () => ({ api: { get: vi.fn(async () => []), post: vi.fn(async () => ({})), patch: vi.fn(async () => ({})), del: vi.fn(async () => ({})) } }));
 vi.mock("../api/projects.js", () => ({ projects: { list: vi.fn(async () => []) } }));
 vi.mock("../settings.js", () => ({ getSettings: vi.fn(async () => ({ baseUrl: "", apiKey: "" })), saveSettings: vi.fn(async () => {}), detectLocalNode: vi.fn(async () => null) }));
+vi.mock("../context/project.js", () => ({ useProject: () => ({ projects: [], activeProjectId: null }) }));
+
+// Every input, select and textarea must have a name: aria-label or a label element with text.
+function unnamedControls(root: ParentNode) {
+  return Array.from(root.querySelectorAll<HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement>("input:not([type=hidden]):not([type=file]), select, textarea"))
+    .filter((el) => !el.getAttribute("aria-label") && !Array.from(el.labels ?? []).some((l) => l.textContent?.trim()))
+    .map((el) => el.outerHTML);
+}
 
 // SettingsScreen is now tabbed; the connection UI lives in LocalNodeTab, which
 // defaults to the "integrations" tab when rendered via SettingsScreen. Render
@@ -59,4 +67,30 @@ test("rendering AI Models tab issues GET and PATCH for council.contextTokenBudge
   await waitFor(() =>
     expect(api.patch).toHaveBeenCalledWith("/settings/council.contextTokenBudget", { value: "0" }),
   );
+});
+
+test("AI Models: every form control has an accessible name", async () => {
+  const { container } = render(withClient(<AIModelsTab />));
+  await screen.findByLabelText("Council codebase context budget");
+  expect(unnamedControls(container)).toEqual([]);
+});
+
+import { IntegrationsTab } from "../components/settings/IntegrationsTab.js";
+
+test("Integrations: every form control has an accessible name", async () => {
+  const { container } = render(withClient(<IntegrationsTab />));
+  await screen.findByText("Global connections");
+  expect(unnamedControls(container)).toEqual([]);
+});
+
+test("Local Node: every form control has an accessible name", () => {
+  const { container } = render(withClient(<LocalNodeTab rejected={false} />));
+  expect(unnamedControls(container)).toEqual([]);
+});
+
+test("the settings page loads no external image", async () => {
+  const { container } = render(withClient(<IntegrationsTab />));
+  await screen.findByText("Global connections");
+  const external = Array.from(container.querySelectorAll("img")).filter((img) => /^https?:/.test(img.getAttribute("src") ?? ""));
+  expect(external.map((img) => img.outerHTML)).toEqual([]);
 });

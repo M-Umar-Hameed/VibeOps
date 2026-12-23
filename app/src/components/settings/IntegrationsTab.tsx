@@ -43,7 +43,7 @@ export function IntegrationsTab() {
             title="GitHub"
             subtitle="Issues & Projects"
             borderColorClass="primary/30"
-            icon={<img src="https://github.githubassets.com/images/modules/logos_page/GitHub-Mark.png" alt="GitHub" className="w-10 h-10 invert opacity-90 rounded-full" />}
+            icon={<div className="w-10 h-10 bg-white/10 rounded-full flex items-center justify-center" role="img" aria-label="GitHub"><span className="material-symbols-outlined text-on-surface">code</span></div>}
             bindingKey="github.repo"
             label="Repository (e.g. owner/repo)"
             placeholder="owner/repo"
@@ -111,7 +111,7 @@ export function IntegrationsTab() {
           title="GitHub"
           subtitle="Issues & Projects"
           borderColorClass="primary/30"
-          icon={<img src="https://github.githubassets.com/images/modules/logos_page/GitHub-Mark.png" alt="GitHub" className="w-10 h-10 invert opacity-90 rounded-full" />}
+          icon={<div className="w-10 h-10 bg-white/10 rounded-full flex items-center justify-center" role="img" aria-label="GitHub"><span className="material-symbols-outlined text-on-surface">code</span></div>}
           fields={[
             { key: "github.repo", label: "Repository (e.g. owner/repo)", placeholder: "owner/repo" },
             { key: "github.token", label: "Personal Access Token", type: "password", link: { text: "Get Token", url: "https://github.com/settings/tokens" } }

@@ -175,6 +175,15 @@ test("status filter offers planned and review", async () => {
   await waitFor(() => expect(tickets.list).toHaveBeenCalledWith(expect.objectContaining({ status: "review" })));
 });
 
+test("Board: every input, select and textarea has an accessible name", async () => {
+  const { container } = render(<TestHarness />);
+  await screen.findByDisplayValue("Any Status");
+  const unnamed = Array.from(container.querySelectorAll<HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement>("input:not([type=hidden]):not([type=file]), select, textarea"))
+    .filter((el) => !el.getAttribute("aria-label") && !Array.from(el.labels ?? []).some((l) => l.textContent?.trim()))
+    .map((el) => el.outerHTML);
+  expect(unnamed).toEqual([]);
+});
+
 test("search results respect the status filter", async () => {
   (tickets.search as any).mockResolvedValue([
     { id: "s1", projectId: "p1", title: "Match open", status: "open", priority: "normal", assigneeId: null },

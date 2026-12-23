@@ -60,7 +60,7 @@ export function PipelineSettingsPane({
   function pickLine(role: Role, value: string) {
     const text = runAgents?.[role] ? `Running: ${runAgents[role]}`
       : value === "auto::" && autoPicks?.[role] ? `Auto: ${autoPicks[role]}` : "";
-    return text ? <div data-testid={`pick-${role}`} className="text-[10px] text-on-surface-variant truncate">{text}</div> : null;
+    return text ? <div data-testid={`pick-${role}`} className="text-[11px] text-on-surface-variant truncate">{text}</div> : null;
   }
 
   const planAgents = agents.filter(a => a.roles.includes("plan"));
@@ -92,7 +92,7 @@ export function PipelineSettingsPane({
       <div className="grid grid-cols-1 @xl:grid-cols-3 gap-4">
         <div className="flex flex-col gap-1 min-w-0">
           <label className="text-xs font-code-sm text-on-surface-variant uppercase">Plan Model</label>
-          <select value={planAgent} onChange={e => setPlanAgent(e.target.value)} className="bg-surface-container/50 border border-white/10 rounded px-3 py-2 text-sm text-on-surface outline-none focus-visible:ring-1 focus-visible:ring-primary-fixed-dim cursor-pointer">
+          <select aria-label="Plan Model" value={planAgent} onChange={e => setPlanAgent(e.target.value)} className="bg-surface-container/50 border border-white/10 rounded px-3 py-2 text-sm text-on-surface outline-none focus-visible:ring-1 focus-visible:ring-primary-fixed-dim cursor-pointer">
             <option value="auto::">Auto (routing strategy)</option>
             {roleOptions(planAgents).map(o => (
               <option key={`${o.agent}::${o.model}`} value={`${o.agent}::${o.model}`}>{o.label}</option>
@@ -101,7 +101,7 @@ export function PipelineSettingsPane({
           {pickLine("plan", planAgent)}
           <div className="flex flex-wrap gap-2 mt-1">
             {planAgents.map(a => (
-              <span key={a.name} className="inline-flex items-center gap-1 text-[10px] text-on-surface-variant">
+              <span key={a.name} className="inline-flex items-center gap-1 text-[11px] text-on-surface-variant">
                 <span data-testid={`doctor-dot-${a.name}`} className={`w-1.5 h-1.5 rounded-full ${dotColor(a.name)}`} />
                 {a.name}
               </span>
@@ -110,7 +110,7 @@ export function PipelineSettingsPane({
         </div>
         <div className="flex flex-col gap-1 min-w-0">
           <label className="text-xs font-code-sm text-on-surface-variant uppercase">Work Model</label>
-          <select value={workAgent} onChange={e => setWorkAgent(e.target.value)} className="bg-surface-container/50 border border-white/10 rounded px-3 py-2 text-sm text-on-surface outline-none focus-visible:ring-1 focus-visible:ring-primary-fixed-dim cursor-pointer">
+          <select aria-label="Work Model" value={workAgent} onChange={e => setWorkAgent(e.target.value)} className="bg-surface-container/50 border border-white/10 rounded px-3 py-2 text-sm text-on-surface outline-none focus-visible:ring-1 focus-visible:ring-primary-fixed-dim cursor-pointer">
             <option value="auto::">Auto (routing strategy)</option>
             {roleOptions(workAgents).map(o => (
               <option key={`${o.agent}::${o.model}`} value={`${o.agent}::${o.model}`}>{o.label}</option>
@@ -119,7 +119,7 @@ export function PipelineSettingsPane({
           {pickLine("work", workAgent)}
           <div className="flex flex-wrap gap-2 mt-1">
             {workAgents.map(a => (
-              <span key={a.name} className="inline-flex items-center gap-1 text-[10px] text-on-surface-variant">
+              <span key={a.name} className="inline-flex items-center gap-1 text-[11px] text-on-surface-variant">
                 <span data-testid={`doctor-dot-${a.name}`} className={`w-1.5 h-1.5 rounded-full ${dotColor(a.name)}`} />
                 {a.name}
               </span>
@@ -128,7 +128,7 @@ export function PipelineSettingsPane({
         </div>
         <div className="flex flex-col gap-1 min-w-0">
           <label className="text-xs font-code-sm text-on-surface-variant uppercase">Review Model</label>
-          <select value={reviewAgent} onChange={e => setReviewAgent(e.target.value)} className="bg-surface-container/50 border border-white/10 rounded px-3 py-2 text-sm text-on-surface outline-none focus-visible:ring-1 focus-visible:ring-primary-fixed-dim cursor-pointer">
+          <select aria-label="Review Model" value={reviewAgent} onChange={e => setReviewAgent(e.target.value)} className="bg-surface-container/50 border border-white/10 rounded px-3 py-2 text-sm text-on-surface outline-none focus-visible:ring-1 focus-visible:ring-primary-fixed-dim cursor-pointer">
             <option value="auto::">Auto (routing strategy)</option>
             {roleOptions(reviewAgents).map(o => (
               <option key={`${o.agent}::${o.model}`} value={`${o.agent}::${o.model}`}>{o.label}</option>
@@ -137,7 +137,7 @@ export function PipelineSettingsPane({
           {pickLine("review", reviewAgent)}
           <div className="flex flex-wrap gap-2 mt-1">
             {reviewAgents.map(a => (
-              <span key={a.name} className="inline-flex items-center gap-1 text-[10px] text-on-surface-variant">
+              <span key={a.name} className="inline-flex items-center gap-1 text-[11px] text-on-surface-variant">
                 <span data-testid={`doctor-dot-${a.name}`} className={`w-1.5 h-1.5 rounded-full ${dotColor(a.name)}`} />
                 {a.name}
               </span>
@@ -208,8 +208,8 @@ export function PipelineSettingsPane({
         )}
         {runStage && (
           <div className="flex items-center gap-2">
-            <span className="px-2 py-1 bg-surface-container border border-white/10 rounded text-[10px] font-code-label text-on-surface-variant uppercase">{runStage}</span>
-            <span className="px-2 py-1 bg-surface-container border border-white/10 rounded text-[10px] font-code-label text-on-surface-variant uppercase">{runStatus}</span>
+            <span className="px-2 py-1 bg-surface-container border border-white/10 rounded text-[11px] font-code-label text-on-surface-variant uppercase">{runStage}</span>
+            <span className="px-2 py-1 bg-surface-container border border-white/10 rounded text-[11px] font-code-label text-on-surface-variant uppercase">{runStatus}</span>
           </div>
         )}
       </div>

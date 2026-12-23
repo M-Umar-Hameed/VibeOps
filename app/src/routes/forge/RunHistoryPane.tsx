@@ -91,11 +91,11 @@ export function RunHistoryPane({
               <div className="flex flex-col gap-1">
                 <div className="flex items-center gap-2">
                   <span className="font-code-sm text-sm text-on-surface">Run {run.id.substring(0, 8)}</span>
-                  <span className={`px-2 py-0.5 rounded text-[10px] font-code-label uppercase ${run.status === 'passed' ? 'bg-green-500/20 text-green-400' : run.status === 'failed' || run.status === 'rejected' ? 'bg-red-500/20 text-red-400' : 'bg-surface-container text-on-surface-variant'}`}>
+                  <span className={`px-2 py-0.5 rounded text-[11px] font-code-label uppercase ${run.status === 'passed' ? 'bg-green-500/20 text-green-400' : run.status === 'failed' || run.status === 'rejected' ? 'bg-red-500/20 text-red-400' : 'bg-surface-container text-on-surface-variant'}`}>
                     {run.status}
                   </span>
                   {run.effort && (
-                    <span data-testid={`run-effort-${run.id}`} className="px-2 py-0.5 rounded text-[10px] font-code-label uppercase border border-white/10 bg-surface-container text-on-surface-variant">
+                    <span data-testid={`run-effort-${run.id}`} className="px-2 py-0.5 rounded text-[11px] font-code-label uppercase border border-white/10 bg-surface-container text-on-surface-variant">
                       {run.effort}
                     </span>
                   )}
@@ -114,11 +114,11 @@ export function RunHistoryPane({
                   Plan: {run.agents?.plan || 'auto'} | Work: {run.agents?.work || 'auto'} | Review: {run.agents?.review || 'auto'}
                 </span>
                 {run.modelVerified === false ? (
-                  <span className="px-2 py-0.5 border border-amber-500/30 bg-amber-500/10 text-amber-500 text-[10px] rounded font-code-label uppercase" title="Executed model did not match requested tier">
+                  <span className="px-2 py-0.5 border border-amber-500/30 bg-amber-500/10 text-amber-500 text-[11px] rounded font-code-label uppercase" title="Executed model did not match requested tier">
                     Mismatch
                   </span>
                 ) : run.modelVerified === true ? (
-                  <span className="px-2 py-0.5 border border-green-500/30 bg-green-500/10 text-green-400 text-[10px] rounded font-code-label uppercase">
+                  <span className="px-2 py-0.5 border border-green-500/30 bg-green-500/10 text-green-400 text-[11px] rounded font-code-label uppercase">
                     Verified
                   </span>
                 ) : null}

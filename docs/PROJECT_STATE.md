@@ -1,6 +1,6 @@
-# VibeOps — what it is, what we set out to build, where it stands
+# VibeOps - what it is, what we set out to build, where it stands
 
-Last updated 2026-11-14 at commit `2ef2d8d` (1314 commits since 2026-07-07). This is the one document to read first. It says what the app is for, what the intended scope was, what has actually shipped, and what is still open. Detailed architecture lives in `VibeOps.md`; per-feature designs live in `docs/superpowers/specs/`; the end-user walkthrough is `docs/USER_GUIDE.md`.
+Last updated 2026-12-23 at commit `d7b55a2`. This is the one document to read first. It says what the app is for, what the intended scope was, what has actually shipped, and what is still open. Detailed architecture lives in `VibeOps.md`; per-feature designs live in `docs/superpowers/specs/`; the end-user walkthrough is `docs/USER_GUIDE.md`.
 
 ## What the app is
 
@@ -45,7 +45,7 @@ Phases 1 to 4 were the original plan (ticket engine, knowledge/RAG, desktop app,
 ## What we have achieved, by the numbers
 
 - 1314 commits over 129 days; tags v0.1.0 through v0.2.1. The app version is stamped from the tag by `.github/workflows/release-build.yml`; the committed version fields (`package.json`, `app/package.json`, `tauri.conf.json` at 0.1.8, `Cargo.toml` at 0.1.0) lag the tags and were left alone pending an owner decision.
-- Server suite (embedded PGlite lane): unmeasured in this refresh. App suite (vitest): unmeasured. Extension e2e: unmeasured. Master is red: the fixes are pending in the unpromoted tickets "Red master 1/2" and "Red master 2/2". No green claim is made. Test files on disk: 236 server (`tests/*.test.ts`), 59 app (`app/src/**/*.test.{ts,tsx}`).
+- Test suite: not run in this update. No pass or fail claim is made for commit `d7b55a2`.
 - 34 design specs under `docs/superpowers/specs/`, each implemented through the forge or, where the pipeline was too slow for the slice, directly with the same review discipline.
 - The board is the record: every incident this project hit (stalled runs, orphaned agents, corrupted embedded DB, release mismatches, extension disconnects, silent chat failures) exists as a ticket with its diagnosis and fix.
 
@@ -54,7 +54,7 @@ Phases 1 to 4 were the original plan (ticket engine, knowledge/RAG, desktop app,
 Tracked on the board, all under the VibeOps project:
 
 - `1421c63f` - owner's future plan: customer notification automation.
-- "Red master 1/2" and "Red master 2/2" - not promoted; the server suite is red until they land.
+- "Red master 1/2" and "Red master 2/2" - board tickets. This update did not re-check them.
 
 Historical, closed on 2026-09-05, all through the forge (plan claude, work agy, review claude): `ec60336d` closed work orders reachable on the Forge screen with per-ticket run history; `137789e4` installer shuts the sidecar down through `POST /system/shutdown` before replacing node.exe; `c98f7617` doctor detects an mcp:true lane with no MCP server registered; `ef1a2bb5` installed skills reach every pipeline lane (the planner sees the catalogue and names up to three, work and review receive their full text). Also landed directly: every child process the sidecar spawns is hidden on Windows (console windows no longer flash and steal focus), and a curated skill pack (seven superpowers skills, frontend-design, mcp-builder) ships in `vibeops-pack` behind a root `.claude-plugin/marketplace.json`, installable from Settings > Plugins.
 Process flaws found in the 2026-09-05 audit of the 200 closed tickets, and what changed:
@@ -69,7 +69,7 @@ Known limits worth stating plainly:
 - The code-graph half of basemode (tree-sitter map injected before a file is touched) was deferred on purpose; only the memory half is built.
 - OpenRouter can run the plan and review pipeline stages (text-in/text-out, served by a chat completion), but not work: that needs an agent harness that can edit files, which a chat-completions endpoint cannot provide.
 - Full desktop control (S2-B style) was rejected by the owner; the browser extension is the automation surface.
-- Docker-only tests cannot run in a Docker-less session; the embedded lane is currently red (failing files unmeasured here; see "Red master 1/2" and "2/2"), and Docker-only tests are not run in a Docker-less session.
+- Docker-only tests cannot run in a Docker-less session. Test-suite state: not run in this update.
 
 ## How work gets done here
 

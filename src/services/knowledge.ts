@@ -540,14 +540,18 @@ export async function searchKnowledge(
   // mixed-dim/mixed-source indexes need a wider candidate pool or exact
   // matches fall out of the top-k as the table grows.
   // Inner query does the ANN scan (cheap, index-assisted) over a wider
-  // candidate pool; outer query re-ranks that pool by recency-decayed score
+  // candidate pool; outer query re-ranks that pool by score, applying the
+  // recency decay to session chunks only (repo/vault/note keep their rank),
   // so the HNSW index is never asked to order by anything but distance.
   const res: unknown = await db.transaction(async (tx) => {
     await tx.execute(dsql`set local hnsw.ef_search = 200`);
     return tx.execute(dsql`
     select c.source_kind, c.source_ref, c.content, c.created_at,
            (1 - c.cosine_distance)
-           * (1.0 / (1.0 + extract(epoch from (now() - c.created_at)) / (86400.0 * 90)))
+           * (case
+                when c.source_kind = 'session'
+                  then (1.0 / (1.0 + extract(epoch from (now() - c.created_at)) / (86400.0 * 90)))
+                else 1.0::float8 end)
            * (case
                 when c.source_kind = 'session' then ${SESSION_WEIGHT}::float8
                 when c.source_kind = 'note' then (case n.provenance

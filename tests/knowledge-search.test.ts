@@ -58,28 +58,60 @@ test("secrets are redacted before indexing (vault and note)", async () => {
 });
 
 test("search results carry provenance and recency-decayed score", async () => {
-  // searchKnowledge dedupes identical content across refs, so the stale row uses
-  // withRef(content, "stale") to avoid deduping while SharedVectorEmbedder gives
-  // both rows the exact same vector (distance 0 to the query).
+  // Decay applies to session chunks only. searchKnowledge dedupes identical content
+  // across refs, so the stale row uses withRef(content, "stale") to avoid deduping
+  // while SharedVectorEmbedder gives both rows the exact same vector (distance 0).
   const sharedEmb = new SharedVectorEmbedder(1024);
   const uniq = `run-${Date.now()}-${Math.round(performance.now() * 1000)}`;
-  const project = await createProject({ key: `ks-${uniq}`, name: "KS" });
   const content = `# Recency ${uniq}\nidentical content for decay comparison.`;
-  const fresh = `${project.id}:fresh-${uniq}.md`;
-  const stale = `${project.id}:stale-${uniq}.md`;
-  await upsertVaultFile(fresh, content, sharedEmb);
-  await upsertVaultFile(stale, withRef(content, "stale"), sharedEmb);
+  const fresh = `fresh-${uniq}`;
+  const stale = `stale-${uniq}`;
+  await upsertSourceDoc("session", fresh, content, sharedEmb);
+  await upsertSourceDoc("session", stale, withRef(content, "stale"), sharedEmb);
   await db.update(embeddings)
     .set({ createdAt: new Date(Date.now() - 30 * 86400_000) })
     .where(eq(embeddings.sourceRef, stale));
 
-  const hits = await searchKnowledge(content, { limit: 20, projectId: project.id }, sharedEmb);
+  const hits = await searchKnowledge(content, { limit: 20 }, sharedEmb);
   const freshHit = hits.find((h) => h.sourceRef === fresh);
   const staleHit = hits.find((h) => h.sourceRef === stale);
   expect(freshHit).toBeDefined();
   expect(staleHit).toBeDefined();
   expect(typeof freshHit!.createdAt).toBe("string");
   expect(freshHit!.score).toBeGreaterThan(staleHit!.score);
+});
+
+test("an old repo document keeps its rank over a newer weaker match", async () => {
+  // Controlled unit vectors: query and "close" text map to e0; "weak" text maps to
+  // cos 0.8 * e0 + 0.6 * e1 (cosine distance 0.2). Raw similarity: close 1.0, weak 0.8.
+  const uniq = `run-${Date.now()}-${Math.round(performance.now() * 1000)}`;
+  const dim = 1024;
+  const e0 = Array.from({ length: dim }, (_, i) => (i === 0 ? 1 : 0));
+  const weakVec = Array.from({ length: dim }, (_, i) => (i === 0 ? 0.8 : i === 1 ? 0.6 : 0));
+  const ctrlEmb = {
+    model: "ctrl",
+    dim,
+    embed: async (texts: string[]) =>
+      texts.map((t) => (t.includes(`weak-${uniq}`) ? weakVec : e0)),
+  };
+  const project = await createProject({ key: `ks-${uniq}`, name: "KS" });
+  const closeText = `Restore the database from a backup ${uniq}`;
+  const weakText = `weak-${uniq} unrelated note about deploy windows`;
+  const oldRef = `${project.id}:old-${uniq}.md`;
+  const newRef = `${project.id}:new-${uniq}.md`;
+  await upsertSourceDoc("repo", oldRef, closeText, ctrlEmb, undefined, project.id);
+  await upsertSourceDoc("repo", newRef, weakText, ctrlEmb, undefined, project.id);
+  await db.update(embeddings)
+    .set({ createdAt: new Date(Date.now() - 400 * 86400_000) })
+    .where(eq(embeddings.sourceRef, oldRef));
+
+  const hits = await searchKnowledge(`Restore the database from a backup ${uniq}`, { limit: 20, projectId: project.id }, ctrlEmb);
+  const oldIdx = hits.findIndex((h) => h.sourceRef === oldRef);
+  const newIdx = hits.findIndex((h) => h.sourceRef === newRef);
+  expect(oldIdx).toBeGreaterThanOrEqual(0);
+  expect(newIdx).toBeGreaterThanOrEqual(0);
+  expect(oldIdx).toBeLessThan(newIdx);
+  expect(hits[oldIdx].score).toBeGreaterThan(hits[newIdx].score);
 });
 
 test("dim mismatch rows are excluded", async () => {

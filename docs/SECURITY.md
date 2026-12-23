@@ -22,7 +22,7 @@ Member (any valid key):
 - Read the prime and recall digests (`src/api/app.ts:517`, `551`).
 - Create and change tickets, post comments, and create notes. A member can edit, replace or delete notes that agents wrote. A note that the owner wrote can be changed only by its author or an admin (`src/services/notes.ts`, `assertMayChange`) (`src/api/app.ts:154`, `182`, `195`, `400`, `423`, `433`).
 - Create projects (`src/api/app.ts:265`).
-- Set a ticket status. A ticket that requires verification cannot be closed without a passing admin verification comment (`src/services/tickets.ts:78-83`).
+- Set a ticket status. A ticket that requires verification cannot be closed without a passing admin verification comment, and only an admin can switch that requirement off (`src/services/tickets.ts:78-83`).
 
 ## What a leaked member key can read
 - Every ticket, comment and history entry in the workspace.

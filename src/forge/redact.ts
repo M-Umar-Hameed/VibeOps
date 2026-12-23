@@ -2,6 +2,25 @@ const PATTERNS: RegExp[] = [
   /\bsk-[A-Za-z0-9_-]{16,}/g,
   /\bpa-[A-Za-z0-9_-]{16,}/g,
   /\bBearer\s+[A-Za-z0-9._~+/-]{20,}=*/g,
+  // ponytail: an unterminated PEM block is masked to chunk end, since its END line may be in the next chunk.
+  /-----BEGIN [A-Z ]*PRIVATE KEY-----(?:[\s\S]*?-----END [A-Z ]*PRIVATE KEY-----|[\s\S]*)/g,
+  /\bgh[pousr]_[A-Za-z0-9]{36,}/g,
+  /\bgithub_pat_[A-Za-z0-9_]{22,}/g,
+  /\bglpat-[A-Za-z0-9_-]{20,}/g,
+  /\b(?:AKIA|ASIA)[A-Z0-9]{16}\b/g,
+  /\bAIza[A-Za-z0-9_-]{35}/g,
+  /\bxox[bpasr]-[A-Za-z0-9-]{10,}/g,
+  /\bxapp-[A-Za-z0-9-]{10,}/g,
+  /\b(?:sk|rk)_(?:live|test)_[A-Za-z0-9]{16,}/g,
+  /\bwhsec_[A-Za-z0-9]{16,}/g,
+  /\bnpm_[A-Za-z0-9]{36}/g,
+  /\bhf_[A-Za-z0-9]{30,}/g,
+  // JWT: must stay after the Bearer pattern so "Bearer <jwt>" still becomes "[redacted]" whole.
+  /\beyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}/g,
+  // URL password, also without a user name; a password equal to the user name is not a secret.
+  /(?<=\b[a-z][a-z0-9+.-]*:\/\/([^\s:/@]*):)(?!\1@|password@|\[redacted\])[^\s@/$<{}`"'][^\s@/]{2,}(?=@)/g,
+  // Known limit: a letters-only value after a name is not masked (keeps slugs and identifiers unmasked).
+  /(?<=\b(?:(?:[A-Z0-9]+_)+KEY|(?:[A-Z0-9]+_)*(?:TOKEN|SECRET|PASSWORD|PASSWD)|(?:[a-z0-9]+_)*(?:password|passwd|secret|api_?key|access_token|auth_token))(?:=|: |["']?\s*[:=]\s*["'`]))(?![$<]|process\.env|\[redacted\]|(?:[a-z]+[-_])+[a-z]*\d?(?![^\s"'`;,]))(?![\w.]{0,64}\()(?=[^\s"'`]{0,64}\d)[^\s"'`]{8,}/g,
 ];
 const KEY_FIELD = /("(?:apiKey|api_key|token|secret)"\s*:\s*")[^"]+(")/gi;
 

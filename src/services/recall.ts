@@ -5,8 +5,9 @@ import { searchKnowledge } from "./knowledge.js";
 import { getEmbedder, type Embedder } from "../knowledge/embedder.js";
 
 // Speak-first memory (spec 2026-08-22-memory-design). Rules fire by exact
-// domain match, never similarity; decisions and knowledge come from the
-// embedding index. One block, fenced as untrusted by every caller.
+// domain match, never similarity; a project-scoped rule fires in its own
+// project whatever its domain, unless opts.domains is explicit. Decisions and
+// knowledge come from the embedding index. One block, fenced as untrusted by every caller.
 
 export type KnowledgeHit = Awaited<ReturnType<typeof searchKnowledge>>[number];
 export type Recall = { rules: Note[]; decisions: Note[]; knowledge: KnowledgeHit[]; domains: string[] };
@@ -58,13 +59,18 @@ export async function recall(
     ? or(eq(notes.scope, "global"), and(eq(notes.scope, "project"), eq(notes.refId, opts.projectId)))
     : eq(notes.scope, "global");
   const domainMatch = domains.length ? or(isNull(notes.domain), inArray(notes.domain, domains)) : isNull(notes.domain);
+  // Project rules fire in their own project whatever their domain, unless the caller passed explicit domains.
+  const ownProject = opts.projectId && opts.domains === undefined
+    ? and(eq(notes.scope, "project"), eq(notes.refId, opts.projectId))
+    : undefined;
+  const ruleDomain = ownProject ? or(ownProject, domainMatch) : domainMatch;
   const activeStatus = eq(notes.status, "active");
   const sourceConfidenceFilter = or(
     eq(notes.source, "manual"),
     and(eq(notes.source, "auto"), gte(notes.confidence, 0.7)),
   );
   const rules = await db.select().from(notes)
-    .where(and(eq(notes.kind, "rule"), activeStatus, sourceConfidenceFilter, isNull(notes.deletedAt), scope, domainMatch))
+    .where(and(eq(notes.kind, "rule"), activeStatus, sourceConfidenceFilter, isNull(notes.deletedAt), scope, ruleDomain))
     .orderBy(desc(notes.createdAt)).limit(MAX_RULES);
 
   // Recall opts out of the relevance floor on purpose: it bounds output by limit and character budget.

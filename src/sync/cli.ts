@@ -10,7 +10,7 @@ if (import.meta.url === pathToFileURL(process.argv[1]).href) {
     if (bindings.length > 0) {
       for (const { projectId, binding } of bindings) {
         try {
-          const result = await runSync(factory(binding), { projectId });
+          const result = await runSync(factory(binding), { projectId, binding });
           const push = PUSH_FACTORIES[key];
           const pushRes = push ? await push(binding, projectId) : { pushed: 0, closed: 0, pushFailed: 0 };
           console.log(JSON.stringify({ ...result, ...pushRes }));

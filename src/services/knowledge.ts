@@ -510,7 +510,7 @@ export async function repoIndexed(projectId: string): Promise<boolean> {
 }
 
 // Column-indexed scope (S5). project_id = P is project-only, so clearProjectKnowledge
-// deletes exactly this project's rows and knowledgeGraph keeps project/global disjoint.
+// deletes exactly this project's rows.
 export function projectScopeWhere(projectId: string) {
   return dsql`(project_id = ${projectId}::uuid)`;
 }
@@ -523,8 +523,6 @@ function globalScopeWhere() {
   return dsql`(project_id IS NULL AND source_kind <> 'session')`;
 }
 
-// Rows visible in project P. searchKnowledge uses it; knowledgeGraph budgets its two
-// halves (projectScopeWhere, globalScopeWhere) as separate groups.
 export type Provenance = "owner" | "agent" | "auto";
 
 export const PROVENANCE_WEIGHT: Record<Provenance, number> = {
@@ -535,8 +533,15 @@ export const PROVENANCE_WEIGHT: Record<Provenance, number> = {
 
 export const SESSION_WEIGHT = 0.7;
 
+// Rows visible in project P.
 export function projectVisibleWhere(projectId: string) {
   return dsql`(${projectScopeWhere(projectId)} OR ${globalScopeWhere()})`;
+}
+
+// Rows a reader sees: one project's view, or everything but the replay (benchmark) projects.
+function readableWhere(projectId?: string) {
+  return projectId ? projectVisibleWhere(projectId)
+    : dsql`(project_id IS NULL OR project_id NOT IN (select id from projects where left(key, 7) = 'replay-'))`;
 }
 
 // ponytail: fixed floor, not per-embedder (unmeasured for both all-MiniLM-L6-v2 and voyage-code-3; tune on real data). Ceiling: a different embedder shifts the scale. Upgrade: calibrate per embedder.model and store it in settings.
@@ -568,9 +573,7 @@ export async function searchKnowledge(
   const limit = opts.limit ?? 5;
   const minScore = opts.minScore ?? MIN_SCORE;
   const lit = vecLiteral(qv);
-  const scope = opts.projectId
-    ? dsql`AND ${projectVisibleWhere(opts.projectId)}`
-    : dsql`AND (project_id IS NULL OR project_id NOT IN (select id from projects where left(key, 7) = 'replay-'))`;
+  const scope = dsql`AND ${readableWhere(opts.projectId)}`;
   // Source and provenance weight of a candidate row c (joined to its note n).
   const weight = dsql`(case
                 when c.source_kind = 'session'
@@ -784,164 +787,57 @@ export async function getKnowledgeSource(kind: string, ref: string): Promise<str
   return `Error: Unknown source kind ${kind}`;
 }
 
-// Round-robin fair-share: each kind present in `rows` drafts its newest unused
-// row in turn until the budget fills; unused capacity spills to kinds with more
-// rows. Rows must arrive grouped per kind, newest-first within each kind.
-// Guarantees every present kind appears when limit >= number of kinds.
-function budgetByKind(rows: any[], limit: number): any[] {
-  const byKind = new Map<string, any[]>();
-  for (const r of rows) {
-    const k = String(r.source_kind);
-    let arr = byKind.get(k);
-    if (!arr) { arr = []; byKind.set(k, arr); }
-    arr.push(r);
-  }
-  const kinds = [...byKind.keys()];
-  const cursor = new Map(kinds.map((k) => [k, 0]));
-  const out: any[] = [];
-  let progress = true;
-  while (out.length < limit && progress) {
-    progress = false;
-    for (const k of kinds) {
-      if (out.length >= limit) break;
-      const arr = byKind.get(k)!;
-      const i = cursor.get(k)!;
-      if (i < arr.length) {
-        out.push(arr[i]);
-        cursor.set(k, i + 1);
-        progress = true;
-      }
-    }
-  }
-  return out;
+// Joined after the caller has grouped, so grouping and ordering stay on embeddings alone.
+function withNoteTitles(sources: ReturnType<typeof dsql>, order: ReturnType<typeof dsql>) {
+  return dsql`
+    select s.*, coalesce(nullif(n.title, ''), left(n.body, 200)) as title
+    from (${sources}) s
+    left join notes n on s.source_kind = 'note' and n.id::text = s.source_ref
+    order by ${order}`;
 }
 
-export const GRAPH_MAX_LIMIT = 1000;
+const rowsOf = (r: unknown) => (Array.isArray(r) ? r : (r as { rows: unknown[] }).rows) as any[];
 
-// ponytail: edge building is O(n^2) in JS, ~500k cosine pairs at the 1000 cap.
-export function clampGraphLimit(raw: unknown, fallback = 60): number {
-  const n = Math.floor(Number(raw));
-  return Number.isFinite(n) && n > 0 ? Math.min(n, GRAPH_MAX_LIMIT) : fallback;
+// ponytail: the page filters and pages this list in the browser, so only the newest 5000 sources are
+// reachable there. Past that, filter and page on the server.
+export const SOURCE_LIST_MAX = 5000;
+
+export async function listSources(projectId?: string): Promise<{ kind: string; ref: string; title: string | null; chunks: number; indexedAt: string }[]> {
+  const res = await db.execute(withNoteTitles(dsql`
+    select source_kind, source_ref, count(*) as chunks, max(created_at) as indexed_at
+    from embeddings where ${readableWhere(projectId)}
+    group by source_kind, source_ref
+    order by indexed_at desc
+    limit ${SOURCE_LIST_MAX}`, dsql`s.indexed_at desc`));
+  return rowsOf(res).map((r) => ({
+    kind: r.source_kind, ref: r.source_ref, title: r.title,
+    chunks: Number(r.chunks), indexedAt: new Date(r.indexed_at).toISOString(),
+  }));
 }
 
-export async function knowledgeGraph(limit = 60, projectId?: string, refs?: string[]): Promise<{ nodes: { id: string; kind: string; chunks: number; createdAt: string }[]; edges: { a: string; b: string; w: number }[] }> {
-  limit = clampGraphLimit(limit);
-  // repo nodes carry a "<projectId>:" sourceRef prefix. Sessions with a project_id
-  // are project rows; sessions with no project_id (unmatched) are excluded from a
-  // project view and shown only unscoped.
-  // note nodes map to a project via scope+refId; global-scope notes are global.
-  // the legacy vault (no project prefix) and project-less chat are global.
-  const unwrap = (r: unknown) => (Array.isArray(r) ? r : (r as { rows: unknown[] }).rows) as any[];
-  const perKindQuery = (where: ReturnType<typeof dsql>) => db.execute(dsql`
-    SELECT source_ref, source_kind, chunk_count, created_at FROM (
-      SELECT source_ref, source_kind, count(id) AS chunk_count, max(created_at) AS created_at,
-        row_number() OVER (PARTITION BY source_kind ORDER BY max(created_at) DESC) AS rn
-      FROM embeddings
-      ${where}
-      GROUP BY source_ref, source_kind
-    ) sub
-    WHERE rn <= ${limit}
-    ORDER BY source_kind ASC, rn ASC
-  `);
-
-  // Test-only scoping: restrict candidates to caller-supplied refs so a test can
-  // assert against exactly its own seeded rows without truncating the shared table.
-  const refWhere = refs && refs.length ? inArray(embeddings.sourceRef, refs) : null;
-  let rows: any[];
-  if (projectId) {
-    // Budget the node list so a project's own nodes are never crowded out by the
-    // globally-shared, always-newer session/vault stream. Project-scoped nodes
-    // (repo docs + this project's sessions + this project's project/ticket notes)
-    // are selected FIRST, then remaining slots fill with global nodes (vault +
-    // global-scope notes + project-less chat), newest-first within each group.
-    // The two groups are disjoint (project_id = P vs NULL) so no dedup is needed.
-    const projectWhere = refWhere
-      ? dsql`WHERE ${projectScopeWhere(projectId)} AND ${refWhere}`
-      : dsql`WHERE ${projectScopeWhere(projectId)}`;
-    const globalWhere = refWhere
-      ? dsql`WHERE ${globalScopeWhere()} AND ${refWhere}`
-      : dsql`WHERE ${globalScopeWhere()}`;
-    // Fair-share by kind within each group (round-robin) so repo docs and
-    // project-vault files always appear next to notes even when notes are newer.
-    const projectRows = budgetByKind(unwrap(await perKindQuery(projectWhere)), limit);
-    const globalRows = budgetByKind(unwrap(await perKindQuery(globalWhere)), limit);
-    // Reserve a floor for global (shared vault/note/chat) nodes so shared knowledge
-    // stays visible even when a project has more than `limit` nodes; project-first
-    // for the remaining budget, newest-first within each group.
-    const GLOBAL_FLOOR = Math.floor(limit * 0.25);
-    const reservedGlobal = globalRows.slice(0, GLOBAL_FLOOR);
-    const projectTake = projectRows.slice(0, limit - reservedGlobal.length);
-    const extraGlobal = globalRows.slice(reservedGlobal.length, limit - projectTake.length);
-    rows = [...projectTake, ...reservedGlobal, ...extraGlobal].slice(0, limit);
-  } else {
-    // Fair-share the budget across kinds so the high-volume, always-newest
-    // session stream can't starve vault/note/repo (which plain newest-first-
-    // across-all-kinds would drop entirely). Fetch top-`limit` per kind, then
-    // round-robin. Total node count still bounded by `limit`.
-    rows = budgetByKind(unwrap(await perKindQuery(refWhere ? dsql`WHERE ${refWhere}` : dsql``)), limit);
-  }
-  if (!rows.length) return { nodes: [], edges: [] };
-
-  const rowRefs = rows.map(r => String(r.source_ref));
-  const chunkRows = await db.select({ sourceRef: embeddings.sourceRef, embedding: dsql<string>`${embeddings.embedding}::text` })
-    .from(embeddings)
-    .where(and(eq(embeddings.chunkIndex, 0), inArray(embeddings.sourceRef, rowRefs)));
-
-  const embMap = new Map(chunkRows.map(c => {
-    let arr: number[] = [];
-    try {
-      arr = JSON.parse(c.embedding);
-    } catch (e) {
-      // In case the pgvector format is [1,2,3] string instead of array
-      const s = c.embedding.trim();
-      if (s.startsWith('[') && s.endsWith(']')) {
-        arr = s.slice(1, -1).split(',').map(Number);
-      }
-    }
-    return [c.sourceRef, arr];
-  }));
-
-  const nodes = rows.map(r => ({
-    id: String(r.source_ref),
-    kind: String(r.source_kind),
-    chunks: Number(r.chunk_count),
-    createdAt: new Date(r.created_at).toISOString()
-  }));
-
-  function dot(a: number[], b: number[]) {
-    let sum = 0;
-    for (let i = 0; i < a.length; i++) sum += a[i] * b[i];
-    return sum;
-  }
-  function mag(a: number[]) {
-    let sum = 0;
-    for (let i = 0; i < a.length; i++) sum += a[i] * a[i];
-    return Math.sqrt(sum);
-  }
-  function cosine(a: number[], b: number[]) {
-    const mA = mag(a);
-    const mB = mag(b);
-    if (mA === 0 || mB === 0) return 0;
-    return dot(a, b) / (mA * mB);
-  }
-
-  // ponytail: edges cost O(n²) in JS. At the 1000 cap that is about 500k cosine
-  // pairs per request. Leave this comment at the clamp.
-  const edges: { a: string; b: string; w: number }[] = [];
-  for (let i = 0; i < nodes.length; i++) {
-    for (let j = i + 1; j < nodes.length; j++) {
-      const eA = embMap.get(nodes[i].id);
-      const eB = embMap.get(nodes[j].id);
-      if (eA && eB && eA.length > 0 && eA.length === eB.length) {
-        const w = cosine(eA, eB);
-        if (w >= 0.45) {
-          edges.push({ a: nodes[i].id, b: nodes[j].id, w });
-        }
-      }
-    }
-  }
-
-  edges.sort((a, b) => b.w - a.w);
-  
-  return { nodes, edges: edges.slice(0, 200) };
+export async function similarSources(kind: string, ref: string, projectId?: string): Promise<{ kind: string; ref: string; title: string | null; score: number; indexedAt: string }[]> {
+  const known = embeddings.sourceKind.enumValues.find((k) => k === kind);
+  if (!known) return [];
+  const [own] = await db.select({ embedding: embeddings.embedding, dim: embeddings.dim }).from(embeddings)
+    .where(and(eq(embeddings.sourceKind, known), eq(embeddings.sourceRef, ref), eq(embeddings.chunkIndex, 0)))
+    .limit(1);
+  if (!own) return [];
+  const lit = vecLiteral(own.embedding);
+  const res = await db.transaction(async (tx) => {
+    await tx.execute(dsql`set local hnsw.ef_search = 200`);
+    return tx.execute(withNoteTitles(dsql`
+      select source_kind, source_ref, max(1 - distance) as score, max(created_at) as indexed_at
+      from (
+        select source_kind, source_ref, created_at, embedding <=> ${lit}::vector as distance
+        from embeddings
+        where dim = ${own.dim} and not (source_kind = ${known} and source_ref = ${ref}) and ${readableWhere(projectId)}
+        order by embedding <=> ${lit}::vector
+        limit 60
+      ) c
+      group by source_kind, source_ref
+      having max(1 - distance) >= 0.45
+      order by score desc
+      limit 5`, dsql`s.score desc`));
+  });
+  return rowsOf(res).map((r) => ({ kind: r.source_kind, ref: r.source_ref, title: r.title, score: Number(r.score), indexedAt: new Date(r.indexed_at).toISOString() }));
 }

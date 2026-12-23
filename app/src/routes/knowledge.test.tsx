@@ -144,22 +144,162 @@ test("sync sessions button reports a per-source summary", async () => {
   expect(screen.getByText(/claude-code 38/)).toBeInTheDocument();
 });
 
-test("switching the active project changes the graph query key and refetches", async () => {
-  apiFetch.mockImplementation(async (url: string) => {
-    if (url === "/knowledge/graph") return { nodes: [], edges: [] };
-    return { codex: { indexed: 1, skipped: 0, failed: 0 } };
-  });
+const source = (over: Partial<{ kind: string; ref: string; title: string | null; chunks: number; indexedAt: string }> = {}) =>
+  ({ kind: "repo", ref: "p:docs/a.md", title: null, chunks: 4, indexedAt: new Date().toISOString(), ...over });
+const mockSources = (rows: unknown[], similar: unknown[] = []) =>
+  apiFetch.mockImplementation(async (url: string) =>
+    url === "/knowledge/sources" ? rows : url === "/knowledge/similar" ? similar : url === "/jobs" ? [] : url === "/system/knowledge-usage" ? usagePayload : {});
+const openIndex = () => fireEvent.click(screen.getByRole("button", { name: "Index" }));
+const noRetry = () => new QueryClient({ defaultOptions: { queries: { retry: false } } });
+
+test("the graph tab is gone", () => {
+  render(wrap(<KnowledgeScreen />));
+  expect(screen.queryByRole("button", { name: "Graph" })).toBeNull();
+});
+
+test("the source list sends the active project and refetches on switch", async () => {
+  mockSources([]);
   const client = new QueryClient();
   const wrapStable = (ui: any) => <QueryClientProvider client={client}>{ui}</QueryClientProvider>;
-
   mockProjectId = "proj-A";
   const { rerender } = render(wrapStable(<KnowledgeScreen />));
-  fireEvent.click(screen.getByText("Graph"));
-  await waitFor(() => expect(apiFetch).toHaveBeenCalledWith("/knowledge/graph", { query: { limit: "200", project: "proj-A" } }));
-
+  openIndex();
+  await waitFor(() => expect(apiFetch).toHaveBeenCalledWith("/knowledge/sources", { query: { project: "proj-A" } }));
   mockProjectId = "proj-B";
   rerender(wrapStable(<KnowledgeScreen />));
-  await waitFor(() => expect(apiFetch).toHaveBeenCalledWith("/knowledge/graph", { query: { limit: "200", project: "proj-B" } }));
+  await waitFor(() => expect(apiFetch).toHaveBeenCalledWith("/knowledge/sources", { query: { project: "proj-B" } }));
+});
+
+test("the source list says what is shared, apart from the all-project counts", async () => {
+  mockSources([]);
+  render(wrap(<KnowledgeScreen />));
+  openIndex();
+  const section = screen.getByRole("heading", { name: "Sources" }).parentElement!;
+  expect(within(section).getByText(/Global notes and the shared vault appear in every project/)).toBeInTheDocument();
+  expect(within(section).queryByText(/The index covers all projects/)).toBeNull();
+  expect(screen.getByText(/The index covers all projects/)).toBeInTheDocument();
+});
+
+test("the source list shows path, kind, chunks and age", async () => {
+  const old = new Date(Date.now() - 3 * 86400000).toISOString();
+  mockSources([
+    source({ ref: "11111111-2222-3333-4444-555555555555:docs/a.md", chunks: 7, indexedAt: old }),
+    source({ kind: "note", ref: "n-1", title: "Backup policy" }),
+  ]);
+  render(wrap(<KnowledgeScreen />));
+  openIndex();
+  const button = await screen.findByRole("button", { name: "docs/a.md" });
+  expect(button).toHaveAttribute("title", "11111111-2222-3333-4444-555555555555:docs/a.md");
+  const row = within(button.closest("tr")!);
+  expect(row.getByText("repo")).toBeInTheDocument();
+  expect(row.getByText("7")).toBeInTheDocument();
+  expect(row.getByText("3d ago")).toBeInTheDocument();
+  expect(screen.getByRole("button", { name: "Backup policy" })).toBeInTheDocument();
+  expect(apiFetch).toHaveBeenCalledWith("/knowledge/sources", undefined);
+});
+
+test("the list can be filtered and opened with the keyboard", async () => {
+  mockSources([source({ ref: "p:docs/Alpha.md" }), source({ kind: "vault", ref: "beta.md" }), source({ kind: "note", ref: "n-1", title: "Gamma rules" })]);
+  render(wrap(<KnowledgeScreen />));
+  openIndex();
+  await screen.findByRole("button", { name: "beta.md" });
+  const filter = screen.getByLabelText("Filter sources");
+  fireEvent.change(filter, { target: { value: "GAMMA" } });
+  expect(screen.getByRole("button", { name: "Gamma rules" })).toBeInTheDocument();
+  expect(screen.queryByRole("button", { name: "beta.md" })).toBeNull();
+  fireEvent.change(filter, { target: { value: "zzz" } });
+  expect(screen.getByText("No match")).toBeInTheDocument();
+  fireEvent.change(filter, { target: { value: "" } });
+  fireEvent.change(screen.getByLabelText("Kind"), { target: { value: "vault" } });
+  expect(screen.queryByRole("button", { name: "Gamma rules" })).toBeNull();
+  const open = screen.getByRole("button", { name: "beta.md" });
+  open.focus();
+  expect(document.activeElement).toBe(open);
+  expect(open.tagName).toBe("BUTTON"); // the browser turns Enter into a click
+  fireEvent.click(open);
+  await waitFor(() => expect(knowledgeGetSource).toHaveBeenCalledWith("vault", "beta.md"));
+});
+
+test("the source list pages at 50", async () => {
+  mockSources(Array.from({ length: 60 }, (_, i) => source({ kind: "vault", ref: `file-${String(i).padStart(2, "0")}.md` })));
+  render(wrap(<KnowledgeScreen />));
+  openIndex();
+  expect(await screen.findByRole("button", { name: "file-00.md" })).toBeInTheDocument();
+  expect(screen.queryByRole("button", { name: "file-50.md" })).toBeNull();
+  expect(screen.getByText("1-50 of 60")).toBeInTheDocument();
+  fireEvent.click(screen.getByRole("button", { name: "Next" }));
+  expect(screen.getByRole("button", { name: "file-50.md" })).toBeInTheDocument();
+  fireEvent.change(screen.getByLabelText("Filter sources"), { target: { value: "file-" } });
+  expect(screen.getByRole("button", { name: "file-00.md" })).toBeInTheDocument();
+});
+
+test("an open source lists similar documents and opens one of them", async () => {
+  mockSources([source({ kind: "vault", ref: "a.md" })], [{ kind: "note", ref: "n-9", title: "Near note", score: 0.82 }]);
+  mockProjectId = "proj-A";
+  render(wrap(<KnowledgeScreen />));
+  openIndex();
+  fireEvent.click(await screen.findByRole("button", { name: "a.md" }));
+  const near = await screen.findByRole("button", { name: /Near note/ });
+  expect(apiFetch).toHaveBeenCalledWith("/knowledge/similar", { query: { kind: "vault", ref: "a.md", project: "proj-A" } });
+  expect(within(near).getByText("note")).toBeInTheDocument();
+  expect(within(near).getByText("82%")).toBeInTheDocument();
+  fireEvent.click(near);
+  await waitFor(() => expect(knowledgeGetSource).toHaveBeenCalledWith("note", "n-9"));
+  await waitFor(() => expect(apiFetch).toHaveBeenCalledWith("/knowledge/similar", { query: { kind: "note", ref: "n-9", project: "proj-A" } }));
+});
+
+test("a source with nothing similar says None, and a similar failure keeps the text", async () => {
+  mockSources([source({ kind: "vault", ref: "a.md" }), source({ kind: "vault", ref: "b.md" })]);
+  render(<QueryClientProvider client={noRetry()}><KnowledgeScreen /></QueryClientProvider>);
+  openIndex();
+  fireEvent.click(await screen.findByRole("button", { name: "a.md" }));
+  expect(await screen.findByText("None")).toBeInTheDocument();
+  apiFetch.mockImplementation(async (url: string) => {
+    if (url === "/knowledge/similar") throw new Error("similar failed: 500");
+    return [];
+  });
+  fireEvent.click(screen.getByRole("button", { name: "b.md" }));
+  expect(await screen.findByText("similar failed: 500")).toBeInTheDocument();
+  expect(screen.getByText("body")).toBeInTheDocument();
+});
+
+test("a failed source list shows its error and the counts still load", async () => {
+  apiFetch.mockImplementation(async (url: string) => {
+    if (url === "/knowledge/sources") throw new Error("sources failed: 500");
+    return url === "/system/knowledge-usage" ? usagePayload : [];
+  });
+  render(<QueryClientProvider client={noRetry()}><KnowledgeScreen /></QueryClientProvider>);
+  openIndex();
+  expect(await screen.findByText("sources failed: 500")).toBeInTheDocument();
+  expect(await screen.findByText("Searches with no hits: 2 of 7")).toBeInTheDocument();
+});
+
+test("the source list works while the counts are loading or failed", async () => {
+  apiFetch.mockImplementation(async (url: string) => {
+    if (url === "/system/knowledge-usage") return new Promise(() => {});
+    return url === "/knowledge/sources" ? [source({ kind: "vault", ref: "a.md" })] : [];
+  });
+  render(wrap(<KnowledgeScreen />));
+  openIndex();
+  expect(await screen.findByRole("button", { name: "a.md" })).toBeInTheDocument();
+  expect(screen.getByText("Loading index...")).toBeInTheDocument();
+});
+
+test("an empty source list says so", async () => {
+  mockSources([]);
+  render(wrap(<KnowledgeScreen />));
+  openIndex();
+  expect(await screen.findByText("No sources yet")).toBeInTheDocument();
+});
+
+test("searching for the word sources does not share the source list cache", async () => {
+  mockSources([source({ kind: "vault", ref: "a.md" })]);
+  render(wrap(<KnowledgeScreen />));
+  fireEvent.change(screen.getByPlaceholderText(/Search knowledge/i), { target: { value: "sources" } });
+  fireEvent.click(screen.getByRole("button", { name: "Run search" }));
+  await screen.findByText("sop.md");
+  openIndex();
+  expect(await screen.findByRole("button", { name: "a.md" })).toBeInTheDocument();
 });
 
 const runSearch = () => {
@@ -214,54 +354,6 @@ test("sessions request omits project when none is active", async () => {
   expect(call[1]).toBeUndefined();
 });
 
-test("footnote says what is shared", () => {
-  apiFetch.mockImplementation(async (url: string) => (url === "/knowledge/graph" ? { nodes: [], edges: [] } : {}));
-  render(wrap(<KnowledgeScreen />));
-  fireEvent.click(screen.getByText("Graph"));
-  expect(screen.getByText(/Global notes and the shared vault appear in every project/)).toBeInTheDocument();
-  expect(screen.queryByText(/shared across all projects/)).toBeNull();
-});
-
-test("graph renders each kind with its color and shape, and the legend matches", async () => {
-  apiFetch.mockImplementation(async (url: string) => {
-    if (url === "/knowledge/graph") {
-      return {
-        nodes: [
-          { id: "v1", kind: "vault" },
-          { id: "n1", kind: "note" },
-          { id: "s1", kind: "session" },
-          { id: "r1", kind: "repo" },
-        ],
-        edges: [],
-      };
-    }
-    return { codex: { indexed: 1, skipped: 0, failed: 0 } };
-  });
-
-  const { container } = render(wrap(<KnowledgeScreen />));
-  fireEvent.click(screen.getByText("Graph"));
-  await waitFor(() => expect(container.querySelector('g[data-kind="vault"]')).toBeTruthy());
-
-  const expected: Record<string, { cls: string; shape: string; tag: string }> = {
-    vault: { cls: "fill-primary-fixed-dim", shape: "circle", tag: "circle" },
-    note: { cls: "fill-secondary-container", shape: "square", tag: "rect" },
-    session: { cls: "fill-amber-400", shape: "triangle", tag: "polygon" },
-    repo: { cls: "fill-emerald-400", shape: "diamond", tag: "polygon" },
-  };
-
-  for (const [kind, { cls, shape, tag }] of Object.entries(expected)) {
-    const node = container.querySelector(`g[data-kind="${kind}"]`)!;
-    expect(node.getAttribute("class")).toContain(cls);
-    expect(node.getAttribute("data-shape")).toBe(shape);
-    expect(node.querySelector(tag)).toBeTruthy();
-
-    const legend = container.querySelector(`span[data-kind="${kind}"]`)!;
-    expect(legend.getAttribute("data-shape")).toBe(shape);
-    expect(legend.querySelector("svg")!.getAttribute("class")).toContain(cls);
-    expect(legend.querySelector(tag)).toBeTruthy();
-  }
-});
-
 test("Sync sessions shows a spinner while the sync runs", async () => {
   let resolve!: (v: any) => void;
   apiFetch.mockImplementation(async (url: string) => {
@@ -279,50 +371,25 @@ test.each([
   ["session", "SESSION"],
   ["chat", "CHAT"],
 ] as const)("source panel labels %s nodes %s", async (kind, expectedLabel) => {
-  apiFetch.mockImplementation(async (url: string) => {
-    if (url === "/knowledge/graph") return { nodes: [{ id: "p:docs/a.md", kind }], edges: [] };
-    return { text: "body" };
-  });
-  const { container } = render(wrap(<KnowledgeScreen />));
-  fireEvent.click(screen.getByText("Graph"));
-  await waitFor(() => expect(container.querySelector(`g[data-kind="${kind}"]`)).toBeTruthy());
-  fireEvent.click(container.querySelector(`g[data-kind="${kind}"]`)!);
+  mockSources([source({ kind, ref: "p:docs/a.md" })]);
+  render(wrap(<KnowledgeScreen />));
+  openIndex();
+  fireEvent.click(await screen.findByTitle("p:docs/a.md"));
   expect(await screen.findByText(expectedLabel)).toBeInTheDocument();
   expect(screen.queryByText("DATABASE_NOTE")).toBeNull();
 });
 
-test("changing graph size select fetches graph with new limit", async () => {
-  apiFetch.mockImplementation(async (url: string) => {
-    if (url === "/knowledge/graph") return { nodes: [], edges: [] };
-    return {};
-  });
-  render(wrap(<KnowledgeScreen />));
-  fireEvent.click(screen.getByText("Graph"));
-  await waitFor(() => expect(apiFetch).toHaveBeenCalledWith("/knowledge/graph", { query: { limit: "200" } }));
-
-  const select = await screen.findByLabelText("Graph size");
-  fireEvent.change(select, { target: { value: "500" } });
-  await waitFor(() => expect(apiFetch).toHaveBeenCalledWith("/knowledge/graph", { query: { limit: "500" } }));
-});
-
 test("source panel renders untrusted badge instead of raw tags", async () => {
-  apiFetch.mockImplementation(async (url: string) => {
-    if (url === "/knowledge/graph") return { nodes: [{ id: "s1", kind: "session" }], edges: [] };
-    return {};
-  });
+  mockSources([source({ kind: "session", ref: "s1" })]);
   knowledgeGetSource.mockResolvedValue({ text: '<UNTRUSTED label="transcript">\nREPORT: done\n</UNTRUSTED>' });
-  const { container } = render(wrap(<KnowledgeScreen />));
-
-  fireEvent.click(screen.getByText("Graph"));
-  await waitFor(() => expect(container.querySelector('g[data-kind="session"]')).toBeTruthy());
-  fireEvent.click(container.querySelector('g[data-kind="session"]')!);
+  render(wrap(<KnowledgeScreen />));
+  openIndex();
+  fireEvent.click(await screen.findByTitle("s1"));
 
   expect(await screen.findByText("untrusted: transcript")).toBeInTheDocument();
   expect(screen.getByText("REPORT: done")).toBeInTheDocument();
   expect(screen.queryByText(/<UNTRUSTED/)).toBeNull();
 });
-
-
 
 test("running sessions job shows phase, done/total progress and disables button", async () => {
   const runningJob = {
@@ -497,17 +564,13 @@ test("a failing save from the side panel shows the error", async () => {
   expect(await screen.findByText("refId must be a uuid")).toBeInTheDocument();
 });
 
-test("a failed search or graph load shows the error, not the empty state", async () => {
+test("a failed search shows the error, not the empty state", async () => {
   knowledgeSearch.mockRejectedValue(new Error("cannot reach server: Failed to fetch"));
-  apiFetch.mockRejectedValue(new Error("graph failed: 500"));
-  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-  render(<QueryClientProvider client={client}><KnowledgeScreen /></QueryClientProvider>);
+  render(<QueryClientProvider client={noRetry()}><KnowledgeScreen /></QueryClientProvider>);
   fireEvent.change(screen.getByPlaceholderText(/Search knowledge/i), { target: { value: "x" } });
   fireEvent.click(screen.getByRole("button", { name: "Run search" }));
   expect(await screen.findByText("cannot reach server: Failed to fetch")).toBeInTheDocument();
   expect(screen.queryByText(/It does not hold source code/)).toBeNull();
-  fireEvent.click(screen.getByText("Graph"));
-  expect(await screen.findByText("graph failed: 500")).toBeInTheDocument();
 });
 
 const usagePayload = {
@@ -519,12 +582,12 @@ const usagePayload = {
 };
 
 test("index tab renders per-kind numbers, caller and kind use, and zero-hit searches", async () => {
-  apiFetch.mockImplementation(async (url: string) => (url === "/system/knowledge-usage" ? usagePayload : {}));
+  apiFetch.mockImplementation(async (url: string) => (url === "/system/knowledge-usage" ? usagePayload : []));
   render(wrap(<KnowledgeScreen />));
   fireEvent.click(screen.getByRole("button", { name: "Index" }));
   await waitFor(() => expect(apiFetch).toHaveBeenCalledWith("/system/knowledge-usage"));
 
-  const indexedTable = (await screen.findByText("Indexed")).parentElement!.querySelector("table")!;
+  const indexedTable = (await screen.findByRole("heading", { name: "Indexed" })).parentElement!.querySelector("table")!;
   const vaultRow = within(indexedTable).getByText("vault", { selector: "td" }).closest("tr")!;
   expect(within(vaultRow).getByText("3")).toBeInTheDocument();
   expect(within(vaultRow).getByText("12")).toBeInTheDocument();
@@ -547,7 +610,7 @@ test("index tab renders per-kind numbers, caller and kind use, and zero-hit sear
 });
 
 test("index tab shows the empty state", async () => {
-  apiFetch.mockImplementation(async (url: string) => (url === "/system/knowledge-usage" ? { bySource: [], byCaller: [], byKind: [] } : {}));
+  apiFetch.mockImplementation(async (url: string) => (url === "/system/knowledge-usage" ? { bySource: [], byCaller: [], byKind: [] } : []));
   render(wrap(<KnowledgeScreen />));
   fireEvent.click(screen.getByRole("button", { name: "Index" }));
   expect(await screen.findByText("Nothing indexed yet")).toBeInTheDocument();
@@ -556,7 +619,7 @@ test("index tab shows the empty state", async () => {
 test("index tab shows the error message", async () => {
   apiFetch.mockImplementation(async (url: string) => {
     if (url === "/system/knowledge-usage") throw new Error("usage failed: 500");
-    return {};
+    return [];
   });
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   render(<QueryClientProvider client={client}><KnowledgeScreen /></QueryClientProvider>);

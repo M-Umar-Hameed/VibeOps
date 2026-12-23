@@ -15,28 +15,6 @@ function formatSummary(summary: any) {
   return Object.entries(summary).map(([source, r]: any) => `${source} ${r?.indexed ?? 0}`).join(" · ");
 }
 
-function hashString(str: string) {
-  let hash = 0;
-  for (let i = 0; i < str.length; i++) {
-    hash = Math.imul(31, hash) + str.charCodeAt(i) | 0;
-  }
-  return hash;
-}
-
-type NodeShape = "circle" | "square" | "triangle" | "diamond";
-
-const KIND_STYLE: Record<string, { fill: string; shape: NodeShape }> = {
-  vault: { fill: "fill-primary-fixed-dim", shape: "circle" },
-  note: { fill: "fill-secondary-container", shape: "square" },
-  session: { fill: "fill-amber-400", shape: "triangle" },
-  repo: { fill: "fill-emerald-400", shape: "diamond" },
-  chat: { fill: "fill-fuchsia-400", shape: "circle" },
-};
-
-function kindStyle(kind: string): { fill: string; shape: NodeShape } {
-  return KIND_STYLE[kind] ?? { fill: "fill-on-surface", shape: "circle" };
-}
-
 const SOURCE_LABEL: Record<string, string> = { vault: "READ_ONLY_VAULT_NODE", repo: "REPO_DOC", chat: "CHAT", session: "SESSION" };
 
 export function splitUntrusted(text: string): { labels: string[]; body: string } {
@@ -47,26 +25,13 @@ export function splitUntrusted(text: string): { labels: string[]; body: string }
   return { labels, body };
 }
 
-function nodeShape(shape: NodeShape, x: number, y: number) {
-  switch (shape) {
-    case "square":
-      return <rect x={x - 5.5} y={y - 5.5} width={11} height={11} />;
-    case "triangle":
-      return <polygon points={`${x},${y - 7} ${x - 6.5},${y + 5} ${x + 6.5},${y + 5}`} />;
-    case "diamond":
-      return <polygon points={`${x},${y - 7} ${x + 7},${y} ${x},${y + 7} ${x - 7},${y}`} />;
-    default:
-      return <circle cx={x} cy={y} r={6} />;
-  }
-}
-
 function parseDate(iso?: string): Date | null {
   if (!iso) return null;
   const d = new Date(iso);
   return isNaN(d.getTime()) ? null : d;
 }
 
-export function hitTitle(h: Hit): string {
+export function hitTitle(h: Pick<Hit, "sourceKind" | "sourceRef" | "content" | "createdAt">): string {
   if (h.sourceKind === "vault" || h.sourceKind === "repo") return h.sourceRef.replace(/^[0-9a-f-]{36}:/, "");
   if (h.sourceKind === "note") {
     const line = h.content.split("\n").map((l) => l.trim()).find((l) => l.length > 0) ?? "";
@@ -104,6 +69,12 @@ type KnowledgeUsage = {
 
 const INDEX_KINDS = ["repo", "note", "vault", "session", "chat"] as const;
 
+type SourceRow = { kind: string; ref: string; title: string | null; chunks: number; indexedAt: string };
+type SimilarRow = { kind: string; ref: string; title: string | null; score: number; indexedAt: string };
+
+const sourceName = (kind: string, ref: string, title: string | null, createdAt: string) =>
+  hitTitle({ sourceKind: kind, sourceRef: ref, content: title ?? "", createdAt });
+
 export function KnowledgeScreen() {
   const nav = useNavigate();
   const qc = useQueryClient();
@@ -111,13 +82,14 @@ export function KnowledgeScreen() {
   const [q, setQ] = useState("");
   const [submitted, setSubmitted] = useState("");
   const [activeSource, setActiveSource] = useState<{kind: string, ref: string, citation: string} | null>(null);
-  const [tab, setTab] = useState<"Search" | "Sessions" | "Graph" | "Index">("Search");
+  const [tab, setTab] = useState<"Search" | "Sessions" | "Index">("Search");
   const [sessionFilter, setSessionFilter] = useState("");
-  const [graphLimit, setGraphLimit] = useState(200);
+  const [sourceFilter, setSourceFilter] = useState("");
+  const [kindFilter, setKindFilter] = useState("");
 
-  const sq = useQuery({ queryKey: ["knowledge", submitted, activeProjectId], queryFn: () => knowledge.search(submitted, undefined, activeProjectId), enabled: !!submitted });
+  const sq = useQuery({ queryKey: ["knowledge", "search", submitted, activeProjectId], queryFn: () => knowledge.search(submitted, undefined, activeProjectId), enabled: !!submitted });
   const sessionsQuery = useQuery({ queryKey: ["sessions", activeProjectId], queryFn: () => apiFetch("/knowledge/sessions", activeProjectId ? { query: { project: activeProjectId } } : undefined) as Promise<{ref: string, chunkCount: number, created_at: string, excerpt: string}[]>, enabled: tab === "Sessions" });
-  const graphQuery = useQuery({ queryKey: ["graph", activeProjectId, graphLimit], queryFn: () => apiFetch("/knowledge/graph", { query: { limit: String(graphLimit), ...(activeProjectId ? { project: activeProjectId } : {}) } }) as Promise<{nodes: any[], edges: any[]}>, enabled: tab === "Graph" });
+  const sourcesQuery = useQuery({ queryKey: ["knowledge", "sources", activeProjectId], queryFn: () => apiFetch("/knowledge/sources", activeProjectId ? { query: { project: activeProjectId } } : undefined) as Promise<SourceRow[]>, enabled: tab === "Index" });
   const usageQuery = useQuery({ queryKey: ["knowledge", "usage"], queryFn: () => apiFetch("/system/knowledge-usage") as Promise<KnowledgeUsage>, enabled: tab === "Index" });
   const indexRows = INDEX_KINDS.map((kind) => usageQuery.data?.bySource.find((s) => s.kind === kind) ?? { kind, documents: 0, chunks: 0, newest: null });
   const indexEmpty = !!usageQuery.data && usageQuery.data.bySource.length === 0 && usageQuery.data.byCaller.length === 0;
@@ -125,6 +97,11 @@ export function KnowledgeScreen() {
   const sourceQuery = useQuery({
     queryKey: ["source", activeSource?.kind, activeSource?.ref],
     queryFn: () => knowledge.getSource(activeSource!.kind, activeSource!.ref),
+    enabled: !!activeSource
+  });
+  const similarQuery = useQuery({
+    queryKey: ["knowledge", "similar", activeSource?.kind, activeSource?.ref, activeProjectId],
+    queryFn: () => apiFetch("/knowledge/similar", { query: { kind: activeSource!.kind, ref: activeSource!.ref, ...(activeProjectId ? { project: activeProjectId } : {}) } }) as Promise<SimilarRow[]>,
     enabled: !!activeSource
   });
 
@@ -146,6 +123,11 @@ export function KnowledgeScreen() {
   const filteredSessions = (sessionsQuery.data ?? []).filter((s) => s.ref.includes(sessionFilter));
   const pagedSessions = usePaged(filteredSessions, sessionFilter);
 
+  const needle = sourceFilter.toLowerCase();
+  const filteredSources = (sourcesQuery.data ?? []).filter((s) =>
+    (!kindFilter || s.kind === kindFilter) && `${s.title ?? ""}\n${s.ref}`.toLowerCase().includes(needle));
+  const pagedSources = usePaged(filteredSources, `${kindFilter}\n${sourceFilter}`);
+
   const sessionJobs = useJobs({ kind: "sessions" });
   const latest = sessionJobs[0];
   const runningJob = latest && isActive(latest) ? latest : null;
@@ -156,9 +138,9 @@ export function KnowledgeScreen() {
     onSuccess: (summary) => {
       setSyncError(null);
       setSyncResult(formatSummary(summary));
-      // The graph and session list are what the user is looking at to judge
+      // The source and session lists are what the user is looking at to judge
       // whether sync did anything - stale caches read as "nothing happened".
-      qc.invalidateQueries({ queryKey: ["graph"] });
+      qc.invalidateQueries({ queryKey: ["knowledge", "sources"] });
       qc.invalidateQueries({ queryKey: ["sessions"] });
       qc.invalidateQueries({ queryKey: ["jobs"] });
     },
@@ -191,10 +173,6 @@ export function KnowledgeScreen() {
                 className={`font-code-label text-sm uppercase tracking-widest pb-2 border-b-2 transition-colors cursor-pointer ${tab === "Sessions" ? "border-primary text-primary" : "border-transparent text-on-surface-variant hover:text-on-surface"}`}
                 onClick={() => setTab("Sessions")}
               >Sessions</button>
-              <button 
-                className={`font-code-label text-sm uppercase tracking-widest pb-2 border-b-2 transition-colors cursor-pointer ${tab === "Graph" ? "border-primary text-primary" : "border-transparent text-on-surface-variant hover:text-on-surface"}`}
-                onClick={() => setTab("Graph")}
-              >Graph</button>
               <button
                 className={`font-code-label text-sm uppercase tracking-widest pb-2 border-b-2 transition-colors cursor-pointer ${tab === "Index" ? "border-primary text-primary" : "border-transparent text-on-surface-variant hover:text-on-surface"}`}
                 onClick={() => setTab("Index")}
@@ -230,76 +208,7 @@ export function KnowledgeScreen() {
             </div>
           </div>
           
-          {tab === "Graph" ? (
-            <>
-            <div className="w-full mt-12 bg-surface-container-lowest border border-white/10 rounded-lg p-4 relative overflow-hidden" style={{ height: "600px" }}>
-              {graphQuery.isPending && <div className="text-center mt-8 text-primary-fixed-dim neon-pulse font-code-sm uppercase tracking-widest">Loading graph...</div>}
-              {graphQuery.isError && <div className="text-center mt-8 text-error text-xs">{graphQuery.error.message}</div>}
-              {graphQuery.data && (
-                <>
-                  <svg width="100%" height="100%" viewBox="-400 -400 800 800" className="w-full h-full">
-                    <g className="edges">
-                      {graphQuery.data.edges.map((e, i) => {
-                        const nA = graphQuery.data.nodes.find(n => n.id === e.a);
-                        const nB = graphQuery.data.nodes.find(n => n.id === e.b);
-                        if (!nA || !nB) return null;
-                        const getPos = (n: any) => {
-                          const r = n.kind === 'vault' ? 140 : n.kind === 'note' ? 220 : n.kind === 'session' ? 300 : n.kind === 'repo' ? 380 : 460;
-                          const angle = (Math.abs(hashString(n.id)) % 10000 / 10000) * 2 * Math.PI;
-                          return { x: Math.cos(angle) * r, y: Math.sin(angle) * r };
-                        };
-                        const posA = getPos(nA);
-                        const posB = getPos(nB);
-                        const opacity = Math.min(Math.max((e.w - 0.4) * 1.5, 0.1), 0.9);
-                        return <line key={i} x1={posA.x} y1={posA.y} x2={posB.x} y2={posB.y} stroke="currentColor" className="text-primary" strokeOpacity={opacity} strokeWidth={1.5} />;
-                      })}
-                    </g>
-                    <g className="nodes">
-                      {graphQuery.data.nodes.map((n, i) => {
-                        const r = n.kind === 'vault' ? 140 : n.kind === 'note' ? 220 : n.kind === 'session' ? 300 : n.kind === 'repo' ? 380 : 460;
-                        const angle = (Math.abs(hashString(n.id)) % 10000 / 10000) * 2 * Math.PI;
-                        const x = Math.cos(angle) * r;
-                        const y = Math.sin(angle) * r;
-                        const { fill, shape } = kindStyle(n.kind);
-                        return (
-                          <g
-                            key={i} data-kind={n.kind} data-shape={shape}
-                            className={`${fill} hover:stroke-white stroke-[2px] cursor-pointer transition-all`}
-                            onClick={() => setActiveSource({ kind: n.kind, ref: n.id, citation: n.id })}
-                          >
-                            {nodeShape(shape, x, y)}
-                            <title>{n.id}</title>
-                          </g>
-                        );
-                      })}
-                    </g>
-                  </svg>
-                  <div className="absolute bottom-4 left-4 flex gap-4 font-code-label text-[10px] uppercase text-on-surface-variant bg-surface-container-high/80 p-2 rounded backdrop-blur border border-white/5">
-                    {([['vault', 'Vault'], ['note', 'Note'], ['session', 'Session'], ['repo', 'Repo'], ['chat', 'Chat']] as const).map(([kind, label]) => {
-                      const { fill, shape } = kindStyle(kind);
-                      return (
-                        <span key={kind} data-kind={kind} data-shape={shape} className="flex items-center gap-1.5">
-                          <svg width="12" height="12" viewBox="-8 -8 16 16" className={fill} aria-hidden="true">{nodeShape(shape, 0, 0)}</svg> {label}
-                        </span>
-                      );
-                    })}
-                    <select
-                      aria-label="Graph size"
-                      value={graphLimit}
-                      onChange={(e) => setGraphLimit(Number(e.target.value))}
-                      className="bg-surface-container-lowest border border-white/10 font-code-label text-[10px] text-on-surface-variant rounded px-2 py-1"
-                    >
-                      <option value={100}>100</option>
-                      <option value={200}>200</option>
-                      <option value={500}>500</option>
-                    </select>
-                  </div>
-                </>
-              )}
-            </div>
-            <p className="font-code-sm text-[10px] text-on-surface-variant/60 mt-3 uppercase tracking-widest text-center">Global notes and the shared vault appear in every project. Sessions belong to one project; sessions that are not tied to a project show only when no project is selected.</p>
-            </>
-          ) : tab === "Search" ? (
+          {tab === "Search" ? (
             <>
               {/* Large Search Bar */}
               <div className="relative group w-full">
@@ -379,6 +288,63 @@ export function KnowledgeScreen() {
             </>
           ) : tab === "Index" ? (
             <div className="w-full space-y-8 mt-12">
+              <div className="space-y-3">
+                <h3 className="font-code-label text-sm uppercase tracking-widest text-on-surface-variant">Sources</h3>
+                <p className="text-xs text-on-surface-variant/70">Global notes and the shared vault appear in every project. Sessions belong to one project; sessions that are not tied to a project show only when no project is selected.</p>
+                <div className="flex gap-2">
+                  <input
+                    className="flex-1 min-w-0 bg-surface-container-lowest border border-white/10 rounded px-3 py-2 text-sm text-on-surface placeholder:text-outline/40 outline-none focus-visible:ring-1 focus-visible:ring-primary-fixed-dim"
+                    aria-label="Filter sources" placeholder="Filter by title or ref..."
+                    value={sourceFilter}
+                    onChange={(e) => setSourceFilter(e.target.value)}
+                  />
+                  <select
+                    aria-label="Kind"
+                    value={kindFilter}
+                    onChange={(e) => setKindFilter(e.target.value)}
+                    className="bg-surface-container-lowest border border-white/10 rounded px-2 py-2 text-sm text-on-surface-variant outline-none focus-visible:ring-1 focus-visible:ring-primary-fixed-dim cursor-pointer"
+                  >
+                    <option value="">All kinds</option>
+                    {INDEX_KINDS.map((kind) => <option key={kind} value={kind}>{kind}</option>)}
+                  </select>
+                </div>
+                {sourcesQuery.isPending && <div role="status" className="text-center text-on-surface-variant font-code-sm uppercase tracking-widest">Loading sources...</div>}
+                {sourcesQuery.isError && <div className="text-error text-xs">{sourcesQuery.error.message}</div>}
+                {sourcesQuery.data?.length === 0 && <p className="italic text-on-surface-variant/70">No sources yet</p>}
+                {!!sourcesQuery.data?.length && filteredSources.length === 0 && <p className="italic text-on-surface-variant/70">No match</p>}
+                {filteredSources.length > 0 && (
+                  <table className="w-full table-fixed text-left">
+                    <thead>
+                      <tr className="font-code-label text-[10px] uppercase tracking-widest text-on-surface-variant border-b border-white/10">
+                        <th className="py-2 font-normal">Source</th>
+                        <th className="py-2 font-normal w-20">Kind</th>
+                        <th className="py-2 font-normal w-20 text-right">Chunks</th>
+                        <th className="py-2 font-normal w-24 text-right">Indexed</th>
+                      </tr>
+                    </thead>
+                    <tbody className="font-code-sm text-on-surface">
+                      {pagedSources.rows.map((r) => {
+                        return (
+                          <tr key={`${r.kind}:${r.ref}`} className="border-b border-white/5">
+                            <td className="py-1 pr-2">
+                              <button
+                                type="button"
+                                title={r.ref}
+                                className="block w-full truncate text-left text-primary rounded px-1 py-1 hover:bg-white/5 cursor-pointer focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-primary-fixed-dim"
+                                onClick={() => setActiveSource({ kind: r.kind, ref: r.ref, citation: r.ref })}
+                              >{sourceName(r.kind, r.ref, r.title, r.indexedAt)}</button>
+                            </td>
+                            <td className="py-1">{r.kind}</td>
+                            <td className="py-1 text-right tabular-nums">{r.chunks}</td>
+                            <td className="py-1 text-right">{formatAge(r.indexedAt)}</td>
+                          </tr>
+                        );
+                      })}
+                    </tbody>
+                  </table>
+                )}
+                {pagedSources.pager}
+              </div>
               <p className="font-code-sm text-[10px] text-on-surface-variant/60 uppercase tracking-widest text-center">The index covers all projects. Search counts are not split by project.</p>
               {usageQuery.isPending && <div className="text-center text-on-surface-variant font-code-sm uppercase tracking-widest">Loading index...</div>}
               {usageQuery.isError && <div className="text-error text-xs">{usageQuery.error.message}</div>}
@@ -607,7 +573,7 @@ export function KnowledgeScreen() {
             </button>
           </div>
           
-          <div className="flex-1 overflow-y-auto p-8 custom-scrollbar">
+          <div key={`${activeSource?.kind}:${activeSource?.ref}`} className="flex-1 overflow-y-auto p-8 custom-scrollbar">
             {sourceQuery.isPending && activeSource ? (
               <div className="flex flex-col items-center justify-center h-40 opacity-50">
                 <span className="material-symbols-outlined animate-spin text-3xl text-primary-fixed-dim mb-4">sync</span>
@@ -633,6 +599,26 @@ export function KnowledgeScreen() {
                 </>
               );
             })() : null}
+            {activeSource && (
+              <div className="mt-8 pt-6 border-t border-white/10 space-y-2">
+                <h3 className="font-code-label text-code-label uppercase tracking-widest text-on-surface-variant">Similar documents</h3>
+                {similarQuery.isError && <div className="text-error text-xs">{similarQuery.error.message}</div>}
+                {similarQuery.data?.length === 0 && <p className="italic text-sm text-on-surface-variant/70">None</p>}
+                {similarQuery.data?.map((r) => (
+                  <button
+                    key={`${r.kind}:${r.ref}`}
+                    type="button"
+                    title={r.ref}
+                    className="flex w-full items-center gap-3 text-left p-3 rounded border border-white/5 hover:border-white/20 cursor-pointer focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-primary-fixed-dim"
+                    onClick={() => setActiveSource({ kind: r.kind, ref: r.ref, citation: r.ref })}
+                  >
+                    <span className="flex-1 min-w-0 truncate text-sm text-primary">{sourceName(r.kind, r.ref, r.title, r.indexedAt)}</span>
+                    <span className="font-code-label text-[10px] uppercase tracking-widest text-on-surface-variant">{r.kind}</span>
+                    <span className="font-code-sm text-[10px] text-on-surface-variant/70">{scorePct(r.score)}</span>
+                  </button>
+                ))}
+              </div>
+            )}
           </div>
         </div>
       </div>

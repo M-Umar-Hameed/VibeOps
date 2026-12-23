@@ -46,10 +46,10 @@ Council turns an idea into a ticket. Click **New ticket** in the sidebar, then c
 Right-click a session in the council list to stop it, resume it, retry it or dismiss it. **Resume session**, **Retry (new session)**, **Stop session** and **Dismiss session** are the options. **Dismiss session** applies when the council is waiting for answers.
 
 ## Knowledge
-Click **Knowledge** in the sidebar. It has four tabs: **Search**, **Sessions**, **Graph** and **Index**.
+Click **Knowledge** in the sidebar. It has three tabs: **Search**, **Sessions** and **Index**.
 - **Search** runs a search over your indexed knowledge. It matches by meaning and also by exact words, so a name in code such as `checkTimeoutMs` is found in documents and notes (not in session transcripts). Type a query and click **Search**. If a search returns nothing, **Write a note** opens the note editor.
 - **Sessions** lists indexed agent sessions. Click **Sync sessions** to index new ones.
-- **Index** shows what is indexed per kind, who searches, and how many searches found nothing.
+- **Index** lists the indexed sources of the active project, with global notes and the shared vault, and you can filter them by text or kind. Open one to read it and to see similar documents. Below the list, counts for all projects show what is indexed per kind, who searches, and how many searches found nothing.
 - The note editor, titled **Save Knowledge Node**, saves a note to the index. Pick a scope: **Global Space**, **Project Local** or **Ticket Context**.
 
 To index a project's repo docs, right-click the project in the sidebar and choose **Index docs**.

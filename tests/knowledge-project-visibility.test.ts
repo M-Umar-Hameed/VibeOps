@@ -1,5 +1,5 @@
 import { expect, test } from "vitest";
-import { upsertSourceDoc, searchKnowledge, knowledgeGraph, listSessionDocs } from "../src/services/knowledge.js";
+import { upsertSourceDoc, searchKnowledge, listSources, listSessionDocs } from "../src/services/knowledge.js";
 import { randomUUID } from "node:crypto";
 import { createProject } from "../src/services/projects.js";
 import { saveNote } from "../src/services/notes.js";
@@ -56,18 +56,18 @@ test("searchKnowledge() unscoped shows all", async () => {
   for (const r of s.refs) expect(refs).toContain(r);
 });
 
-test("knowledgeGraph(projectId) shows project, global note and vault; hides other project and unattributed sessions", async () => {
+test("listSources(projectId) shows project, global note and vault; hides other project and unattributed sessions", async () => {
   const s = await seed();
-  const ids = (await knowledgeGraph(60, s.A.id, s.refs)).nodes.map(n => n.id);
-  for (const r of [s.sessA, s.aNote, s.gNote, s.vault]) expect(ids).toContain(r);
-  expect(ids).not.toContain(s.sessB);
-  expect(ids).not.toContain(s.sessNull);
+  const refs = (await listSources(s.A.id)).map(r => r.ref);
+  for (const r of [s.sessA, s.aNote, s.gNote, s.vault]) expect(refs).toContain(r);
+  expect(refs).not.toContain(s.sessB);
+  expect(refs).not.toContain(s.sessNull);
 });
 
-test("knowledgeGraph() unscoped shows all", async () => {
+test("listSources() unscoped shows all", async () => {
   const s = await seed();
-  const ids = (await knowledgeGraph(60, undefined, s.refs)).nodes.map(n => n.id);
-  for (const r of s.refs) expect(ids).toContain(r);
+  const refs = (await listSources()).map(r => r.ref);
+  for (const r of s.refs) expect(refs).toContain(r);
 });
 
 test("listSessionDocs(limit, projectId) filters to the project; unscoped lists all", async () => {

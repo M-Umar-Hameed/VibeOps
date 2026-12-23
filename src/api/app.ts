@@ -8,7 +8,7 @@ import { addComment, listComments } from "../services/comments.js";
 import { getTicket, getTicketHistory, listTickets, searchTickets } from "../services/history.js";
 import { assertTicketId, sandboxExists } from "../forge/sandbox.js";
 import { saveNote, updateNote, deleteNote, listNotes, getNote } from "../services/notes.js";
-import { searchKnowledge, getKnowledgeSource, upsertSourceDoc, listSessionDocs, knowledgeGraph, indexRepoDocs, clampGraphLimit } from "../services/knowledge.js";
+import { searchKnowledge, getKnowledgeSource, upsertSourceDoc, listSessionDocs, listSources, similarSources, indexRepoDocs } from "../services/knowledge.js";
 import { recallBlock } from "../services/recall.js";
 import { fenceUntrusted, UNTRUSTED_CLAUSE } from "../relay/prompts.js";
 import { latestHandoff } from "../services/handoff.js";
@@ -457,14 +457,23 @@ app.get("/knowledge/sessions", async (c) => {
   return c.json(await listSessionDocs(limit, projectId));
 });
 
-app.get("/knowledge/graph", async (c) => {
+app.get("/knowledge/sources", async (c) => {
   const actor = c.get("actor");
   if (!actor || (actor.role !== "member" && actor.role !== "admin")) {
     throw new ForbiddenError("forbidden");
   }
-  const limit = clampGraphLimit(c.req.query("limit"));
-  const project = c.req.query("project") || undefined;
-  return c.json(await knowledgeGraph(limit, project));
+  return c.json(await listSources(c.req.query("project") || undefined));
+});
+
+app.get("/knowledge/similar", async (c) => {
+  const actor = c.get("actor");
+  if (!actor || (actor.role !== "member" && actor.role !== "admin")) {
+    throw new ForbiddenError("forbidden");
+  }
+  const kind = c.req.query("kind");
+  const ref = c.req.query("ref");
+  if (!kind || !ref) return c.json({ error: "Missing kind or ref" }, 400);
+  return c.json(await similarSources(kind, ref, c.req.query("project") || undefined));
 });
 
 app.get("/knowledge/source", async (c) => {

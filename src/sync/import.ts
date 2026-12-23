@@ -1,9 +1,10 @@
-import { and, desc, eq } from "drizzle-orm";
+import { and, eq } from "drizzle-orm";
 import { db } from "../db/client.js";
-import { syncLinks, syncCommentLinks, tickets } from "../db/schema.js";
+import { syncLinks, syncCommentLinks, projectSettings } from "../db/schema.js";
 import { createTicket, updateTicket } from "../services/tickets.js";
 import { addComment } from "../services/comments.js";
 import { getTicket } from "../services/history.js";
+import { getProjectSettings } from "../services/projects.js";
 import { StaleVersionError } from "../services/errors.js";
 import { stripGateDirectives } from "../forge/policy.js";
 import { resolveSyncActor } from "./actor.js";
@@ -25,19 +26,20 @@ async function updateOnceWithRetry(
   }
 }
 
-export async function runSync(connector: SourceConnector, opts: { projectId: string; signal?: AbortSignal }): Promise<SyncResult> {
+export async function runSync(connector: SourceConnector, opts: { projectId: string; binding?: string; signal?: AbortSignal }): Promise<SyncResult> {
   const actor = await resolveSyncActor(connector.source);
   const res: SyncResult = { created: 0, updated: 0, skipped: 0, commentsAdded: 0, failed: 0 };
   if (opts.signal?.aborted) return res;
 
-  // cursor per binding: newest external update already linked to this project
-  const [latest] = await db.select({ at: syncLinks.externalUpdatedAt }).from(syncLinks)
-    .innerJoin(tickets, eq(tickets.id, syncLinks.ticketId))
-    .where(and(eq(syncLinks.source, connector.source), eq(tickets.projectId, opts.projectId)))
-    .orderBy(desc(syncLinks.externalUpdatedAt)).limit(1);
-  const since = latest?.at ?? undefined;
+  // Import position of this project in this repository. Without one (first sync, or another
+  // repository bound since) every issue is read; known issues are skipped by their link.
+  const key = `sync.cursor.${connector.source}`, binding = opts.binding ?? "";
+  const saved = JSON.parse((await getProjectSettings(opts.projectId))[key] ?? "{}") as { binding?: string; at?: string };
+  const since = saved.at && saved.binding === binding ? new Date(saved.at) : undefined;
+  let done = since?.getTime() ?? 0;
 
-  const externals = await connector.listExternalTickets(since);
+  // Oldest change first, so that a cancelled sync or a failed issue leaves the rest for the next sync.
+  const externals = (await connector.listExternalTickets(since)).sort((a, b) => Date.parse(a.updatedAt) - Date.parse(b.updatedAt));
   for (const ext of externals) {
     if (opts.signal?.aborted) break;
     try {
@@ -78,6 +80,12 @@ export async function runSync(connector: SourceConnector, opts: { projectId: str
       console.error(`sync failed for ${ext.externalId}:`, (e as Error).message);
       res.failed++;
     }
+    if (!res.failed) done = Math.max(done, Date.parse(ext.updatedAt));
+  }
+  if (done > (since?.getTime() ?? 0)) {
+    const value = JSON.stringify({ binding, at: new Date(done).toISOString() });
+    await db.insert(projectSettings).values({ projectId: opts.projectId, key, value })
+      .onConflictDoUpdate({ target: [projectSettings.projectId, projectSettings.key], set: { value } });
   }
   return res;
 }

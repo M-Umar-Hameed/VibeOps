@@ -1,7 +1,7 @@
 import { expect, test } from "vitest";
 import { and, eq } from "drizzle-orm";
 import { db } from "../src/db/client.js";
-import { projects, events, tickets, syncLinks } from "../src/db/schema.js";
+import { projects, projectSettings, events, tickets, syncLinks } from "../src/db/schema.js";
 import { runSync } from "../src/sync/import.js";
 import type { SourceConnector, ExternalTicket } from "../src/sync/connector.js";
 
@@ -137,4 +137,35 @@ test("a repeated sync does not create duplicates", async () => {
   expect((await runSync(fakeSince(source, listB), { projectId: projectB })).created).toBe(0);
   expect(await db.select().from(tickets).where(eq(tickets.projectId, projectB))).toHaveLength(3);
   expect(await db.select().from(syncLinks).where(eq(syncLinks.source, source))).toHaveLength(5);
+});
+
+test("issues skipped in the past are imported by the next sync", async () => {
+  const source = `src-past-${Date.now()}-${Math.random()}`;
+  const projectId = await newProject();
+  // State left by the old cursor: only the newest issue has a link, the four older ones were skipped.
+  const list = [...issues("past", 4, "2026-01-01T00:00:00Z"), ...issues("new", 1, "2026-03-01T00:00:00Z")];
+  await runSync(fakeSince(source, list.slice(4)), { projectId });
+  await db.delete(projectSettings).where(eq(projectSettings.projectId, projectId));
+  expect((await runSync(fakeSince(source, list), { projectId })).created).toBe(4);
+});
+
+test("another repository in the same project is read from the start", async () => {
+  const source = `src-rebind-${Date.now()}-${Math.random()}`;
+  const projectId = await newProject();
+  await runSync(fakeSince(source, issues("one", 1, "2026-03-01T00:00:00Z")), { projectId, binding: "o/one" });
+  expect((await runSync(fakeSince(source, issues("two", 2, "2026-01-01T00:00:00Z")), { projectId, binding: "o/two" })).created).toBe(2);
+});
+
+test("a cancelled sync and a failed issue are finished by the next sync", async () => {
+  const source = `src-rest-${Date.now()}-${Math.random()}`;
+  const projectId = await newProject();
+  // Newest first, as a connector without an order may return them.
+  const list = ["03", "02", "01"].map((m) => issues(`m${m}`, 1, `2026-${m}-01T00:00:00Z`)[0]);
+  const ctl = new AbortController();
+  const stopping = { ...list[2], get title() { ctl.abort(); return "m01"; } };
+  expect((await runSync(fakeSince(source, [list[0], list[1], stopping]), { projectId, signal: ctl.signal })).created).toBe(1);
+  const broken = { ...list[1], get title(): string { throw new Error("broken issue"); } };
+  expect(await runSync(fakeSince(source, [list[0], broken, list[2]]), { projectId })).toMatchObject({ created: 1, failed: 1 });
+  expect((await runSync(fakeSince(source, list), { projectId })).created).toBe(1);
+  expect(await db.select().from(tickets).where(eq(tickets.projectId, projectId))).toHaveLength(3);
 });

@@ -34,7 +34,7 @@ export async function syncProject(projectId: string, signal?: AbortSignal): Prom
     if (signal?.aborted) break;
     const binding = settings[key];
     if (!binding) continue;
-    const r = await runSync(factory(binding), { projectId, signal });
+    const r = await runSync(factory(binding), { projectId, binding, signal });
     total.created += r.created;
     total.updated += r.updated;
     total.skipped += r.skipped;

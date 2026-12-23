@@ -238,22 +238,6 @@ export const forgeRuns = pgTable('forge_runs', {
 
 export type ForgeRun = typeof forgeRuns.$inferSelect;
 
-export const forgeQueue = pgTable('forge_queue', {
-  id: uuid('id').primaryKey().defaultRandom(),
-  ticketId: uuid('ticket_id').notNull(),
-  projectId: uuid('project_id').notNull(),
-  picks: jsonb('picks'),
-  extraPrompt: text('extra_prompt'),
-  afterTicketIds: jsonb('after_ticket_ids').$type<string[]>(),
-  status: text('status').notNull().default('queued'),
-  runId: uuid('run_id'),
-  error: text('error'),
-  position: integer('position').notNull().default(0),
-  createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
-}, (t) => ({
-  queuedTicketUniq: uniqueIndex('forge_queue_queued_ticket_uniq').on(t.ticketId).where(sql`${t.status} = 'queued'`),
-}));
-
 export const chatSessions = pgTable("chat_sessions", {
   id: uuid("id").primaryKey().defaultRandom(),
   title: text("title").notNull().default("New chat"),

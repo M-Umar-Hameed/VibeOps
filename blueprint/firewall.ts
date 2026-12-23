@@ -743,10 +743,128 @@ function dbRule(k: K): Verdict | undefined {
 const NET = new Set(["curl", "wget", "http", "https", "xh", "nc", "ncat", "netcat", "socat", "telnet", "ftp", "sftp", "tftp", "invoke-webrequest", "iwr", "invoke-restmethod", "irm", "start-bitstransfer"]);
 const HOSTARG = new Set(["nc", "ncat", "netcat", "telnet", "ftp", "sftp", "tftp"]);
 
+const PSC = new Set(["invoke-webrequest", "iwr", "invoke-restmethod", "irm", "start-bitstransfer"]);
+const words = (s: string) => s.split(" ");
+const HTTP_VALS = words("-a -A -o -p -P -s --auth --auth-type --bearer --boundary --cert --cert-key --cert-key-pass --ciphers --default-scheme --format-options --history-print --http-version --interface --max-headers --max-redirects --output --pretty --print --proxy --resolve --response-charset --response-mime --session --session-read-only --ssl --style --timeout --unix-socket --verify");
+const VALS: Record<string, string[]> = {
+  curl: words("-A -b -c -C -d -D -e -E -F -h -H -K -m -o -P -Q -r -t -T -u -U -w -x -X -y -Y -z --abstract-unix-socket --alt-svc --aws-sigv4 --cacert --capath --cert --cert-type --ciphers --config --connect-timeout --connect-to --continue-at --cookie --cookie-jar --create-file-mode --crlfile --curves --data --data-ascii --data-binary --data-raw --data-urlencode --delegation --dns-interface --dns-ipv4-addr --dns-ipv6-addr --dns-servers --doh-url --dump-header --ech --egd-file --engine --etag-compare --etag-save --expect100-timeout --form --form-string --ftp-account --ftp-alternative-to-user --ftp-method --ftp-port --ftp-ssl-ccc-mode --happy-eyeballs-timeout-ms --haproxy-clientip --header --help --hostpubmd5 --hostpubsha256 --hsts --interface --ip-tos --ipfs-gateway --json --keepalive-cnt --keepalive-time --key --key-type --knownhosts --krb --libcurl --limit-rate --local-port --login-options --mail-auth --mail-from --mail-rcpt --max-filesize --max-redirs --max-time --netrc-file --noproxy --oauth2-bearer --output --output-dir --parallel-max --parallel-max-host --pass --pinnedpubkey --preproxy --proto --proto-default --proto-redir --proxy --proxy-cacert --proxy-capath --proxy-cert --proxy-cert-type --proxy-ciphers --proxy-crlfile --proxy-header --proxy-key --proxy-key-type --proxy-pass --proxy-pinnedpubkey --proxy-service-name --proxy-tls13-ciphers --proxy-tlsauthtype --proxy-tlspassword --proxy-tlsuser --proxy-user --proxy1.0 --pubkey --quote --random-file --range --rate --referer --request --request-target --resolve --retry --retry-delay --retry-max-time --sasl-authzid --service-name --sigalgs --socks4 --socks4a --socks5 --socks5-gssapi-service --socks5-hostname --speed-limit --speed-time --ssl-sessions --stderr --telnet-option --tftp-blksize --time-cond --tls-max --tls13-ciphers --tlsauthtype --tlspassword --tlsuser --trace --trace-ascii --trace-config --unix-socket --upload-file --upload-flags --url --url-query --user --user-agent --variable --vlan-priority --write-out"),
+  wget: words("-a -A -B -D -e -i -I -l -o -O -P -Q -R -t -T -U -w -X --accept --accept-regex --append-output --backups --base --bind-address --bind-dns-address --body-data --body-file --ca-certificate --ca-directory --certificate --certificate-type --ciphers --compression --config --connect-timeout --crl-file --cut-dirs --default-page --directory-prefix --dns-servers --dns-timeout --domains --egd-file --exclude-directories --exclude-domains --execute --follow-tags --ftp-password --ftp-user --header --hsts-file --ignore-tags --include-directories --input-file --input-metalink --level --limit-rate --load-cookies --local-encoding --max-redirect --metalink-index --method --output-document --output-file --password --pinnedpubkey --post-data --post-file --preferred-location --prefer-family --private-key --private-key-type --progress --proxy-password --proxy-user --quota --random-file --read-timeout --referer --regex-type --reject --reject-regex --rejected-log --remote-encoding --report-speed --restrict-file-names --retry-on-http-error --save-cookies --secure-protocol --start-pos --timeout --tries --use-askpass --user --user-agent --wait --waitretry --warc-dedup --warc-file --warc-header --warc-max-size --warc-tempdir"),
+  http: HTTP_VALS, https: HTTP_VALS, xh: HTTP_VALS,
+};
+const CURL_ADDR = new Set(words("--url -x --proxy --preproxy --proxy1.0 --socks4 --socks4a --socks5 --socks5-hostname --doh-url"));
+const PS_VALS = words("-outfile -headers -body -method -custommethod -contenttype -useragent -infile -credential -timeoutsec -connectiontimeoutseconds -operationtimeoutseconds -sessionvariable -websession -certificate -certificatethumbprint -proxycredential -maximumredirection -maximumretrycount -retryintervalsec -transferencoding -authentication -token -form -sslprotocol -httpversion -responseheadersvariable -statuscodevariable -maximumfollowrellink -unixsocket -destination -source");
+const SCHEME = /^(?:(?:https?|ftps?|sftp|scp|wss?|socks4a?|socks5h?|dict|gophers?|telnet|tftp|ldaps?|imaps?|pop3s?|smtps?|mqtts?|rtsp|smbs?):\/+|\/+)/i;
+
+// A schemeless word that names a host: dotted name, IPv4 or [IPv6], optional :port and /path tail.
+function bareHost(x: string): string | undefined {
+  const m = /^(?:[^@/\s]+@)?(\[[0-9a-f:]+\]|\d{1,3}(?:\.\d{1,3}){3}|(?:[a-z0-9-]+\.)+[a-z0-9-]+\.?)(:\d+)?([/?#]\S*)?$/i.exec(x);
+  return m?.[1].toLowerCase();
+}
+
+// Host of a curl, wget or httpie address; undefined when it cannot be read.
+function addrHost(x: string): string | undefined {
+  const auth = x.replace(SCHEME, "").split(/[/?#]/)[0];
+  return /^(\[[0-9a-f:.]+\]|[a-z0-9._-]+)(:\d*)?$/i.exec(auth.slice(auth.lastIndexOf("@") + 1))?.[1].toLowerCase();
+}
+
+// PowerShell clients: hosts named by positional words and glued values of non-value parameters.
+function psHosts(args: Word[]): string[] {
+  const out: string[] = [];
+  let dd = false;
+  for (let i = 0; i < args.length; i++) {
+    const t = args[i].text;
+    if (dd || t[0] !== "-") out.push(t);
+    else if (t === "--") dd = true;
+    else {
+      const c = t.indexOf(":");
+      if (PS_VALS.includes((c > 0 ? t.slice(0, c) : t).toLowerCase())) {
+        if (c <= 0) i++;
+      } else if (c > 0) out.push(t.slice(c + 1));
+    }
+  }
+  return out.map(bareHost).filter((h): h is string => h !== undefined);
+}
+
+// Hosts curl, wget, http, https or xh would reach; why is set when the command line does not show them.
+function clientHosts(name: string, args: Word[]): { hosts: string[]; why?: string } {
+  const hosts: string[] = [];
+  const pos: string[] = [];
+  const vals = VALS[name];
+  let why: string | undefined;
+  const hidden = (m: string) => void (why ??= m);
+  const addr = (v: string) => {
+    const h = addrHost(v);
+    if (h === undefined) hidden(`unreadable address "${v}"`);
+    else hosts.push(h);
+  };
+  const option = (o: string, v: string) => {
+    const file = () => hidden(`${name} ${o} hides the target host`);
+    const abbr = (full: string, min: number) => o.length >= min && full.startsWith(o);
+    if (name === "curl") {
+      const base = o.replace(/^--expand-/, "--");
+      if (base === "-K" || base === "--config" || (base !== o && (CURL_ADDR.has(base) || base === "--connect-to" || base === "--resolve"))) file();
+      else if (o === "--url" && v[0] === "@") file();
+      else if (CURL_ADDR.has(o)) addr(v);
+      else if (o === "--connect-to") {
+        const m = /^(?:\[[^\]]*\]|[^:[\]]*):[^:]*:(\[[^\]]*\]|[^:[\]]*):[^:]*$/.exec(v);
+        if (!m) file();
+        else if (m[1]) hosts.push(m[1].toLowerCase());
+      } else if (o === "--resolve" && v[0] !== "-") {
+        const m = /^\+?(?:\[[^\]]*\]|[^:[\]]+):(?:\d+|\*):(.+)$/.exec(v);
+        if (!m) file();
+        else hosts.push(...m[1].toLowerCase().split(","));
+      }
+    } else if (name === "wget") {
+      if (o === "-i" || abbr("--input-file", 5) || abbr("--input-metalink", 5) || abbr("--config", 6)) file();
+      else if (o === "-e" || abbr("--execute", 5)) {
+        const [key, ...rest] = v.split("=");
+        const k = key.replace(/[\s_-]/g, "").toLowerCase();
+        if (k === "input") file();
+        else if (/^(https?|ftp)proxy$/.test(k)) addr(rest.join("=").trim());
+      }
+    } else if (abbr("--proxy", 5)) addr(v.replace(/^(https?|all):/i, ""));
+    else if (o === "--resolve") {
+      if (v.includes(":")) hosts.push(v.slice(v.indexOf(":") + 1).toLowerCase());
+      else file();
+    }
+  };
+  let dd = false;
+  for (let i = 0; i < args.length; i++) {
+    const t = args[i].text;
+    if (dd || t[0] !== "-") pos.push(t);
+    else if (t === "--") dd = true;
+    else if (t[1] === "-") {
+      const e = t.indexOf("=");
+      const o = e > 0 ? t.slice(0, e) : t;
+      const takes = vals.includes(o) || vals.includes(o.replace(/^--expand-/, "--"));
+      const v = e > 0 ? t.slice(e + 1) : takes ? (args[++i]?.text ?? "") : undefined;
+      if (v !== undefined) option(o, v);
+    } else {
+      for (let j = 1; j < t.length; j++) {
+        if (!vals.includes("-" + t[j])) continue;
+        option("-" + t[j], t.slice(j + 1) || (args[++i]?.text ?? ""));
+        break;
+      }
+    }
+  }
+  if (name === "curl" || name === "wget") pos.forEach(addr);
+  else {
+    const url = pos.length > 1 && /^[a-z]+$/i.test(pos[0]) ? pos[1] : pos[0];
+    if (url !== undefined && !/^:\d*([/?#]|$)/.test(url)) addr(url);
+  }
+  return { hosts, why };
+}
+
 function egressRule(k: K): Verdict | undefined {
   const { name, a } = k;
   if (!NET.has(name)) return;
   const hosts = urlHosts(a);
+  if (PSC.has(name)) hosts.push(...psHosts(k.args));
+  if (name in VALS) {
+    const r = clientHosts(name, k.args);
+    if (r.why) return d(k, "egress", r.why);
+    hosts.push(...r.hosts);
+  }
   if (HOSTARG.has(name)) {
     const h = nonOpt(k.args)[0];
     if (h) hosts.push(hostOf(h.text));

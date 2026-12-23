@@ -183,7 +183,7 @@ test("search results respect the status filter", async () => {
   render(<TestHarness />);
   const statusSelect = await screen.findByDisplayValue("Any Status");
   fireEvent.change(statusSelect, { target: { value: "closed" } });
-  fireEvent.change(screen.getByPlaceholderText("Filter active work orders..."), { target: { value: "Match" } });
+  fireEvent.change(screen.getByPlaceholderText("Filter active tickets..."), { target: { value: "Match" } });
   await waitFor(() => expect(screen.getByText("Match closed")).toBeInTheDocument());
   expect(screen.queryByText("Match open")).toBeNull();
 });

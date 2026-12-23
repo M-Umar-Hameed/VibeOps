@@ -255,7 +255,7 @@ export function AIModelsTab() {
             
             <div className="flex gap-4">
               <div className="flex flex-col gap-1 w-1/2">
-                <label className="text-sm text-on-surface">Per-work-order token cap</label>
+                <label className="text-sm text-on-surface">Per-ticket token cap</label>
                 <DraftInput
                   type="number"
                   className="bg-surface-container-highest border border-white/10 rounded-md px-3 py-2 text-sm text-on-surface focus:outline-none focus-visible:ring-1 focus-visible:ring-primary-fixed-dim focus:border-primary transition-colors"

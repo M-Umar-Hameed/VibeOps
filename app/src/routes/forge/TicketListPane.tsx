@@ -73,12 +73,12 @@ export const TicketListPane = memo(function TicketListPane({
       <div className="p-4 border-b border-white/5 space-y-3">
         <div className="flex items-start justify-between gap-2">
           <div>
-            <h2 className="font-headline-sm text-on-surface font-bold">Forge Work Orders</h2>
-            <p className="text-xs text-on-surface-variant/70 mt-1">Plan, run, and promote agent work per work order.</p>
+            <h2 className="font-headline-sm text-on-surface font-bold">Forge tickets</h2>
+            <p className="text-xs text-on-surface-variant/70 mt-1">Plan, run, and promote agent work per ticket.</p>
           </div>
           <button
             type="button"
-            title="Remove sandboxes of closed work orders whose branches are fully merged"
+            title="Remove sandboxes of closed tickets whose branches are fully merged"
             aria-label="Clean up merged sandboxes"
             disabled={cleaningSandboxes}
             onClick={handleCleanupSandboxes}
@@ -91,7 +91,7 @@ export const TicketListPane = memo(function TicketListPane({
         </div>
         {cleanupNote && <p className="text-[11px] font-code-sm text-on-surface-variant/70">{cleanupNote}</p>}
         {!activeProjectId && (
-          <p className="text-xs text-on-surface-variant/70">Select a project to create a work order.</p>
+          <p className="text-xs text-on-surface-variant/70">Select a project to create a ticket.</p>
         )}
         <WorkOrderComposer
           submitDisabled={!activeProjectId}
@@ -160,7 +160,7 @@ export const TicketListPane = memo(function TicketListPane({
           {closedExpanded && (
             <div className="space-y-2">
               <input
-                aria-label="Filter closed work orders"
+                aria-label="Filter closed tickets"
                 placeholder="Filter by title"
                 value={closedFilter}
                 onChange={(e) => setClosedFilter(e.target.value)}

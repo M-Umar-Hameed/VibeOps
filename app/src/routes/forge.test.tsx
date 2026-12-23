@@ -737,7 +737,7 @@ test("no active project blocks composer submit and shows a hint", async () => {
   render(wrap(<ForgeScreen />));
   const textarea = await screen.findByPlaceholderText(/Describe the work/i);
   fireEvent.change(textarea, { target: { value: "Fix the header" } });
-  expect(screen.getByText(/Select a project to create a work order/i)).toBeInTheDocument();
+  expect(screen.getByText(/Select a project to create a ticket/i)).toBeInTheDocument();
   const runBtn = screen.getByRole("button", { name: /Run it/i });
   expect(runBtn).toBeDisabled();
   fireEvent.click(runBtn);
@@ -817,7 +817,7 @@ test("clears a stored ticket id absent from the list and shows no empty detail p
   render(wrap(<ForgeScreen />));
   await waitFor(() => expect(screen.getByText("Other Ticket")).toBeInTheDocument());
   await waitFor(() => expect(localStorage.getItem("vibeops.forgeSelectedTicketId")).toBeNull());
-  expect(screen.getByText("Select a work order to enter the Forge")).toBeInTheDocument();
+  expect(screen.getByText("Select a ticket to enter the Forge")).toBeInTheDocument();
 });
 
 test("protected-path violation shows the waive action, hides Approve, and posts the exact paths", async () => {
@@ -1020,7 +1020,7 @@ test("Closed filter narrows by title", async () => {
   render(wrap(<ForgeScreen />));
   await waitFor(() => screen.getByText("CLOSED (2)"));
   fireEvent.click(screen.getByText("CLOSED (2)"));
-  fireEvent.change(screen.getByLabelText("Filter closed work orders"), { target: { value: "alpha" } });
+  fireEvent.change(screen.getByLabelText("Filter closed tickets"), { target: { value: "alpha" } });
   await waitFor(() => expect(screen.getByText("Alpha Order")).toBeInTheDocument());
   expect(screen.queryByText("Beta Order")).toBeNull();
 });
@@ -1073,7 +1073,7 @@ test("Closed list pages at 50 per page after filtering", async () => {
   expect(screen.queryByText("Done 50")).toBeNull();
   fireEvent.click(screen.getByRole("button", { name: "Next" }));
   expect(screen.getByText("Done 50")).toBeInTheDocument();
-  fireEvent.change(screen.getByLabelText("Filter closed work orders"), { target: { value: "Done 6" } });
+  fireEvent.change(screen.getByLabelText("Filter closed tickets"), { target: { value: "Done 6" } });
   expect(screen.queryByRole("button", { name: "Next" })).toBeNull();
   expect(screen.getByText("Done 6")).toBeInTheDocument();
 });

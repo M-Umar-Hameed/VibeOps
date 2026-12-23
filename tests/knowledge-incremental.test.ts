@@ -1,8 +1,12 @@
 import { expect, test } from "vitest";
 import { and, eq, sql } from "drizzle-orm";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { db } from "../src/db/client.js";
 import { embeddings } from "../src/db/schema.js";
 import { upsertSourceDoc, getKnowledgeSource } from "../src/services/knowledge.js";
+import { reindexFile } from "../src/ingest/watch.js";
 import { FakeEmbedder } from "../src/knowledge/embedder.js";
 import { snapshot } from "../src/services/metrics.js";
 
@@ -106,4 +110,50 @@ test("changed doc spanning several write batches: every row carries the new hash
     .where(and(eq(embeddings.sourceKind, "repo"), eq(embeddings.sourceRef, ref)));
   expect(stored.length).toBe(26);
   expect(new Set(stored.map((r) => r.h))).toEqual(new Set(["hash-2"]));
+});
+
+test("other queries run while a large document is written", async () => {
+  const ref = uniqRef("inc-interleave");
+  const text = doc(Array.from({ length: 60 }, (_, i) => `body ${i}`));
+  let done = false;
+  const p = upsertSourceDoc("repo", ref, text, emb).finally(() => { done = true; });
+  const counts: number[] = [];
+  const countRows = async () => (await db.select({ c: sql<number>`count(*)::int` }).from(embeddings)
+    .where(and(eq(embeddings.sourceKind, "repo"), eq(embeddings.sourceRef, ref))))[0].c;
+  while (!done) {
+    counts.push(await countRows());
+    await new Promise((r) => setImmediate(r));
+  }
+  await p;
+  const final = await countRows();
+  expect(final).toBe(60);
+  expect(counts.some((c) => c > 0 && c < final)).toBe(true);
+});
+
+test("a document that was cut off while it was written is indexed again", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "knowledge-cutoff-"));
+  try {
+    const ref = uniqRef("inc-cutoff");
+    const path = join(dir, "doc.md");
+    const parts = Array.from({ length: 30 }, (_, i) => `part ${i} body`);
+    writeFileSync(path, doc(parts));
+    // One vector of the wrong length in the middle: its insert fails.
+    const bad = {
+      model: "fake",
+      dim: 1024,
+      embed: async (texts: string[]) => {
+        const v = await emb.embed(texts);
+        v[Math.floor(v.length / 2)] = [1, 2, 3];
+        return v;
+      },
+    };
+    await expect(reindexFile(path, bad, ref)).rejects.toThrow();
+    expect(await reindexFile(path, emb, ref)).toBe(true);
+    const stored = await db.select({ id: embeddings.id }).from(embeddings)
+      .where(and(eq(embeddings.sourceKind, "vault"), eq(embeddings.sourceRef, ref)));
+    expect(stored.length).toBe(30);
+    expect(await reindexFile(path, emb, ref)).toBe(false);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
 });

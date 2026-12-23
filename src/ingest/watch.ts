@@ -32,7 +32,7 @@ export async function reindexFile(absPath: string, embedder: Embedder, ref: stri
   const isPdf = absPath.toLowerCase().endsWith(".pdf");
   const hash = isPdf ? fileHashBytes(readFileSync(absPath)) : fileHash(readFileSync(absPath, "utf8"));
   const [existing] = await db.select({ h: embeddings.contentHash }).from(embeddings)
-    .where(and(eq(embeddings.sourceKind, "vault"), eq(embeddings.sourceRef, ref))).limit(1);
+    .where(and(eq(embeddings.sourceKind, "vault"), eq(embeddings.sourceRef, ref), eq(embeddings.chunkIndex, 0))).limit(1);
   if (existing && existing.h === hash) return false;
   const text = isPdf ? await pdfConverter(absPath) : readFileSync(absPath, "utf8");
   // Legacy global refs (ref === absPath) take their project from the folder map; project-vault

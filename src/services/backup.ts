@@ -86,6 +86,16 @@ async function insertBatched(tx: Db, table: any, rows: any[]): Promise<void> {
   for (let i = 0; i < rows.length; i += BATCH) await tx.insert(table).values(rows.slice(i, i + BATCH));
 }
 
+// A damaged database, or a row written while the export ran, leaves rows whose parent is not in the export.
+// They are left out and reported, because one of them would otherwise stop the whole restore.
+function withParents<T>(table: string, rows: T[], hasParents: (row: T) => boolean): T[] {
+  const kept = rows.filter(hasParents);
+  if (kept.length < rows.length) {
+    console.warn(`restore: left out ${rows.length - kept.length} of ${rows.length} ${table}: the rows they belong to were not restored`);
+  }
+  return kept;
+}
+
 // One transaction: a failure rolls the whole restore back, leaving the target unchanged.
 export async function restoreDurable(target: Db, dump: Dump): Promise<Counts> {
   return target.transaction(async (tx) => {
@@ -116,17 +126,23 @@ export async function restoreDurable(target: Db, dump: Dump): Promise<Counts> {
 
     const mapActor = (id: string) => actorIdMap.get(id) ?? id;
     const mapProject = (id: string) => projectIdMap.get(id) ?? id;
+    const idsOf = async (table: any) => new Set<string>((await tx.select({ id: table.id }).from(table)).map((r) => r.id as string));
+    const actorIds = await idsOf(actors);
+    const projectIds = await idsOf(projects);
 
     // Tickets/notes/comments/events keep their dumped ids (no natural key), so
     // their child FKs stay valid; only project/actor FKs are remapped.
+    const lostAssignees = dump.tickets.filter((t) => t.assigneeId && !actorIds.has(mapActor(t.assigneeId))).length;
+    if (lostAssignees) console.warn(`restore: ${lostAssignees} tickets lost their assignee: the actor is not in the export`);
     const ticketRows = dump.tickets.map((t) => ({
       ...t,
       projectId: mapProject(t.projectId),
-      assigneeId: t.assigneeId ? mapActor(t.assigneeId) : null,
+      assigneeId: t.assigneeId && actorIds.has(mapActor(t.assigneeId)) ? mapActor(t.assigneeId) : null,
       createdAt: new Date(t.createdAt),
       updatedAt: new Date(t.updatedAt),
     }));
-    await insertBatched(tx as unknown as Db, tickets, ticketRows);
+    await insertBatched(tx as unknown as Db, tickets, withParents("tickets", ticketRows, (t) => projectIds.has(t.projectId)));
+    const ticketIds = await idsOf(tickets);
 
     const noteRows = dump.notes.map((n) => ({
       ...n,
@@ -135,17 +151,19 @@ export async function restoreDurable(target: Db, dump: Dump): Promise<Counts> {
       createdAt: new Date(n.createdAt),
       deletedAt: n.deletedAt ? new Date(n.deletedAt) : null,
     }));
-    await insertBatched(tx as unknown as Db, notes, noteRows);
+    await insertBatched(tx as unknown as Db, notes, withParents("notes", noteRows, (n) => actorIds.has(n.actorId)));
+    const noteIds = await idsOf(notes);
 
     const commentRows = dump.comments.map((c) => ({
       ...c, authorId: mapActor(c.authorId), createdAt: new Date(c.createdAt),
     }));
-    await insertBatched(tx as unknown as Db, comments, commentRows);
+    await insertBatched(tx as unknown as Db, comments, withParents("comments", commentRows, (c) => ticketIds.has(c.ticketId) && actorIds.has(c.authorId)));
 
     const eventRows = dump.events.map((e) => ({
       ...e, actorId: mapActor(e.actorId), at: new Date(e.at),
     }));
-    await insertBatched(tx as unknown as Db, events, eventRows);
+    await insertBatched(tx as unknown as Db, events, withParents("events", eventRows, (e) =>
+      actorIds.has(e.actorId) && (!e.ticketId || ticketIds.has(e.ticketId)) && (!e.noteId || noteIds.has(e.noteId))));
 
     for (const s of dump.settings) {
       await tx.insert(settings).values(s).onConflictDoNothing();

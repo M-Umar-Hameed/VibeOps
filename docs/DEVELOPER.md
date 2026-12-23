@@ -20,7 +20,7 @@ Forge checks and acceptance tests run without the secrets of the server. `DATABA
 
 **Pruning guard:** old exports are not deleted when the new export looks wrong. That is the case when it holds no tickets, notes and comments, or when any of these three counts is below half of the previous export. The server logs `pruning skipped, suspicious export` with both sets of counts. If you deleted the rows on purpose, no action is needed: the next export compares with the smaller one and pruning continues.
 
-**Restore from an export:** stop the server, then `npm run restore <file>`. The restore runs in one transaction. If any row fails, nothing is changed. Projects are matched by key and actors by name, so rows that already exist are reused.
+**Restore from an export:** stop the server, then `npm run restore <file>`. The restore runs in one transaction. If any row fails, nothing is changed. Rows whose ticket, note, project or author is not in the export are left out, tickets of a missing assignee become unassigned, and the command prints how many. Keep the export file then: it is the only record of those rows. Projects are matched by key and actors by name, so rows that already exist are reused.
 
 **Restore from a snapshot:** stop the app, rename `~/.vibeops/data` aside, copy the snapshot folder to `~/.vibeops/data`, then start the app.
 

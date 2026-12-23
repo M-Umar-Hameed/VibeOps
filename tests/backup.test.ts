@@ -128,12 +128,43 @@ test("restore handles tables larger than one insert statement", async () => {
   await src.client.close(); await tgt.client.close();
 }, 120_000);
 
+test("rows whose ticket, note, project or author is gone are left out, the rest is restored", async () => {
+  const src = await freshDb();
+  await seed(src.d);
+  const dump = await dumpDurable(src.d);
+  const want = countDump(dump);
+  const gone = randomUUID();
+  const { [0]: ticket } = dump.tickets, { [0]: comment } = dump.comments, { [0]: event } = dump.events, { [0]: note } = dump.notes;
+  dump.tickets.push({ ...ticket, id: randomUUID(), projectId: gone });
+  const unassigned = { ...ticket, id: randomUUID(), assigneeId: gone };
+  dump.tickets.push(unassigned);
+  dump.notes.push({ ...note, id: randomUUID(), actorId: gone });
+  dump.comments.push({ ...comment, id: randomUUID(), ticketId: gone }, { ...comment, id: randomUUID(), authorId: gone });
+  dump.events.push({ ...event, id: randomUUID(), ticketId: gone }, { ...event, id: randomUUID(), actorId: gone },
+    { ...event, id: randomUUID(), ticketId: null, noteId: gone });
+  const noteEvent = { ...event, id: randomUUID(), ticketId: null, noteId: note.id };
+  dump.events.push(noteEvent);
+
+  const tgt = await freshDb();
+  const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+  expect(await restoreDurable(tgt.d, dump)).toEqual({ ...want, tickets: want.tickets + 1, events: want.events + 1 });
+  expect(warn.mock.calls.map(([m]) => m)).toEqual([
+    expect.stringContaining("1 tickets lost their assignee"), expect.stringContaining("left out 1 of 3 tickets"), expect.stringContaining("left out 1 of 2 notes"),
+    expect.stringContaining("left out 2 of 3 comments"), expect.stringContaining("left out 3 of 5 events"),
+  ]);
+  warn.mockRestore();
+  const rows = await tgt.d.select().from(tickets);
+  expect(rows.find((t: any) => t.id === unassigned.id).assigneeId).toBeNull();
+  expect(rows.find((t: any) => t.id === ticket.id).assigneeId).toBe(ticket.assigneeId);
+
+  await src.client.close(); await tgt.client.close();
+});
+
 test("a failed restore leaves the target database empty", async () => {
   const src = await freshDb();
   await seed(src.d);
   const dump = await dumpDurable(src.d);
-  const ev = dump.events[0];
-  dump.events.push({ ...ev, id: randomUUID(), ticketId: randomUUID() });
+  dump.events.push({ ...dump.events[0] }); // the same id twice
 
   const tgt = await freshDb();
   await expect(restoreDurable(tgt.d, dump)).rejects.toThrow();

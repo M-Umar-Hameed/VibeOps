@@ -1,4 +1,4 @@
-import { mkdirSync, writeFileSync, readdirSync, rmSync } from "node:fs";
+import { mkdirSync, readFileSync, writeFileSync, readdirSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { gt, sql } from "drizzle-orm";
 import type { PgDatabase } from "drizzle-orm/pg-core";
@@ -208,18 +208,43 @@ export function backupDir(): string {
   return join(vibeopsHome(), ".vibeops", "backups");
 }
 
+const GUARDED = ["tickets", "notes", "comments"] as const;
+type Guarded = Pick<Counts, (typeof GUARDED)[number]>;
+
+// Counts of the newest export file named before `name`; null when none or unreadable.
+function newestEarlierCounts(dir: string, name: string): Guarded | null {
+  const prev = readdirSync(dir).filter((f) => EXPORT_RE.test(f) && f < name).sort().at(-1);
+  if (!prev) return null;
+  try {
+    const j = JSON.parse(readFileSync(join(dir, prev), "utf8"));
+    const c = {} as Guarded;
+    for (const k of GUARDED) {
+      if (!Array.isArray(j?.[k])) return null;
+      c[k] = j[k].length;
+    }
+    return c;
+  } catch { return null; }
+}
+
 export async function writeBackup(
   now: string, source: Db = db, dir = backupDir(), tiers: Tiers = LOCAL_TIERS,
 ): Promise<{ path: string; counts: Counts; offsite: import("./offsite.js").OffsiteExportResult }> {
   mkdirSync(dir, { recursive: true, mode: 0o700 });
   const dump = await dumpDurable(source);
   const counts = countDump(dump);
-  const path = join(dir, `export-${now}.json`);
+  const name = `export-${now}.json`;
+  const path = join(dir, name);
+  const prev = newestEarlierCounts(dir, name);
   writeFileSync(path, JSON.stringify(dump), { mode: 0o600 });
-  pruneBackups(dir, tiers);
+  const empty = GUARDED.every((k) => counts[k] === 0);
+  const shrunk = prev !== null && GUARDED.some((k) => counts[k] < prev[k] / 2);
+  const suspicious = empty || shrunk;
+  if (suspicious) {
+    console.warn(`backup ${name}: pruning skipped, suspicious export. new tickets/notes/comments=${counts.tickets}/${counts.notes}/${counts.comments}; earlier=${prev ? `${prev.tickets}/${prev.notes}/${prev.comments}` : "none"}`);
+  } else pruneBackups(dir, tiers);
   // Never throws: offsite failures are recorded in backup-status.json, not raised.
   const { afterLocalExport } = await import("./offsite.js");
-  const offsite = await afterLocalExport(path);
+  const offsite = await afterLocalExport(path, !suspicious);
   return { path, counts, offsite };
 }
 

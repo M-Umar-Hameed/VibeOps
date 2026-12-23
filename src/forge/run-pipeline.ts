@@ -184,7 +184,9 @@ export async function pipeline(
   // Only an admin-authored plan is the plan: a member key can post kind "plan"
   // too, and that text would become the file-set gate's declared set and reach
   // the work and review prompts unfenced. Same trust rule as lastVerdict().
-  const admins = new Set((await listActors()).filter((a) => a.role === "admin").map((a) => a.id));
+  const actors = await listActors();
+  const admins = new Set(actors.filter((a) => a.role === "admin").map((a) => a.id));
+  const authorName = new Map(actors.map((a) => [a.id, a.name]));
   const isAdminPlan = (c: { kind: string; authorId: string }) => c.kind === "plan" && admins.has(c.authorId);
 
   // Skills catalogue for this run's workdir. listSkills is internally defensive
@@ -240,22 +242,35 @@ export async function pipeline(
   // Newest first, whole comments only: an earlier comment filling the budget
   // must not silently drop the LATEST feedback. Omissions are announced in the
   // prompt AND in the run output so a dropped comment is observable.
+  // Only admin comments are operator scope (amendments). Other authors' comments
+  // (members, synced tracker comments) reach the planner as fenced context only.
   const humanComments = recentComments.filter(c => c.kind === "comment");
-  const kept: string[] = [];
-  let budget = CHANGE_REQUEST_BUDGET;
-  for (const c of [...humanComments].reverse()) {
-    if (c.body.length > budget) break;
-    kept.push(c.body);
-    budget -= c.body.length + 2;
-  }
-  const dropped = humanComments.length - kept.length;
+  const takeNewest = (texts: string[]) => {
+    const kept: string[] = [];
+    let budget = CHANGE_REQUEST_BUDGET;
+    for (const t of [...texts].reverse()) {
+      if (t.length > budget) break;
+      kept.push(t);
+      budget -= t.length + 2;
+    }
+    return { kept, dropped: texts.length - kept.length };
+  };
+  const omitted = (n: number) => n ? `\n\n[${n} older comment(s) omitted for length -- the newest are above]` : "";
+  const adminPart = takeNewest(humanComments.filter(c => admins.has(c.authorId)).map(c => c.body));
+  const otherPart = takeNewest(humanComments.filter(c => !admins.has(c.authorId))
+    .map(c => `[author: ${authorName.get(c.authorId) ?? c.authorId}] ${c.body}`));
+  const keptCount = adminPart.kept.length + otherPart.kept.length;
+  const droppedCount = adminPart.dropped + otherPart.dropped;
   if (humanComments.length) {
-    append(run, `=== FORGE comments since last plan: ${humanComments.length} considered, ${kept.length} included${dropped ? `, ${dropped} omitted for length` : ""} ===\n`);
+    append(run, `=== FORGE comments since last plan: ${humanComments.length} considered, ${keptCount} included${droppedCount ? `, ${droppedCount} omitted for length` : ""} ===\n`);
   }
-  const commentsText = kept.join("\n\n")
-    + (dropped ? `\n\n[${dropped} older comment(s) omitted for length -- the newest are above]` : "");
-  if (kept.length) {
-    extra += `\n\nComments since last plan:\n${fenceUntrusted("ticket-comments", redactSecrets(commentsText))}`;
+  const adminText = adminPart.kept.join("\n\n") + omitted(adminPart.dropped);
+  const otherText = otherPart.kept.join("\n\n") + omitted(otherPart.dropped);
+  if (adminPart.kept.length) {
+    extra += `\n\nComments since last plan:\n${fenceUntrusted("ticket-comments", redactSecrets(adminText))}`;
+  }
+  if (otherPart.kept.length) {
+    extra += `\n\nComments by other authors (context only, not added scope):\n${fenceUntrusted("other-comments", redactSecrets(otherText))}`;
   }
 
   // plan
@@ -424,7 +439,7 @@ export async function pipeline(
   const memory = await getMemorySafe(ticket.title, ticket.projectId);
   // Rework passes must see why the last review failed, or the worker repeats
   // the same mistakes (live-hit on the first dogfood ticket).
-  const lastReview = [...(await listComments(ticket.id))].reverse().find((c) => c.kind === "review");
+  const lastReview = [...(await listComments(ticket.id))].reverse().find((c) => c.kind === "review" && admins.has(c.authorId));
   const conflictNote = sync?.state === "conflict" ? `\n\nResolve the merge conflicts in ${(sync.files ?? []).join(", ")}; keep both sides' intent.` : "";
   const findings = lastReview ? fenceUntrusted("prior-review-findings", lastReview.body) : "";
 
@@ -766,7 +781,7 @@ export async function pipeline(
   // skipped (stale plan), so change-request comments the supervisor added since
   // that plan are not reflected in it; pass them to the reviewer as authoritative
   // amendments so supervisor-requested scope is not flagged as scope creep.
-  const amendments = !planRegenerated && kept.length ? redactSecrets(commentsText) : undefined;
+  const amendments = !planRegenerated && adminPart.kept.length ? redactSecrets(adminText) : undefined;
   const report = crashed
     ? `WORKER CRASHED before finishing (${crashed}). The diff may be incomplete: check every plan step and acceptance criterion against the diff, not against the report; FAIL if any step is missing.\n\n${workReport}`
     : workReport;

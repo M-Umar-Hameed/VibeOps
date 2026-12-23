@@ -47,7 +47,7 @@ describe("lessonsClause", () => {
   });
 
   it("round-trips through the note store", async () => {
-    const { actor } = await createActor({ name: uniq("lessons-actor"), kind: "human" });
+    const { actor } = await createActor({ name: uniq("lessons-actor"), kind: "human", role: "admin" });
     const project = await mkProject();
     const body = `lesson-${randomUUID()}`;
     await setLessons(actor.id, project.id, body);
@@ -55,7 +55,7 @@ describe("lessonsClause", () => {
   });
 
   it("evicts oldest whole lines when exceeding LESSONS_CAP", async () => {
-    const { actor } = await createActor({ name: uniq("lessons-actor"), kind: "human" });
+    const { actor } = await createActor({ name: uniq("lessons-actor"), kind: "human", role: "admin" });
     const project = await mkProject();
     const inputLines = Array.from({ length: 40 }, (_, i) => `- lesson ${String(i).padStart(2, "0")} ${"x".repeat(40)}`);
     await setLessons(actor.id, project.id, inputLines.join("\n"));
@@ -78,7 +78,7 @@ describe("lessonsClause", () => {
   });
 
   it("isolates lessons per project", async () => {
-    const { actor } = await createActor({ name: uniq("lessons-actor"), kind: "human" });
+    const { actor } = await createActor({ name: uniq("lessons-actor"), kind: "human", role: "admin" });
     const projA = await mkProject();
     const projB = await mkProject();
     await setLessons(actor.id, projA.id, "- lesson for A");
@@ -88,7 +88,7 @@ describe("lessonsClause", () => {
   });
 
   it("redacts secrets before applying LESSONS_CAP", async () => {
-    const { actor } = await createActor({ name: uniq("lessons-actor"), kind: "human" });
+    const { actor } = await createActor({ name: uniq("lessons-actor"), kind: "human", role: "admin" });
     const project = await mkProject();
     const body = `- first\n- sk-${"a".repeat(1600)}`;
     await setLessons(actor.id, project.id, body);
@@ -98,18 +98,28 @@ describe("lessonsClause", () => {
     expect(stored).toContain("[redacted]");
     expect(stored).not.toContain("sk-aaaa");
   });
+
+  it("a lessons note by a member is ignored", async () => {
+    const { actor: admin } = await createActor({ name: uniq("lessons-admin"), kind: "human", role: "admin" });
+    const { actor: member } = await createActor({ name: uniq("lessons-member"), kind: "human" });
+    const project = await mkProject();
+    await setLessons(admin.id, project.id, "- admin rule");
+    await saveNote(member.id, { body: "- member rule", scope: "project", refId: project.id, title: "prompt-lessons" });
+
+    expect(await getLessons(project.id)).toBe("- admin rule");
+  });
 });
 
 describe("harvestLessons", () => {
   it("returns undefined when no findings or checks exist", async () => {
-    const { actor } = await createActor({ name: uniq("lessons-actor"), kind: "human" });
+    const { actor } = await createActor({ name: uniq("lessons-actor"), kind: "human", role: "admin" });
     const project = await mkProject();
     const res = await harvestLessons(actor.id, { projectId: project.id, ticketTitle: "Clean run", status: "passed" });
     expect(res).toBeUndefined();
   });
 
   it("distills a lesson from review findings and appends to prompt-lessons-candidates note", async () => {
-    const { actor } = await createActor({ name: uniq("lessons-actor"), kind: "human" });
+    const { actor } = await createActor({ name: uniq("lessons-actor"), kind: "human", role: "admin" });
     const project = await mkProject();
     const res = await harvestLessons(actor.id, {
       projectId: project.id,
@@ -139,7 +149,7 @@ describe("harvestLessons", () => {
     const prevCfg = process.env.VIBEOPS_RELAY_CONFIG;
     process.env.VIBEOPS_RELAY_CONFIG = cfgPath;
 
-    const { actor } = await createActor({ name: uniq("lessons-actor"), kind: "human" });
+    const { actor } = await createActor({ name: uniq("lessons-actor"), kind: "human", role: "admin" });
     const projA = await mkProject();
     const projB = await mkProject();
     const uniqueLesson = `Always isolate ${uniq("lesson")}`;
@@ -178,7 +188,7 @@ describe("harvestLessons", () => {
     const prevCfg = process.env.VIBEOPS_RELAY_CONFIG;
     process.env.VIBEOPS_RELAY_CONFIG = cfgPath;
 
-    const { actor } = await createActor({ name: uniq("lessons-actor"), kind: "human" });
+    const { actor } = await createActor({ name: uniq("lessons-actor"), kind: "human", role: "admin" });
     const project = await mkProject();
     const liveLesson = `Already live ${uniq("lesson")}`;
     await setLessons(actor.id, project.id, `- ${liveLesson}`);
@@ -217,7 +227,7 @@ describe("harvestLessons", () => {
     const prevCfg = process.env.VIBEOPS_RELAY_CONFIG;
     process.env.VIBEOPS_RELAY_CONFIG = cfgPath;
 
-    const { actor } = await createActor({ name: uniq("lessons-actor"), kind: "human" });
+    const { actor } = await createActor({ name: uniq("lessons-actor"), kind: "human", role: "admin" });
     const project = await mkProject();
     runAgentStub.fn = async () => ({ ok: true, output: "RULE: Candidate only rule" });
     try {
@@ -252,7 +262,7 @@ describe("harvestLessons", () => {
     const prevCfg = process.env.VIBEOPS_RELAY_CONFIG;
     process.env.VIBEOPS_RELAY_CONFIG = cfgPath;
 
-    const { actor } = await createActor({ name: uniq("lessons-actor"), kind: "human" });
+    const { actor } = await createActor({ name: uniq("lessons-actor"), kind: "human", role: "admin" });
     const project = await mkProject();
     let n = 0;
     const rules = ["First rule", "Second rule", "Third rule"];
@@ -289,7 +299,7 @@ describe("harvestLessons", () => {
     const prevCfg = process.env.VIBEOPS_RELAY_CONFIG;
     process.env.VIBEOPS_RELAY_CONFIG = cfgPath;
 
-    const { actor } = await createActor({ name: uniq("lessons-actor"), kind: "human" });
+    const { actor } = await createActor({ name: uniq("lessons-actor"), kind: "human", role: "admin" });
     const project = await mkProject();
     runAgentStub.fn = async () => ({ ok: true, output: "RULE: Bad rule" });
     try {
@@ -321,7 +331,7 @@ describe("harvestLessons", () => {
     const prevCfg = process.env.VIBEOPS_RELAY_CONFIG;
     process.env.VIBEOPS_RELAY_CONFIG = cfgPath;
 
-    const { actor } = await createActor({ name: uniq("lessons-actor"), kind: "human" });
+    const { actor } = await createActor({ name: uniq("lessons-actor"), kind: "human", role: "admin" });
     const project = await mkProject();
     runAgentStub.fn = async () => ({ ok: true, output: "RULE: Only rule" });
     try {
@@ -387,7 +397,7 @@ describe("harvestLessons endpoint status", () => {
   it("warns once across two failed agent calls and marks unreachable", async () => {
     runAgentStub.fn = async () => ({ ok: false, output: "timed out" });
     const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
-    const { actor } = await createActor({ name: uniq("lessons-actor"), kind: "human" });
+    const { actor } = await createActor({ name: uniq("lessons-actor"), kind: "human", role: "admin" });
     const project = await mkProject();
     const ctx = { projectId: project.id, ticketTitle: "T", status: "rejected", reviewFindings: "Critical: missing export" };
 
@@ -406,7 +416,7 @@ describe("harvestLessons endpoint status", () => {
 
   it("marks unreachable on thrown stub, missing agent, and unknown model", async () => {
     vi.spyOn(console, "warn").mockImplementation(() => {});
-    const { actor } = await createActor({ name: uniq("lessons-actor"), kind: "human" });
+    const { actor } = await createActor({ name: uniq("lessons-actor"), kind: "human", role: "admin" });
     const project = await mkProject();
     const ctx = { projectId: project.id, ticketTitle: "T", status: "rejected", reviewFindings: "Critical: x" };
 
@@ -432,7 +442,7 @@ describe("harvestLessons endpoint status", () => {
     const uniqueLesson = `Always validate ${uniq("lesson")}`;
     runAgentStub.fn = async () => ({ ok: true, output: `RULE: ${uniqueLesson}` });
     const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
-    const { actor } = await createActor({ name: uniq("lessons-actor"), kind: "human" });
+    const { actor } = await createActor({ name: uniq("lessons-actor"), kind: "human", role: "admin" });
     const project = await mkProject();
 
     const res = await harvestLessons(actor.id, { projectId: project.id, ticketTitle: "T", status: "rejected", reviewFindings: "Critical: x" });
@@ -443,7 +453,7 @@ describe("harvestLessons endpoint status", () => {
 
   it("returns undefined and saves nothing when output has no RULE: line, while tracker is ok", async () => {
     runAgentStub.fn = async () => ({ ok: true, output: "No rule found here." });
-    const { actor } = await createActor({ name: uniq("lessons-actor"), kind: "human" });
+    const { actor } = await createActor({ name: uniq("lessons-actor"), kind: "human", role: "admin" });
     const project = await mkProject();
 
     const res = await harvestLessons(actor.id, { projectId: project.id, ticketTitle: "T", status: "rejected", reviewFindings: "Critical: x" });
@@ -460,7 +470,7 @@ describe("harvestLessons endpoint status", () => {
       seenModel = model;
       return { ok: true, output: "RULE: Custom setting rule" };
     };
-    const { actor } = await createActor({ name: uniq("lessons-actor"), kind: "human" });
+    const { actor } = await createActor({ name: uniq("lessons-actor"), kind: "human", role: "admin" });
     const project = await mkProject();
 
     await withSetting("forge.lessons.agent", "other", async () => {
@@ -483,7 +493,7 @@ describe("harvestLessons endpoint status", () => {
       cwdExistedDuringCall = existsSync(cwd);
       return { ok: true, output: `RULE: ${"X".repeat(250)}` };
     };
-    const { actor } = await createActor({ name: uniq("lessons-actor"), kind: "human" });
+    const { actor } = await createActor({ name: uniq("lessons-actor"), kind: "human", role: "admin" });
     const project = await mkProject();
 
     const findings3500 = `START_3500_${"a".repeat(3470)}_END_3500`;
@@ -529,7 +539,7 @@ describe("harvestLessons endpoint status", () => {
       hookExistedDuringCall = existsSync(join(cwd, ".agents", "hooks.json"));
       return { ok: true, output: "RULE: Always validate inputs" };
     };
-    const { actor } = await createActor({ name: uniq("lessons-actor"), kind: "human" });
+    const { actor } = await createActor({ name: uniq("lessons-actor"), kind: "human", role: "admin" });
     const project = await mkProject();
     await harvestLessons(actor.id, {
       projectId: project.id,
@@ -541,7 +551,7 @@ describe("harvestLessons endpoint status", () => {
   });
 
   it("finds the lessons note even after 250 newer project notes", async () => {
-    const { actor } = await createActor({ name: uniq("lessons-actor"), kind: "human" });
+    const { actor } = await createActor({ name: uniq("lessons-actor"), kind: "human", role: "admin" });
     const project = await mkProject();
     const body = "- keep this lesson";
     await setLessons(actor.id, project.id, body);
@@ -615,7 +625,7 @@ describe("forge pipeline agent invocations", () => {
   // nothing read. If this count ever returns to 4, something re-added a
   // post-settle model call.
   it("a run costs exactly three agent calls: plan, work, review", async () => {
-    const { actor } = await createActor({ name: uniq("lessons-actor"), kind: "human" });
+    const { actor } = await createActor({ name: uniq("lessons-actor"), kind: "human", role: "admin" });
     const project = await createProject({ key: uniq("lessons-proj"), name: "Lessons" });
     const ticket = await createTicket(actor.id, { projectId: project.id, title: "Invocation count" });
 

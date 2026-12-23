@@ -2,6 +2,7 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { saveNote, updateNote, listNotes } from "../services/notes.js";
+import { listActors } from "../services/actors.js";
 import { getSetting } from "../services/settings.js";
 import { redactSecrets } from "./redact.js";
 import { StaleVersionError, NotFoundError, ConflictError } from "../services/errors.js";
@@ -20,8 +21,11 @@ const LESSONS_TITLE = "prompt-lessons";
 const CANDIDATES_TITLE = "prompt-lessons-candidates";
 export const LESSONS_CAP = 1500;
 
+// Only an admin-authored note counts: a member key can save a note with the same
+// title, and that text would otherwise be injected as "follow these" rules.
 async function findNote(title: string, projectId: string) {
-  const [note] = await listNotes({ scope: "project", refId: projectId, title, limit: 1 });
+  const adminIds = (await listActors()).filter((a) => a.role === "admin").map((a) => a.id);
+  const [note] = await listNotes({ scope: "project", refId: projectId, title, actorIds: adminIds, limit: 1 });
   return note;
 }
 

@@ -17,7 +17,7 @@ import { parseVerdict } from "../relay/prompts.js";
 import { startPipeline, resolvePicks, downEngineLanes, composite, listRunsWithHistory, getRunOutput, getSettledRunOutput, stopRun, resolveWorkdir, hasActiveRun, latestRunStatus, reviewDiffPayload, activeStageForTicket, latestRunPolicy, markPolicyWaived, listInterruptedRuns, cleanupMergedSandboxes, parsePair, RUN_STATUSES, type RunListOpts, resolveMinFreeBytes } from "../forge/runs.js";
 import {
   sandboxExists, branchName, sandboxDiff, promoteSandbox, discardSandbox, assertTicketId, hasCommitsToPromote, sandboxDiffSummary, sandboxHeadHash, sandboxActivity, sandboxWorkingDiff, withReadOnlyView,
-  attachmentsDir, exportOutputs, validateExportPath, workdirDirtyFiles, checkSandboxDisk, listSandboxTicketIds, sandboxSizeBytes,
+  attachmentsDir, exportOutputs, validateExportPath, workdirDirtyFiles, checkSandboxDisk, sandboxUsage,
 } from "../forge/sandbox.js";
 import { listSkillDir } from "../forge/skills.js";
 import { forgeMetrics, findRecurringFailures } from "../forge/metrics.js";
@@ -797,7 +797,7 @@ export function registerForgeRoutes(app: Hono<AppEnv>): void {
   app.get("/forge/sandboxes/usage", requireAdmin, async (c) => {
     const minFreeBytes = resolveMinFreeBytes(await getSetting("forge.minFreeDiskMb"));
     const { root, freeBytes, totalBytes } = checkSandboxDisk(minFreeBytes);
-    const sandboxes = listSandboxTicketIds().map((ticketId) => ({ ticketId, bytes: sandboxSizeBytes(ticketId) }));
+    const sandboxes = await sandboxUsage();
     return c.json({ root, freeBytes, totalBytes, minFreeBytes, sandboxes });
   });
 

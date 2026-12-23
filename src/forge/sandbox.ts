@@ -3,6 +3,7 @@ import { existsSync, mkdirSync, readlinkSync, rmdirSync, unlinkSync, symlinkSync
 import { dirname, join, resolve, isAbsolute, normalize, relative, parse, sep } from "node:path";
 import { homedir } from "node:os";
 import { randomBytes } from "node:crypto";
+import { readdir, readlink, stat } from "node:fs/promises";
 import { ConflictError } from "../services/errors.js";
 import { getSetting } from "../services/settings.js";
 import { redactSecrets } from "./redact.js";
@@ -126,20 +127,47 @@ export function listSandboxTicketIds(): string[] {
 // descending a junction/symlink (readlink succeeds). Skipping links excludes the
 // shared root node_modules junction (counted once in the base, not reclaimed) and
 // still counts a real frontendDeps app/node_modules copy (genuinely reclaimed).
-export function sandboxSizeBytes(ticketId: string): number {
+export async function sandboxSizeBytes(ticketId: string): Promise<number> {
   let total = 0;
-  const walk = (dir: string): void => {
-    let entries: import("node:fs").Dirent[];
-    try { entries = readdirSync(dir, { withFileTypes: true }); } catch { return; }
+  const walk = async (dir: string): Promise<void> => {
+    const entries = await readdir(dir, { withFileTypes: true }).catch(() => null);
+    if (!entries) return;
     for (const e of entries) {
       const full = join(dir, e.name);
-      if (isLink(full)) continue;
-      if (e.isDirectory()) walk(full);
-      else { try { total += statSync(full).size; } catch { /* vanished mid-walk */ } }
+      if (await isLinkAsync(full)) continue;
+      if (e.isDirectory()) await walk(full);
+      else { try { total += (await stat(full)).size; } catch { /* vanished mid-walk */ } }
     }
   };
-  walk(sandboxPath(ticketId));
+  await walk(sandboxPath(ticketId));
   return total;
+}
+
+export const SANDBOX_USAGE_TTL_MS = 5 * 60 * 1000;
+type SandboxUsage = { ticketId: string; bytes: number }[];
+let usageCache: { at: number; root: string; sandboxes: SandboxUsage } | null = null;
+let usageInflight: Promise<SandboxUsage> | null = null;
+
+export function resetSandboxUsageCache(): void {
+  usageCache = null;
+  usageInflight = null;
+}
+
+// Per-sandbox sizes for the usage route. Result is cached for SANDBOX_USAGE_TTL_MS; concurrent
+// callers share one in-flight measurement; a failed measurement is not cached.
+export function sandboxUsage(): Promise<SandboxUsage> {
+  const root = sandboxRoot();
+  if (usageCache && usageCache.root === root && Date.now() - usageCache.at < SANDBOX_USAGE_TTL_MS) {
+    return Promise.resolve(usageCache.sandboxes);
+  }
+  if (usageInflight) return usageInflight;
+  usageInflight = (async () => {
+    const sandboxes: SandboxUsage = [];
+    for (const ticketId of listSandboxTicketIds()) sandboxes.push({ ticketId, bytes: await sandboxSizeBytes(ticketId) });
+    usageCache = { at: Date.now(), root, sandboxes };
+    return sandboxes;
+  })().finally(() => { usageInflight = null; });
+  return usageInflight;
 }
 
 // Delete an orphan sandbox dir (no .git, git has no record) and return bytes
@@ -189,6 +217,10 @@ async function must(cwd: string, ...args: string[]): Promise<string> {
 // True if p is a junction/symlink (readlink succeeds), false for a real dir or missing path.
 function isLink(p: string): boolean {
   try { readlinkSync(p); return true; } catch { return false; }
+}
+
+async function isLinkAsync(p: string): Promise<boolean> {
+  try { await readlink(p); return true; } catch { return false; }
 }
 
 // Link (or copy, when frontendDeps) base repo deps into the sandbox.

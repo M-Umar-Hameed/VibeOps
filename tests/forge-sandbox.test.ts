@@ -479,7 +479,7 @@ describe("forge sandbox", () => {
   it("sandboxSizeBytes counts sandbox files but not the base node_modules junction", async () => {
     const sp = await ensureSandbox(workdir, TID);            // node_modules is a junction here
     writeFileSync(join(sp, "big.txt"), "y".repeat(5000));
-    const size = sandboxSizeBytes(TID);
+    const size = await sandboxSizeBytes(TID);
     expect(size).toBeGreaterThanOrEqual(5000);
     // base node_modules marker (via junction) must NOT be counted
     expect(size).toBeLessThan(50_000);

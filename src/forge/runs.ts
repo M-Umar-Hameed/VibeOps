@@ -125,7 +125,7 @@ export async function cleanupMergedSandboxes(config: RelayConfig): Promise<Sandb
     const workdir = await resolveWorkdir(ticket.projectId, config);
     workdirs.add(workdir);
     if (await hasCommitsToPromote(workdir, ticketId)) continue; // unmerged work -> keep
-    const bytes = sandboxSizeBytes(ticketId);
+    const bytes = await sandboxSizeBytes(ticketId);
     await discardSandbox(workdir, ticketId);
     discarded.push(ticketId);
     reclaimedBytes += bytes;

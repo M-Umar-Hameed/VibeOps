@@ -1139,3 +1139,54 @@ test("selecting a closed ticket on page 2 shows page 2 of the Closed list", asyn
   await waitFor(() => expect(screen.getAllByText("Done 60").length).toBeGreaterThan(0));
   expect(screen.queryByText("Done 0")).toBeNull();
 });
+
+const runContextMock = (searches: () => Promise<unknown>) => async (path: string) => {
+  if (path === "/tickets") return [{ id: "t1", title: "My Ticket", status: "review" }];
+  if (path === "/forge/agents") return [];
+  if (path === "/forge/skills") return [];
+  if (path.includes("/sandbox")) return { exists: false };
+  if (path.includes("/comments")) return [];
+  if (path.split("?")[0] === "/forge/runs") return [
+    { id: "run456", ticketId: "t1", status: "passed", stage: "review", startedAt: "2026-07-18T00:00:00Z" },
+  ];
+  if (path.startsWith("/knowledge/searches")) return searches();
+  if (path.includes("/output")) return { chunk: "", next: 0, stage: "review", status: "passed" };
+  return {};
+};
+
+async function openContext() {
+  render(wrap(<ForgeScreen />));
+  await waitFor(() => expect(screen.getByText("My Ticket")).toBeInTheDocument());
+  fireEvent.click(screen.getByText("My Ticket"));
+  const toggle = await screen.findByRole("button", { name: /Context given/ });
+  expect(toggle).toHaveAttribute("aria-expanded", "false");
+  expect(apiFetch.mock.calls.some(([p]) => String(p).startsWith("/knowledge/searches"))).toBe(false);
+  fireEvent.click(toggle);
+  expect(toggle).toHaveAttribute("aria-expanded", "true");
+  return toggle;
+}
+
+test("Run History lists the documents a run was given, once each, only when opened", async () => {
+  apiFetch.mockImplementation(runContextMock(async () => [
+    { id: "q1", hits: [{ kind: "vault", ref: "sop.md", score: 0.4 }, { kind: "note", ref: "n1", score: 0.6, title: "Deploy rule" }] },
+    { id: "q2", hits: [{ kind: "vault", ref: "sop.md", score: 0.9 }] },
+    { id: "q3", hits: null },
+  ]));
+  const toggle = await openContext();
+  await waitFor(() => expect(toggle).toHaveTextContent("Context given (2)"));
+  expect(apiFetch).toHaveBeenCalledWith("/knowledge/searches?run=run456");
+  const items = screen.getAllByRole("listitem").filter((li) => /sop\.md|Deploy rule/.test(li.textContent ?? ""));
+  expect(items.map((li) => li.textContent)).toEqual(["vaultsop.md90%", "noteDeploy rule60%"]);
+});
+
+test("Run History context says when nothing was recorded", async () => {
+  apiFetch.mockImplementation(runContextMock(async () => []));
+  await openContext();
+  expect(await screen.findByText("None recorded")).toBeInTheDocument();
+});
+
+test("Run History context shows the error inline", async () => {
+  apiFetch.mockImplementation(runContextMock(async () => { throw new Error("context failed"); }));
+  await openContext();
+  expect(await screen.findByText("context failed")).toBeInTheDocument();
+});

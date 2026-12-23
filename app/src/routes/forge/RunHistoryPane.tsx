@@ -1,8 +1,54 @@
 import { useState } from "react";
-import { useQueryClient } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { api } from "../../lib/api.js";
 import { ContextMenu, type MenuItemSpec } from "../../components/ContextMenu.js";
 import { formatStageDurations } from "../../lib/run-summary.js";
+import { hitTitle, scorePct, type SearchHit, type SearchRow } from "../knowledge.js";
+
+function RunContext({ runId }: { runId: string }) {
+  const [open, setOpen] = useState(false);
+  const context = useQuery({
+    queryKey: ["forge", "run-context", runId],
+    queryFn: () => api.get(`/knowledge/searches?run=${runId}`) as Promise<SearchRow[]>,
+    enabled: open,
+  });
+  const best = new Map<string, SearchHit>();
+  for (const h of context.data?.flatMap((r) => r.hits ?? []) ?? []) {
+    const key = `${h.kind}:${h.ref}`;
+    if (!best.has(key) || h.score > best.get(key)!.score) best.set(key, h);
+  }
+  const docs = [...best.values()].sort((a, b) => b.score - a.score);
+
+  return (
+    <div className="w-full">
+      <button
+        type="button"
+        aria-expanded={open}
+        onClick={() => setOpen(!open)}
+        className="flex items-center gap-1 text-xs text-on-surface-variant hover:text-on-surface"
+      >
+        <span aria-hidden="true" className={`material-symbols-outlined text-base transition-transform ${open ? "rotate-180" : ""}`}>expand_more</span>
+        Context given{context.data ? ` (${docs.length})` : ""}
+      </button>
+      {open && (
+        <div className="pt-2 pl-5">
+          {context.isPending && <p role="status" className="text-xs text-on-surface-variant/70">Loading...</p>}
+          {context.isError && <p className="text-error text-xs">{context.error.message}</p>}
+          {context.data && docs.length === 0 && <p className="italic text-xs text-on-surface-variant/70">None recorded</p>}
+          <ul className="space-y-1">
+            {docs.map((h) => (
+              <li key={`${h.kind}:${h.ref}`} title={h.ref} className="flex items-center gap-3 text-xs">
+                <span className="w-16 font-code-label text-[10px] uppercase text-on-surface-variant">{h.kind}</span>
+                <span className="flex-1 min-w-0 truncate text-on-surface">{hitTitle({ sourceKind: h.kind, sourceRef: h.ref, content: h.title ?? "", createdAt: "" })}</span>
+                <span className="font-code-sm text-on-surface-variant/70">{scorePct(h.score)}</span>
+              </li>
+            ))}
+          </ul>
+        </div>
+      )}
+    </div>
+  );
+}
 
 type RunHistoryPaneProps = {
   ticketRuns: any[];
@@ -78,7 +124,7 @@ export function RunHistoryPane({
             <div
               key={run.id}
               onContextMenu={(e) => { e.preventDefault(); openRunMenu(run, e.clientX, e.clientY); }}
-              className="relative flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4 border border-white/5 bg-surface-container-lowest rounded-lg p-3"
+              className="relative flex flex-col sm:flex-row sm:flex-wrap items-start sm:items-center justify-between gap-4 border border-white/5 bg-surface-container-lowest rounded-lg p-3"
             >
               <button
                 type="button"
@@ -123,6 +169,7 @@ export function RunHistoryPane({
                   </span>
                 ) : null}
               </div>
+              <RunContext runId={run.id} />
             </div>
           ))}
         </div>

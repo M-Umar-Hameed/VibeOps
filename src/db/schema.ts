@@ -193,6 +193,8 @@ export const knowledgeQueryLogs = pgTable('knowledge_query_logs', {
   hitKinds: jsonb('hit_kinds').$type<string[]>().notNull(),
   topScore: integer('top_score'), // cosine-recency score ×1e6; null when no hits
   queryText: text('query_text'),  // null unless knowledge.logQueryText='true'; redacted when set
+  hits: jsonb('hits').$type<{ kind: string; ref: string; score: number }[]>(), // first 10, no content
+  runId: uuid('run_id'),
   createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
 });
 

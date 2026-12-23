@@ -10,6 +10,7 @@ import { assertTicketId, sandboxExists } from "../forge/sandbox.js";
 import { saveNote, updateNote, deleteNote, listNotes, getNote } from "../services/notes.js";
 import { searchKnowledge, getKnowledgeSource, upsertSourceDoc, listSessionDocs, listSources, similarSources, indexRepoDocs } from "../services/knowledge.js";
 import { recallBlock } from "../services/recall.js";
+import { listKnowledgeQueries } from "../services/usage.js";
 import { fenceUntrusted, UNTRUSTED_CLAUSE } from "../relay/prompts.js";
 import { latestHandoff } from "../services/handoff.js";
 import { ConflictError, ForbiddenError, NotFoundError, clientError, publicMessage } from "../services/errors.js";
@@ -463,6 +464,18 @@ app.get("/knowledge/sources", async (c) => {
     throw new ForbiddenError("forbidden");
   }
   return c.json(await listSources(c.req.query("project") || undefined));
+});
+
+app.get("/knowledge/searches", async (c) => {
+  const actor = c.get("actor");
+  if (!actor || (actor.role !== "member" && actor.role !== "admin")) {
+    throw new ForbiddenError("forbidden");
+  }
+  const runId = c.req.query("run") || undefined;
+  const projectId = c.req.query("project") || undefined;
+  if (runId && !UUID.test(runId)) return c.json({ error: "run must be a uuid" }, 400);
+  if (projectId && !UUID.test(projectId)) return c.json({ error: "project must be a uuid" }, 400);
+  return c.json(await listKnowledgeQueries({ runId, projectId, noHits: c.req.query("noHits") === "1" }));
 });
 
 app.get("/knowledge/similar", async (c) => {

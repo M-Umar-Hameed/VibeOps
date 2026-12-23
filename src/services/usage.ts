@@ -1,6 +1,6 @@
-import { eq } from "drizzle-orm";
+import { and, desc, eq, inArray, isNull, lt } from "drizzle-orm";
 import { db } from "../db/client.js";
-import { aiUsageLogs, agentSessions, knowledgeQueryLogs } from "../db/schema.js";
+import { aiUsageLogs, agentSessions, knowledgeQueryLogs, notes, projects } from "../db/schema.js";
 import { getSetting } from "./settings.js";
 import { redactSecrets } from "../forge/redact.js";
 
@@ -75,6 +75,8 @@ export async function logKnowledgeQuery(entry: {
   hitKinds: string[];
   topScore?: number;
   queryText: string;
+  hits?: { kind: string; ref: string; score: number }[];
+  runId?: string;
 }): Promise<void> {
   try {
     const storeText = (await getSetting("knowledge.logQueryText")) === "true";
@@ -85,8 +87,58 @@ export async function logKnowledgeQuery(entry: {
       hitKinds: entry.hitKinds,
       topScore: entry.topScore === undefined ? null : Math.round(entry.topScore * 1e6),
       queryText: storeText ? redactSecrets(entry.queryText) : null,
+      hits: entry.hits?.slice(0, 10).map((h) => ({ kind: h.kind, ref: h.ref, score: Math.round(h.score * 1e4) / 1e4 })),
+      runId: entry.runId,
     });
   } catch (e) {
     console.warn("logKnowledgeQuery failed:", (e as Error).message);
   }
+}
+
+export const QUERY_LOG_DAYS = 90;
+
+export async function pruneKnowledgeQueryLogs(): Promise<void> {
+  await db.delete(knowledgeQueryLogs)
+    .where(lt(knowledgeQueryLogs.createdAt, new Date(Date.now() - QUERY_LOG_DAYS * 86_400_000)));
+}
+
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+export async function listKnowledgeQueries(opts: { runId?: string; noHits?: boolean; projectId?: string; limit?: number } = {}) {
+  const rows = await db.select({
+    id: knowledgeQueryLogs.id,
+    createdAt: knowledgeQueryLogs.createdAt,
+    caller: knowledgeQueryLogs.caller,
+    projectId: knowledgeQueryLogs.projectId,
+    projectName: projects.name,
+    runId: knowledgeQueryLogs.runId,
+    hitCount: knowledgeQueryLogs.hitCount,
+    topScore: knowledgeQueryLogs.topScore,
+    hits: knowledgeQueryLogs.hits,
+  }).from(knowledgeQueryLogs)
+    .leftJoin(projects, eq(projects.id, knowledgeQueryLogs.projectId))
+    .where(and(
+      opts.runId ? eq(knowledgeQueryLogs.runId, opts.runId) : undefined,
+      opts.noHits ? eq(knowledgeQueryLogs.hitCount, 0) : undefined,
+      opts.projectId ? eq(knowledgeQueryLogs.projectId, opts.projectId) : undefined,
+    ))
+    .orderBy(desc(knowledgeQueryLogs.createdAt))
+    .limit(Math.min(opts.limit ?? 50, 50));
+
+  const noteIds = [...new Set(rows.flatMap((r) => r.hits ?? [])
+    .filter((h) => h.kind === "note" && UUID_RE.test(h.ref)).map((h) => h.ref))];
+  const found = noteIds.length
+    ? await db.select({ id: notes.id, title: notes.title, body: notes.body }).from(notes)
+      .where(and(inArray(notes.id, noteIds), isNull(notes.deletedAt)))
+    : [];
+  const titles = new Map(found.map((n) => [n.id, n.title || n.body.slice(0, 80)]));
+
+  return rows.map((r) => ({
+    ...r,
+    topScore: r.topScore === null ? null : r.topScore / 1e6,
+    hits: r.hits?.map((h) => {
+      const title = h.kind === "note" ? titles.get(h.ref) : undefined;
+      return title ? { ...h, title } : h;
+    }) ?? null,
+  }));
 }

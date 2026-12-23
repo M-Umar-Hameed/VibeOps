@@ -14,6 +14,7 @@ import { markInterruptedChats } from "../chat/store.js";
 import { configureExport } from "../services/export-debounce.js";
 import { timing } from "../services/metrics.js";
 import { installSdkTransportGuard } from "../relay/invoke-sdk.js";
+import { pruneKnowledgeQueryLogs } from "../services/usage.js";
 
 const port = Number(process.env.PORT ?? 8787);
 
@@ -99,6 +100,11 @@ async function bootNormally() {
     if (healed.length) console.log(`forge: reconciled ${healed.length} already-merged ticket(s) to closed`);
   }
   void handleInterruptedRuns().catch(() => {});
+
+  const pruneQueryLogs = () => void pruneKnowledgeQueryLogs()
+    .catch((e) => console.warn(`knowledge query log cleanup failed: ${(e as Error).message}`));
+  pruneQueryLogs();
+  setInterval(pruneQueryLogs, 24 * 60 * 60_000).unref();
 
   // Server-side stall detector: fail runs whose log has gone silent past the
   // window (default 30m, forge.stallWindowMs). Cadence 60s; window is the real knob.

@@ -6,6 +6,7 @@ import { searchKnowledge, upsertVaultFile } from "../src/services/knowledge.js";
 import { getEmbedder } from "../src/knowledge/embedder.js";
 import { setSetting, deleteSetting } from "../src/services/settings.js";
 import { getKnowledgeUsage } from "../src/services/system.js";
+import { logKnowledgeQuery, pruneKnowledgeQueryLogs } from "../src/services/usage.js";
 import { randomUUID } from "node:crypto";
 
 process.env.EMBED_PROVIDER = "fake";
@@ -97,5 +98,43 @@ describe("knowledge retrieval telemetry", () => {
     } finally {
       await db.delete(knowledgeQueryLogs).where(eq(knowledgeQueryLogs.caller, callerId));
     }
+  });
+
+  it("a search logs the sources it returned", async () => {
+    const callerId = `test-caller-hits-${randomUUID()}`;
+    const docText = `hits vault content ${randomUUID()}`;
+    await upsertVaultFile(`global/test-${randomUUID()}.md`, docText, getEmbedder());
+
+    const out = await searchKnowledge(docText, { limit: 20, caller: callerId });
+
+    const [row] = await db.select().from(knowledgeQueryLogs).where(eq(knowledgeQueryLogs.caller, callerId));
+    expect(out.length).toBeGreaterThan(0);
+    expect(row.hits).toEqual(out.slice(0, 10).map((h) => ({ kind: h.sourceKind, ref: h.sourceRef, score: Math.round(h.score * 1e4) / 1e4 })));
+    expect(row.runId).toBeNull();
+    expect(JSON.stringify(row)).not.toContain(docText);
+  });
+
+  it("stores at most 10 hits and the run id", async () => {
+    const callerId = `test-caller-cap-${randomUUID()}`;
+    const runId = randomUUID();
+    const hits = Array.from({ length: 12 }, (_, i) => ({ kind: "vault", ref: `f${i}.md`, score: 0.123456 }));
+    await logKnowledgeQuery({ caller: callerId, hitKinds: hits.map((h) => h.kind), queryText: "q", hits, runId });
+
+    const [row] = await db.select().from(knowledgeQueryLogs).where(eq(knowledgeQueryLogs.caller, callerId));
+    expect(row.hitCount).toBe(12);
+    expect(row.hits).toHaveLength(10);
+    expect(row.hits![0]).toEqual({ kind: "vault", ref: "f0.md", score: 0.1235 });
+    expect(row.runId).toBe(runId);
+  });
+
+  it("old rows are removed", async () => {
+    const callerId = `test-caller-prune-${randomUUID()}`;
+    const ago = (days: number) => new Date(Date.now() - days * 86_400_000);
+    await db.insert(knowledgeQueryLogs).values([91, 89].map((d) => ({ caller: callerId, hitCount: d, hitKinds: [], createdAt: ago(d) })));
+
+    await pruneKnowledgeQueryLogs();
+
+    const rows = await db.select().from(knowledgeQueryLogs).where(eq(knowledgeQueryLogs.caller, callerId));
+    expect(rows.map((r) => r.hitCount)).toEqual([89]);
   });
 });

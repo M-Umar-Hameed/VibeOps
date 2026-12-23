@@ -566,7 +566,7 @@ export function termQuery(query: string): string | null {
 
 export async function searchKnowledge(
   query: string,
-  opts: { limit?: number; projectId?: string; caller?: string; minScore?: number } = {},
+  opts: { limit?: number; projectId?: string; caller?: string; minScore?: number; runId?: string } = {},
   embedder: Embedder = getEmbedder(),
 ): Promise<{ content: string; sourceKind: string; sourceRef: string; score: number; citation: string; createdAt: string }[]> {
   const [qv] = await embedder.embed([query]);
@@ -674,6 +674,8 @@ export async function searchKnowledge(
     hitKinds: out.map((h) => h.sourceKind),
     topScore: out.length ? Math.max(...out.map((h) => h.score)) : undefined,
     queryText: query,
+    hits: out.map((h) => ({ kind: h.sourceKind, ref: h.sourceRef, score: h.score })),
+    runId: opts.runId,
   });
   return out;
 }

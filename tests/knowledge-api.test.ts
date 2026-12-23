@@ -1,6 +1,11 @@
 import { expect, test } from "vitest";
 import { createActor } from "../src/services/actors.js";
 import { app } from "../src/api/app.js";
+import { randomUUID } from "node:crypto";
+import { db } from "../src/db/client.js";
+import { knowledgeQueryLogs } from "../src/db/schema.js";
+import { saveNote } from "../src/services/notes.js";
+import { createProject } from "../src/services/projects.js";
 
 process.env.EMBED_PROVIDER = "fake";
 
@@ -63,4 +68,40 @@ test("REST: retrieve knowledge source via /knowledge/source", async () => {
   expect(res.status).toBe(200);
   const data = await res.json();
   expect(data.text).toBe(body);
+});
+
+test("REST: /knowledge/searches lists searches with their sources", async () => {
+  const { actor, apiKey } = await createActor({ name: "ksearches", kind: "human" });
+  const h = { Authorization: `Bearer ${apiKey}` };
+  const project = await createProject({ key: `ks-${randomUUID()}`, name: "Searches" });
+  const note = await saveNote(actor.id, { body: `${"n".repeat(100)} ${randomUUID()}`, scope: "global" });
+  const runId = randomUUID();
+  await db.insert(knowledgeQueryLogs).values([
+    { caller: "t-old", projectId: project.id, runId, hitCount: 1, hitKinds: ["vault"], createdAt: new Date(Date.now() - 1000) },
+    { caller: "t-hit", projectId: project.id, runId, hitCount: 2, hitKinds: ["note", "vault"], topScore: 500000,
+      hits: [{ kind: "note", ref: note.id, score: 0.5 }, { kind: "vault", ref: "a.md", score: 0.4 }] },
+    { caller: "t-none", projectId: project.id, hitCount: 0, hitKinds: [], hits: [] },
+  ]);
+  const get = async (query: string) => {
+    const res = await app.request(`/knowledge/searches?${query}`, { headers: h });
+    expect(res.status).toBe(200);
+    return res.json();
+  };
+
+  const run = await get(`run=${runId}`);
+  expect(run.map((r: any) => r.caller)).toEqual(["t-hit", "t-old"]);
+  expect(run[0]).toMatchObject({ projectId: project.id, projectName: "Searches", runId, hitCount: 2, topScore: 0.5 });
+  expect(run[0].hits).toEqual([
+    { kind: "note", ref: note.id, score: 0.5, title: "n".repeat(80) },
+    { kind: "vault", ref: "a.md", score: 0.4 },
+  ]);
+  expect(run[1]).toMatchObject({ topScore: null, hits: null });
+
+  expect((await get(`project=${project.id}`)).map((r: any) => r.caller).sort()).toEqual(["t-hit", "t-none", "t-old"]);
+  expect((await get(`project=${project.id}&noHits=1`)).map((r: any) => r.caller)).toEqual(["t-none"]);
+
+  expect((await app.request("/knowledge/searches?run=nope", { headers: h })).status).toBe(400);
+  expect((await app.request("/knowledge/searches?project=nope", { headers: h })).status).toBe(400);
+  const viewer = await createActor({ name: "kviewer", kind: "human", role: "viewer" });
+  expect((await app.request("/knowledge/searches", { headers: { Authorization: `Bearer ${viewer.apiKey}` } })).status).toBe(403);
 });

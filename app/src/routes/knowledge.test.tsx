@@ -673,3 +673,61 @@ test("the page shows no placeholder signals", async () => {
   expect(screen.queryByText("star")).toBeNull();
   expect(Array.from(container.querySelectorAll(".material-symbols-outlined")).some((el) => el.textContent === "star")).toBe(false);
 });
+
+const searchRows = [
+  { id: "q1", createdAt: "2026-12-01T10:00:00.000Z", caller: "forge:run", projectId: "p1", projectName: "Payments", runId: "r1", hitCount: 1, topScore: 0.82,
+    hits: [{ kind: "vault", ref: "sop.md", score: 0.82 }] },
+  { id: "q2", createdAt: "2026-12-01T09:00:00.000Z", caller: "recall", projectId: null, projectName: null, runId: null, hitCount: 0, topScore: null, hits: [] },
+  { id: "q3", createdAt: "2026-11-01T09:00:00.000Z", caller: "route:knowledge", projectId: null, projectName: null, runId: null, hitCount: 3, topScore: 0.5, hits: null },
+];
+
+const searchesMock = (path: string) => Promise.resolve(
+  path === "/system/knowledge-usage" ? { bySource: [], byCaller: [{ caller: "recall", scope: "global", queries: 1, hits: 0 }], byKind: [] }
+    : path === "/knowledge/searches" ? searchRows : []);
+
+test("index tab lists recent searches and opens the returned documents", async () => {
+  apiFetch.mockImplementation(searchesMock);
+  render(wrap(<KnowledgeScreen />));
+  fireEvent.click(screen.getByRole("button", { name: "Index" }));
+
+  const rows = await waitFor(() => {
+    const table = screen.getByRole("table", { name: "Recent searches" });
+    return within(table).getAllByRole("row").slice(1);
+  });
+  expect(rows).toHaveLength(3);
+  expect(rows[0]).toHaveTextContent("Payments");
+  expect(rows[0]).toHaveTextContent("82%");
+  expect(rows[1]).toHaveTextContent("All projects");
+  expect(within(rows[1]).getByText("-")).toBeInTheDocument();
+  expect(apiFetch).toHaveBeenCalledWith("/knowledge/searches", undefined);
+
+  const toggle = within(rows[0]).getByRole("button");
+  expect(toggle).toHaveAttribute("aria-expanded", "false");
+  fireEvent.click(toggle);
+  expect(toggle).toHaveAttribute("aria-expanded", "true");
+  fireEvent.click(screen.getByRole("button", { name: /sop\.md/ }));
+  await waitFor(() => expect(knowledgeGetSource).toHaveBeenCalledWith("vault", "sop.md"));
+
+  fireEvent.click(within(rows[1]).getByRole("button"));
+  expect(screen.getByText("None", { selector: "td p" })).toBeInTheDocument();
+  fireEvent.click(within(rows[2]).getByRole("button"));
+  expect(screen.getByText("Not recorded")).toBeInTheDocument();
+});
+
+test("recent searches filter to no result and to the active project", async () => {
+  mockProjectId = "p1";
+  apiFetch.mockImplementation(searchesMock);
+  render(wrap(<KnowledgeScreen />));
+  fireEvent.click(screen.getByRole("button", { name: "Index" }));
+  expect(await screen.findByText("Only searches of the selected project.")).toBeInTheDocument();
+  expect(apiFetch).toHaveBeenCalledWith("/knowledge/searches", { query: { project: "p1" } });
+  fireEvent.click(screen.getByRole("checkbox", { name: "No result only" }));
+  await waitFor(() => expect(apiFetch).toHaveBeenCalledWith("/knowledge/searches", { query: { noHits: "1", project: "p1" } }));
+});
+
+test("recent searches show the empty and error states", async () => {
+  apiFetch.mockImplementation((path: string) => path === "/knowledge/searches" ? Promise.reject(new Error("searches failed")) : searchesMock(path));
+  render(wrap(<KnowledgeScreen />));
+  fireEvent.click(screen.getByRole("button", { name: "Index" }));
+  expect(await screen.findByText("searches failed", undefined, { timeout: 10_000 })).toBeInTheDocument();
+}, 20_000);

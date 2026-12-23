@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { Fragment, useState } from "react";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { useNavigate } from "@tanstack/react-router";
 import { knowledge } from "../api/knowledge.js";
@@ -71,9 +71,90 @@ const INDEX_KINDS = ["repo", "note", "vault", "session", "chat"] as const;
 
 type SourceRow = { kind: string; ref: string; title: string | null; chunks: number; indexedAt: string };
 type SimilarRow = { kind: string; ref: string; title: string | null; score: number; indexedAt: string };
+export type SearchHit = { kind: string; ref: string; score: number; title?: string };
+export type SearchRow = { id: string; createdAt: string; caller: string; projectName: string | null; hitCount: number; topScore: number | null; hits: SearchHit[] | null };
 
 const sourceName = (kind: string, ref: string, title: string | null, createdAt: string) =>
   hitTitle({ sourceKind: kind, sourceRef: ref, content: title ?? "", createdAt });
+
+function RecentSearches({ projectId, onOpen }: { projectId: string | null; onOpen: (h: SearchHit) => void }) {
+  const [noHits, setNoHits] = useState(false);
+  const [openId, setOpenId] = useState<string | null>(null);
+  const searches = useQuery({
+    queryKey: ["knowledge", "searches", noHits, projectId],
+    queryFn: () => apiFetch("/knowledge/searches", noHits || projectId
+      ? { query: { ...(noHits ? { noHits: "1" } : {}), ...(projectId ? { project: projectId } : {}) } }
+      : undefined) as Promise<SearchRow[]>,
+  });
+
+  return (
+    <div className="space-y-3">
+      <h3 id="recent-searches" className="font-code-label text-sm uppercase tracking-widest text-on-surface-variant">Recent searches</h3>
+      <p className="text-xs text-on-surface-variant/70">{projectId ? "Only searches of the selected project." : "Searches from all projects."}</p>
+      <label className="flex items-center gap-2 text-sm text-on-surface-variant cursor-pointer">
+        <input type="checkbox" checked={noHits} onChange={(e) => setNoHits(e.target.checked)} />
+        No result only
+      </label>
+      {searches.isPending && <div role="status" className="text-center text-on-surface-variant font-code-sm uppercase tracking-widest">Loading searches...</div>}
+      {searches.isError && <div className="text-error text-xs">{searches.error.message}</div>}
+      {searches.data?.length === 0 && <p className="italic text-on-surface-variant/70">No searches yet</p>}
+      {!!searches.data?.length && (
+        <table aria-labelledby="recent-searches" className="w-full table-fixed text-left">
+          <thead>
+            <tr className="font-code-label text-[10px] uppercase tracking-widest text-on-surface-variant border-b border-white/10">
+              <th className="py-2 font-normal">Time</th>
+              <th className="py-2 font-normal">Caller</th>
+              <th className="py-2 font-normal">Project</th>
+              <th className="py-2 font-normal w-14 text-right">Hits</th>
+              <th className="py-2 font-normal w-24 text-right">Best score</th>
+            </tr>
+          </thead>
+          <tbody className="font-code-sm text-on-surface">
+            {searches.data.map((r) => (
+              <Fragment key={r.id}>
+                <tr className="border-b border-white/5">
+                  <td className="py-1 pr-2">
+                    <button
+                      type="button"
+                      aria-expanded={openId === r.id}
+                      className="text-left text-primary rounded px-1 py-1 hover:bg-white/5 cursor-pointer focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-primary-fixed-dim"
+                      onClick={() => setOpenId(openId === r.id ? null : r.id)}
+                    >{new Date(r.createdAt).toLocaleString()}</button>
+                  </td>
+                  <td className="py-1 pr-2 truncate" title={r.caller}>{r.caller}</td>
+                  <td className="py-1 pr-2 truncate">{r.projectName ?? "All projects"}</td>
+                  <td className="py-1 text-right tabular-nums">{r.hitCount}</td>
+                  <td className="py-1 text-right tabular-nums">{r.topScore === null ? "-" : scorePct(r.topScore)}</td>
+                </tr>
+                {openId === r.id && (
+                  <tr className="border-b border-white/5">
+                    <td colSpan={5} className="py-2 pl-4">
+                      {!r.hits ? <p className="italic text-on-surface-variant/70">Not recorded</p>
+                        : r.hits.length === 0 ? <p className="italic text-on-surface-variant/70">None</p>
+                        : r.hits.map((h, i) => (
+                          <button
+                            key={i}
+                            type="button"
+                            title={h.ref}
+                            className="flex w-full items-center gap-3 text-left px-1 py-1 rounded hover:bg-white/5 cursor-pointer focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-primary-fixed-dim"
+                            onClick={() => onOpen(h)}
+                          >
+                            <span className="w-16 font-code-label text-[10px] uppercase tracking-widest text-on-surface-variant">{h.kind}</span>
+                            <span className="flex-1 min-w-0 truncate text-primary">{sourceName(h.kind, h.ref, h.title ?? null, "")}</span>
+                            <span className="text-[10px] text-on-surface-variant/70">{scorePct(h.score)}</span>
+                          </button>
+                        ))}
+                    </td>
+                  </tr>
+                )}
+              </Fragment>
+            ))}
+          </tbody>
+        </table>
+      )}
+    </div>
+  );
+}
 
 export function KnowledgeScreen() {
   const nav = useNavigate();
@@ -149,7 +230,7 @@ export function KnowledgeScreen() {
     },
   });
 
-  const openHit = (h: Hit) => {
+  const openHit = (h: Pick<Hit, "sourceKind" | "sourceRef" | "citation">) => {
     if (h.sourceKind === "ticket") {
       nav({ to: "/tickets/$id", params: { id: h.sourceRef } });
     } else {
@@ -400,6 +481,7 @@ export function KnowledgeScreen() {
                       </tbody>
                     </table>
                   </div>
+                  <RecentSearches projectId={activeProjectId} onOpen={(h) => openHit({ sourceKind: h.kind, sourceRef: h.ref, citation: h.ref })} />
                   <div className="space-y-3">
                     <h3 className="font-code-label text-sm uppercase tracking-widest text-on-surface-variant">Hits by source kind</h3>
                     <table className="w-full text-left">

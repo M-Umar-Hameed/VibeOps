@@ -5,6 +5,9 @@ This page covers API parameters, offsite backups and database recovery. End user
 ## Watching Forge runs via SSE
 Drivers should wait on `GET /events` event `run.settled` (`{runId, ticketId, status}`) instead of polling `GET /forge/runs`. EventSource cannot send headers, so pass the key as `?access_token=`. SSE has no replay: open the stream first, then GET the current state, GET again after every reconnect, and keep a slow fallback poll (5-10 min). `GET /forge/runs` accepts opt-in `limit` (1..200), `before` (ISO startedAt) with `beforeId` (tiebreak), `status`, `projectId` and `summary=1` (no verification, stage durations or reasons; includes `cause` and `causeDetail`).
 
+## Acceptance test runner
+A plan names one acceptance test as `ACCEPTANCE-TEST: <path>::<test name>`. Forge runs that test on the base source, where it must fail, and on the work branch, where it must pass. The default runner is vitest. For a project that uses the Node test runner, set `forge.acceptanceRunner.<projectId>` to `node` with `PATCH /settings/forge.acceptanceRunner.<projectId>` and body `{"value":"node"}` (admin route). Any other value means vitest.
+
 ## Backups and offsite copy
 **Covered:** the durable tables: projects, actors, tickets, notes, comments, events, settings.
 
@@ -12,7 +15,9 @@ Drivers should wait on `GET /events` event `run.settled` (`{runId, ticketId, sta
 
 **Offsite copy:** set `backup.offsiteDir` with `PATCH /settings/backup.offsiteDir` and body `{"value":"H:\\VibeOps-backup"}`. This is an admin route. The value must be an absolute path outside `~/.vibeops`; an empty value turns the copy off (`src/services/offsite.ts:54-60`). After each export it is copied to `<dir>\exports` (24 recent, 30 daily, 26 weekly kept). The newest known-good snapshot is copied to `<dir>\snapshots` (newest 3 kept). Check `GET /system/backup` (admin) for errors and `sameVolume`. A folder on the same drive as the data gives no protection against a disk failure.
 
-**Restore from an export:** stop the server, then `npm run restore <file>`.
+**Pruning guard:** old exports are not deleted when the new export looks wrong. That is the case when it holds no tickets, notes and comments, or when any of these three counts is below half of the previous export. The server logs `pruning skipped, suspicious export` with both sets of counts. If you deleted the rows on purpose, no action is needed: the next export compares with the smaller one and pruning continues.
+
+**Restore from an export:** stop the server, then `npm run restore <file>`. The restore runs in one transaction. If any row fails, nothing is changed. Projects are matched by key and actors by name, so rows that already exist are reused.
 
 **Restore from a snapshot:** stop the app, rename `~/.vibeops/data` aside, copy the snapshot folder to `~/.vibeops/data`, then start the app.
 

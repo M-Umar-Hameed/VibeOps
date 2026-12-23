@@ -20,7 +20,7 @@ Admin only (`requireAdmin`):
 Member (any valid key):
 - Read tickets, comments, ticket history, notes and knowledge (`src/api/app.ts:214-242`, `411`, `441`).
 - Read the prime and recall digests (`src/api/app.ts:517`, `551`).
-- Create and change tickets, post comments, and create, edit and delete notes (`src/api/app.ts:154`, `182`, `195`, `400`, `423`, `433`).
+- Create and change tickets, post comments, and create notes. A member can edit, replace or delete notes that agents wrote. A note that the owner wrote can be changed only by its author or an admin (`src/services/notes.ts`, `assertMayChange`) (`src/api/app.ts:154`, `182`, `195`, `400`, `423`, `433`).
 - Create projects (`src/api/app.ts:265`).
 - Set a ticket status. A ticket that requires verification cannot be closed without a passing admin verification comment (`src/services/tickets.ts:78-83`).
 
@@ -54,6 +54,11 @@ Prompt injection via untrusted text (ticket bodies, synced comments, RAG knowled
   - `sk-` followed by 16 or more letters, digits, `_` or `-`;
   - `pa-` followed by 16 or more of the same characters;
   - `Bearer` followed by a token of 20 or more characters;
+  - PEM private key blocks;
+  - GitHub (`ghp_` and related, `github_pat_`), GitLab (`glpat-`), AWS access key ids (`AKIA`, `ASIA`), Google (`AIza`), Slack (`xoxb-` and related, `xapp-`), Stripe (`sk_live_`, `rk_live_`, test keys, `whsec_`), npm (`npm_`) and Hugging Face (`hf_`) tokens;
+  - JSON Web Tokens;
+  - passwords inside URLs, such as `postgres://user:password@host`;
+  - values assigned to names such as `..._KEY`, `..._TOKEN`, `..._SECRET` and `password`, when the value has 8 or more characters and at least one digit. A value without a digit is not masked, so that identifiers stay readable;
   - JSON fields named `apiKey`, `api_key`, `token` or `secret` (any case);
   - literal values of environment variables whose names end in `_PASSWORD`, `_TOKEN`, `_SECRET` or `_KEY`, when the value is 4 or more characters.
 - `relay.json` (command templates) never enters the settings DB or any API response. The API writes only roles, models, accounts and local lanes in that file, and local lanes get fixed command templates (`src/api/forge-routes.ts:804-809`, `src/relay/local-lane.ts:137`).

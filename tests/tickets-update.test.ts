@@ -1,16 +1,16 @@
 import { expect, test } from "vitest";
 import { eq } from "drizzle-orm";
 import { db } from "../src/db/client.js";
-import { projects, events } from "../src/db/schema.js";
+import { projects, events, tickets } from "../src/db/schema.js";
 import { createActor } from "../src/services/actors.js";
 import { createTicket, updateTicket } from "../src/services/tickets.js";
-import { StaleVersionError } from "../src/services/errors.js";
+import { StaleVersionError, ForbiddenError } from "../src/services/errors.js";
 
-async function setup() {
-  const { actor } = await createActor({ name: "u", kind: "human" });
+async function setup(role = "member", requiresVerification = false) {
+  const { actor } = await createActor({ name: "u", kind: "human", role });
   const [proj] = await db.insert(projects)
     .values({ key: `p-${Date.now()}-${Math.random()}`, name: "P" }).returning();
-  const ticket = await createTicket(actor.id, { projectId: proj.id, title: "T" });
+  const ticket = await createTicket(actor.id, { projectId: proj.id, title: "T", requiresVerification });
   return { actor, ticket };
 }
 
@@ -53,4 +53,31 @@ test("update ignores unwhitelisted fields (mass-assignment protection)", async (
   const updateRow = rows.find((r) => r.action === "ticket.updated");
   expect(updateRow).toBeDefined();
   expect(updateRow!.changes).toEqual({ title: { from: "T", to: "new" } });
+});
+
+test("a member cannot switch off requiresVerification", async () => {
+  const { actor, ticket } = await setup("member", true);
+  await expect(
+    updateTicket(actor.id, ticket.id, ticket.version, { requiresVerification: false }),
+  ).rejects.toBeInstanceOf(ForbiddenError);
+  // Same update that also closes: the flag must not be cleared before the close gate runs.
+  await expect(
+    updateTicket(actor.id, ticket.id, ticket.version, { requiresVerification: false, status: "closed" }),
+  ).rejects.toBeInstanceOf(ForbiddenError);
+
+  const [row] = await db.select().from(tickets).where(eq(tickets.id, ticket.id));
+  expect(row.requiresVerification).toBe(true);
+  expect(row.status).not.toBe("closed");
+});
+
+test("an admin can switch it off", async () => {
+  const { actor, ticket } = await setup("admin", true);
+  const updated = await updateTicket(actor.id, ticket.id, ticket.version, { requiresVerification: false });
+  expect(updated.requiresVerification).toBe(false);
+});
+
+test("a member can switch it on", async () => {
+  const { actor, ticket } = await setup("member", false);
+  const updated = await updateTicket(actor.id, ticket.id, ticket.version, { requiresVerification: true });
+  expect(updated.requiresVerification).toBe(true);
 });

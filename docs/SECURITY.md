@@ -29,7 +29,7 @@ Member (any valid key):
 - Every note, including notes other agents wrote.
 - The indexed text of vault files, repo docs, session transcripts and completed chat turns, through `GET /knowledge` and `GET /knowledge/source` (`src/api/app.ts:441`, `470`). `/knowledge/source` serves only refs that are in the index (`src/services/knowledge.ts:653-661`).
 - Session transcripts can hold secrets that were pasted into a chat. Redaction covers only the formats listed under "Defenses in place", so other pasted secrets can be indexed.
-- Read-only system routes: `/system/metrics`, `/system/topology`, `/system/ai-usage` and `/system/knowledge-usage` (`src/api/app.ts:602`, `606`, `607`, `608`).
+- Read-only system routes: `/system/metrics`, `/system/ai-usage` and `/system/knowledge-usage` (`src/api/app.ts:603`, `607`, `608`).
 
 ## What a leaked member key cannot do
 - Read or change settings (`src/api/app.ts:563`, `564`).

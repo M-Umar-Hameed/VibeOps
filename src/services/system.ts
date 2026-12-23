@@ -9,12 +9,15 @@ import { getVaultStatus } from "../ingest/watch.js";
 import { listRuns, listRunsWithHistory } from "../forge/runs.js";
 
 
-export async function getSystemMetrics() {
-  const totalmem = os.totalmem();
-  const freemem = os.freemem();
-  const memoryUsed = totalmem === 0 ? 0 : Math.round(((totalmem - freemem) / totalmem) * 100);
-  
-  const cpus = os.cpus();
+type CpuSample = ReturnType<typeof os.cpus>;
+
+// ponytail: CPU load is the delta between two os.cpus() samples, kept in memory.
+let lastSample: CpuSample | null = null;
+let lastAt = 0;
+let lastLoad = 0;
+let inflight: Promise<number> | null = null;
+
+function sumTimes(cpus: CpuSample) {
   let idle = 0;
   let total = 0;
   for (const cpu of cpus) {
@@ -23,20 +26,60 @@ export async function getSystemMetrics() {
     }
     idle += cpu.times.idle;
   }
-  const cpuLoad = total === 0 ? 0 : Math.round(((total - idle) / total) * 100);
-  
-  return {
-    uptimeMs: Math.round(process.uptime() * 1000),
-    cpuLoad,
-    memoryUsed,
-    ioWait: 0
-  };
+  return { idle, total };
 }
 
-export async function getSystemTopology() {
+function loadBetween(from: CpuSample, to: CpuSample): number | null {
+  const a = sumTimes(from);
+  const b = sumTimes(to);
+  const dTotal = b.total - a.total;
+  return dTotal === 0 ? null : Math.round((1 - (b.idle - a.idle) / dTotal) * 100);
+}
+
+async function takeSample(): Promise<number> {
+  if (!lastSample) {
+    const first = os.cpus();
+    await new Promise((resolve) => setTimeout(resolve, 200));
+    const second = os.cpus();
+    lastSample = second;
+    lastAt = Date.now();
+    lastLoad = loadBetween(first, second) ?? lastLoad;
+    return lastLoad;
+  }
+  const now = Date.now();
+  if (now - lastAt < 200) return lastLoad;
+  const cur = os.cpus();
+  lastLoad = loadBetween(lastSample, cur) ?? lastLoad;
+  lastSample = cur;
+  lastAt = now;
+  return lastLoad;
+}
+
+// Concurrent callers share one in-flight sample, so the first call's 200 ms wait runs once.
+function sampleCpu(): Promise<number> {
+  inflight ??= takeSample().finally(() => {
+    inflight = null;
+  });
+  return inflight;
+}
+
+// ponytail: test-only reset of the CPU sample state.
+export function __resetCpuSample(): void {
+  lastSample = null;
+  lastAt = 0;
+  lastLoad = 0;
+  inflight = null;
+}
+
+export async function getSystemMetrics() {
+  const totalmem = os.totalmem();
+  const freemem = os.freemem();
+  const memoryUsed = totalmem === 0 ? 0 : Math.round(((totalmem - freemem) / totalmem) * 100);
+
   return {
-    nodes: 1,
-    regions: [os.hostname().substring(0, 3).toUpperCase() || "LOC"]
+    uptimeMs: Math.round(process.uptime() * 1000),
+    cpuLoad: await sampleCpu(),
+    memoryUsed
   };
 }
 

@@ -131,7 +131,7 @@ test("active-run badge: renders stage for a live run, absent otherwise; one list
 
 test("dashboard shows server uptime and no hard-coded ping or health", async () => {
   apiFetch.mockImplementation((path: string) => {
-    if (path === "/system/metrics") return Promise.resolve({ uptimeMs: (3 * 3600 + 12 * 60) * 1000, cpuLoad: 1, memoryUsed: 2, ioWait: 0 });
+    if (path === "/system/metrics") return Promise.resolve({ uptimeMs: (3 * 3600 + 12 * 60) * 1000, cpuLoad: 1, memoryUsed: 2 });
     return Promise.resolve(undefined);
   });
   render(<TestHarness />);
@@ -161,14 +161,14 @@ test("system log is folded by default and only fetched once opened", async () =>
   await waitFor(() => expect(apiFetch).toHaveBeenCalledWith("/system/metrics", {}));
   expect(screen.queryByText("boot ok")).toBeNull();
   expect(apiFetch.mock.calls.some((c) => c[0] === "/system/logs")).toBe(false);
-  fireEvent.click(screen.getByRole("button", { name: /System_Log/ }));
+  fireEvent.click(screen.getByRole("button", { name: /System log/i }));
   expect(await screen.findByText("boot ok")).toBeInTheDocument();
   expect(apiFetch).toHaveBeenCalledWith("/system/logs", {});
 });
 
 test("status filter offers planned and review", async () => {
   render(<TestHarness />);
-  const statusSelect = await screen.findByDisplayValue("Any Status") as HTMLSelectElement;
+  const statusSelect = await screen.findByDisplayValue("Not closed") as HTMLSelectElement;
   const values = Array.from(statusSelect.options).map((o) => o.value);
   expect(values).toEqual(expect.arrayContaining(["planned", "review"]));
   fireEvent.change(statusSelect, { target: { value: "review" } });
@@ -177,7 +177,7 @@ test("status filter offers planned and review", async () => {
 
 test("Board: every input, select and textarea has an accessible name", async () => {
   const { container } = render(<TestHarness />);
-  await screen.findByDisplayValue("Any Status");
+  await screen.findByDisplayValue("Not closed");
   const unnamed = Array.from(container.querySelectorAll<HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement>("input:not([type=hidden]):not([type=file]), select, textarea"))
     .filter((el) => !el.getAttribute("aria-label") && !Array.from(el.labels ?? []).some((l) => l.textContent?.trim()))
     .map((el) => el.outerHTML);
@@ -190,9 +190,42 @@ test("search results respect the status filter", async () => {
     { id: "s2", projectId: "p1", title: "Match closed", status: "closed", priority: "normal", assigneeId: null },
   ]);
   render(<TestHarness />);
-  const statusSelect = await screen.findByDisplayValue("Any Status");
+  const statusSelect = await screen.findByDisplayValue("Not closed");
   fireEvent.change(statusSelect, { target: { value: "closed" } });
   fireEvent.change(screen.getByPlaceholderText("Filter active tickets..."), { target: { value: "Match" } });
   await waitFor(() => expect(screen.getByText("Match closed")).toBeInTheDocument());
   expect(screen.queryByText("Match open")).toBeNull();
+});
+
+test("closed tickets are not listed as active", async () => {
+  const all = [
+    { id: "o1", projectId: "p1", title: "Open one", status: "open", priority: "normal", assigneeId: null },
+    { id: "c1", projectId: "p1", title: "Closed one", status: "closed", priority: "normal", assigneeId: null },
+  ];
+  vi.mocked(tickets.list).mockImplementation((async (f: any) => all.filter((t) => !f?.status || t.status === f.status)) as any);
+  render(<TestHarness />);
+  await screen.findByText("Open one");
+  expect(screen.queryByText("Closed one")).toBeNull();
+  expect(screen.getByText("Matching filter").previousElementSibling?.textContent).toBe("1");
+
+  // Choosing "closed" still shows closed tickets.
+  fireEvent.change(screen.getByDisplayValue("Not closed"), { target: { value: "closed" } });
+  await waitFor(() => expect(screen.getByText("Closed one")).toBeInTheDocument());
+  expect(screen.queryByText("Open one")).toBeNull();
+
+  // Back to "Not closed": closed tickets leave the list and the count again.
+  fireEvent.change(screen.getByDisplayValue("Closed"), { target: { value: "" } });
+  await waitFor(() => expect(screen.getByText("Open one")).toBeInTheDocument());
+  expect(screen.queryByText("Closed one")).toBeNull();
+  expect(screen.getByText("Matching filter").previousElementSibling?.textContent).toBe("1");
+
+  // Search with no status also leaves closed tickets out.
+  vi.mocked(tickets.search).mockResolvedValue([
+    { ...all[0], title: "Search open" },
+    { ...all[1], title: "Search closed" },
+  ] as any);
+  fireEvent.change(screen.getByPlaceholderText("Filter active tickets..."), { target: { value: "search" } });
+  await waitFor(() => expect(screen.getByText("Search open")).toBeInTheDocument());
+  expect(screen.queryByText("Search closed")).toBeNull();
+  expect(screen.getByText("Matching filter").previousElementSibling?.textContent).toBe("1");
 });

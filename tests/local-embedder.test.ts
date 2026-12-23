@@ -33,7 +33,7 @@ describe("getEmbedder default chain", () => {
   });
 
   it("prefers voyage when only a key is set", () => {
-    delete process.env.EMBED_PROVIDER; delete process.env.EMBED_MODEL; process.env.VOYAGE_API_KEY = "k";
+    delete process.env.EMBED_PROVIDER; delete process.env.EMBED_MODEL; delete process.env.VOYAGE_MODEL; process.env.VOYAGE_API_KEY = "k";
     try { expect(getEmbedder().model).toBe("voyage-3"); } finally { restore(); }
   });
 

@@ -5,12 +5,12 @@ import { pathToFileURL } from "node:url";
 import { and, eq, inArray } from "drizzle-orm";
 import { db } from "../db/client.js";
 import { embeddings } from "../db/schema.js";
-import { upsertSourceDoc, deleteVaultFile, fileHash, fileHashBytes } from "../services/knowledge.js";
+import { upsertVaultFile, deleteVaultFile, fileHash, fileHashBytes, WRITE_BATCH } from "../services/knowledge.js";
 import { sweepUnindexedNotes } from "../services/notes.js";
 import { sql } from "drizzle-orm";
 import { getEmbedder, type Embedder } from "../knowledge/embedder.js";
 import { convertPdf } from "./pdf.js";
-import { getSetting, onSettingSaved } from "../services/settings.js";
+import { getSetting } from "../services/settings.js";
 import { listProjects } from "../services/projects.js";
 import { defaultProjectVaultPath, resolveProjectVaultPath, vaultFolderProject, vaultProjectMap } from "./vault-path.js";
 
@@ -41,13 +41,9 @@ export async function reindexFile(absPath: string, embedder: Embedder, ref: stri
   const projectId = ref === absPath
     ? vaultFolderProject(await vaultProjectMap(), await resolveVaultPath(), absPath)
     : undefined;
-  await upsertSourceDoc("vault", ref, text, embedder, hash, projectId);
+  await upsertVaultFile(ref, text, embedder, hash, projectId);
   return true;
 }
-
-// Rows per write statement; same value as WRITE_BATCH in services/knowledge.ts (not imported, so
-// knowledge.ts stays unchanged for the Forge check).
-const WRITE_BATCH = 10;
 
 // Re-scope legacy vault rows to the current folder map. Writes project_id in place; takes no
 // embedder, so nothing is re-embedded. Project-vault refs ("<uuid>:...") are left alone.
@@ -78,9 +74,6 @@ export async function applyVaultProjectMap(): Promise<number> {
   }
   return changed;
 }
-
-// A saved map (PATCH /settings/obsidian.vault_projects) re-scopes existing rows at once.
-onSettingSaved("obsidian.vault_projects", async () => { await applyVaultProjectMap(); });
 
 export async function indexVaultOnce(
   dir: string, embedder: Embedder, refFor: (absPath: string) => string = (p) => p,

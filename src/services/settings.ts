@@ -27,20 +27,12 @@ export async function getSetting(key: string): Promise<string | null> {
   return row?.value ?? null;
 }
 
-// Per-key hooks run after setSetting persists a value. A module that must react to one key
-// (watch.ts for obsidian.vault_projects) registers here, so the PATCH route does not need to change.
-const savedListeners = new Map<string, Array<(value: string) => Promise<void>>>();
-export function onSettingSaved(key: string, fn: (value: string) => Promise<void>): void {
-  savedListeners.set(key, [...(savedListeners.get(key) ?? []), fn]);
-}
-
 export async function setSetting(key: string, value: string): Promise<void> {
   await db.insert(settings)
     .values({ key, value })
     .onConflictDoUpdate({ target: settings.key, set: { value } });
 
   if (key === "cors.origins") invalidateCorsOrigins();
-  for (const fn of savedListeners.get(key) ?? []) await fn(value);
   if (key === "openai.api_key") process.env.OPENAI_API_KEY = value;
   if (key === "anthropic.api_key") process.env.ANTHROPIC_API_KEY = value;
   if (key === "voyage.api_key") process.env.VOYAGE_API_KEY = value;

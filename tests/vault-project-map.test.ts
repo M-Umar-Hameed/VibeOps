@@ -7,6 +7,8 @@ import { eq, sql as dsql } from "drizzle-orm";
 import { db } from "../src/db/client.js";
 import { embeddings } from "../src/db/schema.js";
 import { createProject } from "../src/services/projects.js";
+import { createActor } from "../src/services/actors.js";
+import { app } from "../src/api/app.js";
 import { searchKnowledge } from "../src/services/knowledge.js";
 import { applyVaultProjectMap, reindexFile } from "../src/ingest/watch.js";
 import { setOverride } from "../src/services/settings.js";
@@ -89,6 +91,28 @@ test("an unmapped vault folder is found everywhere", async () => {
     expect(inA).toContain(abs["Free/b.md"]);
     expect(inB).toContain(abs["Free/b.md"]);
     expect(unscoped).toContain(abs["Free/b.md"]);
+  });
+});
+
+test("saving the map through the settings route moves the indexed files at once", async () => {
+  const e = new SharedVectorEmbedder(1024);
+  const k = randomUUID();
+  const A = await createProject({ key: `vra-${k}`, name: "VRouteA" });
+  const { root, abs } = makeVault(`# Route ${k}\nrestore`, ["Handbook/d.md"]);
+  const { apiKey } = await createActor({ name: `vm-${k}`, kind: "human", role: "admin" });
+  const save = async (value: string) => (await app.request("/settings/obsidian.vault_projects", {
+    method: "PATCH", headers: { authorization: `Bearer ${apiKey}`, "content-type": "application/json" }, body: JSON.stringify({ value }),
+  })).json();
+  await withSettings({ "obsidian.vault_path": root }, async () => {
+    await reindexFile(abs["Handbook/d.md"], e);
+    try {
+      expect(await save(JSON.stringify({ Handbook: A.key }))).toEqual({ ok: true, moved: 1 });
+      expect((await rowsFor(abs["Handbook/d.md"])).every((r) => r.pid === A.id)).toBe(true);
+      expect(await save(JSON.stringify({ Handbook: "no-such-project" }))).toEqual({ ok: true, moved: 1 });
+      expect((await rowsFor(abs["Handbook/d.md"])).every((r) => r.pid === null)).toBe(true);
+    } finally {
+      await save("{}");
+    }
   });
 });
 

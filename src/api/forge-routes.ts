@@ -118,6 +118,8 @@ export async function lastVerdict(ticketId: string, adminSet?: Set<string>): Pro
   // show none until the current run produces its own review.
   const policy = await latestRunPolicy(ticketId);
   if (policy && new Date(review.createdAt).getTime() < policy.startedAt.getTime()) return null;
+  // The sentinel can fire after the reviewer's PASS was stored; that PASS must not unlock promote.
+  if (policy?.cause === "sandbox_escape") return "fail";
   return parseVerdict(review.body).pass ? "pass" : "fail";
 }
 

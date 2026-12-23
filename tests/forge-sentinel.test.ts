@@ -1,8 +1,9 @@
 import { describe, it, expect } from "vitest";
-import { mkdtempSync, writeFileSync, readFileSync, rmSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { mkdtempSync, writeFileSync, readFileSync, rmSync, existsSync, mkdirSync } from "node:fs";
+import { execFileSync } from "node:child_process";
+import { devNull, tmpdir } from "node:os";
 import { join } from "node:path";
-import { resolveSensitivePaths, snapshotSensitive, detectAndRestore } from "../src/forge/sentinel.js";
+import { resolveSensitivePaths, snapshotSensitive, detectAndRestore, snapshotGitControl, detectGitControlChange, repoUsesHooks, rememberHooksUse, hooksDisabledArgs } from "../src/forge/sentinel.js";
 
 describe("sentinel resolveSensitivePaths", () => {
   it("uses a JSON array setting when valid", () => {
@@ -53,5 +54,87 @@ describe("sentinel snapshot / detectAndRestore", () => {
     expect(readFileSync(target, "utf-8")).toBe("GOOD PAYLOAD\n"); // restored
 
     rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
+  });
+});
+
+// Real base repo plus one `git worktree add` sandbox, as Forge creates them.
+const git = (cwd: string, ...args: string[]) =>
+  execFileSync("git", ["-c", "user.name=t", "-c", "user.email=t@example.com", ...args], { cwd, stdio: "ignore", windowsHide: true });
+
+function makeRepo(): { base: string; wt: string; dirs: string[] } {
+  const base = mkdtempSync(join(tmpdir(), "sentinel-base-"));
+  const parent = mkdtempSync(join(tmpdir(), "sentinel-wt-"));
+  const wt = join(parent, "wt");
+  git(base, "init", "-q");
+  git(base, "commit", "-q", "--allow-empty", "-m", "init");
+  git(base, "worktree", "add", "-q", "-b", "forge/x", wt);
+  return { base, wt, dirs: [base, parent] };
+}
+
+const rm = (dirs: string[]) => { for (const d of dirs) rmSync(d, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 }); };
+
+describe("sentinel git control (base repo hooks and command config)", () => {
+  it("a hook path set from the sandbox is reported", () => {
+    const { base, wt, dirs } = makeRepo();
+    try {
+      const snap = snapshotGitControl(base);
+      git(wt, "config", "core.hooksPath", "x");
+      const found = detectGitControlChange(snap);
+      // git lowercases key names in `config --list`, so compare case-insensitively.
+      expect(found.join("\n").toLowerCase()).toContain("core.hookspath");
+      // reverted: the base repo no longer has the key (`config --get` exits 1)
+      expect(() => git(base, "config", "--get", "core.hooksPath")).toThrow();
+    } finally {
+      rm(dirs);
+    }
+  });
+
+  it("a change made during checks is reported when the run settles", () => {
+    const { base, dirs } = makeRepo();
+    try {
+      const snap = snapshotGitControl(base);
+      expect(detectGitControlChange(snap)).toEqual([]); // first comparison: clean
+      const hook = join(base, ".git", "hooks", "pre-commit");
+      writeFileSync(hook, "#!/bin/sh\nexit 1\n");
+      const found = detectGitControlChange(snap); // settle comparison
+      expect(found.join("\n")).toContain("hooks/pre-commit");
+      expect(existsSync(hook)).toBe(false);
+    } finally {
+      rm(dirs);
+    }
+  });
+
+  it("an ordinary run raises no alarm", () => {
+    const { base, wt, dirs } = makeRepo();
+    try {
+      const snap = snapshotGitControl(base);
+      writeFileSync(join(wt, "a.txt"), "work\n");
+      git(wt, "add", "-A");
+      git(wt, "commit", "-q", "-m", "work");
+      git(base, "merge", "--no-ff", "-q", "forge/x", "-m", "merge");
+      git(base, "worktree", "remove", "--force", wt);
+      git(base, "branch", "-D", "forge/x");
+      git(base, "worktree", "prune");
+      expect(detectGitControlChange(snap)).toEqual([]);
+    } finally {
+      rm(dirs);
+    }
+  });
+
+  it("hooks are switched off for a repo without hooks, and left alone for one with a hook", () => {
+    const { base, dirs } = makeRepo();
+    try {
+      expect(repoUsesHooks(base)).toBe(false);
+      rememberHooksUse(base, "ticket-bare");
+      expect(hooksDisabledArgs("ticket-bare")).toEqual(["-c", `core.hooksPath=${devNull}`]);
+
+      mkdirSync(join(base, ".git", "hooks"), { recursive: true });
+      writeFileSync(join(base, ".git", "hooks", "pre-commit"), "#!/bin/sh\nexit 0\n");
+      expect(repoUsesHooks(base)).toBe(true);
+      rememberHooksUse(base, "ticket-hooked");
+      expect(hooksDisabledArgs("ticket-hooked")).toEqual([]);
+    } finally {
+      rm(dirs);
+    }
   });
 });

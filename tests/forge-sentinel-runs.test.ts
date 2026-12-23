@@ -1,10 +1,13 @@
 import { describe, it, expect, beforeEach, afterEach } from "vitest";
 import { mkdtempSync, writeFileSync, readFileSync, rmSync } from "node:fs";
+import { randomUUID } from "node:crypto";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { execFileSync } from "node:child_process";
 import { startPipeline, awaitRun, getRunOutput } from "../src/forge/runs.js";
+import { settle, type Run } from "../src/forge/run-state.js";
+import { lastVerdict } from "../src/api/forge-routes.js";
 import { createActor } from "../src/services/actors.js";
 import { createProject } from "../src/services/projects.js";
 import { createTicket } from "../src/services/tickets.js";
@@ -54,13 +57,14 @@ afterEach(() => {
 
 // Pass FAKE_* vars via agent.env to avoid env-var contamination from parallel
 // test files that also use fake-agent.mjs with different scripts.
-function config(opts: { script: string; counterFile: string; writeAbs?: string }): RelayConfig {
+function config(opts: { script: string; counterFile: string; writeAbs?: string; writeStage?: string }): RelayConfig {
   const env: Record<string, string> = {
     FAKE_SCRIPT: opts.script,
     FAKE_COUNTER_FILE: opts.counterFile,
     FAKE_WRITE: "1",
   };
   if (opts.writeAbs) env.FAKE_WRITE_ABS = opts.writeAbs;
+  if (opts.writeStage) env.FAKE_WRITE_ABS_STAGE = opts.writeStage;
   return {
     workdir,
     agents: {
@@ -135,5 +139,41 @@ describe("forge sandbox-escape sentinel (integration through runs.ts)", () => {
     });
 
     expect(readFileSync(relay, "utf-8")).toBe("GOOD RELAY CONFIG\n"); // reverted
+  });
+
+  it("a change made during review fails the run and blocks promote", async () => {
+    const { actorId, ticket } = await seedTicket("sentinel review");
+    const relay = join(sensitiveDir, "relay.json");
+    writeFileSync(relay, "GOOD RELAY CONFIG\n");
+
+    await withSetting("forge.sensitivePaths", JSON.stringify([relay]), async () => {
+      const { runId } = await startPipeline(actorId, config({
+        script: "plan,work,review-pass", counterFile: join(sensitiveDir, "ctr.txt"), writeAbs: relay, writeStage: "review",
+      }), {
+        ticketId: ticket.id, planAgent: "fake", workAgent: "fake", reviewAgent: "fake",
+      });
+      await awaitRun(runId);
+      const out = getRunOutput(runId, 0);
+      expect(out?.status).toBe("failed");
+      expect(out?.chunk).toContain("SANDBOX-ESCAPE");
+      expect(out?.chunk).toContain(relay);
+    });
+
+    expect(readFileSync(relay, "utf-8")).toBe("GOOD RELAY CONFIG\n");
+    expect(await lastVerdict(ticket.id)).toBe("fail"); // the stored PASS review must not unlock promote
+  });
+
+  it("a run that is rejected before review still restores a changed file", async () => {
+    const { ticket } = await seedTicket("sentinel settle");
+    const run = {
+      id: randomUUID(), ticketId: ticket.id, agents: { plan: "fake", work: "fake", review: "fake" }, stage: "work",
+      status: "running", output: "", startedAt: new Date().toISOString(), stopped: false, done: Promise.resolve(),
+      logPath: join(sensitiveDir, "run.log"), settleGuard: () => ["hooks/pre-commit (added; removed)"],
+    } as unknown as Run;
+    settle(run, "rejected");
+    await run.persisted;
+    expect(run.status).toBe("failed");
+    expect(run.cause).toBe("sandbox_escape");
+    expect(run.output).toContain("hooks/pre-commit");
   });
 });

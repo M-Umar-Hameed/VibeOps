@@ -53,7 +53,7 @@ export async function latestRunStatus(ticketId: string): Promise<Status | null> 
   return (row?.status as Status) ?? null;
 }
 
-export type RunPolicy = { runId: string; paths: string[]; waived: boolean; startedAt: Date };
+export type RunPolicy = { runId: string; paths: string[]; waived: boolean; startedAt: Date; cause: string | null };
 
 // Protected-path violation for the ticket's most recent run: the durable gate
 // promote/approve/waive all read. Empty paths => nothing to block.
@@ -63,9 +63,10 @@ export async function latestRunPolicy(ticketId: string): Promise<RunPolicy | nul
     violations: forgeRuns.protectedViolations,
     waivedAt: forgeRuns.policyWaivedAt,
     startedAt: forgeRuns.startedAt,
+    cause: forgeRuns.cause,
   }).from(forgeRuns).where(eq(forgeRuns.ticketId, ticketId)).orderBy(desc(forgeRuns.startedAt)).limit(1);
   if (!row) return null;
-  return { runId: row.id, paths: row.violations ?? [], waived: row.waivedAt !== null, startedAt: row.startedAt };
+  return { runId: row.id, paths: row.violations ?? [], waived: row.waivedAt !== null, startedAt: row.startedAt, cause: row.cause };
 }
 
 export async function markPolicyWaived(runId: string): Promise<void> {

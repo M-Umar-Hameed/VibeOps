@@ -18,9 +18,9 @@ export type LiftHit = { rule: string; reason: string; name: string; args: readon
 type Word = { t: "w"; text: string; raw: string; quoted: boolean; dynamic: boolean; glob: boolean };
 type Tok = Word | { t: "op"; op: string } | { t: "re"; op: string; dup: boolean };
 type Lexed = { toks: Tok[]; subs: string[]; bodies: string[]; end: number };
-type Simple = { words: Word[]; redirs: Word[]; inputs: Word[]; pipe: number; pid: number; call: boolean };
+type Simple = { words: Word[]; redirs: Word[]; inputs: Word[]; docs: Word[]; pipe: number; pid: number; call: boolean };
 type Ctx = { dialect: Dialect; depth: number; cwd: string | null; ws: string; win: boolean; home: string; hosts: string[]; tmp: string[]; guard?: { dirs: string[]; ws: string[]; allow: string[]; port: string }; lift?: (hit: LiftHit) => boolean };
-type K = { name: string; args: Word[]; a: string[]; c: Ctx; pipe: number; stdin: boolean; seg: string; sql?: string };
+type K = { name: string; args: Word[]; a: string[]; c: Ctx; pipe: number; stdin: boolean; seg: string; sql?: string; docs: string[] };
 
 class ParseError extends Error {}
 
@@ -42,7 +42,7 @@ function lex(src: string, ps: boolean, start = 0, inSub = false): Lexed {
   const toks: Tok[] = [];
   const subs: string[] = [];
   const bodies: string[] = [];
-  const pend: { d: string; strip: boolean; raw: boolean }[] = [];
+  const pend: { d: string; strip: boolean; raw: boolean; word: Word }[] = [];
   let i = start;
   let depth = 0;
   let rs = 0;
@@ -153,6 +153,7 @@ function lex(src: string, ps: boolean, start = 0, inSub = false): Lexed {
         body += line + "\n";
       }
       bodies.push(body);
+      h.word.text = body;
       if (!h.raw) scanBody(body);
     }
   };
@@ -369,7 +370,9 @@ function lex(src: string, ps: boolean, start = 0, inSub = false): Lexed {
                 i++;
               }
             }
-            pend.push({ d: dl, strip, raw });
+            const word = mk("");
+            toks.push({ t: "re", op: "<<", dup: false }, word);
+            pend.push({ d: dl, strip, raw, word });
             continue;
           }
         }
@@ -433,14 +436,16 @@ function parse(toks: Tok[], ps: boolean): Simple[] {
   let words: Word[] = [];
   let redirs: Word[] = [];
   let inputs: Word[] = [];
+  let docs: Word[] = [];
   let pipe = 0;
   let pid = 0;
   let call = false;
   const end = () => {
-    if (words.length || redirs.length || inputs.length) out.push({ words, redirs, inputs, pipe, pid, call });
+    if (words.length || redirs.length || inputs.length) out.push({ words, redirs, inputs, docs, pipe, pid, call });
     words = [];
     redirs = [];
     inputs = [];
+    docs = [];
     call = false;
   };
   for (let k = 0; k < toks.length; k++) {
@@ -452,6 +457,7 @@ function parse(toks: Tok[], ps: boolean): Simple[] {
         k++;
         if (!t.dup && /^(>|>>|>\||&>|&>>)$/.test(t.op)) redirs.push(nx);
         else if (t.op === "<") inputs.push(nx);
+        else if (t.op === "<<" || t.op === "<<<") docs.push(nx);
       }
     } else if (t.op === "|" || t.op === "|&") {
       end();
@@ -573,8 +579,50 @@ function guarded(abs: string, c: Ctx): boolean {
   return under(abs, g.dirs) || under(real, g.dirs);
 }
 
+// The words of a grep command that are search patterns, not paths.
+function patterns(words: Word[]): Word[] {
+  let i = words.findIndex((w) => !/^[A-Za-z_]\w*=/.test(w.text) && !CONTROL.has(w.text) && w.text !== "xargs");
+  if (i < 0) return [];
+  const name = nname(words[i].text);
+  if (name === "git") {
+    for (i++; words[i]?.text[0] === "-"; i++) if (/^-[Cc]$/.test(words[i].text)) i++;
+    if (words[i]?.text !== "grep") return [];
+  } else if (!/^([ef]?grep|rg)$/.test(name)) return [];
+  // Options that take a value; a glued value may hold any letter, so the first such letter ends the cluster.
+  const vals = name === "rg" ? "ABCmdgtTjMEr" : "ABCmdD";
+  const expr = new RegExp(`^-[^-${vals}]*([ef])(.*)$`);
+  const valued = new RegExp(`^-[^-${vals}]*[${vals}]$`);
+  const rest = words.slice(i + 1);
+  const out: Word[] = [];
+  let given = false;
+  let first: Word | undefined;
+  for (let j = 0; j < rest.length; j++) {
+    const t = rest[j].text;
+    if (t === "--") {
+      first ??= rest[j + 1];
+      break;
+    }
+    const m = expr.exec(t);
+    if (m || /^--(regexp|file)(=|$)/.test(t)) {
+      given = true;
+      const glued = m ? m[2] !== "" : t.includes("=");
+      if (m ? m[1] === "e" : t.startsWith("--regexp")) out.push(...rest.slice(glued ? j : j + 1, glued ? j + 1 : j + 2));
+      if (!glued) j++;
+    } else if (name === "rg" && /^--(files|type-list)$/.test(t)) given = true;
+    else if (t.length > 1 && t[0] === "-") {
+      if (valued.test(t) || /^--(after-context|before-context|context|max-count|max-depth|include|exclude|exclude-dir|glob|iglob|type|type-not|threads|replace|sort)$/.test(t)) j++;
+    } else first ??= rest[j];
+  }
+  // An unquoted glob expands to file names before the search tool sees it.
+  if (!given && first && !first.glob) out.push(first);
+  return out;
+}
+
 function guardedWord(s: Simple, c: Ctx): Word | undefined {
+  const skip = patterns(s.words);
   return [...s.words, ...s.redirs, ...s.inputs].find((w) => {
+    // ponytail: a longer word is not resolved; the text scan still sees an absolute path in it.
+    if (w.text.length > 4096 || skip.includes(w)) return false;
     const eq = w.text.indexOf("=");
     return [w.text, eq < 0 ? "" : w.text.slice(eq + 1)]
       .flatMap((t) => (c.dialect === "powershell" && !w.quoted ? t.split(",") : [t]))
@@ -601,20 +649,29 @@ function guardedText(command: string, c: Ctx): boolean {
   });
 }
 
-const EXEC_KEY = /^core\.(sshCommand|fsmonitor|hooksPath|pager|editor)$/i;
-const execKey = (key: string, value: string) => EXEC_KEY.test(key) || (/^alias\./i.test(key) && value.startsWith("!"));
+const EXEC_KEY = /^(core\.(sshCommand|fsmonitor|hooksPath|pager|editor|askPass|alternateRefsCommand)|filter\..+\.(clean|smudge|process)|diff\.external|diff\..+\.(command|textconv)|merge\..+\.driver|(diff|merge)tool\..+\.cmd|credential\.(.+\.)?helper|sequence\.editor|gpg\.(.+\.)?program|pager\..+|interactive\.diffFilter|uploadpack\.packObjectsHook|include\.path|includeIf\..+\.path)$/i;
+const HARMLESS = /^(|cat|less|more|true|false|:|\/dev\/null|nul)$/i;
+const execKey = (key: string, value: string) =>
+  /^alias\./i.test(key) ? value.startsWith("!") : EXEC_KEY.test(key) && (/^include/i.test(key) || !HARMLESS.test(value));
+const execSetting = (kv: string) => {
+  const [key, ...value] = kv.split("=");
+  return value.length > 0 && execKey(key, value.join("="));
+};
 
 function configWrite(r: string[]): boolean {
   const pos: string[] = [];
   let op = "";
+  if (r.includes("-e") || r.includes("--edit")) return true;
   for (let i = 0; i < r.length; i++) {
     if (/^(-f|--file|--type|--default|--comment|--value|--blob)$/.test(r[i])) i++;
     else if (r[i][0] !== "-") pos.push(r[i]);
     else if (/^(-l|--list|--get(-all|-regexp|-urlmatch|-color|-colorbool)?)$/.test(r[i])) return false;
-    else if (/^--(add|replace-all|unset|unset-all)$/.test(r[i])) op = r[i];
+    else if (/^--unset(-all)?$/.test(r[i])) return false;
+    else if (/^--(add|replace-all)$/.test(r[i])) op = r[i];
   }
-  if (pos[0] === "get" || pos[0] === "list") return false;
-  if (pos[0] === "set" || pos[0] === "unset") op = pos.shift()!;
+  if (pos[0] === "edit") return true;
+  if (pos[0] === "get" || pos[0] === "list" || pos[0] === "unset") return false;
+  if (pos[0] === "set") op = pos.shift()!;
   const [key = "", value = ""] = pos;
   return (op !== "" || pos.length > 1) && execKey(key, value);
 }
@@ -630,7 +687,7 @@ const hostOf = (auth: string) => {
   return a.replace(/:\d*$/, "");
 };
 const urlHosts = (a: string[]) =>
-  a.flatMap((x) => [...x.matchAll(/[a-z][a-z0-9+.-]*:\/\/([^/\s?#]*)/gi)].map((m) => hostOf(m[1])));
+  a.flatMap((x) => [...x.matchAll(/[a-z][a-z0-9+.-]{0,20}:\/\/([^/\s?#]*)/gi)].map((m) => hostOf(m[1])));
 
 function skipOpts(args: Word[], vals: string[]): number {
   let k = 0;
@@ -751,8 +808,11 @@ function gitRule(k: K): Verdict | undefined {
     if (a[i].text === "-C") i++;
     else if (a[i].text === "-c") {
       const v = a[++i]?.text ?? "";
-      const [key, ...value] = v.split("=");
-      if (value.length && execKey(key, value.join("="))) return d(k, "git-config-exec", `git -c ${v} can run commands`);
+      if (execSetting(v)) return d(k, "git-config-exec", `git -c ${v} can run commands`);
+    } else if (/^--config-env(=|$)/.test(a[i].text)) {
+      const v = a[i].text.includes("=") ? a[i].text.slice("--config-env=".length) : (a[++i]?.text ?? "");
+      const key = v.slice(0, v.lastIndexOf("="));
+      if (EXEC_KEY.test(key) || /^alias\./i.test(key)) return d(k, "git-config-exec", `git --config-env ${key} can run commands`);
     }
   }
   const sub = a[i]?.text;
@@ -777,6 +837,8 @@ function gitRule(k: K): Verdict | undefined {
     case "gc": if (r.some((x) => /^--prune=(now|all)$/.test(x))) return bad("prunes recovery data"); break;
     case "remote": if (r[0] === "add" || r[0] === "set-url") return d(k, "git-remote", "changes where code is sent"); break;
     case "clone": case "fetch": case "pull": {
+      const set = (x: string, j: number) => (x === "-c" || x === "--config" ? (r[j + 1] ?? "") : (/^(?:-c|--config=)(.+)$/.exec(x)?.[1] ?? ""));
+      if (sub === "clone" && r.some((x, j) => execSetting(set(x, j)))) return d(k, "git-config-exec", "git clone sets a key that can run commands");
       const hs = [...urlHosts(r), ...r.flatMap((x) => { const m = /^[^@/\s:]+@([^/\s:]+):/.exec(x); return m ? [m[1].toLowerCase()] : []; })];
       const h = hs.find((x) => !okHost(x, k.c));
       if (h) return d(k, "egress", `git ${sub} from non-allowed host ${h}`);
@@ -819,7 +881,7 @@ const VALS: Record<string, string[]> = {
   wget: words("-a -A -B -D -e -i -I -l -o -O -P -Q -R -t -T -U -w -X --accept --accept-regex --append-output --backups --base --bind-address --bind-dns-address --body-data --body-file --ca-certificate --ca-directory --certificate --certificate-type --ciphers --compression --config --connect-timeout --crl-file --cut-dirs --default-page --directory-prefix --dns-servers --dns-timeout --domains --egd-file --exclude-directories --exclude-domains --execute --follow-tags --ftp-password --ftp-user --header --hsts-file --ignore-tags --include-directories --input-file --input-metalink --level --limit-rate --load-cookies --local-encoding --max-redirect --metalink-index --method --output-document --output-file --password --pinnedpubkey --post-data --post-file --preferred-location --prefer-family --private-key --private-key-type --progress --proxy-password --proxy-user --quota --random-file --read-timeout --referer --regex-type --reject --reject-regex --rejected-log --remote-encoding --report-speed --restrict-file-names --retry-on-http-error --save-cookies --secure-protocol --start-pos --timeout --tries --use-askpass --user --user-agent --wait --waitretry --warc-dedup --warc-file --warc-header --warc-max-size --warc-tempdir"),
   http: HTTP_VALS, https: HTTP_VALS, xh: HTTP_VALS,
 };
-const CURL_ADDR = new Set(words("--url -x --proxy --preproxy --proxy1.0 --socks4 --socks4a --socks5 --socks5-hostname --doh-url"));
+const CURL_ADDR = new Set(words("--url -x --proxy --preproxy --proxy1.0 --socks4 --socks4a --socks5 --socks5-hostname --doh-url --ipfs-gateway"));
 const PS_VALS = words("-outfile -headers -body -method -custommethod -contenttype -useragent -infile -credential -timeoutsec -connectiontimeoutseconds -operationtimeoutseconds -sessionvariable -websession -certificate -certificatethumbprint -proxycredential -maximumredirection -maximumretrycount -retryintervalsec -transferencoding -authentication -token -form -sslprotocol -httpversion -responseheadersvariable -statuscodevariable -maximumfollowrellink -unixsocket -destination -source");
 const SCHEME = /^(?:(?:https?|ftps?|sftp|scp|wss?|socks4a?|socks5h?|dict|gophers?|telnet|tftp|ldaps?|imaps?|pop3s?|smtps?|mqtts?|rtsp|smbs?):\/+|\/+)/i;
 
@@ -936,6 +998,17 @@ function apiAddress(x: string, c: Ctx, open: boolean): boolean {
   return !open || /[{[$`]/.test(rest) || !/^\/mcp($|\/)/.test(p);
 }
 
+const CODE_URL = /(?<![\w.-])(localhost|127\.0\.0\.1|0\.0\.0\.0|\[::1\]):\d+[^\s'"`(),;\\<>]*/gi;
+
+// Inline code names the port in an address, or as an argument beside a local host.
+function codeCallsApi(code: string, c: Ctx): boolean {
+  if ((code.match(CODE_URL) ?? []).some((u) => apiAddress(u, c, true))) return true;
+  const host = `["'](?:localhost|127\\.0\\.0\\.1|0\\.0\\.0\\.0|::1)["']`;
+  const port = `(?<![\\w.])["']?${c.guard!.port}(?![\\w.])["']?`;
+  const next = `\\s*,\\s*(?:\\w+\\s*[:=]\\s*)?`;
+  return new RegExp(`${host}${next}${port}|${port}${next}${host}`, "i").test(code);
+}
+
 function apiCall({ name, a, c }: K): boolean {
   const { port } = c.guard!;
   if (/^(nc|ncat|netcat|telnet)$/.test(name)) return a.includes(port) && a.some((x) => LOCAL.has(x.toLowerCase()));
@@ -950,22 +1023,29 @@ function apiCall({ name, a, c }: K): boolean {
   });
 }
 
+// A port held in a variable leaves a literal local host local; a default value is read as the port.
+const VPORT = /^((?:-[\w-]+[:=])?(?:[a-z]+:\/\/)?(?:localhost|127\.0\.0\.1|0\.0\.0\.0|\[::1\])):\$(?:env:)?(?!\{?(?:env:)?VIBEOPS_)(?:\w+|\{(?:env:)?\w+(?::-(\d+))?\})(?=$|[/?#])/i;
+
 function egressRule(k: K): Verdict | undefined {
-  const { name, a } = k;
+  const { name } = k;
   if (!NET.has(name)) return;
-  if (k.c.guard && apiCall(k)) {
+  const local = (x: string) => x.replace(VPORT, (_, host: string, port?: string) => (port ? `${host}:${port}` : host));
+  const a = k.a.map(local);
+  const args = k.args.map((x) => ({ ...x, text: local(x.text) }));
+  if (k.c.guard && apiCall({ ...k, a })) {
     const v = d(k, "vibeops-api", "calls the VibeOps API; only /mcp is open");
     if (v) return v;
   }
-  const hosts = urlHosts(a);
-  if (PSC.has(name)) hosts.push(...psHosts(k.args));
+  // For the clients in VALS a URL in data is not an address; their PowerShell aliases also take -Uri:<url>.
+  const hosts = urlHosts(!(name in VALS) ? a : k.c.dialect === "powershell" ? a.filter((x) => /^-[A-Za-z]+:/.test(x)) : []);
+  if (PSC.has(name)) hosts.push(...psHosts(args));
   if (name in VALS) {
-    const r = clientHosts(name, k.args);
+    const r = clientHosts(name, args);
     if (r.why) return d(k, "egress", r.why);
     hosts.push(...r.hosts);
   }
   if (HOSTARG.has(name)) {
-    const h = nonOpt(k.args)[0];
+    const h = nonOpt(args)[0];
     if (h) hosts.push(hostOf(h.text));
   }
   if (name === "socat") for (const x of a) { const m = /^(?:tcp|udp|ssl|openssl)[a-z0-9-]*:([^:]+)/i.exec(x); if (m) hosts.push(m[1].toLowerCase()); }
@@ -1004,6 +1084,10 @@ const codeArgs = (a: string[]) =>
 
 function inlineRule(k: K): Verdict | undefined {
   if (!INTERP.test(k.name)) return;
+  if (k.c.guard && [...codeArgs(k.a), ...k.docs].some((x) => codeCallsApi(x, k.c))) {
+    const v = d(k, "vibeops-api", "calls the VibeOps API; only /mcp is open");
+    if (v) return v;
+  }
   const j = codeArgs(k.a).join(" ");
   const s = INL.find((x) => j.includes(x));
   if (s) return d(k, "inline-code", `inline ${k.name} code uses ${s}`);
@@ -1143,7 +1227,7 @@ const isParam = (t: string, full: string) => {
   return t[0] === "-" && p !== "" && full.startsWith(p);
 };
 
-function cmd(words0: Word[], pipe: number, c: Ctx, stdin: boolean, sql?: string, call = false): Verdict {
+function cmd(words0: Word[], pipe: number, c: Ctx, stdin: boolean, sql?: string, call = false, docs: string[] = []): Verdict {
   let words = words0;
   const sub = (s: string, dialect: Dialect) => run(s, { ...c, dialect, depth: c.depth + 1 });
   if (c.dialect === "posix") {
@@ -1236,6 +1320,15 @@ function cmd(words0: Word[], pipe: number, c: Ctx, stdin: boolean, sql?: string,
         if (args[i + 1].dynamic) return deny("dynamic-command", "shell command string is computed at run time", seg(words));
         return sub(args[i + 1].text, "posix");
       }
+      let n = 0;
+      while (n < a.length && /^[-+]/.test(a[n])) n += /^([-+][A-Za-z]*[oO]|--rcfile|--init-file)$/.test(a[n]) ? 2 : 1;
+      // Without a script file the shell runs what it reads.
+      if (n >= a.length || a.some((x) => /^-[A-Za-z]*s/.test(x))) {
+        for (const doc of docs) {
+          const v = sub(doc, "posix");
+          if (!v.allow) return v;
+        }
+      }
     }
     if (name === "eval") {
       if (!args.length) return ALLOW;
@@ -1274,7 +1367,7 @@ function cmd(words0: Word[], pipe: number, c: Ctx, stdin: boolean, sql?: string,
       c.cwd = t ? (t.text === "-" ? null : resolvePath(t, c)) : c.home;
       return ALLOW;
     }
-    const k: K = { name, args, a, c, pipe, stdin, seg: seg(words), sql };
+    const k: K = { name, args, a, c, pipe, stdin, seg: seg(words), sql, docs };
     for (const r of RULES) {
       const v = r(k);
       if (v) return v;
@@ -1315,7 +1408,7 @@ function run(command: string, c: Ctx): Verdict {
       const bad = wcheck(r, c);
       if (bad) return deny("write-outside", `redirect: ${bad}`, seg(s.words) + " > " + r.raw);
     }
-    const v = cmd(s.words, s.pipe, c, false, sqlOf(s.pid), s.call);
+    const v = cmd(s.words, s.pipe, c, false, sqlOf(s.pid), s.call, s.docs.map((x) => x.text));
     if (!v.allow) return v;
   }
   return ALLOW;

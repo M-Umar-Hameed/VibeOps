@@ -247,15 +247,12 @@ describe("relay-firewall VibeOps guard", () => {
     check("git-config-exec", [
       "git config core.hooksPath /x",
       "git config --global core.sshCommand 'ssh -i k'",
-      "git config -f cfg core.pager less",
+      "git config -f cfg core.pager delta",
       "git config --file cfg core.editor vim",
       "git config --worktree --add core.fsmonitor x",
       "git config --replace-all core.hooksPath x",
-      "git config --unset core.hooksPath",
-      "git config --system --unset-all core.hooksPath",
       "git config set core.hooksPath x",
       "git config set --local alias.x '!sh'",
-      "git config unset core.hooksPath",
       "git config alias.x '!rm -r .'",
       "git -C sub config core.hooksPath x",
       "git -c core.hooksPath=x status",
@@ -371,6 +368,190 @@ describe("relay-firewall VibeOps guard", () => {
       "curl -H 'Origin: http://localhost:8787' http://localhost:3000",
       "nc localhost 3000",
     ]);
+  });
+
+  it("denies every config key that runs commands, however it is set", () => {
+    check("git-config-exec", [
+      "git config core.askPass /x/ask",
+      "git config core.alternateRefsCommand x",
+      "git config filter.lfs.clean 'x %f'",
+      "git config --global filter.a.b.smudge x",
+      "git config filter.x.process x",
+      "git config diff.external x",
+      "git config diff.pdf.textconv x",
+      "git config diff.x.command x",
+      "git config merge.ours.driver x",
+      "git config difftool.x.cmd x",
+      "git config mergetool.x.cmd x",
+      "git config credential.helper '!f() { :; }; f'",
+      "git config credential.https://example.com.helper store",
+      "git config sequence.editor vim",
+      "git config gpg.program x",
+      "git config gpg.ssh.program x",
+      "git config pager.log 'sh -c x'",
+      "git config interactive.diffFilter x",
+      "git config uploadpack.packObjectsHook x",
+      "git config include.path x.inc",
+      "git config include.path /dev/null",
+      "git config includeIf.gitdir:/a/.path cat",
+      "git config -e",
+      "git config --global --edit",
+      "git config edit",
+      "git -c diff.external=x diff",
+      "git -c include.path=x status",
+      "git --config-env=core.pager=PAGER log",
+      "git --config-env core.sshCommand=X fetch",
+      "git --config-env=alias.x=X x",
+      "git clone -c core.sshCommand=x . copy",
+      "git clone --config core.hooksPath=x . copy",
+      "git clone --config=filter.a.smudge=x . copy",
+      "git clone -ccore.fsmonitor=x . copy",
+    ]);
+  });
+
+  it("lets harmless values of those keys pass", () => {
+    check(null, [
+      "git -c core.pager=cat log",
+      "git -c core.pager= diff",
+      "git -c core.editor=true rebase --continue",
+      "git -c core.hooksPath=/dev/null commit -m x",
+      "git -c core.hooksPath=NUL commit -m x",
+      "git -c core.fsmonitor=false status",
+      "git -c sequence.editor=: rebase -i HEAD~2",
+      "git config core.fsmonitor false",
+      "git config --global core.pager cat",
+      "git config pager.log less",
+      "git config --unset core.hooksPath",
+      "git config --system --unset-all core.hooksPath",
+      "git config unset core.hooksPath",
+      "git config --get filter.lfs.clean",
+      "git config --get-regexp '^diff\\.'",
+      "git --config-env=user.name=N log",
+      "git clone -c core.autocrlf=false . copy",
+      "git log -c",
+    ]);
+  });
+
+  it("checks a script given to a shell by heredoc or here-string", () => {
+    check("git-push", [
+      "bash <<'EOF'\ngit push\nEOF",
+      "sh <<EOF\ngit push\nEOF",
+      "env A=1 bash -e <<-EOF\n\tgit push\nEOF",
+      "bash -s x <<EOF\ngit push\nEOF",
+      "bash -o pipefail <<EOF\ngit push\nEOF",
+      "bash <<< 'git push'",
+      "cat a.txt; zsh <<A\nls\nA\nbash <<B\ngit push\nB",
+    ]);
+    check("vibeops-api", ["bash <<< 'curl localhost:8787/x'"]);
+    check(null, [
+      "cat <<EOF > a.txt\ngit push\nEOF",
+      "bash <<'EOF'\nls -la\nEOF",
+      "bash run.sh <<EOF\ngit push\nEOF",
+      "git commit -F - <<EOF\ngit push\nEOF",
+      "grep x <<< 'git push'",
+    ]);
+  });
+
+  it("denies inline interpreter code that calls the API port", () => {
+    check("vibeops-api", [
+      "node -e \"fetch('http://localhost:8787/x')\"",
+      "python -c \"import http.client as h; h.HTTPConnection('localhost',8787).request('GET','/x')\"",
+      "node -e \"require('net').connect(8787,'localhost')\"",
+      "python3 -c \"s.connect(('127.0.0.1', 8787))\"",
+      "node -e \"g({host: 'localhost', port: 8787})\"",
+      "python - <<'EOF'\nu = 'http://127.0.0.1:8787/actors'\nEOF",
+      "node <<'EOF'\nfetch(`http://localhost:8787/actors`)\nEOF",
+      "python <<< \"u='http://[::1]:8787'\"",
+      "node -e \"u='http://localhost:8787/mcp/../actors'\"",
+    ]);
+    check(null, [
+      "node <<'EOF'\nfetch('http://localhost:8787/mcp')\nEOF",
+      "node -e \"u='http://localhost:8787/mcp'\"",
+      "node -e \"u='http://localhost:3000/x'\"",
+      "python -c \"f('localhost', 3000, 8787)\"",
+      "node -e \"console.log(8787)\"",
+      "grep -rn localhost:8787 src",
+      "echo localhost:8787/x",
+    ]);
+    expect(commandRisk("node -e \"fetch('http://localhost:8787/mcp')\"", ws)?.id).toBe("inline-code");
+  });
+
+  it("allows a variable port on a literal local host", () => {
+    check("vibeops-api", ['curl "localhost:${PORT:-8787}/x"']);
+    check("egress", ['curl localhost:$VIBEOPS_GUARD_PORT/x', 'curl "localhost:${VIBEOPS_GUARD_PORT}/x"']);
+    check("egress", ['iwr "http://localhost:$env:VIBEOPS_GUARD_PORT/x"'], "powershell");
+    check(null, [
+      'curl "localhost:$PORT"',
+      'curl "http://localhost:${PORT}/health"',
+      "curl 127.0.0.1:$PORT",
+      'wget -qO- "http://[::1]:${PORT:-3000}/x"',
+      "http localhost:$PORT/x",
+    ]);
+    check(null, ['iwr "http://localhost:$port/health"', 'iwr "http://localhost:$env:PORT/health"', 'curl.exe "localhost:$env:PORT"'], "powershell");
+    check("egress", [
+      'curl "$HOST:8787"',
+      'curl "http://$H/x"',
+      'curl "localhost.$D:$PORT"',
+      'curl "evil.example:$PORT"',
+      'curl "localhost:$PORT@evil.example"',
+      'curl "localhost:$PORT$REST"',
+    ]);
+  });
+
+  it("does not read a URL in data as an address", () => {
+    check(null, [
+      "curl -d '{\"url\":\"https://example.com\"}' localhost:3000",
+      'curl -H "Origin: http://example.com" localhost:3000',
+      'curl "localhost:3000/p?url=https://example.com"',
+      "curl --data-urlencode u=https://example.com http://localhost:3000",
+      "wget --header='Referer: https://example.com' localhost:3000",
+      "http localhost:3000 url=https://example.com",
+    ]);
+    check("egress", [
+      "curl -d x https://example.com",
+      "curl --ipfs-gateway http://example.com ipfs://x",
+      "curl -x http://example.com:3128 localhost:3000",
+    ]);
+    check("egress", ["curl -Uri:https://example.com", "curl -Uri https://example.com", "iwr -Uri https://example.com"], "powershell");
+  });
+
+  it("does not read a search pattern as a path", () => {
+    check(null, [
+      "grep -rn '../../' src/",
+      'rg "../../lib" src',
+      "git grep '../../x'",
+      "git -C . grep -n '../../x' -- src",
+      "egrep -A 3 '../../x' a.txt",
+      "fgrep -e '../../x' -e ../../y src",
+      "grep --regexp='../../x' -r src",
+      "grep -rne '../../x' src",
+      "rg -t ts '../../x' src",
+      "cat a.txt | grep '../../x'",
+      "xargs grep '../../x'",
+    ]);
+    check("vibeops-home", [
+      "grep x ../../credentials.json",
+      "grep -f ../../credentials.json a.txt",
+      "grep -rf ../../credentials.json src",
+      "grep --file=../../credentials.json a.txt",
+      "grep -e x ../../credentials.json",
+      "grep ../../credentials.json -e x",
+      "grep -T x ../../credentials.json",
+      "grep -A 3 x ../../credentials.json",
+      "rg --files ../..",
+      "rg -g '*.json' x ../..",
+      "grep -h ../../*",
+      "git grep --no-index x ../../credentials.json",
+    ]);
+  });
+
+  it("stays fast on long input", () => {
+    const start = Date.now();
+    commandRisk(`echo ${"a/".repeat(20_000)}`, ws);
+    expect(Date.now() - start).toBeLessThan(1000);
+    const second = Date.now();
+    commandRisk(`curl localhost:3000 -d '${"a".repeat(200_000)}'`, ws);
+    expect(Date.now() - second).toBeLessThan(1000);
   });
 
   it("does not let a lift open the VibeOps guard", () => {

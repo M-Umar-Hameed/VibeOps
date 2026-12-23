@@ -109,8 +109,8 @@ export function sdkEnv(
     laneEnv = Object.fromEntries(keys.map((k, i) => [k, vals[i]]));
     registerEnvSecrets(laneEnv);
   }
-  // Only the lane or account may point a worker at a real home or database; the server's must never leak in.
-  const { VIBEOPS_HOME: _home, DATABASE_URL: _db, ...serverEnv } = process.env;
+  // Only the lane or account may point a worker at a real home, database or port; the server's must never leak in.
+  const { VIBEOPS_HOME: _home, DATABASE_URL: _db, PORT: _port, ...serverEnv } = process.env;
   const env = Object.fromEntries(Object.entries({ ...serverEnv, ...laneEnv, ...acctEnv })
     .filter((e): e is [string, string] => e[1] !== undefined));
   env.BASH_DEFAULT_TIMEOUT_MS ??= BASH_TIMEOUT_MS;

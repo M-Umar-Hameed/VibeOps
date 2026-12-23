@@ -241,12 +241,13 @@ async function runAgentInner(
     ...(childEnv ?? baseEnv),
     [ALLOW_COMMAND_ENV]: (agent.liftedRules ?? []).join(","),
     VIBEOPS_TEST_EMBEDDED: childEnv?.VIBEOPS_TEST_EMBEDDED ?? process.env.VIBEOPS_TEST_EMBEDDED ?? "1",
-    // Only the lane's own env may point a worker at a real home or database; the server's must never leak in.
+    // Only the lane's own env may point a worker at a real home, database or port; the server's must never leak in.
     VIBEOPS_HOME: (agent.env?.VIBEOPS_HOME ? childEnv?.VIBEOPS_HOME : undefined) ?? workerTestHome,
     VIBEOPS_GUARD_HOME: guarded.dir,
     VIBEOPS_GUARD_PORT: guarded.port,
   };
   if (!agent.env?.DATABASE_URL) delete childEnv.DATABASE_URL;
+  if (!agent.env?.PORT) delete childEnv.PORT;
 
   // S2-A2: with a run logPath, the stage child writes stdout+stderr straight to
   // that file (fd stdio) and is spawned detached+unref'd, so an API restart

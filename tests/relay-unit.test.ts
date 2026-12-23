@@ -1074,22 +1074,24 @@ test("local lanes default to a 2-hour step timeout; explicit timeoutMs wins", ()
   expect(agentTimeoutMs({ cmd: ["x"], roles: [], local: true, timeoutMs: 1000 })).toBe(1000);
 });
 
-test("runAgent: a worker never inherits the server's VIBEOPS_HOME or DATABASE_URL", async () => {
-  const saved = { home: process.env.VIBEOPS_HOME, db: process.env.DATABASE_URL };
+test("runAgent: a worker never inherits the server's VIBEOPS_HOME, DATABASE_URL or PORT", async () => {
+  const saved = { home: process.env.VIBEOPS_HOME, db: process.env.DATABASE_URL, port: process.env.PORT };
   process.env.VIBEOPS_HOME = "LIVE-HOME-X";
+  process.env.PORT = "8787";
   process.env.DATABASE_URL = "postgres://live-db-x";
   try {
-    const print = "console.log('home=' + process.env.VIBEOPS_HOME + ' db=' + process.env.DATABASE_URL)";
+    const print = "console.log('home=' + process.env.VIBEOPS_HOME + ' db=' + process.env.DATABASE_URL + ' port=' + process.env.PORT)";
     for (const local of [false, true]) {
       const res = await runAgent({ cmd: [process.execPath, "-e", print], roles: [], timeoutMs: 60_000, local }, "unused", process.cwd());
       expect(res.output).toContain("vibeops-worker-home-");
-      expect(res.output).toContain("db=undefined");
+      expect(res.output).toContain("db=undefined port=undefined");
     }
     const own = await runAgent({ cmd: [process.execPath, "-e", print], roles: [], timeoutMs: 60_000, env: { VIBEOPS_HOME: "LANE-HOME" } }, "unused", process.cwd());
     expect(own.output).toContain("home=LANE-HOME");
   } finally {
     if (saved.home === undefined) delete process.env.VIBEOPS_HOME; else process.env.VIBEOPS_HOME = saved.home;
     if (saved.db === undefined) delete process.env.DATABASE_URL; else process.env.DATABASE_URL = saved.db;
+    if (saved.port === undefined) delete process.env.PORT; else process.env.PORT = saved.port;
   }
 });
 

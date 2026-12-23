@@ -1,11 +1,17 @@
 import { asc, eq } from "drizzle-orm";
 import { db } from "../db/client.js";
+import { pageAll } from "../db/page-all.js";
 import { comments, tickets, events, type Comment } from "../db/schema.js";
 import { NotFoundError } from "./errors.js";
 import { emitEvent } from "../api/events.js";
 
+// Comment bodies have no size cap. 4 rows keeps a page near 4 MiB for 1 MiB comments,
+// under the ~16 MiB PGlite result limit (see page-all.ts).
+const COMMENT_PAGE = 4;
+
 export async function listComments(ticketId: string): Promise<Comment[]> {
-  return db.select().from(comments).where(eq(comments.ticketId, ticketId)).orderBy(asc(comments.createdAt));
+  return pageAll(db, (tx, limit, offset) => tx.select().from(comments).where(eq(comments.ticketId, ticketId))
+    .orderBy(asc(comments.createdAt), asc(comments.id)).limit(limit).offset(offset), COMMENT_PAGE);
 }
 
 export async function addComment(

@@ -10,14 +10,17 @@ export const PAGE = 100;
 
 // fetchPage must use a total ORDER BY. All pages read one repeatable-read snapshot,
 // so a write landing between pages cannot shift offsets into a skipped or doubled row.
-export function pageAll<T>(source: Db, fetchPage: (tx: Db, limit: number, offset: number) => Promise<T[]>): Promise<T[]> {
+// pageSize below PAGE for rows that can be large (e.g. comment bodies).
+export function pageAll<T>(
+  source: Db, fetchPage: (tx: Db, limit: number, offset: number) => Promise<T[]>, pageSize = PAGE,
+): Promise<T[]> {
   return source.transaction(async (tx) => {
     await tx.execute(sql`set transaction isolation level repeatable read`);
     const rows: T[] = [];
-    for (let offset = 0; ; offset += PAGE) {
-      const page = await fetchPage(tx as Db, PAGE, offset);
+    for (let offset = 0; ; offset += pageSize) {
+      const page = await fetchPage(tx as Db, pageSize, offset);
       rows.push(...page);
-      if (page.length < PAGE) return rows;
+      if (page.length < pageSize) return rows;
     }
   });
 }

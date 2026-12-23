@@ -1,7 +1,7 @@
 import { expect, test } from "vitest";
 import { randomUUID } from "node:crypto";
 import { sql as dsql } from "drizzle-orm";
-import { upsertSourceDoc, listSources, similarSources } from "../src/services/knowledge.js";
+import { upsertSourceDoc, listSources, similarSources, listSessionDocs } from "../src/services/knowledge.js";
 import { createProject } from "../src/services/projects.js";
 import { saveNote } from "../src/services/notes.js";
 import { createActor } from "../src/services/actors.js";
@@ -120,6 +120,22 @@ test("similarSources returns the nearest other sources in scope, without the sou
   expect(await similarSources("session", self, A.id)).toHaveLength(5);
   expect(await similarSources("session", `missing-${k}`)).toEqual([]);
   expect(await similarSources("ticket", self)).toEqual([]);
+});
+
+test("without a project, replay projects show in neither similar documents nor sessions", async () => {
+  const k = randomUUID();
+  const replay = await createProject({ key: `replay-hide-${k}`, name: "Replay" });
+  const base = randomVec();
+  const self = `rep-self-${k}`;
+  const hidden = `rep-hidden-${k}`;
+  await upsertSourceDoc("session", self, "self", emb, undefined, null);
+  await upsertSourceDoc("session", hidden, "hidden", emb, undefined, replay.id);
+  await place(self, base);
+  await place(hidden, base);
+  expect((await similarSources("session", self)).map((r) => r.ref)).not.toContain(hidden);
+  const sessions = (await listSessionDocs(1000)).map((d) => d.ref);
+  expect(sessions).toContain(self);
+  expect(sessions).not.toContain(hidden);
 });
 
 test("GET /knowledge/sources and /knowledge/similar", async () => {

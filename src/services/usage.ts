@@ -75,7 +75,7 @@ export async function logKnowledgeQuery(entry: {
   hitKinds: string[];
   topScore?: number;
   queryText: string;
-  hits?: { kind: string; ref: string; score: number }[];
+  hits?: { kind: string; ref: string; score: number; exact?: true }[];
   runId?: string;
 }): Promise<void> {
   try {
@@ -87,7 +87,7 @@ export async function logKnowledgeQuery(entry: {
       hitKinds: entry.hitKinds,
       topScore: entry.topScore === undefined ? null : Math.round(entry.topScore * 1e6),
       queryText: storeText ? redactSecrets(entry.queryText) : null,
-      hits: entry.hits?.slice(0, 10).map((h) => ({ kind: h.kind, ref: h.ref, score: Math.round(h.score * 1e4) / 1e4 })),
+      hits: entry.hits?.slice(0, 10).map((h) => ({ ...h, score: Math.round(h.score * 1e4) / 1e4 })),
       runId: entry.runId,
     });
   } catch (e) {

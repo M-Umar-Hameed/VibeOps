@@ -33,6 +33,19 @@ test("REST: /prime returns a primer for a matching query", async () => {
   expect(text).toBeDefined();
 });
 
+test("REST: /prime writes exact in place of the score of an exact-word hit", async () => {
+  const { apiKey } = await createActor({ name: "primer-exact", kind: "human" });
+  const hit = { content: "c", sourceKind: "vault", sourceRef: "a.md", score: 0, citation: "a.md", createdAt: "2026-08-20T00:00:00.000Z" };
+  const spy = vi.spyOn(knowledgeService, "searchKnowledge").mockResolvedValueOnce([{ ...hit, exact: true }, hit]);
+  try {
+    const text = await (await app.request("/prime?q=x", { headers: { Authorization: `Bearer ${apiKey}` } })).text();
+    expect(text).toContain("- [vault exact 2026-08-20] c");
+    expect(text).toContain("- [vault 0.00 2026-08-20] c");
+  } finally {
+    spy.mockRestore();
+  }
+});
+
 test("REST: /prime returns the no-knowledge line when nothing matches", async () => {
   const { apiKey } = await createActor({ name: "primer-miss", kind: "human" });
   const h = { Authorization: `Bearer ${apiKey}` };

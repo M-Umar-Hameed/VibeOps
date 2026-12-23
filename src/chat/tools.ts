@@ -78,7 +78,7 @@ export function buildChatTools(actor: Actor, calls: ToolCall[], projectId?: stri
       async ({ query }) => {
         const hits = await searchKnowledge(query, { limit: 5, projectId, caller: `chat:${actor.id}` });
         const body = hits.length
-          ? hits.map((h) => `- [${h.citation}] (${h.score.toFixed(2)}) ${h.content.slice(0, 300)}`).join("\n")
+          ? hits.map((h) => `- [${h.citation}] (${h.exact ? "exact" : h.score.toFixed(2)}) ${h.content.slice(0, 300)}`).join("\n")
           : "no matches";
         rec("knowledge_search", { query }, `${hits.length} hit(s)`);
         return text(body);

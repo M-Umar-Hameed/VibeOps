@@ -731,3 +731,101 @@ test("recent searches show the empty and error states", async () => {
   fireEvent.click(screen.getByRole("button", { name: "Index" }));
   expect(await screen.findByText("searches failed", undefined, { timeout: 10_000 })).toBeInTheDocument();
 }, 20_000);
+
+test("an exact-word hit says exact words in place of the percentage", async () => {
+  knowledgeSearch.mockResolvedValue([{ content: "alpha", sourceKind: "vault", sourceRef: "a.md", score: 0, citation: "a.md", exact: true }]);
+  render(wrap(<KnowledgeScreen />));
+  runSearch();
+  expect(await screen.findByText("exact words")).toBeInTheDocument();
+  expect(screen.queryByText("0%")).toBeNull();
+});
+
+test("a list of 5000 sources says it is cut off", async () => {
+  mockSources(Array.from({ length: 5000 }, (_, i) => source({ kind: "vault", ref: `f-${i}.md` })));
+  render(wrap(<KnowledgeScreen />));
+  openIndex();
+  expect(await screen.findByText("Newest 5000 sources")).toBeInTheDocument();
+});
+
+test("a shorter list says nothing about a cut", async () => {
+  mockSources([source({ kind: "vault", ref: "a.md" })]);
+  render(wrap(<KnowledgeScreen />));
+  openIndex();
+  await screen.findByRole("button", { name: "a.md" });
+  expect(screen.queryByText("Newest 5000 sources")).toBeNull();
+});
+
+test("sessions and chats of one day are told apart, and the filter finds the visible name", async () => {
+  const day = "2026-08-20T10:00:00Z";
+  const project = "11111111-2222-3333-4444-555555555555";
+  mockSources(
+    [source({ kind: "session", ref: "aaaaaaaa-rest", indexedAt: day }), source({ kind: "session", ref: "bbbbbbbb-rest", indexedAt: day }), source({ kind: "chat", ref: `${project}:cccccccc-rest`, indexedAt: day })],
+    [{ kind: "chat", ref: "dddddddd-rest", title: null, score: 0.5, indexedAt: day }],
+  );
+  render(wrap(<KnowledgeScreen />));
+  openIndex();
+  const date = new Date(day).toLocaleDateString();
+  expect(await screen.findByRole("button", { name: `Session \u00b7 ${date} \u00b7 aaaaaaaa` })).toBeInTheDocument();
+  expect(screen.getByRole("button", { name: `Chat \u00b7 ${date} \u00b7 cccccccc` })).toBeInTheDocument();
+  fireEvent.change(screen.getByLabelText("Filter sources"), { target: { value: "session \u00b7" } });
+  expect(screen.getByRole("button", { name: /bbbbbbbb/ })).toBeInTheDocument();
+  expect(screen.queryByRole("button", { name: /cccccccc/ })).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: /aaaaaaaa/ }));
+  expect(await screen.findByRole("button", { name: /dddddddd/ })).toBeInTheDocument();
+});
+
+test.each([
+  ["saving from the side panel", async () => {
+    fireEvent.change(screen.getByPlaceholderText("Enter markdown note..."), { target: { value: "panel note" } });
+    fireEvent.click(screen.getByText("Write to Vault"));
+  }],
+  ["adding a note", async () => {
+    fireEvent.change(screen.getByPlaceholderText("Note body..."), { target: { value: "new body" } });
+    fireEvent.click(screen.getByText("Add note"));
+  }],
+  ["changing a note", async () => {
+    fireEvent.click(await screen.findByText("First line"));
+    fireEvent.click(screen.getByText("Save"));
+  }],
+  ["deleting a note", async () => {
+    vi.spyOn(window, "confirm").mockReturnValue(true);
+    fireEvent.click(await screen.findByText("First line"));
+    fireEvent.click(screen.getByText("Delete"));
+  }],
+] as const)("%s refetches the source list", async (_name, act) => {
+  notesList.mockResolvedValue([note]);
+  mockSources([]);
+  render(wrap(<KnowledgeScreen />));
+  openIndex();
+  await screen.findByText("No sources yet");
+  const fetched = () => apiFetch.mock.calls.filter((c) => c[0] === "/knowledge/sources").length;
+  const before = fetched();
+  await act();
+  await waitFor(() => expect(fetched()).toBe(before + 1));
+});
+
+test("similar documents show a loading line", async () => {
+  apiFetch.mockImplementation(async (url: string) =>
+    url === "/knowledge/similar" ? new Promise(() => {}) : url === "/knowledge/sources" ? [source({ kind: "vault", ref: "a.md" })] : url === "/system/knowledge-usage" ? usagePayload : []);
+  render(wrap(<KnowledgeScreen />));
+  openIndex();
+  fireEvent.click(await screen.findByRole("button", { name: "a.md" }));
+  const heading = await screen.findByRole("heading", { name: "Similar documents" });
+  expect(within(heading.parentElement!).getByRole("status")).toHaveTextContent("Loading...");
+});
+
+test("the source panel takes the focus and gives it back", async () => {
+  mockSources([source({ kind: "vault", ref: "a.md" })], [{ kind: "vault", ref: "near.md", title: null, score: 0.8 }]);
+  render(wrap(<KnowledgeScreen />));
+  openIndex();
+  const opener = await screen.findByRole("button", { name: "a.md" });
+  opener.focus();
+  fireEvent.click(opener);
+  await waitFor(() => expect(document.activeElement).toBe(screen.getByRole("heading", { name: "a.md" })));
+  const near = await screen.findByRole("button", { name: /near.md/ });
+  near.focus();
+  fireEvent.click(near);
+  await waitFor(() => expect(document.activeElement).toBe(screen.getByRole("heading", { name: "near.md" })));
+  fireEvent.click(within(screen.getByRole("heading", { name: "near.md" }).parentElement!.parentElement!).getByRole("button", { name: "Close" }));
+  await waitFor(() => expect(document.activeElement).toBe(opener));
+});

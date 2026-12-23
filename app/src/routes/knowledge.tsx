@@ -1,4 +1,4 @@
-import { Fragment, useState } from "react";
+import { Fragment, useEffect, useRef, useState } from "react";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { useNavigate } from "@tanstack/react-router";
 import { knowledge } from "../api/knowledge.js";
@@ -71,11 +71,18 @@ const INDEX_KINDS = ["repo", "note", "vault", "session", "chat"] as const;
 
 type SourceRow = { kind: string; ref: string; title: string | null; chunks: number; indexedAt: string };
 type SimilarRow = { kind: string; ref: string; title: string | null; score: number; indexedAt: string };
-export type SearchHit = { kind: string; ref: string; score: number; title?: string };
+export type SearchHit = { kind: string; ref: string; score: number; exact?: boolean; title?: string };
+export const matchText = (h: { score: number; exact?: boolean }) => (h.exact ? "exact words" : scorePct(h.score));
 export type SearchRow = { id: string; createdAt: string; caller: string; projectName: string | null; hitCount: number; topScore: number | null; hits: SearchHit[] | null };
 
-const sourceName = (kind: string, ref: string, title: string | null, createdAt: string) =>
-  hitTitle({ sourceKind: kind, sourceRef: ref, content: title ?? "", createdAt });
+const sourceName = (kind: string, ref: string, title: string | null, createdAt: string) => {
+  const name = hitTitle({ sourceKind: kind, sourceRef: ref, content: title ?? "", createdAt });
+  // Sessions and chats of one day share a title; a chat ref starts with its project id.
+  return kind === "session" || kind === "chat" ? `${name} \u00b7 ${ref.replace(/^[0-9a-f-]{36}:/, "").slice(0, 8)}` : name;
+};
+
+// The most rows /knowledge/sources returns.
+const SOURCE_LIST_MAX = 5000;
 
 function RecentSearches({ projectId, onOpen }: { projectId: string | null; onOpen: (h: SearchHit) => void }) {
   const [noHits, setNoHits] = useState(false);
@@ -101,7 +108,7 @@ function RecentSearches({ projectId, onOpen }: { projectId: string | null; onOpe
       {!!searches.data?.length && (
         <table aria-labelledby="recent-searches" className="w-full table-fixed text-left">
           <thead>
-            <tr className="font-code-label text-[10px] uppercase tracking-widest text-on-surface-variant border-b border-white/10">
+            <tr className="font-code-label text-[11px] uppercase tracking-widest text-on-surface-variant border-b border-white/10">
               <th className="py-2 font-normal">Time</th>
               <th className="py-2 font-normal">Caller</th>
               <th className="py-2 font-normal">Project</th>
@@ -139,9 +146,9 @@ function RecentSearches({ projectId, onOpen }: { projectId: string | null; onOpe
                             className="flex w-full items-center gap-3 text-left px-1 py-1 rounded hover:bg-white/5 cursor-pointer focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-primary-fixed-dim"
                             onClick={() => onOpen(h)}
                           >
-                            <span className="w-16 font-code-label text-[10px] uppercase tracking-widest text-on-surface-variant">{h.kind}</span>
+                            <span className="w-16 font-code-label text-[11px] uppercase tracking-widest text-on-surface-variant">{h.kind}</span>
                             <span className="flex-1 min-w-0 truncate text-primary">{sourceName(h.kind, h.ref, h.title ?? null, "")}</span>
-                            <span className="text-[10px] text-on-surface-variant/70">{scorePct(h.score)}</span>
+                            <span className="text-[11px] text-on-surface-variant/70">{matchText(h)}</span>
                           </button>
                         ))}
                     </td>
@@ -167,6 +174,20 @@ export function KnowledgeScreen() {
   const [sessionFilter, setSessionFilter] = useState("");
   const [sourceFilter, setSourceFilter] = useState("");
   const [kindFilter, setKindFilter] = useState("");
+  const panelRef = useRef<HTMLDivElement>(null);
+  const headingRef = useRef<HTMLHeadingElement>(null);
+  const openerRef = useRef<HTMLElement | null>(null);
+
+  useEffect(() => {
+    if (activeSource) {
+      const el = document.activeElement as HTMLElement | null;
+      if (el && el !== document.body && !panelRef.current?.contains(el)) openerRef.current = el;
+      headingRef.current?.focus();
+    } else {
+      if (openerRef.current?.isConnected) openerRef.current.focus();
+      openerRef.current = null;
+    }
+  }, [activeSource]);
 
   const sq = useQuery({ queryKey: ["knowledge", "search", submitted, activeProjectId], queryFn: () => knowledge.search(submitted, undefined, activeProjectId), enabled: !!submitted });
   const sessionsQuery = useQuery({ queryKey: ["sessions", activeProjectId], queryFn: () => apiFetch("/knowledge/sessions", activeProjectId ? { query: { project: activeProjectId } } : undefined) as Promise<{ref: string, chunkCount: number, created_at: string, excerpt: string}[]>, enabled: tab === "Sessions" });
@@ -194,7 +215,7 @@ export function KnowledgeScreen() {
 
   const save = useMutation({
     mutationFn: () => notes.save({ body, scope, refId: scope === "global" ? undefined : refId }),
-    onSuccess: () => { setSaved(true); setBody(""); setTimeout(() => setSaved(false), 3000); qc.invalidateQueries({ queryKey: ["notes"] }); },
+    onSuccess: () => { setSaved(true); setBody(""); setTimeout(() => setSaved(false), 3000); qc.invalidateQueries({ queryKey: ["notes"] }); qc.invalidateQueries({ queryKey: ["knowledge", "sources"] }); },
   });
   const saveError = save.error ? (save.error instanceof Error ? save.error.message : "Failed to save note") : null;
 
@@ -206,7 +227,7 @@ export function KnowledgeScreen() {
 
   const needle = sourceFilter.toLowerCase();
   const filteredSources = (sourcesQuery.data ?? []).filter((s) =>
-    (!kindFilter || s.kind === kindFilter) && `${s.title ?? ""}\n${s.ref}`.toLowerCase().includes(needle));
+    (!kindFilter || s.kind === kindFilter) && `${sourceName(s.kind, s.ref, s.title, s.indexedAt)}\n${s.title ?? ""}\n${s.ref}`.toLowerCase().includes(needle));
   const pagedSources = usePaged(filteredSources, `${kindFilter}\n${sourceFilter}`);
 
   const sessionJobs = useJobs({ kind: "sessions" });
@@ -263,7 +284,7 @@ export function KnowledgeScreen() {
               <div className="flex items-center justify-center gap-3">
                 <button
                   type="button"
-                  className="flex items-center gap-2 px-3 py-1.5 bg-surface-container-lowest border border-white/10 rounded font-code-label text-[10px] uppercase tracking-widest text-on-surface-variant hover:text-primary hover:border-primary/30 transition-colors cursor-pointer disabled:opacity-50"
+                  className="flex items-center gap-2 px-3 py-1.5 bg-surface-container-lowest border border-white/10 rounded font-code-label text-[11px] uppercase tracking-widest text-on-surface-variant hover:text-primary hover:border-primary/30 transition-colors cursor-pointer disabled:opacity-50"
                   disabled={sync.isPending || !!runningJob}
                   title={runningJob ? (runningJob.trigger === "auto" ? "Auto-sync sweep running" : "Sync already running") : undefined}
                   onClick={() => sync.mutate()}
@@ -278,9 +299,9 @@ export function KnowledgeScreen() {
                   <JobProgress job={runningJob} />
                 </div>
               ) : syncResult ? (
-                <span className="font-code-sm text-[10px] text-on-surface-variant/70">{syncResult}</span>
+                <span className="font-code-sm text-[11px] text-on-surface-variant/70">{syncResult}</span>
               ) : latest?.state === "done" && latest.result ? (
-                <span className="font-code-sm text-[10px] text-on-surface-variant/70">{formatSummary(latest.result)}</span>
+                <span className="font-code-sm text-[11px] text-on-surface-variant/70">{formatSummary(latest.result)}</span>
               ) : latest?.state === "failed" ? (
                 <div className="w-full max-w-sm">
                   <JobProgress job={latest} />
@@ -344,9 +365,9 @@ export function KnowledgeScreen() {
                         {h.content}
                       </span>
                       <span className="mt-auto pt-4 border-t border-white/5 flex justify-between items-center gap-3 text-outline">
-                        <span className="font-code-label text-[10px] uppercase tracking-widest text-primary-fixed-dim/70">{h.sourceKind}</span>
-                        <span className="font-code-sm text-[10px] text-on-surface-variant/70">
-                          {age && <>{age} · </>}{scorePct(h.score)}
+                        <span className="font-code-label text-[11px] uppercase tracking-widest text-primary-fixed-dim/70">{h.sourceKind}</span>
+                        <span className="font-code-sm text-[11px] text-on-surface-variant/70">
+                          {age && <>{age} · </>}{matchText(h)}
                         </span>
                       </span>
                     </button>
@@ -396,7 +417,7 @@ export function KnowledgeScreen() {
                 {filteredSources.length > 0 && (
                   <table className="w-full table-fixed text-left">
                     <thead>
-                      <tr className="font-code-label text-[10px] uppercase tracking-widest text-on-surface-variant border-b border-white/10">
+                      <tr className="font-code-label text-[11px] uppercase tracking-widest text-on-surface-variant border-b border-white/10">
                         <th className="py-2 font-normal">Source</th>
                         <th className="py-2 font-normal w-20">Kind</th>
                         <th className="py-2 font-normal w-20 text-right">Chunks</th>
@@ -424,9 +445,10 @@ export function KnowledgeScreen() {
                     </tbody>
                   </table>
                 )}
+                {(sourcesQuery.data?.length ?? 0) >= SOURCE_LIST_MAX && <p className="italic text-xs text-on-surface-variant/70">Newest {SOURCE_LIST_MAX} sources</p>}
                 {pagedSources.pager}
               </div>
-              <p className="font-code-sm text-[10px] text-on-surface-variant/60 uppercase tracking-widest text-center">The index covers all projects. Search counts are not split by project.</p>
+              <p className="font-code-sm text-[11px] text-on-surface-variant/60 uppercase tracking-widest text-center">The index covers all projects. Search counts are not split by project.</p>
               {usageQuery.isPending && <div className="text-center text-on-surface-variant font-code-sm uppercase tracking-widest">Loading index...</div>}
               {usageQuery.isError && <div className="text-error text-xs">{usageQuery.error.message}</div>}
               {indexEmpty && <div className="text-center text-on-surface-variant italic">Nothing indexed yet</div>}
@@ -436,7 +458,7 @@ export function KnowledgeScreen() {
                     <h3 className="font-code-label text-sm uppercase tracking-widest text-on-surface-variant">Indexed</h3>
                     <table className="w-full text-left">
                       <thead>
-                        <tr className="font-code-label text-[10px] uppercase tracking-widest text-on-surface-variant border-b border-white/10">
+                        <tr className="font-code-label text-[11px] uppercase tracking-widest text-on-surface-variant border-b border-white/10">
                           <th className="py-2 font-normal">Kind</th>
                           <th className="py-2 font-normal text-right">Documents</th>
                           <th className="py-2 font-normal text-right">Chunks</th>
@@ -462,7 +484,7 @@ export function KnowledgeScreen() {
                     )}
                     <table className="w-full text-left">
                       <thead>
-                        <tr className="font-code-label text-[10px] uppercase tracking-widest text-on-surface-variant border-b border-white/10">
+                        <tr className="font-code-label text-[11px] uppercase tracking-widest text-on-surface-variant border-b border-white/10">
                           <th className="py-2 font-normal">Caller</th>
                           <th className="py-2 font-normal">Scope</th>
                           <th className="py-2 font-normal text-right">Queries</th>
@@ -486,7 +508,7 @@ export function KnowledgeScreen() {
                     <h3 className="font-code-label text-sm uppercase tracking-widest text-on-surface-variant">Hits by source kind</h3>
                     <table className="w-full text-left">
                       <thead>
-                        <tr className="font-code-label text-[10px] uppercase tracking-widest text-on-surface-variant border-b border-white/10">
+                        <tr className="font-code-label text-[11px] uppercase tracking-widest text-on-surface-variant border-b border-white/10">
                           <th className="py-2 font-normal">Kind</th>
                           <th className="py-2 font-normal text-right">Hits</th>
                         </tr>
@@ -533,8 +555,8 @@ export function KnowledgeScreen() {
                           {s.ref.length > 40 ? s.ref.slice(0, 20) + "..." + s.ref.slice(-20) : s.ref}
                         </span>
                         <span className="flex items-center gap-3">
-                          <span className="text-[10px] uppercase font-code-sm text-on-surface-variant/70">{new Date(s.created_at).toLocaleString()}</span>
-                          <span className="bg-surface-container-highest text-on-surface text-[10px] px-2 py-0.5 rounded-full font-code-label">
+                          <span className="text-[11px] uppercase font-code-sm text-on-surface-variant/70">{new Date(s.created_at).toLocaleString()}</span>
+                          <span className="bg-surface-container-highest text-on-surface text-[11px] px-2 py-0.5 rounded-full font-code-label">
                             {s.chunkCount} {s.chunkCount === 1 ? "chunk" : "chunks"}
                           </span>
                         </span>
@@ -580,7 +602,7 @@ export function KnowledgeScreen() {
             <div className="bg-error-container/20 border border-error p-2 rounded text-error text-center">{saveError}</div>
           )}
           <div className="space-y-1">
-            <label className="text-on-surface-variant uppercase text-[10px]">Scope</label>
+            <label className="text-on-surface-variant uppercase text-[11px]">Scope</label>
             <div className="relative">
               <select 
                 className="w-full bg-surface-container-lowest border border-white/5 px-3 py-2 pr-8 rounded text-on-surface appearance-none outline-none focus-visible:ring-1 focus-visible:ring-primary-fixed-dim cursor-pointer"
@@ -597,7 +619,7 @@ export function KnowledgeScreen() {
           
           {scope !== "global" && (
             <div className="space-y-1">
-              <label className="text-on-surface-variant uppercase text-[10px]">Reference ID</label>
+              <label className="text-on-surface-variant uppercase text-[11px]">Reference ID</label>
               <input 
                 className="w-full bg-surface-container-lowest border border-white/5 px-3 py-2 rounded text-on-surface outline-none focus-visible:ring-1 focus-visible:ring-primary-fixed-dim"
                 value={refId} 
@@ -608,7 +630,7 @@ export function KnowledgeScreen() {
           )}
           
           <div className="space-y-1">
-            <label className="text-on-surface-variant uppercase text-[10px]">Node Content</label>
+            <label className="text-on-surface-variant uppercase text-[11px]">Node Content</label>
             <textarea 
               className="w-full bg-surface-container-lowest border border-white/5 px-3 py-2 rounded text-on-surface outline-none focus-visible:ring-1 focus-visible:ring-primary-fixed-dim min-h-[100px] resize-y"
               value={body} 
@@ -637,6 +659,7 @@ export function KnowledgeScreen() {
       </button>
       {/* Markdown Viewer Panel */}
       <div 
+        ref={panelRef}
         inert={!activeSource}
         className={`fixed inset-0 z-50 transition-all duration-300 flex justify-end ${activeSource ? 'opacity-100 pointer-events-auto' : 'opacity-0 pointer-events-none'}`}
       >
@@ -645,7 +668,7 @@ export function KnowledgeScreen() {
         <div className={`relative w-full max-w-3xl bg-surface-container border-l border-white/10 h-full shadow-2xl transform transition-transform duration-300 flex flex-col ${activeSource ? 'translate-x-0' : 'translate-x-full'}`}>
           <div className="flex items-center justify-between p-6 border-b border-white/10">
             <div>
-              <h2 className="font-headline-md text-headline-md font-bold text-primary">{activeSource?.citation}</h2>
+              <h2 ref={headingRef} tabIndex={-1} className="font-headline-md text-headline-md font-bold text-primary">{activeSource?.citation}</h2>
               <p className="font-code-sm text-xs text-on-surface-variant uppercase mt-1">
                 {activeSource ? (SOURCE_LABEL[activeSource.kind] ?? 'DATABASE_NOTE') : ''}
               </p>
@@ -671,7 +694,7 @@ export function KnowledgeScreen() {
               return (
                 <>
                   {labels.map((label, i) => (
-                    <span key={i} className="inline-block font-code-label text-[10px] uppercase tracking-widest px-2 py-0.5 rounded border border-white/10 bg-surface-container-lowest text-on-surface-variant mb-2 mr-2">
+                    <span key={i} className="inline-block font-code-label text-[11px] uppercase tracking-widest px-2 py-0.5 rounded border border-white/10 bg-surface-container-lowest text-on-surface-variant mb-2 mr-2">
                       untrusted: {label}
                     </span>
                   ))}
@@ -684,6 +707,7 @@ export function KnowledgeScreen() {
             {activeSource && (
               <div className="mt-8 pt-6 border-t border-white/10 space-y-2">
                 <h3 className="font-code-label text-code-label uppercase tracking-widest text-on-surface-variant">Similar documents</h3>
+                {similarQuery.isPending && <p role="status" className="text-sm text-on-surface-variant/70">Loading...</p>}
                 {similarQuery.isError && <div className="text-error text-xs">{similarQuery.error.message}</div>}
                 {similarQuery.data?.length === 0 && <p className="italic text-sm text-on-surface-variant/70">None</p>}
                 {similarQuery.data?.map((r) => (
@@ -695,8 +719,8 @@ export function KnowledgeScreen() {
                     onClick={() => setActiveSource({ kind: r.kind, ref: r.ref, citation: r.ref })}
                   >
                     <span className="flex-1 min-w-0 truncate text-sm text-primary">{sourceName(r.kind, r.ref, r.title, r.indexedAt)}</span>
-                    <span className="font-code-label text-[10px] uppercase tracking-widest text-on-surface-variant">{r.kind}</span>
-                    <span className="font-code-sm text-[10px] text-on-surface-variant/70">{scorePct(r.score)}</span>
+                    <span className="font-code-label text-[11px] uppercase tracking-widest text-on-surface-variant">{r.kind}</span>
+                    <span className="font-code-sm text-[11px] text-on-surface-variant/70">{scorePct(r.score)}</span>
                   </button>
                 ))}
               </div>

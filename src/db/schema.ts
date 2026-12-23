@@ -95,7 +95,7 @@ export const notes = pgTable("notes", {
 // The words of a chunk for exact-word search; the query must repeat it literally to use the index.
 // left(): to_tsvector fails above 1 MB. is_document_kind (migration 0031) is "not a session": the enum literal
 // itself is refused while migrations of a new database run in one transaction, and ::text is not immutable.
-export const embeddingTerms = sql`to_tsvector('simple', left("content", 20000) || ' ' || regexp_replace(regexp_replace(left("content", 20000), '([a-z0-9])([A-Z])', '\\1 \\2', 'g'), '[^A-Za-z0-9]+', ' ', 'g'))`;
+export const embeddingTerms = sql`to_tsvector('simple', left("content", 20000) || ' ' || regexp_replace(regexp_replace(left("content", 20000), '([a-z0-9])([A-Z])', '\\1 \\2', 'g'), '[^A-Za-z0-9\\u00C0-\\u1FFF\\u2C00-\\uD7FF\\uF900-\\uFFEF]+', ' ', 'g'))`;
 
 export const embeddings = pgTable("embeddings", {
   id: uuid("id").primaryKey().defaultRandom(),
@@ -193,7 +193,7 @@ export const knowledgeQueryLogs = pgTable('knowledge_query_logs', {
   hitKinds: jsonb('hit_kinds').$type<string[]>().notNull(),
   topScore: integer('top_score'), // cosine-recency score ×1e6; null when no hits
   queryText: text('query_text'),  // null unless knowledge.logQueryText='true'; redacted when set
-  hits: jsonb('hits').$type<{ kind: string; ref: string; score: number }[]>(), // first 10, no content
+  hits: jsonb('hits').$type<{ kind: string; ref: string; score: number; exact?: true }[]>(), // first 10, no content
   runId: uuid('run_id'),
   createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
 });

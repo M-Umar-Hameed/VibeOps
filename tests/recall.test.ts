@@ -157,6 +157,7 @@ test("formatRecall omits empty sections, orders rules > decisions > knowledge, a
   expect(out).toContain("- [extension] Use alarms. Rationale: MV3");
   expect(out).toContain("- [chat 0.81 2026-08-20] some chunk");
   expect(formatRecall({ ...r, decisions: [], knowledge: [] })).not.toContain("Decisions:");
+  expect(formatRecall({ ...r, knowledge: [{ ...r.knowledge[0], exact: true }] })).toContain("- [chat exact 2026-08-20] some chunk");
 });
 
 test("the char cap drops knowledge before it drops rules", () => {

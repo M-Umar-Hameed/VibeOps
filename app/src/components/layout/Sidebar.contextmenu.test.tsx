@@ -148,3 +148,18 @@ test("Index docs shows explanation hint", async () => {
   const menu = openMenuFor("Project A");
   expect(within(menu).getByText("Re-read this project's docs into knowledge search")).toBeInTheDocument();
 });
+
+test.each([
+  ["Index docs", () => {}],
+  ["Clear knowledge", () => fireEvent.click(screen.getByRole("button", { name: "Clear" }))],
+] as const)("%s marks the source list stale", async (label, confirm) => {
+  const invalidate = vi.spyOn(QueryClient.prototype, "invalidateQueries");
+  try {
+    renderSidebar();
+    fireEvent.click(within(openMenuFor("Project A")).getByText(label));
+    confirm();
+    await waitFor(() => expect(invalidate).toHaveBeenCalledWith({ queryKey: ["knowledge", "sources"] }));
+  } finally {
+    invalidate.mockRestore();
+  }
+});

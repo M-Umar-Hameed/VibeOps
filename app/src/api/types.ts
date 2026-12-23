@@ -15,4 +15,4 @@ export type Note = {
   id: string; actorId: string; body: string; title: string | null; scope: string; refId: string | null;
   indexed: boolean; version: number; deletedAt: string | null; createdAt: string;
 };
-export type Hit = { content: string; sourceKind: string; sourceRef: string; score: number; citation: string; createdAt?: string };
+export type Hit = { content: string; sourceKind: string; sourceRef: string; score: number; citation: string; createdAt?: string; exact?: boolean };

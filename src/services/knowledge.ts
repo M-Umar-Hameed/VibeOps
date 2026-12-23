@@ -548,17 +548,21 @@ function readableWhere(projectId?: string) {
 export const MIN_SCORE = 0.35;
 
 const STOP_WORDS = new Set(("a an and are as at be by can did do does for from has have how i if in into is it its of on or our " +
-  "out so than that the their them then there this to was we what when where which while who why will with you your my me not no yes").split(" "));
-// Above this many matching chunks the words pick nothing out.
+  "out so than that the their them then there this to was we what when where which while who why will with you your my me not no yes " +
+  "e.g i.e etc vs").split(" "));
+// An identifier (or the whole word list) with more matching chunks than this picks nothing out.
 const TEXT_MATCH_CAP = 200;
 
-// tsquery text for exact-word search: identifiers if the query has any, else all its words.
+// tsquery text for exact-word search: identifiers (joined with |) if the query has any, else all its words.
 export function termQuery(query: string): string | null {
-  const words = [...new Set(query.match(/[A-Za-z0-9_][A-Za-z0-9_./:-]*[A-Za-z0-9_]|[A-Za-z0-9]+/g) ?? [])]
-    .filter((w) => /[A-Za-z0-9]/.test(w) && !STOP_WORDS.has(w.toLowerCase()));
-  const ids = words.filter((w) => /[a-z0-9][A-Z]|[A-Za-z0-9][_./][A-Za-z0-9]/.test(w) || (w.length >= 6 && /\d/.test(w) && /[A-Za-z]/.test(w)));
-  const terms = (ids.length ? ids : words).slice(0, 16).map((w) => {
-    const parts = w.replace(/([a-z0-9])([A-Z])/g, "$1 $2").replace(/[^A-Za-z0-9]+/g, " ").trim().toLowerCase().split(" ");
+  const words = [...new Set(query.match(/[\p{L}\p{M}\p{N}_][\p{L}\p{M}\p{N}_./:-]*[\p{L}\p{M}\p{N}_]|[\p{L}\p{N}]+/gu) ?? [])]
+    .filter((w) => /[\p{L}\p{N}]/u.test(w) && !STOP_WORDS.has(w.toLowerCase()));
+  const ids = words.filter((w) => /[a-z0-9][A-Z]/.test(w)
+    || (/\p{L}/u.test(w) && (/[^._/]{2}[._/][^._/]{2}/.test(w) || (w.length >= 6 && /\d/.test(w)))));
+  const terms = (ids.length ? ids.slice(0, 8) : words.slice(0, 16)).map((w) => {
+    // Only ASCII is lowercased here; to_tsquery folds the rest the same way the index does.
+    const parts = w.replace(/([a-z0-9])([A-Z])/g, "$1 $2").replace(/[^\p{L}\p{M}\p{N}]+/gu, " ").trim()
+      .replace(/[A-Z]+/g, (s) => s.toLowerCase()).split(" ");
     return `(${parts.join(" <-> ")})`;
   });
   return terms.length ? terms.join(ids.length ? " | " : " & ") : null;
@@ -568,7 +572,7 @@ export async function searchKnowledge(
   query: string,
   opts: { limit?: number; projectId?: string; caller?: string; minScore?: number; runId?: string } = {},
   embedder: Embedder = getEmbedder(),
-): Promise<{ content: string; sourceKind: string; sourceRef: string; score: number; citation: string; createdAt: string }[]> {
+): Promise<{ content: string; sourceKind: string; sourceRef: string; score: number; citation: string; createdAt: string; exact?: true }[]> {
   const [qv] = await embedder.embed([query]);
   const limit = opts.limit ?? 5;
   const minScore = opts.minScore ?? MIN_SCORE;
@@ -621,26 +625,40 @@ export async function searchKnowledge(
   // a stored tsvector would remove that, at the price of a table rewrite.
   const terms = termQuery(query);
   if (terms) {
+    // Each identifier is counted on its own, so a common one does not switch off a rare one.
+    const each = dsql.join(terms.split(" | ").map((t) => dsql`(${t}::text)`), dsql`, `);
     try {
       textRes = await db.transaction(async (tx) => {
         // No statistics in the embedded database: a sequential scan would compute the words of every row.
         await tx.execute(dsql`set local enable_seqscan = off`);
         return tx.execute(dsql`
-        with m as materialized (
-          select id from embeddings
-          where ${embeddingTerms} @@ ${terms}::tsquery and is_document_kind(source_kind) and dim = ${embedder.dim}
-          ${scope}
-          limit ${TEXT_MATCH_CAP + 1}
+        with hit as materialized (
+          select t.q, e.id
+          from (values ${each}) t(q)
+          cross join lateral (
+            -- offset 0 keeps the scope out of the scan: without statistics the planner takes the project index
+            -- and computes the words of every row of the project.
+            select id from (
+              select id, dim, project_id, source_kind from embeddings
+              where ${embeddingTerms} @@ to_tsquery('simple', t.q) and is_document_kind(source_kind)
+              offset 0
+            ) w
+            where dim = ${embedder.dim}
+            ${scope}
+            limit ${TEXT_MATCH_CAP + 1}
+          ) e
+        ), rare as (
+          select q, id from hit where q in (select q from hit group by q having count(*) <= ${TEXT_MATCH_CAP})
         )
         select c.source_kind, c.source_ref, c.content, c.created_at, ${score} as score
         from (
           select source_kind, source_ref, content, created_at,
                  embedding <=> ${lit}::vector as cosine_distance
           from embeddings
-          where id in (select id from m) and (select count(*) from m) <= ${TEXT_MATCH_CAP}
+          where id in (select id from rare)
         ) c
         left join notes n on c.source_kind = 'note' and n.id::text = c.source_ref
-        order by ts_rank_cd(${embeddingTerms}, ${terms}::tsquery, 1) * ${weight} desc
+        order by ts_rank_cd(${embeddingTerms}, to_tsquery('simple', (select string_agg(distinct q, ' | ') from rare)), 1) * ${weight} desc
         limit ${limit * 2}`);
       });
     } catch (e) {
@@ -648,7 +666,7 @@ export async function searchKnowledge(
     }
   }
   // Merge both lists by reciprocal rank; a chunk found by both rises.
-  const merged = new Map<string, { row: any; points: number }>();
+  const merged = new Map<string, { row: any; points: number; exact?: true }>();
   for (const list of [res, textRes]) {
     const seen = new Set<string>();
     for (const row of (Array.isArray(list) ? list : (list as { rows: unknown[] }).rows) as any[]) {
@@ -657,16 +675,18 @@ export async function searchKnowledge(
       seen.add(h);
       const m = merged.get(h) ?? { row, points: 0 };
       m.points += 1 / (60 + seen.size);
+      if (list === textRes) m.exact = true;
       merged.set(h, m);
     }
   }
   const out = [...merged.values()]
     .sort((a, b) => b.points - a.points)
     .slice(0, limit)
-    .map(({ row: r }) => ({
+    .map(({ row: r, exact }) => ({
       content: r.content, sourceKind: r.source_kind, sourceRef: r.source_ref,
       score: Number(r.score), citation: r.source_ref,
       createdAt: new Date(r.created_at).toISOString(),
+      ...(exact && { exact }),
     }));
   await logKnowledgeQuery({
     caller: opts.caller ?? "unknown",
@@ -674,7 +694,7 @@ export async function searchKnowledge(
     hitKinds: out.map((h) => h.sourceKind),
     topScore: out.length ? Math.max(...out.map((h) => h.score)) : undefined,
     queryText: query,
-    hits: out.map((h) => ({ kind: h.sourceKind, ref: h.sourceRef, score: h.score })),
+    hits: out.map((h) => ({ kind: h.sourceKind, ref: h.sourceRef, score: h.score, exact: h.exact })),
     runId: opts.runId,
   });
   return out;
@@ -692,11 +712,10 @@ export async function clearProjectKnowledge(projectId: string, executor: Executo
 }
 
 export async function listSessionDocs(limit = 50, projectId?: string): Promise<{ ref: string; chunkCount: number; created_at: string; excerpt: string }[]> {
-  const scope = projectId ? dsql`AND ${projectScopeWhere(projectId)}` : dsql``;
   const rows: unknown = await db.execute(dsql`
     SELECT source_ref, count(id) as chunk_count, max(created_at) as created_at
     FROM embeddings
-    WHERE source_kind = 'session' ${scope}
+    WHERE source_kind = 'session' AND ${readableWhere(projectId)}
     GROUP BY source_ref
     ORDER BY created_at DESC
     LIMIT ${limit}
@@ -834,7 +853,7 @@ export async function similarSources(kind: string, ref: string, projectId?: stri
         from embeddings
         where dim = ${own.dim} and not (source_kind = ${known} and source_ref = ${ref}) and ${readableWhere(projectId)}
         order by embedding <=> ${lit}::vector
-        limit 60
+        limit 200
       ) c
       group by source_kind, source_ref
       having max(1 - distance) >= 0.45

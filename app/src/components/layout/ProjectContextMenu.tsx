@@ -25,6 +25,7 @@ export function ProjectContextMenu({ project, x, y, onClose }: {
       disabled: !project.repoPath, disabledReason: !project.repoPath ? "no repo folder configured" : undefined,
       onSelect: async () => {
         const r: any = await api.post(`/projects/${project.id}/index-repo`);
+        queryClient.invalidateQueries({ queryKey: ["knowledge", "sources"] });
         return `indexed ${r.indexed}, skipped ${r.skipped}, removed ${r.removed}`;
       },
     },
@@ -42,6 +43,7 @@ export function ProjectContextMenu({ project, x, y, onClose }: {
       },
       onSelect: async () => {
         const r: any = await api.del(`/projects/${project.id}/knowledge`);
+        queryClient.invalidateQueries({ queryKey: ["knowledge", "sources"] });
         return `removed ${r.removed} chunk(s)`;
       },
     },

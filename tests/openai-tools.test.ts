@@ -2,6 +2,7 @@ import { describe, it, expect, vi } from "vitest";
 import { z } from "zod";
 import { toOpenAiTools, toHttpTools } from "../src/chat/openai-tools.js";
 import { buildChatTools } from "../src/chat/tools.js";
+import * as knowledge from "../src/services/knowledge.js";
 
 const fakeActor: any = { id: "a1", name: "tester", role: "admin", kind: "human" };
 
@@ -60,5 +61,19 @@ describe("toHttpTools", () => {
 
     expect(result).toMatch(/^invalid arguments/);
     expect(handler).not.toHaveBeenCalled();
+  });
+});
+
+describe("knowledge_search", () => {
+  it("writes exact in place of the score of an exact-word hit", async () => {
+    const hit = { content: "c", sourceKind: "vault", sourceRef: "a.md", score: 0, citation: "a.md", createdAt: "2026-08-20T00:00:00.000Z" };
+    const spy = vi.spyOn(knowledge, "searchKnowledge").mockResolvedValueOnce([{ ...hit, exact: true }, hit]);
+    try {
+      const tool: any = buildChatTools(fakeActor, []).find((t) => t.name === "knowledge_search");
+      const res = await tool.handler({ query: "x" }, {});
+      expect(res.content[0].text).toBe("- [a.md] (exact) c\n- [a.md] (0.00) c");
+    } finally {
+      spy.mockRestore();
+    }
   });
 });

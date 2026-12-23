@@ -127,7 +127,7 @@ export function formatRecall(r: Recall, maxChars = RECALL_MAX_CHARS): string {
   const tag = (n: Note) => (n.provenance === "owner" || n.provenance === "auto") ? ` (${n.provenance})` : "";
   const rules = r.rules.map((n) => line(n.domain ?? "global", n.body) + tag(n));
   const decisions = r.decisions.map((n) => line(n.domain ?? "global", n.rationale ? `${n.body}. Rationale: ${n.rationale}` : n.body) + tag(n));
-  const knowledge = r.knowledge.map((h) => line(`${h.sourceKind} ${h.score.toFixed(2)} ${h.createdAt.slice(0, 10)}`, h.content.slice(0, 400)));
+  const knowledge = r.knowledge.map((h) => line(`${h.sourceKind} ${h.exact ? "exact" : h.score.toFixed(2)} ${h.createdAt.slice(0, 10)}`, h.content.slice(0, 400)));
   const render = (d: string[], k: string[]) => [
     head,
     rules.length ? ["Rules:", ...rules].join("\n") : "",

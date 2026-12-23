@@ -109,7 +109,7 @@ describe("knowledge retrieval telemetry", () => {
 
     const [row] = await db.select().from(knowledgeQueryLogs).where(eq(knowledgeQueryLogs.caller, callerId));
     expect(out.length).toBeGreaterThan(0);
-    expect(row.hits).toEqual(out.slice(0, 10).map((h) => ({ kind: h.sourceKind, ref: h.sourceRef, score: Math.round(h.score * 1e4) / 1e4 })));
+    expect(row.hits).toEqual(out.slice(0, 10).map((h) => ({ kind: h.sourceKind, ref: h.sourceRef, score: Math.round(h.score * 1e4) / 1e4, ...(h.exact && { exact: true }) })));
     expect(row.runId).toBeNull();
     expect(JSON.stringify(row)).not.toContain(docText);
   });

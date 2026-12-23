@@ -580,7 +580,7 @@
           "name": "embeddings_terms_idx",
           "columns": [
             {
-              "expression": "to_tsvector('simple', left(\"content\", 20000) || ' ' || regexp_replace(regexp_replace(left(\"content\", 20000), '([a-z0-9])([A-Z])', '\\1 \\2', 'g'), '[^A-Za-z0-9]+', ' ', 'g'))",
+              "expression": "to_tsvector('simple', left(\"content\", 20000) || ' ' || regexp_replace(regexp_replace(left(\"content\", 20000), '([a-z0-9])([A-Z])', '\\1 \\2', 'g'), '[^A-Za-z0-9\\u00C0-\\u1FFF\\u2C00-\\uD7FF\\uF900-\\uFFEF]+', ' ', 'g'))",
               "asc": true,
               "isExpression": true,
               "nulls": "last"

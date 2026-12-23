@@ -488,6 +488,8 @@ npm run db:vector && npm run db:push && npm run db:vector:index
 npm run dev
 ```
 
+Run the `db:vector`, `db:push` and `db:vector:index` line again after every update, because external mode does not change the database at boot.
+
 External mode serves all interfaces (for LAN/VPS use) and does not auto-bootstrap. Its API traffic is plain HTTP with no TLS, and keys travel in the `Authorization` header in clear text. Put a TLS proxy or a VPN in front of it before it leaves the host. The database connection uses `DATABASE_URL` as given; the code does not force TLS. The stdio MCP server (`npm run mcp`) is the right transport when agents run on a different machine than the server.
 
 ## Knowledge ingestion details

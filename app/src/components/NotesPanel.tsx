@@ -4,7 +4,7 @@ import { notes } from "../api/notes.js";
 import { StaleVersionError } from "../api/errors.js";
 import type { Note } from "../api/types.js";
 
-const badgeClass = "px-2 py-0.5 rounded border font-code-sm text-[10px] uppercase tracking-wider border-secondary/30 bg-secondary/10 text-secondary shrink-0";
+const badgeClass = "px-2 py-0.5 rounded border font-code-sm text-[11px] uppercase tracking-wider border-secondary/30 bg-secondary/10 text-secondary shrink-0";
 const inputClass = "w-full bg-surface-container-lowest border border-white/5 px-3 py-2 rounded text-on-surface outline-none focus-visible:ring-1 focus-visible:ring-primary-fixed-dim text-sm";
 
 export function NotesPanel() {
@@ -31,9 +31,15 @@ export function NotesPanel() {
     setActionError(null);
   }
 
+  // A note is also a row of the knowledge source list.
+  function refresh() {
+    qc.invalidateQueries({ queryKey: ["notes"] });
+    qc.invalidateQueries({ queryKey: ["knowledge", "sources"] });
+  }
+
   const save = useMutation({
     mutationFn: () => notes.update(current!.id, current!.version, { title: draftTitle !== (current!.title ?? "") ? draftTitle : undefined, body: draftBody }),
-    onSuccess: () => { setConflict(false); setExpandedId(null); qc.invalidateQueries({ queryKey: ["notes"] }); },
+    onSuccess: () => { setConflict(false); setExpandedId(null); refresh(); },
     onError: (e) => {
       if (e instanceof StaleVersionError) { setConflict(true); qc.invalidateQueries({ queryKey: ["notes"] }); }
       else setActionError(e instanceof Error ? e.message : "Failed to save note");
@@ -44,7 +50,7 @@ export function NotesPanel() {
     mutationFn: () => notes.remove(current!.id, current!.version),
     onSuccess: () => setExpandedId(null),
     onError: (e) => setActionError(e instanceof Error ? e.message : "Failed to delete note"),
-    onSettled: () => qc.invalidateQueries({ queryKey: ["notes"] }),
+    onSettled: refresh,
   });
 
   const create = useMutation({
@@ -52,7 +58,7 @@ export function NotesPanel() {
     onSuccess: () => {
       setCreateError(null);
       setNewTitle(""); setNewBody("");
-      qc.invalidateQueries({ queryKey: ["notes"] });
+      refresh();
     },
     onError: (e) => setCreateError(e instanceof Error ? e.message : "Failed to add note"),
   });
@@ -107,13 +113,13 @@ export function NotesPanel() {
                 />
                 <div className="flex gap-2 justify-end">
                   <button
-                    className="px-3 py-1.5 bg-error/10 hover:bg-error/20 text-error border border-error/30 rounded font-code-label text-[10px] uppercase tracking-widest cursor-pointer"
+                    className="px-3 py-1.5 bg-error/10 hover:bg-error/20 text-error border border-error/30 rounded font-code-label text-[11px] uppercase tracking-widest cursor-pointer"
                     onClick={deleteNote}
                   >
                     Delete
                   </button>
                   <button
-                    className="px-3 py-1.5 bg-primary/10 hover:bg-primary/20 text-primary border border-primary/30 rounded font-code-label text-[10px] uppercase tracking-widest cursor-pointer disabled:opacity-50"
+                    className="px-3 py-1.5 bg-primary/10 hover:bg-primary/20 text-primary border border-primary/30 rounded font-code-label text-[11px] uppercase tracking-widest cursor-pointer disabled:opacity-50"
                     disabled={!draftBody.trim() || save.isPending}
                     onClick={saveDraft}
                   >
@@ -127,7 +133,7 @@ export function NotesPanel() {
       </div>
 
       <div className="space-y-2 pt-4 border-t border-white/5">
-        <p className="font-code-sm text-[10px] text-on-surface-variant uppercase opacity-50">New note</p>
+        <p className="font-code-sm text-[11px] text-on-surface-variant uppercase opacity-50">New note</p>
         {createError && (
           <div className="bg-error-container/20 border border-error p-3 rounded text-error text-xs font-code-sm">
             {createError}

@@ -555,7 +555,7 @@ app.get("/prime", async (c) => {
   const header = `VibeOps primer for "${q}" (${hits.length} hits):`;
   let hitLines = hits.map((h) => {
     const content = h.content.replace(/\r?\n/g, " ").slice(0, 400);
-    return `- [${h.sourceKind} ${h.score.toFixed(2)} ${h.createdAt.slice(0, 10)}] ${content}`;
+    return `- [${h.sourceKind} ${h.exact ? "exact" : h.score.toFixed(2)} ${h.createdAt.slice(0, 10)}] ${content}`;
   });
   // Cap total length by trimming whole hit lines from the end (never slicing
   // the final string), so the closing fence tag and clause always survive.

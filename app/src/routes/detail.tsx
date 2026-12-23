@@ -103,17 +103,17 @@ export function DetailScreen({ id }: { id: string }) {
             <span className="font-code-label text-primary-fixed-dim tracking-widest">#{t.id.substring(0,8)}</span>
             <div className="flex gap-2 items-center">
               {t.requiresVerification && (
-                <span className="px-2 py-0.5 rounded border font-code-sm text-[10px] uppercase tracking-wider border-orange-500/30 bg-orange-500/10 text-orange-500">
+                <span className="px-2 py-0.5 rounded border font-code-sm text-[11px] uppercase tracking-wider border-orange-500/30 bg-orange-500/10 text-orange-500">
                   Verification Required
                 </span>
               )}
-              <a href="https://notebooklm.google.com/" target="_blank" rel="noreferrer" className="text-primary-fixed-dim hover:underline font-code-sm text-[10px] uppercase tracking-wider">
+              <a href="https://notebooklm.google.com/" target="_blank" rel="noreferrer" className="text-primary-fixed-dim hover:underline font-code-sm text-[11px] uppercase tracking-wider">
                 Open NotebookLM
               </a>
               <button
                 type="button"
                 onClick={handleExport}
-                className="px-2 py-0.5 rounded font-code-sm text-[10px] uppercase tracking-wider bg-primary/20 text-primary hover:bg-primary/30 border border-primary/30 cursor-pointer transition-colors"
+                className="px-2 py-0.5 rounded font-code-sm text-[11px] uppercase tracking-wider bg-primary/20 text-primary hover:bg-primary/30 border border-primary/30 cursor-pointer transition-colors"
               >
                 Export brief
               </button>
@@ -122,12 +122,12 @@ export function DetailScreen({ id }: { id: string }) {
                   type="button"
                   onClick={() => verifyTicket.mutate()}
                   disabled={verifyTicket.isPending}
-                  className="px-2 py-0.5 rounded font-code-sm text-[10px] uppercase tracking-wider bg-primary/20 text-primary hover:bg-primary/30 border border-primary/30 cursor-pointer disabled:opacity-50"
+                  className="px-2 py-0.5 rounded font-code-sm text-[11px] uppercase tracking-wider bg-primary/20 text-primary hover:bg-primary/30 border border-primary/30 cursor-pointer disabled:opacity-50"
                 >
                   Record verification
                 </button>
               )}
-              <span className={`px-2 py-0.5 rounded border font-code-sm text-[10px] uppercase tracking-wider ${t.priority === 'high' ? 'border-error/30 bg-error/10 text-error shadow-[0_0_8px_rgba(255,180,171,0.2)]' : 'border-secondary/30 bg-secondary/10 text-secondary'}`}>
+              <span className={`px-2 py-0.5 rounded border font-code-sm text-[11px] uppercase tracking-wider ${t.priority === 'high' ? 'border-error/30 bg-error/10 text-error shadow-[0_0_8px_rgba(255,180,171,0.2)]' : 'border-secondary/30 bg-secondary/10 text-secondary'}`}>
                 {t.priority}
               </span>
               <select 
@@ -151,7 +151,7 @@ export function DetailScreen({ id }: { id: string }) {
               <Link
                 to="/forge"
                 onClick={() => localStorage.setItem(SELECTED_TICKET_KEY, id)}
-                className="px-2 py-0.5 rounded font-code-sm text-[10px] uppercase tracking-wider bg-primary/20 text-primary hover:bg-primary/30 border border-primary/30 cursor-pointer transition-colors"
+                className="px-2 py-0.5 rounded font-code-sm text-[11px] uppercase tracking-wider bg-primary/20 text-primary hover:bg-primary/30 border border-primary/30 cursor-pointer transition-colors"
               >
                 Open in Forge
               </Link>
@@ -237,7 +237,7 @@ export function DetailScreen({ id }: { id: string }) {
             </p>
             <div className="space-y-3">
               <div className="space-y-1">
-                <div className="flex justify-between text-[10px] font-code-label">
+                <div className="flex justify-between text-[11px] font-code-label">
                   <span>CPU LOAD</span>
                   <span className="text-primary-fixed-dim">{metricsQ.data?.cpuLoad ?? "--"}%</span>
                 </div>
@@ -246,7 +246,7 @@ export function DetailScreen({ id }: { id: string }) {
                 </div>
               </div>
               <div className="space-y-1">
-                <div className="flex justify-between text-[10px] font-code-label">
+                <div className="flex justify-between text-[11px] font-code-label">
                   <span>MEMORY</span>
                   <span className="text-secondary">{metricsQ.data?.memoryUsed ?? "--"}%</span>
                 </div>

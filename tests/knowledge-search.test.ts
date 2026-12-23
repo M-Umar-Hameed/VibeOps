@@ -1,10 +1,11 @@
 import { expect, test, vi } from "vitest";
 import { eq, sql } from "drizzle-orm";
+import { PgDialect } from "drizzle-orm/pg-core";
 import { FakeEmbedder } from "../src/knowledge/embedder.js";
 import { SharedVectorEmbedder, withRef } from "./helpers/shared-vector-embedder.js";
 import { upsertVaultFile, upsertSourceDoc, searchKnowledge, fileHash, termQuery, MIN_SCORE } from "../src/services/knowledge.js";
 import { db } from "../src/db/client.js";
-import { embeddings } from "../src/db/schema.js";
+import { embeddings, knowledgeQueryLogs } from "../src/db/schema.js";
 import { createActor } from "../src/services/actors.js";
 import { saveNote, noteIndexText } from "../src/services/notes.js";
 import { createProject } from "../src/services/projects.js";
@@ -230,10 +231,14 @@ test("finds an exact identifier that vector search ranks low", async () => {
   const p = await createProject({ key: uniq, name: uniq });
   await seed(p.id, [...closer(uniq, 700, 25), { ref: `${uniq}-wanted`, content: `The check reads ${name} first.`, vec: axisVec(700, 0) }]);
 
-  const hits = await searchKnowledge(`what does ${name} do`, { limit: 5, projectId: p.id }, axisEmbedder(700));
+  const hits = await searchKnowledge(`what does ${name} do`, { limit: 5, projectId: p.id, caller: uniq }, axisEmbedder(700));
   const wanted = hits.find((h) => h.sourceRef === `${uniq}-wanted`);
   expect(wanted).toBeDefined();
   expect(wanted!.score).toBeCloseTo(0);
+  expect(wanted!.exact).toBe(true);
+  expect(hits.filter((h) => h !== wanted).some((h) => "exact" in h)).toBe(false);
+  const [log] = await db.select().from(knowledgeQueryLogs).where(eq(knowledgeQueryLogs.caller, uniq));
+  expect(log.hits!.filter((h) => h.exact).map((h) => h.ref)).toEqual([`${uniq}-wanted`]);
 });
 
 test("text search respects project visibility", async () => {
@@ -275,23 +280,87 @@ test("a failed text query falls back to vector results", async () => {
   }
 });
 
-test("words found in too many chunks do not change the vector order", async () => {
+test("200 matching chunks still count, 201 do not", async () => {
   const uniq = `common-${Date.now()}`;
   const name = `commonName${Date.now()}`;
   const p = await createProject({ key: uniq, name: uniq });
-  // The worst vector matches repeat the word, so a text ranking would lift them.
-  await seed(p.id, Array.from({ length: 201 }, (_, i) =>
-    ({ ref: `${uniq}-${i}`, content: `row ${i} ${`${name} `.repeat(i < 190 ? 1 : 20)}`, vec: axisVec(730, 0.99 - i * 0.001) })));
+  // The worst vector matches repeat the word, so the text ranking lifts them.
+  const row = (i: number) => ({ ref: `${uniq}-${i}`, content: `row ${i} ${`${name} `.repeat(i < 190 ? 1 : 20)}`, vec: axisVec(730, 0.99 - i * 0.001) });
+  const search = async () => (await searchKnowledge(name, { limit: 5, projectId: p.id }, axisEmbedder(730))).map((h) => Number(h.sourceRef.slice(uniq.length + 1)));
+  await seed(p.id, Array.from({ length: 200 }, (_, i) => row(i)));
+  expect((await search()).some((i) => i >= 190)).toBe(true);
+  await seed(p.id, [row(200)]);
+  expect(await search()).toEqual([0, 1, 2, 3, 4]);
+});
 
-  const hits = await searchKnowledge(name, { limit: 5, projectId: p.id }, axisEmbedder(730));
-  expect(hits.map((h) => h.sourceRef)).toEqual([0, 1, 2, 3, 4].map((i) => `${uniq}-${i}`));
+test("a rare name is found although another name is in too many chunks", async () => {
+  const uniq = `rare-${Date.now()}`;
+  const common = `commonFile${Date.now()}.ts`;
+  const rare = `specialRareName${Date.now()}`;
+  const p = await createProject({ key: uniq, name: uniq });
+  await seed(p.id, [
+    ...Array.from({ length: 201 }, (_, i) => ({ ref: `${uniq}-${i}`, content: `row ${i} ${common}`, vec: axisVec(750, 0.99 - i * 0.001) })),
+    { ref: `${uniq}-rare`, content: `uses ${rare}`, vec: axisVec(750, 0) },
+  ]);
+  const hits = await searchKnowledge(`why does ${common} ignore ${rare}`, { limit: 5, projectId: p.id }, axisEmbedder(750));
+  expect(hits.filter((h) => h.exact).map((h) => h.sourceRef)).toEqual([`${uniq}-rare`]);
+});
+
+test("words with letters outside ASCII are found in upper and lower case", async () => {
+  const uniq = `intl-${Date.now()}`;
+  const p = await createProject({ key: uniq, name: uniq });
+  const docs: Record<string, string> = {
+    fr: "Les DONN\u00c9ES sont sauvegard\u00e9es",
+    de: "Die Stra\u00dfe \u00fcber den Fluss",
+    ru: "\u0420\u0435\u0437\u0435\u0440\u0432\u043d\u0430\u044f \u043a\u043e\u043f\u0438\u044f",
+    mixed: "backup\u2192\u00c9t\u00e9\u2502\u4e2d\u6587 \u043f\u0440\u0438\u0432\u0435\u0442",
+  };
+  await seed(p.id, Object.entries(docs).map(([ref, content]) => ({ ref: `${uniq}-${ref}`, content, vec: axisVec(760, 0) })));
+  const found = async (q: string) => (await searchKnowledge(q, { limit: 5, projectId: p.id }, axisEmbedder(760))).map((h) => h.sourceRef.slice(uniq.length + 1));
+  expect(await found("donn\u00e9es")).toEqual(["fr"]);
+  expect(await found("STRA\u00dfE \u00dcBER")).toEqual(["de"]);
+  expect(await found("\u0440\u0435\u0437\u0435\u0440\u0432\u043d\u0430\u044f \u041a\u041e\u041f\u0418\u042f")).toEqual(["ru"]);
+  expect(await found("\u00e9t\u00e9 \u041f\u0420\u0418\u0412\u0415\u0422 backup")).toEqual(["mixed"]);
+});
+
+test("the text query uses the word index", async () => {
+  const p = await createProject({ key: `plan-${Date.now()}`, name: "Plan" });
+  await seed(p.id, closer(p.key, 770, 300));
+  const plans: string[] = [];
+  const orig = db.transaction.bind(db);
+  const spy = vi.spyOn(db, "transaction").mockImplementation(((fn: any) => orig((tx: any) => fn({
+    execute: async (q: any) => {
+      if (new PgDialect().sqlToQuery(q).sql.includes("@@")) {
+        const plan: any = await tx.execute(sql`explain ${q}`);
+        plans.push(JSON.stringify(plan.rows ?? plan));
+      }
+      return tx.execute(q);
+    },
+  }))) as any);
+  try {
+    await searchKnowledge("specEditedSince checkTimeoutMs", {}, axisEmbedder(770));
+    await searchKnowledge("specEditedSince checkTimeoutMs", { projectId: p.id }, axisEmbedder(770));
+  } finally {
+    spy.mockRestore();
+  }
+  expect(plans).toHaveLength(2);
+  for (const plan of plans) expect(plan).toContain("embeddings_terms_idx");
 });
 
 test("termQuery keeps identifiers, joins plain words and stays safe", () => {
   expect(termQuery("specEditedSince")).toBe("(spec <-> edited <-> since)");
   expect(termQuery("forge.checkTimeoutMs limit")).toBe("(forge <-> check <-> timeout <-> ms)");
   expect(termQuery("Why does the nightly backup fail?")).toBe("(nightly) & (backup) & (fail)");
-  expect(termQuery("run42a or v1_2")).toBe("(run42a) | (v1 <-> 2)");
+  expect(termQuery("run42a or v1_2")).toBe("(run42a)");
+  expect(termQuery("e.g. the backup fails")).toBe("(backup) & (fails)");
+  expect(termQuery("i.e. etc. vs backup")).toBe("(backup)");
+  expect(termQuery("upgrade to 2.0 broke login")).toBe("(upgrade) & (2 <-> 0) & (broke) & (login)");
+  expect(termQuery("why knowledge.ts and src/db fail")).toBe("(knowledge <-> ts) | (src <-> db)");
+  expect(termQuery("a.ts 10.20 broke")).toBe("(a <-> ts) & (10 <-> 20) & (broke)");
+  expect(termQuery("donn\u00e9es Stra\u00dfe")).toBe("(donn\u00e9es) & (stra\u00dfe)");
+  expect(termQuery("\u041f\u0440\u0438\u0432\u0435\u0442 \u0939\u093f\u0928\u094d\u0926\u0940")).toBe("(\u041f\u0440\u0438\u0432\u0435\u0442) & (\u0939\u093f\u0928\u094d\u0926\u0940)");
+  const names = Array.from({ length: 12 }, (_, i) => `nameNo${i}`).join(" ");
+  expect(termQuery(names)!.split(" | ")).toHaveLength(8);
   expect(termQuery(`it's "a\\b" & !c | (d):* <-> ___`)).toBe("(s) & (b) & (c) & (d)");
   expect(termQuery("")).toBeNull();
   expect(termQuery("what is the __ ?!")).toBeNull();

@@ -1,7 +1,7 @@
 import type { ChildProcess } from "node:child_process";
 import { mkdirSync, readFileSync, rmSync } from "node:fs";
 import { join } from "node:path";
-import { CHECK_TIMEOUT_MS, runChecks, type CheckResult } from "./checks.js";
+import { CHECK_TIMEOUT_MS, isEnvironmentFailure, runChecks, type CheckResult } from "./checks.js";
 import { isTestPath } from "./gate.js";
 import { sandboxBaseCommit, sandboxCheckout, sandboxDeletePaths, sandboxDiffNameStatus } from "./sandbox.js";
 
@@ -20,7 +20,7 @@ const FAILURE_DETAIL_CAP = 3000;
 const ANSI_RE = /\u001b\[[0-9;]*m/g;
 
 export class AcceptanceReportMissing extends Error {
-  constructor() {
+  constructor(readonly tail = "") {
     super("acceptance report file missing");
   }
 }
@@ -202,7 +202,7 @@ export async function runAcceptanceTest(
   try {
     report = readFileSync(reportPath, "utf8");
   } catch {
-    throw new AcceptanceReportMissing();
+    throw new AcceptanceReportMissing(r.tail);
   }
 
   if (r.code !== 0) {
@@ -220,24 +220,45 @@ export async function runAcceptanceTest(
 
 export type AcceptanceOutcome =
   | { ok: true; text: string }
-  | { ok: false; reason: string; text: string; cause?: "acceptance_test" | "acceptance_timeout" };
+  | { ok: false; reason: string; text: string; cause?: "acceptance_test" | "acceptance_timeout" | "environment" };
+
+type Attempt = CheckResult | AcceptanceReportMissing;
+
+function crashedEnvironment(a: Attempt): boolean {
+  return isEnvironmentFailure(a instanceof AcceptanceReportMissing ? { command: "", code: 1, tail: a.tail, timedOut: false } : a);
+}
+
+async function attemptTwice(run: () => Promise<CheckResult>): Promise<Attempt> {
+  const attempt = (): Promise<Attempt> => run().catch((e: unknown) => {
+    if (e instanceof AcceptanceReportMissing) return e;
+    throw e;
+  });
+  const first = await attempt();
+  return crashedEnvironment(first) ? attempt() : first;
+}
 
 export async function checkAcceptance(
   spec: { path: string; name: string },
   runTest: (where: "base" | "branch") => Promise<CheckResult>,
 ): Promise<AcceptanceOutcome> {
-  let base: CheckResult;
-  try {
-    base = await runTest("base");
-  } catch (e) {
-    if (!(e instanceof AcceptanceReportMissing)) throw e;
-    base = { command: "", code: 1, tail: "[forge: no report on base run; treated as red]", timedOut: false };
-  }
+  const environment = (where: string, tail: string): AcceptanceOutcome => ({
+    ok: false,
+    cause: "environment",
+    reason: `environment failure: the acceptance test could not run on ${where}`,
+    text: `ACCEPTANCE-TEST: ${spec.path}::${spec.name}\n${tail}`,
+  });
+  const first = await attemptTwice(() => runTest("base"));
+  if (crashedEnvironment(first)) return environment("the base source", first.tail);
+  const base: CheckResult = first instanceof AcceptanceReportMissing
+    ? { command: "", code: 1, tail: "[forge: no report on base run; treated as red]", timedOut: false }
+    : first;
   if (base.timedOut) throw new Error("base acceptance run timed out");
   if (base.code !== 0 && base.code !== 1) {
     throw new Error(`base runner exited with code ${base.code}`);
   }
-  const branch = await runTest("branch");
+  const branch = await attemptTwice(() => runTest("branch"));
+  if (crashedEnvironment(branch)) return environment("the work branch", branch.tail);
+  if (branch instanceof AcceptanceReportMissing) throw branch;
   if (!branch.timedOut && branch.code !== 0 && branch.code !== 1) {
     throw new Error(`branch runner exited with code ${branch.code}`);
   }

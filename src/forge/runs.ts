@@ -547,7 +547,9 @@ export async function listInterruptedRuns(config: RelayConfig, ticketId?: string
       }
     }
     if (r.cause === "environment") {
-      reason = `environment failure (not a code failure): fix the sandbox dependencies, then resume. ${reason}`;
+      reason = commits
+        ? "environment failure (not a code failure): the work is committed; fix the sandbox (for example its dependencies), then resume, which runs the acceptance test and the review again"
+        : `environment failure (not a code failure): fix the sandbox dependencies, then resume. ${reason}`;
     }
     items.push({
       runId: r.id, ticketId: r.ticketId, ticketTitle: ticket.title, stage,

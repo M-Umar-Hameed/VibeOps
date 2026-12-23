@@ -234,6 +234,34 @@ export async function pipeline(
     return { names: skills.map((s) => s.name), bodies: formatSkillBodies(skills) };
   };
 
+  const settleIfInterrupted = async (wipPrefix: string): Promise<boolean> => {
+    if (run.stallReason) {
+      // Same preservation as the stop path: the sweep killed a silent worker; save whatever it wrote.
+      const saved = await forgeCommit(ticket.id, `${wipPrefix} (stalled) ${ticket.title}`);
+      const note = saved ? "\n\n[forge: uncommitted work was saved to the sandbox branch as a WIP commit; promote or discard after review]" : "";
+      await bounce(run, actorId, run.stallReason, note);
+      setCause(run, "stall", run.stallReason);
+      settle(run, "failed");
+      return true;
+    }
+    if (run.stopped) {
+      // Same preservation as the worker-failure path below: a stop can land after
+      // the worker wrote a complete tree (killTree made runAgent return here). WIP-
+      // commit whatever exists so a later sandbox discard can't silently destroy
+      // it (live incident: five modified files left uncommitted after a stop).
+      // forgeCommit no-ops on a clean tree.
+      const saved = await forgeCommit(ticket.id, `${wipPrefix} (stopped) ${ticket.title}`);
+      const note = saved
+        ? "\n\n[forge: uncommitted work was saved to the sandbox branch as a WIP commit; promote or discard after review]"
+        : "";
+      await bounce(run, actorId, "run stopped", note);
+      setCause(run, run.stopCause ?? "stopped");
+      settle(run, "stopped");
+      return true;
+    }
+    return false;
+  };
+
   // Resume straight to review: skip plan+work, read existing comments for plan/report
   if (resumeStage === "review") {
     run.stage = "review";
@@ -251,7 +279,10 @@ export async function pipeline(
     if (resumeSkills.names.length) append(run, `\nforge: skills attached: ${resumeSkills.names.join(", ")}\n`);
     // No work stage ran here, so the baseline is taken fresh, just before review.
     run.settleGuard = sentinelGuard(snapshotSensitive(resolveSensitivePaths(await getSetting("forge.sensitivePaths"))), snapshotGitControl(workdir));
-    await reviewStage(run, actorId, agents.review, workdir, sandbox, ticket, plan, report, styleSetting, config, undefined, resumeSkills.bodies, operatorEvidence, undefined, run.fastPath);
+    const gate = await acceptanceGate(run, actorId, ticket, plan, workdir, sandbox, () => settleIfInterrupted("WIP"));
+    // A stop or stall that killed the test run surfaces as a skipped gate, so check again.
+    if (gate.ended || await settleIfInterrupted("WIP")) return;
+    await reviewStage(run, actorId, agents.review, workdir, sandbox, ticket, plan, report, styleSetting, config, undefined, resumeSkills.bodies, operatorEvidence, gate.text, run.fastPath);
     await captureOnPass(run, actorId, ticket, report);
     return;
   }
@@ -554,34 +585,6 @@ export async function pipeline(
     } catch (e) { append(run, `\nforge: ${label} retry skipped: ${(e as Error).message}\n`); }
   };
 
-  const settleIfInterrupted = async (wipPrefix: string): Promise<boolean> => {
-    if (run.stallReason) {
-      // Same preservation as the stop path: the sweep killed a silent worker; save whatever it wrote.
-      const saved = await forgeCommit(ticket.id, `${wipPrefix} (stalled) ${ticket.title}`);
-      const note = saved ? "\n\n[forge: uncommitted work was saved to the sandbox branch as a WIP commit; promote or discard after review]" : "";
-      await bounce(run, actorId, run.stallReason, note);
-      setCause(run, "stall", run.stallReason);
-      settle(run, "failed");
-      return true;
-    }
-    if (run.stopped) {
-      // Same preservation as the worker-failure path below: a stop can land after
-      // the worker wrote a complete tree (killTree made runAgent return here). WIP-
-      // commit whatever exists so a later sandbox discard can't silently destroy
-      // it (live incident: five modified files left uncommitted after a stop).
-      // forgeCommit no-ops on a clean tree.
-      const saved = await forgeCommit(ticket.id, `${wipPrefix} (stopped) ${ticket.title}`);
-      const note = saved
-        ? "\n\n[forge: uncommitted work was saved to the sandbox branch as a WIP commit; promote or discard after review]"
-        : "";
-      await bounce(run, actorId, "run stopped", note);
-      setCause(run, run.stopCause ?? "stopped");
-      settle(run, "stopped");
-      return true;
-    }
-    return false;
-  };
-
   const runSingleWorkSession = async (promptText: string, wipPrefix: string, timeoutMs?: number): Promise<AgentResult | null> => {
     const res: AgentResult = await track(actorId, ticket.id, "work", run.agents.work, promptText.length, () =>
       runAgent({ ...agents.work, ...(timeoutMs !== undefined && { timeoutMs }), write: true, projectId: ticket.projectId, liftedRules, ...evidenceDirs }, promptText, sandbox, onData,
@@ -824,33 +827,9 @@ export async function pipeline(
   }
   await addComment(actorId, ticket.id, redactSecrets(workReport), "report");
 
-  const accSpec: AcceptanceSpec = parseAcceptanceTest(plan);
-  let acceptanceText: string | undefined;
-  if (!crashed && accSpec.kind === "test") {
-    append(run, `\n=== FORGE acceptance test ===\n`);
-    try {
-      const onSpawn = (c: Parameters<typeof recordSpawn>[1]) => recordSpawn(run, c);
-      const runner = resolveAcceptanceRunner(await getSetting(`forge.acceptanceRunner.${ticket.projectId}`));
-      const out = await checkAcceptance(accSpec, (where) => where === "base"
-        ? withBaseSource(workdir, ticket.id, () => runAcceptanceTest(sandbox, accSpec, onSpawn, runner))
-        : runAcceptanceTest(sandbox, accSpec, onSpawn, runner));
-      run.child = undefined;
-      if (await settleIfInterrupted("WIP")) return;
-      if (!out.ok) {
-        append(run, out.text);
-        await addComment(actorId, ticket.id, redactSecrets(`forge: ${out.reason}\n\n${out.text}\nVERDICT: FAIL`), "review");
-        await setStatus(actorId, ticket.id, "planned");
-        setCause(run, out.cause ?? "acceptance_test", out.reason);
-        return settle(run, "rejected");
-      }
-      acceptanceText = out.text;
-    } catch (e) {
-      run.child = undefined;
-      append(run, `\n[forge: acceptance gate skipped (${e instanceof Error ? e.message : String(e)})]\n`);
-    }
-  } else if (accSpec.kind === "none") {
-    acceptanceText = `ACCEPTANCE-TEST: none (${accSpec.reason})`;
-  }
+  // A crashed worker skips the test run; a "none" line still reaches the reviewer.
+  const gate: { ended: boolean; text?: string } = crashed && parseAcceptanceTest(plan).kind === "test" ? { ended: false } : await acceptanceGate(run, actorId, ticket, plan, workdir, sandbox, () => settleIfInterrupted("WIP"));
+  if (gate.ended) return;
 
   ticket = await setStatus(actorId, ticket.id, "review");
 
@@ -862,8 +841,47 @@ export async function pipeline(
   const report = crashed
     ? `WORKER CRASHED before finishing (${crashed}). The diff may be incomplete: check every plan step and acceptance criterion against the diff, not against the report; FAIL if any step is missing.\n\n${workReport}`
     : workReport;
-  await reviewStage(run, actorId, agents.review, workdir, sandbox, ticket, plan, report, styleSetting, config, amendments, selectSkills(plan, agents.review.skillAllowlist).bodies, operatorEvidence, acceptanceText, fastPath);
+  await reviewStage(run, actorId, agents.review, workdir, sandbox, ticket, plan, report, styleSetting, config, amendments, selectSkills(plan, agents.review.skillAllowlist).bodies, operatorEvidence, gate.text, fastPath);
   await captureOnPass(run, actorId, ticket, workReport);
+}
+
+async function acceptanceGate(
+  run: Run, actorId: string, ticket: Ticket, plan: string, workdir: string, sandbox: string,
+  interrupted: () => Promise<boolean>,
+): Promise<{ ended: boolean; text?: string }> {
+  const accSpec: AcceptanceSpec = parseAcceptanceTest(plan);
+  if (accSpec.kind === "none") return { ended: false, text: `ACCEPTANCE-TEST: none (${accSpec.reason})` };
+  if (accSpec.kind !== "test") return { ended: false };
+  append(run, `\n=== FORGE acceptance test ===\n`);
+  try {
+    const onSpawn = (c: Parameters<typeof recordSpawn>[1]) => recordSpawn(run, c);
+    const runner = resolveAcceptanceRunner(await getSetting(`forge.acceptanceRunner.${ticket.projectId}`));
+    const out = await checkAcceptance(accSpec, (where) => where === "base"
+      ? withBaseSource(workdir, ticket.id, () => runAcceptanceTest(sandbox, accSpec, onSpawn, runner))
+      : runAcceptanceTest(sandbox, accSpec, onSpawn, runner));
+    run.child = undefined;
+    if (await interrupted()) return { ended: true };
+    if (!out.ok) {
+      append(run, out.text);
+      if (out.cause === "environment") {
+        await addComment(actorId, ticket.id, redactSecrets(`forge: ${out.reason}\n\n[forge: environment failure - not a code failure; fix the sandbox, then Resume. No rework started]\n${out.text}`), "review");
+        await bounce(run, actorId, out.reason, out.text);
+        setCause(run, "environment", out.reason);
+        settle(run, "failed");
+        return { ended: true };
+      }
+      await addComment(actorId, ticket.id, redactSecrets(`forge: ${out.reason}\n\n${out.text}\nVERDICT: FAIL`), "review");
+      await setStatus(actorId, ticket.id, "planned");
+      setCause(run, out.cause ?? "acceptance_test", out.reason);
+      settle(run, "rejected");
+      return { ended: true };
+    }
+    return { ended: false, text: out.text };
+  } catch (e) {
+    run.child = undefined;
+    append(run, `\n[forge: acceptance gate skipped (${e instanceof Error ? e.message : String(e)})]\n`);
+  }
+  return { ended: false };
 }
 
 // Automatic decisions come only from a run that passed review. Replay projects

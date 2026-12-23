@@ -3387,6 +3387,110 @@ describe("protected paths named in the plan", () => {
     }
   });
 
+  it("environment outcome gives cause environment, no rejected status and no review round", async () => {
+    const { actorId, ticket } = await seedTicket("Acceptance database crash");
+    await addComment(actorId, ticket.id, "1. do the thing\nTouches: forge-made.txt\nACCEPTANCE-TEST: tests/a.test.ts::does the thing", "plan");
+    await updateTicket(actorId, ticket.id, ticket.version, { status: "planned" });
+    const spy = vi.spyOn(acceptanceMod, "runAcceptanceTest").mockResolvedValue({
+      command: "npx vitest run",
+      code: 1,
+      tail: "RuntimeError: Aborted(). Build with -sASSERTIONS for more info.",
+      timedOut: false,
+    });
+    setScript("work,review-pass", true);
+
+    try {
+      const { runId } = await startPipeline(actorId, relayConfig(), {
+        ticketId: ticket.id, planAgent: "fake", workAgent: "fake", reviewAgent: "fake",
+      });
+      const persisted = await waitForPersistedRun(runId);
+      expect(persisted.status).toBe("failed");
+      expect(persisted.cause).toBe("environment");
+      expect(modes()).toEqual(["work"]);
+      expect((await getTicket(ticket.id)).status).toBe("planned");
+      const reviewComments = (await listComments(ticket.id)).filter((c) => c.kind === "review");
+      expect(reviewComments).toHaveLength(1);
+      expect(reviewComments[0].body).toContain("environment failure - not a code failure; fix the sandbox, then Resume");
+      expect(reviewComments[0].body).not.toContain("VERDICT");
+      const [item] = await listInterruptedRuns(relayConfig(), ticket.id);
+      expect(item).toMatchObject({ runId, resumable: true, resumeMode: "review", hasCommits: true });
+    } finally {
+      spy.mockRestore();
+    }
+  });
+
+  const crash = { command: "npx vitest run", code: 1, tail: "RuntimeError: Aborted(). Build with -sASSERTIONS for more info.", timedOut: false };
+  const red = { command: "npx vitest run", code: 1, tail: "boom", timedOut: false };
+  const green = { command: "npx vitest run", code: 0, tail: "", timedOut: false };
+  const picks = { planAgent: "fake", workAgent: "fake", reviewAgent: "fake" };
+
+  async function endedInEnvironment(title: string) {
+    const seeded = await seedTicket(title);
+    await addComment(seeded.actorId, seeded.ticket.id, "1. do the thing\nTouches: forge-made.txt\nACCEPTANCE-TEST: tests/a.test.ts::does the thing", "plan");
+    await updateTicket(seeded.actorId, seeded.ticket.id, seeded.ticket.version, { status: "planned" });
+    const spy = vi.spyOn(acceptanceMod, "runAcceptanceTest").mockResolvedValue(crash);
+    setScript("work,review-pass", true);
+    const { runId } = await startPipeline(seeded.actorId, relayConfig(), { ticketId: seeded.ticket.id, ...picks });
+    expect((await waitForPersistedRun(runId)).cause).toBe("environment");
+    spy.mockReset();
+    return { ...seeded, spy };
+  }
+
+  it("resume to review runs the acceptance test", async () => {
+    const { actorId, ticket, spy } = await endedInEnvironment("Acceptance resume rejects");
+    spy.mockResolvedValueOnce(red).mockResolvedValueOnce(red);
+    const agentCalls = modes().length;
+    setScript("review-pass", true);
+
+    try {
+      const [item] = await listInterruptedRuns(relayConfig(), ticket.id);
+      expect(item.reason).toContain("the work is committed");
+      expect(item.reason).toContain("runs the acceptance test and the review again");
+      const { runId } = await startPipeline(actorId, relayConfig(), { ticketId: ticket.id, ...picks, resumeStage: "review" });
+      const persisted = await waitForPersistedRun(runId);
+      expect(persisted.status).toBe("rejected");
+      expect(persisted.cause).toBe("acceptance_test");
+      expect(spy).toHaveBeenCalledTimes(2);
+      expect(modes()).toHaveLength(agentCalls);
+    } finally {
+      spy.mockRestore();
+    }
+  });
+
+  it("resume after an environment failure passes the acceptance text to the reviewer", async () => {
+    const { actorId, ticket, spy } = await endedInEnvironment("Acceptance resume passes");
+    spy.mockResolvedValueOnce(red).mockResolvedValueOnce(green);
+    setScript("echo-prompt", true);
+
+    try {
+      const { runId } = await startPipeline(actorId, relayConfig(), { ticketId: ticket.id, ...picks, resumeStage: "review" });
+      await awaitRun(runId);
+      const chunk = getRunOutput(runId, 0)?.chunk ?? "";
+      expect(chunk.slice(chunk.indexOf("PROMPT:"))).toContain("ACCEPTANCE-TEST: tests/a.test.ts::does the thing\nbase: exit 1 (red expected)\nbranch: exit 0");
+    } finally {
+      spy.mockRestore();
+    }
+  });
+
+  it("a stop during the acceptance test on resume settles stopped without a review round", async () => {
+    const { actorId, ticket, spy } = await endedInEnvironment("Acceptance resume stopped");
+    let runId = "";
+    spy.mockImplementation(async () => {
+      await stopRun(runId);
+      throw new Error("runner exited with code 143");
+    });
+    const agentCalls = modes().length;
+    setScript("review-pass", true);
+
+    try {
+      ({ runId } = await startPipeline(actorId, relayConfig(), { ticketId: ticket.id, ...picks, resumeStage: "review" }));
+      expect((await waitForPersistedRun(runId)).status).toBe("stopped");
+      expect(modes()).toHaveLength(agentCalls);
+    } finally {
+      spy.mockRestore();
+    }
+  });
+
   it("runner exit 2 logs the skip line and still reaches review", async () => {
     const { actorId, ticket } = await seedTicket("Acceptance exit 2 skipped");
     await addComment(actorId, ticket.id, "1. do the thing\nTouches: forge-made.txt\nACCEPTANCE-TEST: tests/a.test.ts::does the thing", "plan");

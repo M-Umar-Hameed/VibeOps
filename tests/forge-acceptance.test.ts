@@ -187,6 +187,65 @@ describe("checkAcceptance", () => {
       checkAcceptance(spec, async () => ({ command: "vitest", code: 124, tail: "", timedOut: true })),
     ).rejects.toThrow("timed out");
   });
+
+  const crash = "RuntimeError: Aborted(). Build with -sASSERTIONS for more info.";
+  const run = (code: number, tail = "") => ({ command: "vitest", code, tail, timedOut: false });
+
+  async function play(base: ReturnType<typeof run>[], branch: ReturnType<typeof run>[]) {
+    const calls: string[] = [];
+    const res = await checkAcceptance(spec, async (where) => {
+      calls.push(where);
+      const queue = where === "base" ? base : branch;
+      return queue.length > 1 ? queue.shift()! : queue[0];
+    });
+    return { res, calls };
+  }
+
+  it("a database crash on the branch run is an environment failure", async () => {
+    const { res, calls } = await play([run(1, "fail")], [run(1, crash)]);
+    expect(calls).toEqual(["base", "branch", "branch"]);
+    expect(res).toMatchObject({
+      ok: false,
+      cause: "environment",
+      reason: "environment failure: the acceptance test could not run on the work branch",
+    });
+    expect(res.text).toBe(`ACCEPTANCE-TEST: tests/a.test.ts::does the thing\n${crash}`);
+  });
+
+  it("a database crash on the base run does not count as red", async () => {
+    const { res, calls } = await play([run(1, crash)], [run(0)]);
+    expect(calls).toEqual(["base", "base"]);
+    expect(res).toMatchObject({
+      ok: false,
+      cause: "environment",
+      reason: "environment failure: the acceptance test could not run on the base source",
+    });
+  });
+
+  it("a database crash that is gone on the second try does not block", async () => {
+    const { res, calls } = await play([run(1, crash), run(1, "fail")], [run(0)]);
+    expect(calls).toEqual(["base", "base", "branch"]);
+    expect(res.ok).toBe(true);
+  });
+
+  it("a missing module on base still counts as red", async () => {
+    const tail = 'Error: Failed to resolve import "../src/new.js" from "tests/a.test.ts". Does the file exist?';
+    const { res, calls } = await play([run(1, tail)], [run(0)]);
+    expect(calls).toEqual(["base", "branch"]);
+    expect(res.ok).toBe(true);
+  });
+
+  it("a missing report with a database crash in the output is an environment failure", async () => {
+    const calls: string[] = [];
+    const res = await checkAcceptance(spec, async (where) => {
+      calls.push(where);
+      if (where === "base") return run(1, "fail");
+      throw new AcceptanceReportMissing(crash);
+    });
+    expect(calls).toEqual(["base", "branch", "branch"]);
+    expect(res).toMatchObject({ ok: false, cause: "environment" });
+    expect(res.text).toContain(crash);
+  });
 });
 
 describe("runAcceptanceTest", () => {

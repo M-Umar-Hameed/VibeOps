@@ -180,6 +180,7 @@ const ENV_PATTERNS = [
   /is not recognized as an internal or external command/i,
   /(^|[\s:])command not found\b/im,
   /Cannot find package '[^']+' imported from/,
+  /RuntimeError: Aborted\(/,
 ];
 
 export function isEnvironmentFailure(r: CheckResult): boolean {

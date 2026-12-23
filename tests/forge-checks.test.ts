@@ -333,6 +333,15 @@ describe("environment failure detection and required tools", () => {
     })).toBe(true);
   });
 
+  it("isEnvironmentFailure detects a crashed embedded database", () => {
+    expect(isEnvironmentFailure({
+      command: "npx vitest run",
+      code: 1,
+      timedOut: false,
+      tail: "RuntimeError: Aborted(). Build with -sASSERTIONS for more info.",
+    })).toBe(true);
+  });
+
   it("isEnvironmentFailure returns false for TS2307 and worker relative imports", () => {
     expect(isEnvironmentFailure({
       command: "npm run typecheck",

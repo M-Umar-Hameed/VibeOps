@@ -27,6 +27,7 @@ import { db } from "../db/client.js";
 import { eq } from "drizzle-orm";
 import { resolveChecks, runChecks, formatChecks, selectChecks, filterCheckOutputToChanged, environmentFailure, resolveRequiredTools, missingRequiredTools, resolveCheckTimeoutMs, type CheckResult } from "./checks.js";
 import { declaredFullPaths, overlappingDeclared, plannedFiles, missingPlannedFiles } from "./gate.js";
+import { isImpactOn, buildImpactBlock } from "./impact-list.js";
 import { parseAcceptanceTest, checkAcceptance, runAcceptanceTest, resolveAcceptanceRunner, withBaseSource, type AcceptanceSpec } from "./acceptance.js";
 import { type Run, type Stage, append, enterStage, recordSpawn, recordChecksSpawn, setCause, settle, bounce, setStatus, activeRuns } from "./run-state.js";
 import { track, noteAccount, modelOf, applyVerification, plannerFailure, withFailureLine } from "./run-agents.js";
@@ -319,13 +320,30 @@ export async function pipeline(
         + fenceUntrusted("branch-files", branchNames.slice(0, 50).join("\n")
           + (branchNames.length > 50 ? `\n...and ${branchNames.length - 50} more` : ""))
       : "";
+    let impactOn = false;
+    try {
+      const projectRaw = ticket.projectId ? (await getProjectSettings(ticket.projectId))["forge.impactList"] : undefined;
+      impactOn = isImpactOn(projectRaw, await getSetting("forge.impactList"));
+    } catch { impactOn = false; }
+    let impactBlock = "";
+    let impactLog = "\nforge: impact list: absent (off)\n";
+    if (impactOn) {
+      const impact = await buildImpactBlock(workdir, ticket.title, ticket.body ?? "");
+      if (impact.block) {
+        impactBlock = "\n\n" + impact.block;
+        impactLog = `\nforge: impact list: present (${impact.names} names, ${impact.files} files)\n`;
+      } else {
+        impactLog = `\nforge: impact list: absent (${impact.reason})\n`;
+      }
+    }
+    append(run, impactLog);
     const runPlanAttempt = (correction = "") => withReadOnlyView(workdir, ticket.id, "plan", "HEAD", (view) => {
       const opEv = operatorEvidence ? mirrorOperatorEvidence(operatorEvidence.dir, view, operatorEvidence.files) : [];
       const planPrompt = composePlanPrompt({
         ticket, knowledge, memory,
         skillIndex: formatSkillIndex(skillsForAgent(catalogue, agents.plan.skillAllowlist), `${ticket.title}\n${ticket.body ?? ""}`),
         operatorEvidence: opEv.length ? opEv : undefined,
-      }) + PLAN_ONLY + slmDirective + lessons + sizingClause + roleStyle("plan", styleSetting) + extra + branchClause + correction;
+      }) + impactBlock + PLAN_ONLY + slmDirective + lessons + sizingClause + roleStyle("plan", styleSetting) + extra + branchClause + correction;
       return track(actorId, ticket.id, "plan", run.agents.plan, planPrompt.length, () => runAgent(
         { ...agents.plan, projectId: ticket.projectId, ...evidenceDirs }, planPrompt, view, onData,
         (child) => recordSpawn(run, child),

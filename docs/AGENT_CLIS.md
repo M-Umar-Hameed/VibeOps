@@ -302,6 +302,7 @@ evaluated and is a feature-sized project on Windows, not a bounded change:
 
 ## Concurrency
 
+- **Impact list (trial):** `forge.impactList` set to `on` adds a list of files to the plan prompt: up to 8 code names from the ticket, each with the tracked files that contain it (`git grep`, no index, no shell). It is off by default. The project setting wins over the global one. The run output says for every plan whether the list was present, so that you can compare rejected runs with and without it.
 - **Cap setting:** `forge.maxActiveRuns` (default 3) limits simultaneous pipeline runs. Invalid or empty values fall back to the default.
 - **Council context setting:** `council.contextTokenBudget` caps the repository briefing injected into council persona prompts. Empty/`unlimited` (default) = no token cap, structural caps only; `0` = no briefing, no repo scan; `N` = briefing truncated to ~N estimated tokens, lowest-priority sections dropped first.
 - **Node_modules leak guard:** the work stage snapshots top-level `node_modules` entries before running; additions through the shared junction are reverted and fail the run. In-place nested edits are not caught (ceiling documented in code).

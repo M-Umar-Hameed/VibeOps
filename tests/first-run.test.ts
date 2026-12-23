@@ -22,12 +22,14 @@ afterEach(() => {
   fs.rmSync(tempHome, { recursive: true, force: true });
   delete process.env.VIBEOPS_RELAY_CONFIG;
   doctorImpl = () => DEFAULT_DOCTOR;
+  projectList = [];
 });
 
-// Shared test DB always has projects; first-run truth needs an empty list.
+// Shared test DB always has projects; first-run truth needs a controlled list.
+let projectList: unknown[] = [];
 vi.mock("../src/services/projects.js", async (importOriginal) => ({
   ...(await importOriginal<any>()),
-  listProjects: async () => [],
+  listProjects: async () => projectList,
 }));
 
 const DEFAULT_DOCTOR = [
@@ -73,10 +75,26 @@ test("first-run endpoint and relay/bootstrap", async () => {
   res = await app.request("/relay/bootstrap", { method: "POST", headers: h });
   expect(res.status).toBe(200);
 
-  // after relay.json exists, firstRun should be false
+  // relay.json present but no project yet: still first run
+  res = await app.request("/system/first-run", { headers: h });
+  data = await res.json();
+  expect(data.firstRun).toBe(true);
+
+  // after the first project exists, firstRun should be false
+  projectList = [{ id: "p1", key: "p1", name: "p1" }];
   res = await app.request("/system/first-run", { headers: h });
   data = await res.json();
   expect(data.firstRun).toBe(false);
+});
+
+test("first run is still true after startup has written relay.json", async () => {
+  const h = { Authorization: `Bearer ${apiKey}` };
+  // startup runs the same bootstrap writer before any project exists
+  expect((await app.request("/relay/bootstrap", { method: "POST", headers: h })).status).toBe(200);
+  expect(fs.existsSync(path.join(tempHome, "relay.json"))).toBe(true);
+
+  const res = await app.request("/system/first-run", { headers: h });
+  expect((await res.json()).firstRun).toBe(true);
 });
 
 test("relay/bootstrap adds the sdk work lane when Claude credentials exist", async () => {

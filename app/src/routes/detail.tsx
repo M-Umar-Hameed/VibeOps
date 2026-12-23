@@ -229,29 +229,8 @@ export function DetailScreen({ id }: { id: string }) {
       {/* Right Sidebar (Insights Panel) */}
       <aside className="col-span-1 lg:col-span-4 space-y-4 lg:space-y-gutter lg:sticky lg:top-0 lg:max-h-screen">
         <div className="glass-card rounded-xl p-6 space-y-6">
-          <div className="flex items-center justify-between">
-            <h3 className="font-headline-md text-headline-md text-primary-fixed-dim flex items-center gap-2">
-              <span className="material-symbols-outlined">psychology</span>
-              RAG Insights
-            </h3>
-          </div>
-
-          {/* Visual Knowledge Graph */}
-          <div className="w-full h-48 bg-black/40 rounded-lg relative overflow-hidden border border-white/5 group">
-            <div className="absolute inset-0 flex items-center justify-center pointer-events-none">
-              <div className="text-center">
-                <p className="font-code-label text-[10px] uppercase text-primary-fixed-dim animate-pulse">Analyzing Nodes...</p>
-              </div>
-            </div>
-            {/* Nodes overlay */}
-            <div className="absolute inset-0 p-4 flex flex-wrap gap-2 content-start opacity-0 group-hover:opacity-100 transition-opacity duration-500">
-              <span className="bg-primary/10 border border-primary/20 text-[9px] px-2 py-0.5 rounded-full text-primary">ticket_{t.id.substring(0,4)}</span>
-              <span className="bg-secondary/10 border border-secondary/20 text-[9px] px-2 py-0.5 rounded-full text-secondary">proj_{t.projectId}</span>
-            </div>
-          </div>
-
           {/* System Health Snapshot Panel */}
-          <div className="glass-card rounded-xl p-4 space-y-4 mt-6">
+          <div className="glass-card rounded-xl p-4 space-y-4">
             <p className="font-code-sm text-[11px] text-on-surface-variant uppercase opacity-50 flex items-center gap-2">
               <span className="material-symbols-outlined text-xs">storage</span>
               System Health Snapshot
@@ -273,15 +252,6 @@ export function DetailScreen({ id }: { id: string }) {
                 </div>
                 <div className="h-1 bg-white/5 rounded-full overflow-hidden">
                   <div className="h-full bg-secondary shadow-[0_0_8px_rgba(207,92,255,0.4)] transition-all duration-1000" style={{ width: `${metricsQ.data?.memoryUsed ?? 0}%` }}></div>
-                </div>
-              </div>
-              <div className="space-y-1">
-                <div className="flex justify-between text-[10px] font-code-label">
-                  <span>I/O WAIT</span>
-                  <span className="text-error">{metricsQ.data?.ioWait ?? "--"}ms</span>
-                </div>
-                <div className="h-1 bg-white/5 rounded-full overflow-hidden">
-                  <div className="h-full bg-error transition-all duration-1000" style={{ width: `${Math.min(100, (metricsQ.data?.ioWait ?? 0) / 10)}%` }}></div>
                 </div>
               </div>
             </div>

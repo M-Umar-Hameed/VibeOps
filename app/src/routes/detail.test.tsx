@@ -129,3 +129,12 @@ test("An unknown ticket id shows Ticket not found", async () => {
   render(<QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}><DetailScreen id="t404" /></QueryClientProvider>);
   expect(await screen.findByRole("alert")).toHaveTextContent("Ticket not found");
 });
+
+test("ticket page shows no placeholder knowledge panel", async () => {
+  render(wrap(<DetailScreen id="t1" />));
+  await waitFor(() => screen.getByText("T"));
+  expect(screen.queryByText(/RAG Insights/)).toBeNull();
+  expect(screen.queryByText(/Analyzing Nodes/)).toBeNull();
+  expect(screen.queryByText(/I\/O WAIT/)).toBeNull();
+  expect(screen.getByText(/System Health Snapshot/)).toBeInTheDocument();
+});

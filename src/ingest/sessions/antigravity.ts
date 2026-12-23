@@ -11,6 +11,11 @@ import { antigravityKey, keepNewest } from "./session-key.js";
 const SUBDIRS = ["brain", "conversations"];
 const EXTS = [".md", ".txt"];
 
+// brain/<conv>/**/*.txt are raw tool output dumps (e.g. .system_generated/steps/<n>/output.txt), not artifacts.
+export function isRawToolOutput(key: string): boolean {
+  return /^brain\/.+\.txt$/.test(key);
+}
+
 function* walkFiles(dir: string): Generator<string> {
   let entries: string[];
   try { entries = readdirSync(dir); } catch { return; }
@@ -72,6 +77,7 @@ export function makeAntigravitySource(
           const dir = join(rootDir, sub);
         if (!existsSync(dir)) continue;
         for (const path of walkFiles(dir)) {
+          if (isRawToolOutput(antigravityKey(rootDir, path))) continue;
           try {
             const st = statSync(path);
             if (st.mtimeMs < cutoff) continue;

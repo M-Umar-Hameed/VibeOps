@@ -234,8 +234,8 @@ export async function pipeline(
     const resumeSkills = selectSkills(plan, agents.review.skillAllowlist);
     if (resumeSkills.names.length) append(run, `\nforge: skills attached: ${resumeSkills.names.join(", ")}\n`);
     // No work stage ran here, so the baseline is taken fresh, just before review.
-    const resumeGuard = sentinelGuard(snapshotSensitive(resolveSensitivePaths(await getSetting("forge.sensitivePaths"))), snapshotGitControl(workdir));
-    return reviewStage(run, actorId, agents.review, workdir, sandbox, ticket, plan, report, styleSetting, config, undefined, resumeSkills.bodies, operatorEvidence, undefined, run.fastPath, resumeGuard);
+    run.settleGuard = sentinelGuard(snapshotSensitive(resolveSensitivePaths(await getSetting("forge.sensitivePaths"))), snapshotGitControl(workdir));
+    return reviewStage(run, actorId, agents.review, workdir, sandbox, ticket, plan, report, styleSetting, config, undefined, resumeSkills.bodies, operatorEvidence, undefined, run.fastPath);
   }
 
   const allComments = await listComments(ticket.id);
@@ -470,7 +470,7 @@ export async function pipeline(
   const depsBaseline = snapshotDeps(workdir, depsDirs);
   const sentinelSnaps = snapshotSensitive(resolveSensitivePaths(await getSetting("forge.sensitivePaths")));
   const gitCtl = snapshotGitControl(workdir);
-  const sentinelGuardFn = sentinelGuard(sentinelSnaps, gitCtl);
+  run.settleGuard = sentinelGuard(sentinelSnaps, gitCtl);
   const headBefore = await sandboxHeadHash(workdir, ticket.id);
   const allowCmd = parseAllowCommand(ticket.body ?? "");
   const unknownRules = allowCmd.filter((id) => !RISK_IDS.includes(id));
@@ -528,7 +528,7 @@ export async function pipeline(
       () => append(run, "\nforge: agy firewall hook installed (.agents/hooks.json, removed before commit)\n"));
     run.child = undefined;
     run.abort = undefined;
-    const tampered = sentinelGuardFn();
+    const tampered = run.settleGuard?.() ?? [];
     if (tampered.length) {
       const report =
         `\n[forge: SANDBOX-ESCAPE — the work stage wrote outside its sandbox to protected ` +
@@ -781,7 +781,7 @@ export async function pipeline(
   const report = crashed
     ? `WORKER CRASHED before finishing (${crashed}). The diff may be incomplete: check every plan step and acceptance criterion against the diff, not against the report; FAIL if any step is missing.\n\n${workReport}`
     : workReport;
-  return reviewStage(run, actorId, agents.review, workdir, sandbox, ticket, plan, report, styleSetting, config, amendments, selectSkills(plan, agents.review.skillAllowlist).bodies, operatorEvidence, acceptanceText, fastPath, sentinelGuardFn);
+  return reviewStage(run, actorId, agents.review, workdir, sandbox, ticket, plan, report, styleSetting, config, amendments, selectSkills(plan, agents.review.skillAllowlist).bodies, operatorEvidence, acceptanceText, fastPath);
 }
 
 // Known-benign SDK worker errors: matched only on the supervisor marker lines from invoke-sdk.ts, never worker text.

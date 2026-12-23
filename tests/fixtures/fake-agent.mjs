@@ -236,8 +236,8 @@ if (process.env.FAKE_WRITE_PATH && mode === "work") {
   writeFileSync(p, "edited by fake agent\n");
 }
 // Reproduction of the live incident: a work agent writing an ABSOLUTE path
-// outside its sandbox cwd (e.g. over the installed server.mjs).
-if (process.env.FAKE_WRITE_ABS && mode === "work") {
+// outside its sandbox cwd (e.g. over the installed server.mjs). FAKE_WRITE_ABS_STAGE moves the write to another stage.
+if (process.env.FAKE_WRITE_ABS && mode.startsWith(process.env.FAKE_WRITE_ABS_STAGE ?? "work")) {
   writeFileSync(process.env.FAKE_WRITE_ABS, "escaped build by fake agent\n");
 }
 // Write through the shared node_modules link back to the base repo.

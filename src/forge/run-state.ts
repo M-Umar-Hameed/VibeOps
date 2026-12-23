@@ -61,6 +61,7 @@ export type Run = {
   child?: ChildProcess; // the in-flight agent CLI for the current stage, if any
   checksChild?: ChildProcess; // the concurrently-running checks command, if any
   abort?: () => void;   // in-loop sdk lane's AbortController.abort, if any
+  settleGuard?: () => string[]; // sentinel re-check; settle() runs it, so no exit can skip it
   stopped: boolean;
   stopCause?: string;
   done: Promise<void>;
@@ -69,11 +70,11 @@ export type Run = {
 
 export const runs = new Map<string, Run>();
 
-export type RunSummary = Omit<Run, "output" | "child" | "checksChild" | "abort" | "stopped" | "stopCause" | "done" | "persisted" | "pid" | "logPath" | "runToken" | "procStartedAt" | "lastLogSize" | "lastActivityAt" | "lastCpuMs" | "lastWorktreeFp" | "lastTranscriptSize" | "lastTranscriptMtimeMs" | "stallReason" | "declared">;
+export type RunSummary = Omit<Run, "output" | "child" | "checksChild" | "abort" | "settleGuard" | "stopped" | "stopCause" | "done" | "persisted" | "pid" | "logPath" | "runToken" | "procStartedAt" | "lastLogSize" | "lastActivityAt" | "lastCpuMs" | "lastWorktreeFp" | "lastTranscriptSize" | "lastTranscriptMtimeMs" | "stallReason" | "declared">;
 
 export function summarize(r: Run): RunSummary {
-  const { output, child, checksChild, abort, stopped, stopCause, done, persisted, pid, logPath, runToken, procStartedAt, lastLogSize, lastActivityAt, lastCpuMs, lastWorktreeFp, lastTranscriptSize, lastTranscriptMtimeMs, stallReason, declared, ...rest } = r;
-  void output; void child; void checksChild; void abort; void stopped; void stopCause; void done; void persisted; void pid; void logPath; void runToken; void procStartedAt; void lastLogSize; void lastActivityAt; void lastCpuMs; void lastWorktreeFp; void lastTranscriptSize; void lastTranscriptMtimeMs; void stallReason; void declared;
+  const { output, child, checksChild, abort, settleGuard, stopped, stopCause, done, persisted, pid, logPath, runToken, procStartedAt, lastLogSize, lastActivityAt, lastCpuMs, lastWorktreeFp, lastTranscriptSize, lastTranscriptMtimeMs, stallReason, declared, ...rest } = r;
+  void output; void child; void checksChild; void abort; void settleGuard; void stopped; void stopCause; void done; void persisted; void pid; void logPath; void runToken; void procStartedAt; void lastLogSize; void lastActivityAt; void lastCpuMs; void lastWorktreeFp; void lastTranscriptSize; void lastTranscriptMtimeMs; void stallReason; void declared;
   return rest;
 }
 
@@ -147,6 +148,12 @@ export function setCause(run: Run, cause: string, detail?: string): void {
 
 export function settle(run: Run, status: Status): void {
   if (run.finishedAt) return; // first settle wins; a later stall/tail settle must never override
+  const tampered = run.settleGuard?.() ?? [];
+  if (tampered.length) {
+    append(run, `\n[forge: SANDBOX-ESCAPE - changed while the run was active; each was restored and the run is failed]\n${tampered.map((p) => `  - ${p}`).join("\n")}\n`);
+    setCause(run, "sandbox_escape", "sandbox escape: changed while the run was active");
+    status = "failed";
+  }
   run.status = status;
   run.finishedAt = new Date().toISOString();
   emitEvent("run.settled", { runId: run.id, ticketId: run.ticketId, status });

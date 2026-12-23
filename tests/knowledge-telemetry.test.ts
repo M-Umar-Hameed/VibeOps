@@ -69,4 +69,33 @@ describe("knowledge retrieval telemetry", () => {
     expect(vaultKind).toBeDefined();
     expect(vaultKind!.hits).toBeGreaterThanOrEqual(1);
   });
+
+  it("reports documents, chunks and newest time per source kind", async () => {
+    const before = (await getKnowledgeUsage()).bySource.find(s => s.kind === "vault");
+    const docsBefore = before?.documents ?? 0;
+    const chunksBefore = before?.chunks ?? 0;
+
+    await upsertVaultFile(`global/test-${randomUUID()}.md`, `source kind content ${randomUUID()}`, getEmbedder());
+
+    const after = (await getKnowledgeUsage()).bySource.find(s => s.kind === "vault");
+    expect(after).toBeDefined();
+    expect(after!.documents).toBe(docsBefore + 1);
+    expect(after!.chunks).toBeGreaterThan(chunksBefore);
+    expect(after!.chunks).toBeGreaterThanOrEqual(after!.documents);
+    expect(after!.newest).not.toBeNull();
+    expect(Number.isNaN(Date.parse(after!.newest!))).toBe(false);
+  });
+
+  it("counts searches with zero hits", async () => {
+    const callerId = `test-caller-zero-${randomUUID()}`;
+    const before = (await getKnowledgeUsage()).zeroHitSearches;
+
+    try {
+      await db.insert(knowledgeQueryLogs).values({ caller: callerId, hitCount: 0, hitKinds: [] });
+      const after = (await getKnowledgeUsage()).zeroHitSearches;
+      expect(after).toBe(before + 1);
+    } finally {
+      await db.delete(knowledgeQueryLogs).where(eq(knowledgeQueryLogs.caller, callerId));
+    }
+  });
 });

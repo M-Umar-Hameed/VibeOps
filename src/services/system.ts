@@ -1,6 +1,6 @@
 import os from "os";
 import { db } from "../db/client.js";
-import { aiUsageLogs, agentSessions, tickets, knowledgeQueryLogs } from "../db/schema.js";
+import { aiUsageLogs, agentSessions, tickets, knowledgeQueryLogs, embeddings } from "../db/schema.js";
 import { sql, eq, isNotNull, desc } from "drizzle-orm";
 
 import { getEmbedder } from "../knowledge/embedder.js";
@@ -173,5 +173,29 @@ export async function getKnowledgeUsage() {
     from knowledge_query_logs, jsonb_array_elements_text(hit_kinds) as kind
     group by kind order by hits desc`);
   const kindRows = (Array.isArray(kindRes) ? kindRes : (kindRes as { rows: unknown[] }).rows) as any[];
-  return { byCaller, byKind: kindRows.map((r: any) => ({ kind: r.kind, hits: Number(r.hits) })) };
+
+  const bySource = await db.select({
+    kind: embeddings.sourceKind,
+    documents: sql<number>`cast(count(distinct ${embeddings.sourceRef}) as integer)`,
+    chunks: sql<number>`cast(count(*) as integer)`,
+    newest: sql<string | null>`max(${embeddings.createdAt})`,
+  }).from(embeddings).groupBy(embeddings.sourceKind);
+
+  const [searchTotals] = await db.select({
+    totalSearches: sql<number>`cast(count(*) as integer)`,
+    zeroHitSearches: sql<number>`cast(count(*) filter (where ${knowledgeQueryLogs.hitCount} = 0) as integer)`,
+  }).from(knowledgeQueryLogs);
+
+  return {
+    byCaller,
+    byKind: kindRows.map((r: any) => ({ kind: r.kind, hits: Number(r.hits) })),
+    bySource: bySource.map((r) => ({
+      kind: r.kind,
+      documents: Number(r.documents),
+      chunks: Number(r.chunks),
+      newest: r.newest == null ? null : new Date(r.newest).toISOString(),
+    })),
+    totalSearches: Number(searchTotals.totalSearches),
+    zeroHitSearches: Number(searchTotals.zeroHitSearches),
+  };
 }

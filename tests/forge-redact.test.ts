@@ -1,4 +1,6 @@
 import { describe, it, expect } from "vitest";
+import { execFileSync } from "node:child_process";
+import { readFileSync } from "node:fs";
 import { and, eq } from "drizzle-orm";
 import { redactSecrets, findSecrets, registerEnvSecrets } from "../src/forge/redact.js";
 import { db } from "../src/db/client.js";
@@ -94,7 +96,24 @@ const VENDOR_KEYS: Array<[string, string, string]> = [
   ["API_KEY=", "API_KEY=" + "k8Hn2vQ4xL9s", "k8Hn2vQ4xL9s"],
   ["X_TOKEN=", "X_TOKEN=" + "k8Hn2vQ4xL9s", "k8Hn2vQ4xL9s"],
   ["Y_SECRET=", "Y_SECRET=" + "k8Hn2vQ4xL9s", "k8Hn2vQ4xL9s"],
+  ["slack xoxa-", "xoxa-" + "1234567890-abcdefghij", "xoxa-" + "1234567890-abcdefghij"],
+  ["slack xoxs-", "xoxs-" + "1234567890-abcdefghij", "xoxs-" + "1234567890-abcdefghij"],
+  ["stripe sk_test_", "sk_test_" + "4eC39HqLyjWDarjtT1zdp7dc", "sk_test_" + "4eC39HqLyjWDarjtT1zdp7dc"],
+  ["redis url, no user", "redis://:" + "hunter2pass" + "@cache.example.com:6379/0", "hunter2pass"],
+  ["DB_PASSWORD dotted value", "DB_PASSWORD=" + "hunter2.hunter2", "hunter2.hunter2"],
+  ["yaml password", "password: " + "hunter2hunter2", "hunter2hunter2"],
+  ["lower db_password", "db_password=" + "hunter2hunter2", "hunter2hunter2"],
+  ["bare PASSWORD", "PASSWORD=" + "hunter2hunter2", "hunter2hunter2"],
+  ["json password", '{"password":"' + "hunter2hunter2" + '"}', "hunter2hunter2"],
 ];
+// Tracked files that the master patterns (sk-, pa-, Bearer, KEY_FIELD) already hit. Filled from the measured run.
+const KNOWN = new Set<string>([
+  "docs/superpowers/plans/2026-07-14-agent-forge.md",
+  "docs/superpowers/specs/2026-07-11-standalone-v1-pglite-bootstrap-design.md",
+  "docs/superpowers/specs/2026-07-13-agent-relay-design.md",
+  "docs/superpowers/specs/2026-07-14-agent-forge-design.md",
+]);
+const BINARY = /\.(png|jpe?g|gif|ico|webp|woff2?|ttf|eot|pdf|zip|gz|tgz|wasm|sqlite|db)$/i;
 
 describe("vendor key formats", () => {
   it("redacts common vendor key formats", () => {
@@ -125,6 +144,12 @@ describe("vendor key formats", () => {
       "https://user@host",
       "http://example.com:8080/x",
       "PASSWORD=process.env.PW",
+      "postgres://tickets:tickets@localhost:5433/tickets",
+      'STORAGE_KEY = "vibeops-theme-v2"',
+      "const PRIMARY_KEY = tickets_id_pkey_1",
+      'T_TOKEN = "test-token"',
+      "APP_KEY = getKey(1)",
+      "MAX_TOKEN = 40960000",
     ];
     for (const s of clean) {
       expect(redactSecrets(s), s).toBe(s);
@@ -150,5 +175,23 @@ describe("vendor key formats", () => {
       .where(and(eq(embeddings.sourceKind, "note"), eq(embeddings.sourceRef, note.id)));
     expect(rows.length).toBeGreaterThan(0);
     expect(rows.map((r) => r.content).join("\n")).not.toContain(token);
+  });
+
+  it("tracked files of this repo hold no false positives", () => {
+    const files = execFileSync("git", ["ls-files"], { encoding: "utf8" }).split("\n").filter(Boolean);
+    const scanned = files.filter((f) => !BINARY.test(f) && !f.startsWith("tests/") && !KNOWN.has(f)
+      && (f.startsWith("src/") || f.startsWith("scripts/") || f.startsWith("docs/") || !f.includes("/")));
+    const hits: string[] = [];
+    for (const f of scanned) {
+      const found = findSecrets(readFileSync(f, "utf8"));
+      if (found.length) hits.push(`${f}: ${found.join(" | ")}`);
+    }
+    expect(hits).toEqual([]);
+  });
+
+  it("long lines stay fast", () => {
+    const t0 = Date.now();
+    redactSecrets("A_KEY=".repeat(40000));
+    expect(Date.now() - t0).toBeLessThan(2000);
   });
 });

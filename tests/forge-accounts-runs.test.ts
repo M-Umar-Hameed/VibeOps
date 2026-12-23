@@ -66,7 +66,7 @@ describe("forge run records the subscription account", () => {
     expect(getRunOutput(runId, 0)?.status).toBe("passed");
     const [row] = await db.select().from(forgeRuns).where(eq(forgeRuns.id, runId));
     expect(row.accounts).toEqual({ plan: "main", work: "main", review: "main" });
-  }, 30_000);
+  });
 
   it("leaves accounts null for a lane without accounts", async () => {
     const { actorId, ticket } = await seedTicket("acct none");
@@ -74,7 +74,7 @@ describe("forge run records the subscription account", () => {
     await awaitRun(runId);
     const [row] = await db.select().from(forgeRuns).where(eq(forgeRuns.id, runId));
     expect(row.accounts).toBeNull();
-  }, 30_000);
+  });
 });
 
 describe("forge usage-limit failover", () => {
@@ -148,7 +148,7 @@ describe("forge usage-limit failover", () => {
     expect(rows[0].status).toBe("failed");
     const chunk = getRunOutput(runId, 0)?.chunk;
     expect(chunk).toContain(`earliest reset ${bUntil.toISOString()}`);
-  }, 30_000);
+  });
 
   it("lane without accounts not retried", async () => {
     const { actorId, ticket } = await seedTicket("no accounts");
@@ -160,5 +160,5 @@ describe("forge usage-limit failover", () => {
     expect(rows.length).toBe(1);
     expect(getRunOutput(runId, 0)?.chunk).toContain("usage limit");
     expect(getRunOutput(runId, 0)?.chunk).not.toContain("continuing on");
-  }, 30_000);
+  });
 });

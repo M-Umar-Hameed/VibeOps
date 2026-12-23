@@ -632,5 +632,5 @@ describe("forge pipeline agent invocations", () => {
     // shortly after awaitRun resolved. Give it room to show up before asserting.
     await new Promise((r) => setTimeout(r, 300));
     expect(readFileSync(counterFile, "utf-8")).toBe("3");
-  }, 15_000);
+  });
 });

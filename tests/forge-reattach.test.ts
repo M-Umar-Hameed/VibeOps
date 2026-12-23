@@ -108,7 +108,7 @@ describe("forge boot reattach", () => {
     await awaitRun(id);
     const [settled] = await db.select().from(forgeRuns).where(eq(forgeRuns.id, id));
     expect(settled.status).toBe("interrupted");
-  }, 15000);
+  });
 
   it("dead pid: marked interrupted, exactly as today", async () => {
     const pid = sleeper();

@@ -6,7 +6,7 @@ import { createActor } from "../src/services/actors.js";
 import { saveNote, updateNote, deleteNote, listNotes, getNote, sweepUnindexedNotes } from "../src/services/notes.js";
 import { searchKnowledge, getKnowledgeSource } from "../src/services/knowledge.js";
 import { FakeEmbedder, type Embedder } from "../src/knowledge/embedder.js";
-import { StaleVersionError, NotFoundError } from "../src/services/errors.js";
+import { ForbiddenError, StaleVersionError, NotFoundError } from "../src/services/errors.js";
 
 const emb = new FakeEmbedder(1024);
 const uniq = () => `ws-${Date.now()}-${Math.random().toString(36).slice(2)}`;
@@ -105,5 +105,75 @@ describe("notes workspace", () => {
 
     const [row] = await db.select().from(notes).where(eq(notes.id, note.id)).limit(1);
     expect(row?.deletedAt).not.toBeNull();
+  });
+
+  it("a member cannot update, delete or supersede an owner note", async () => {
+    const { actor: owner } = await createActor({ name: uniq(), kind: "human", role: "admin" });
+    const { actor: member } = await createActor({ name: uniq(), kind: "human" });
+    const note = await saveNote(owner.id, { body: `owner rule ${uniq()}`, scope: "global" }, emb);
+    expect(note.provenance).toBe("owner");
+
+    const replacementBody = `replacement ${uniq()}`;
+    await expect(updateNote(member.id, note.id, 1, { body: "rewritten" }, emb)).rejects.toBeInstanceOf(ForbiddenError);
+    await expect(deleteNote(member.id, note.id, 1)).rejects.toBeInstanceOf(ForbiddenError);
+    await expect(
+      saveNote(member.id, { body: replacementBody, scope: "global", supersedesId: note.id }, emb),
+    ).rejects.toBeInstanceOf(ForbiddenError);
+
+    const after = await getNote(note.id);
+    expect(after.version).toBe(1);
+    expect(after.status).toBe("active");
+    expect(after.deletedAt).toBeNull();
+    expect(after.body).toBe(note.body);
+    const created = await db.select().from(notes).where(eq(notes.body, replacementBody));
+    expect(created).toHaveLength(0);
+  });
+
+  it("a member can still edit a note written by an agent", async () => {
+    const { actor: agent } = await createActor({ name: uniq(), kind: "agent" });
+    const { actor: member } = await createActor({ name: uniq(), kind: "human" });
+    const note = await saveNote(agent.id, { body: uniq(), scope: "global" }, emb);
+    expect(note.provenance).toBe("agent");
+
+    const updated = await updateNote(member.id, note.id, 1, { body: `member edit ${uniq()}` }, emb);
+    expect(updated.version).toBe(2);
+    await deleteNote(member.id, note.id, 2);
+    await expect(getNote(note.id)).rejects.toBeInstanceOf(NotFoundError);
+  });
+
+  it("an admin can edit every note", async () => {
+    const { actor: admin } = await createActor({ name: uniq(), kind: "human", role: "admin" });
+    const { actor: agent } = await createActor({ name: uniq(), kind: "agent" });
+    const ownerNote = await saveNote(admin.id, { body: uniq(), scope: "global" }, emb);
+    const agentNote = await saveNote(agent.id, { body: uniq(), scope: "global" }, emb);
+    const autoNote = await saveNote(agent.id, { body: uniq(), scope: "global", source: "auto" }, emb);
+
+    for (const n of [ownerNote, agentNote, autoNote]) {
+      expect((await updateNote(admin.id, n.id, 1, { body: uniq() }, emb)).version).toBe(2);
+    }
+
+    const replacement = await saveNote(admin.id, { body: uniq(), scope: "global", supersedesId: ownerNote.id }, emb);
+    expect((await getNote(ownerNote.id)).status).toBe("superseded");
+    expect(replacement.version).toBe(1);
+
+    await deleteNote(admin.id, ownerNote.id, 3);
+    await deleteNote(admin.id, agentNote.id, 2);
+    await deleteNote(admin.id, autoNote.id, 2);
+    await expect(getNote(ownerNote.id)).rejects.toBeInstanceOf(NotFoundError);
+  });
+
+  it("a human member can still update, replace and delete the note they wrote", async () => {
+    const { actor: member } = await createActor({ name: uniq(), kind: "human" });
+    const note = await saveNote(member.id, { body: uniq(), scope: "global" }, emb);
+    expect(note.provenance).toBe("owner");
+
+    const updated = await updateNote(member.id, note.id, 1, { body: uniq() }, emb);
+    expect(updated.version).toBe(2);
+
+    const replacement = await saveNote(member.id, { body: uniq(), scope: "global", supersedesId: note.id }, emb);
+    expect((await getNote(note.id)).status).toBe("superseded");
+
+    await deleteNote(member.id, replacement.id, 1);
+    await expect(getNote(replacement.id)).rejects.toBeInstanceOf(NotFoundError);
   });
 });

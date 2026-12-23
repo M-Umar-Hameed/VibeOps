@@ -1,7 +1,7 @@
 import { and, desc, eq, isNull } from "drizzle-orm";
 import { db } from "../db/client.js";
 import { notes, events, tickets, projects, embeddings, actors, type Note } from "../db/schema.js";
-import { NotFoundError, StaleVersionError, ValidationError } from "./errors.js";
+import { ForbiddenError, NotFoundError, StaleVersionError, ValidationError } from "./errors.js";
 import { insertNoteEmbedding, type Provenance } from "./knowledge.js";
 import { getEmbedder, type Embedder } from "../knowledge/embedder.js";
 export { noteIndexText } from "./note-index-text.js";
@@ -16,9 +16,18 @@ const NOTE_KINDS: readonly NoteKind[] = ["note", "decision", "rule", "handoff"];
 export const NOTE_BODY_MAX = 64_000;
 export const NOTE_TITLE_MAX = 500;
 
+type Executor = typeof db | Parameters<Parameters<typeof db.transaction>[0]>[0];
+
 function assertNoteSize(body: unknown, title: unknown): void {
   if (typeof body === "string" && body.length > NOTE_BODY_MAX) throw new ValidationError(`body exceeds ${NOTE_BODY_MAX} characters`);
   if (typeof title === "string" && title.length > NOTE_TITLE_MAX) throw new ValidationError(`title exceeds ${NOTE_TITLE_MAX} characters`);
+}
+
+// An owner-written note may be changed by its author or an admin; other members save a new note instead.
+async function assertMayChange(tx: Executor, actorId: string, note: Note): Promise<void> {
+  if (note.provenance !== "owner" || note.actorId === actorId) return;
+  const [actor] = await tx.select({ role: actors.role }).from(actors).where(eq(actors.id, actorId)).limit(1);
+  if (actor?.role !== "admin") throw new ForbiddenError("only the owner can change this note; save a new note instead");
 }
 
 export async function saveNote(
@@ -46,6 +55,7 @@ export async function saveNote(
     if (input.supersedesId) {
       const [old] = await tx.select().from(notes).where(and(eq(notes.id, input.supersedesId), isNull(notes.deletedAt))).limit(1);
       if (old) {
+        await assertMayChange(tx, actorId, old);
         await tx.update(notes)
           .set({ status: "superseded", version: old.version + 1 })
           .where(and(eq(notes.id, old.id), eq(notes.version, old.version)));
@@ -109,6 +119,7 @@ export async function updateNote(
   const note = await db.transaction(async (tx) => {
     const [current] = await tx.select().from(notes).where(eq(notes.id, id)).limit(1);
     if (!current || current.deletedAt) throw new NotFoundError(`note ${id}`);
+    await assertMayChange(tx, actorId, current);
     if (current.version !== expectedVersion) throw new StaleVersionError(expectedVersion, current.version);
 
     const ALLOWED = ["title", "body", "kind", "domain", "rationale", "status", "confidence"] as const;
@@ -157,6 +168,7 @@ export async function deleteNote(actorId: string, id: string, expectedVersion: n
   await db.transaction(async (tx) => {
     const [current] = await tx.select().from(notes).where(eq(notes.id, id)).limit(1);
     if (!current || current.deletedAt) throw new NotFoundError(`note ${id}`);
+    await assertMayChange(tx, actorId, current);
     if (current.version !== expectedVersion) throw new StaleVersionError(expectedVersion, current.version);
     const [updated] = await tx.update(notes)
       .set({ deletedAt: new Date(), version: current.version + 1 })

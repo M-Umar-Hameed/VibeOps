@@ -8,7 +8,7 @@ import { composePlanPrompt, composeWorkPrompt, fenceUntrusted, parseVerdict, typ
 import { loadWall, agyFirewallHookCommand } from "../relay/wall.js";
 import { withAgyHook } from "./agy-hook.js";
 import { listSkills, formatSkillIndex, formatSkillBodies, parseOperatorSkills, parsePlanSkills, parseSkillAllowlist, skillsForAgent, type SkillMeta } from "./skills.js";
-import { agentTimeoutMs, type AgentResult } from "../relay/invoke.js";
+import { agentTimeoutMs, killTree, type AgentResult } from "../relay/invoke.js";
 import { runAgent } from "../relay/dispatch.js";
 import { redactSecrets } from "./redact.js";
 import { ensureSandbox, forgeCommit, sandboxDiffNamesNoRenames, sandboxExists, snapshotDeps, emptyDepsDirs, detectDepsLeak, withReadOnlyView, resolveDepsDirs, resolveFrontendDeps, listExportOutputs, attachmentsDir, EVIDENCE_MAX_BYTES, stageOperatorEvidence, mirrorOperatorEvidence, OPERATOR_EVIDENCE_MAX_FILES, OPERATOR_EVIDENCE_MAX_TOTAL, sandboxHeadHash, sandboxHeadCommitTime, hasCommitsToPromote, syncSandboxWithBase, sandboxDiffNames } from "./sandbox.js";
@@ -27,7 +27,7 @@ import { type Ticket } from "../db/schema.js";
 import { resolveChecks, runChecks, formatChecks, selectChecks, filterCheckOutputToChanged, environmentFailure, resolveRequiredTools, missingRequiredTools, resolveCheckTimeoutMs, type CheckResult } from "./checks.js";
 import { declaredFullPaths, overlappingDeclared, plannedFiles, missingPlannedFiles } from "./gate.js";
 import { parseAcceptanceTest, checkAcceptance, runAcceptanceTest, withBaseSource, type AcceptanceSpec } from "./acceptance.js";
-import { type Run, type Stage, append, enterStage, recordSpawn, setCause, settle, bounce, setStatus, activeRuns } from "./run-state.js";
+import { type Run, type Stage, append, enterStage, recordSpawn, recordChecksSpawn, setCause, settle, bounce, setStatus, activeRuns } from "./run-state.js";
 import { track, noteAccount, modelOf, applyVerification, plannerFailure } from "./run-agents.js";
 import { knowledgeQuery, getKnowledgeSafe, getMemorySafe } from "./run-knowledge.js";
 import { reviewStage, baseSyncLine, acquireCheckSlot, releaseCheckSlot, type OperatorEvidence } from "./review-stage.js";
@@ -711,8 +711,17 @@ export async function pipeline(
       const preTimeoutMs = resolveCheckTimeoutMs(await getSetting(`forge.checkTimeoutMs.${ticket.projectId}`), await getSetting("forge.checkTimeoutMs"));
       let results: CheckResult[] = [];
       if (await acquireCheckSlot(run)) {
-        try { results = await runChecks(preChecks, sandbox, preTimeoutMs); } finally { releaseCheckSlot(); }
+        try {
+          results = await runChecks(preChecks, sandbox, preTimeoutMs, (child) => {
+            recordChecksSpawn(run, child);
+            if (run.stopped) void killTree(child);
+          });
+        } finally {
+          run.checksChild = undefined;
+          releaseCheckSlot();
+        }
       }
+      if (await settleIfInterrupted("WIP")) return;
       const failed = results.filter((r) => r.code !== 0);
       if (failed.length > 0) {
         const timedOut = failed.filter((r) => r.timedOut);

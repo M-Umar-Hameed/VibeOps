@@ -4,7 +4,7 @@ import { mkdtempSync, writeFileSync, existsSync, rmSync, mkdirSync, readFileSync
 import { tmpdir, homedir } from "node:os";
 import { dirname, join, basename } from "node:path";
 import { fileURLToPath } from "node:url";
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawn, type ChildProcess } from "node:child_process";
 import { eq } from "drizzle-orm";
 import {
   startPipeline,
@@ -787,6 +787,38 @@ describe("forge run manager", () => {
       expect(out).not.toContain("skipping worker retry");
     });
     spy.mockRestore();
+  });
+
+  it("stopping during the pre-review check ends the check and starts no repair round", async () => {
+    const state: { child?: ChildProcess } = {};
+    const spy = vi.spyOn(checksMod, "runChecks").mockImplementation(async (cmds, _cwd, _t, onSpawn) => {
+      const c = spawn(process.execPath, ["-e", "setInterval(()=>{},1000)"]);
+      state.child = c;
+      onSpawn?.(c);
+      await new Promise((r) => c.once("exit", r));
+      return cmds.map((command) => ({ command, code: 1, timedOut: false, tail: "killed" }));
+    });
+    const { actorId, ticket } = await seedTicket("Pre-review stop");
+    try {
+      await withSettings({ "forge.preReviewCheck": "true", "forge.checks": JSON.stringify(["chk-a"]) }, async () => {
+        setScript("plan,work,review-pass", true);
+        const { runId } = await startPipeline(actorId, relayConfig(), {
+          ticketId: ticket.id, planAgent: "fake", workAgent: "fake", reviewAgent: "fake",
+        });
+        while (!state.child) await new Promise((r) => setTimeout(r, 20));
+        expect(await stopRun(runId)).toBe(true);
+        await awaitRun(runId);
+
+        const child = state.child as ChildProcess;
+        expect(child.exitCode !== null || child.signalCode !== null).toBe(true);
+        const out = getRunOutput(runId, 0)?.chunk ?? "";
+        expect(out).not.toContain("(pre-review fix)");
+        expect(getRunOutput(runId, 0)?.status).toBe("stopped");
+      });
+    } finally {
+      state.child?.kill();
+      spy.mockRestore();
+    }
   });
 
   it("check timeout setting resolution", async () => {

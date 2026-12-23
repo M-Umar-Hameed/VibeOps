@@ -97,8 +97,37 @@ describe("forge checks", () => {
     }
   });
 
+  it("a check does not see provider keys from the server environment", async () => {
+    const saved = process.env.EXAMPLE_API_KEY;
+    const fake = "fake-" + "provider-key-value";
+    process.env.EXAMPLE_API_KEY = fake;
+    const tmp = mkdtempSync(join(tmpdir(), "forge-checks-env-"));
+    try {
+      const [r] = await runChecks([`node -e "console.log('k=[' + (process.env.EXAMPLE_API_KEY ?? '') + ']')"`], tmp);
+      expect(r.tail).toContain("k=[]");
+      expect(r.tail).not.toContain(fake);
+    } finally {
+      if (saved === undefined) delete process.env.EXAMPLE_API_KEY; else process.env.EXAMPLE_API_KEY = saved;
+      rmSync(tmp, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
+    }
+  });
+
+  it("a check still gets PATH and ordinary variables", async () => {
+    const saved = process.env.EXAMPLE_PLAIN_VAR;
+    process.env.EXAMPLE_PLAIN_VAR = "plain-ok";
+    const tmp = mkdtempSync(join(tmpdir(), "forge-checks-env-"));
+    try {
+      const [r] = await runChecks([`node -e "console.log('p=' + (process.env.PATH ? 'set' : 'unset') + ' v=' + process.env.EXAMPLE_PLAIN_VAR)"`], tmp);
+      expect(r.tail).toContain("p=set");
+      expect(r.tail).toContain("v=plain-ok");
+    } finally {
+      if (saved === undefined) delete process.env.EXAMPLE_PLAIN_VAR; else process.env.EXAMPLE_PLAIN_VAR = saved;
+      rmSync(tmp, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
+    }
+  });
+
   it.each([
-    ["passes", `node -e "require('fs').writeFileSync(process.env.VIBEOPS_HOME + '/db', 'x')"`, 0, undefined],
+    ["passes",`node -e "require('fs').writeFileSync(process.env.VIBEOPS_HOME + '/db', 'x')"`, 0, undefined],
     ["fails", `node -e "require('fs').writeFileSync(process.env.VIBEOPS_HOME + '/db', 'x'); process.exit(3)"`, 3, undefined],
     ["times out", `node "${join(__dirname, "fixtures", "check-hang.mjs")}"`, 1, 500],
   ])("runChecks removes the throwaway home of a check that %s", async (_name, command, code, timeoutMs) => {

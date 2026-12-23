@@ -9,7 +9,7 @@ const KEY_FIELD = /("(?:apiKey|api_key|token|secret)"\s*:\s*")[^"]+(")/gi;
 // at spawn/config load. Values under 4 chars are skipped: masking "1" would shred output.
 // ponytail: process-global, capped at 256 (oldest dropped) since every run adds a
 // fresh VIBEOPS_RUN_TOKEN; a long-lived process forgets old run tokens first.
-const SECRET_ENV_NAME = /_(PASSWORD|TOKEN|SECRET|KEY)$/;
+export const SECRET_ENV_NAME = /_(PASSWORD|TOKEN|SECRET|KEY)$/;
 const ENV_CAP = 256;
 const envValues = new Set<string>();
 

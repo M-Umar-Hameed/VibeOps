@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import { isAbsolute, join, normalize } from "node:path";
 import { killTree, dropTestHome } from "../relay/invoke.js";
 import { matchAny } from "./policy.js";
+import { SECRET_ENV_NAME } from "./redact.js";
 
 export type CheckResult = { command: string; code: number; tail: string; timedOut: boolean };
 export type ScopedCheck = { cmd: string; paths: string[] };
@@ -67,7 +68,8 @@ function runOne(
   return new Promise<CheckResult>((resolve) => {
     // shell:true — commands are operator-authored strings like "npm run typecheck".
     // A check runs project tests; it must never reach the server's own home or database.
-    const { DATABASE_URL: _db, ...serverEnv } = process.env;
+    // Server secrets (*_PASSWORD/_TOKEN/_SECRET/_KEY) never reach checks; a check command that needs one sets it itself.
+    const serverEnv = Object.fromEntries(Object.entries(process.env).filter(([k]) => k !== "DATABASE_URL" && !SECRET_ENV_NAME.test(k)));
     const env = { ...serverEnv, VIBEOPS_HOME: home, VIBEOPS_TEST_EMBEDDED: process.env.VIBEOPS_TEST_EMBEDDED ?? "1" };
     const child = spawn(command, { cwd, env, shell: true, stdio: ["ignore", "pipe", "pipe"], windowsHide: true });
     onSpawn?.(child);

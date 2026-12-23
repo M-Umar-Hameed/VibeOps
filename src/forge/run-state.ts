@@ -168,14 +168,19 @@ export function settle(run: Run, status: Status): void {
 
 async function harvestRunLessons(run: Run, status: Status): Promise<void> {
   if (status !== "rejected" && status !== "failed") return;
+  // Lessons are written as the first live admin and only an admin review is harvested,
+  // the same trust rule as lastReview in run-pipeline.ts: a member's text must not
+  // become a lesson, and a member-authored note would be invisible to the admin-only reader.
+  const actorsList = await listActors();
+  const admin = actorsList.find((a) => a.role === "admin" && !a.revoked);
+  if (!admin) return;
+  const admins = new Set(actorsList.filter((a) => a.role === "admin").map((a) => a.id));
   const comments = await listComments(run.ticketId);
-  const lastReview = [...comments].reverse().find((c) => c.kind === "review");
+  const lastReview = [...comments].reverse().find((c) => c.kind === "review" && admins.has(c.authorId));
   const reviewBody = lastReview?.body ?? "";
   if (!reviewBody.includes("VERDICT: FAIL") && !reviewBody.includes("Critical:")) return;
   const ticket = await getTicket(run.ticketId);
-  const actorsList = await listActors();
-  const actorId = actorsList[0]?.id;
-  if (!actorId) return;
+  const actorId = admin.id;
   const checkIdx = [
     reviewBody.indexOf("[forge: check(s) failed"),
     reviewBody.indexOf("[forge: check(s) timed out"),

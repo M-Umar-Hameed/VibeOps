@@ -1,4 +1,4 @@
-import { and, desc, eq, isNull } from "drizzle-orm";
+import { and, desc, eq, inArray, isNull } from "drizzle-orm";
 import { db } from "../db/client.js";
 import { notes, events, tickets, projects, embeddings, actors, type Note } from "../db/schema.js";
 import { ForbiddenError, NotFoundError, StaleVersionError, ValidationError } from "./errors.js";
@@ -182,12 +182,14 @@ export async function deleteNote(actorId: string, id: string, expectedVersion: n
 }
 
 export async function listNotes(
-  filter: { scope?: "global" | "project" | "ticket"; refId?: string; title?: string; limit?: number } = {},
+  filter: { scope?: "global" | "project" | "ticket"; refId?: string; title?: string; actorIds?: string[]; limit?: number } = {},
 ): Promise<Note[]> {
+  if (filter.actorIds && !filter.actorIds.length) return [];
   const conds = [isNull(notes.deletedAt)];
   if (filter.scope) conds.push(eq(notes.scope, filter.scope));
   if (filter.refId) conds.push(eq(notes.refId, filter.refId));
   if (filter.title) conds.push(eq(notes.title, filter.title));
+  if (filter.actorIds) conds.push(inArray(notes.actorId, filter.actorIds));
   return db.select().from(notes).where(and(...conds))
     .orderBy(desc(notes.createdAt)).limit(filter.limit ?? 50);
 }

@@ -3204,6 +3204,8 @@ describe("protected paths named in the plan", () => {
     process.env.FAKE_CWD_OUT = cwdOut;
   });
   afterEach(() => {
+    delete process.env.FAKE_PROMPT_OUT;
+    delete process.env.FAKE_PROMPT_MODE;
     delete process.env.FAKE_CWD_OUT;
   });
   const modes = () => readFileSync(cwdOut, "utf-8").trim().split("\n").map((l) => l.split("\t")[0]);
@@ -3225,7 +3227,7 @@ describe("protected paths named in the plan", () => {
 
   it("bounces at plan time with cause no_acceptance_test when plan has no ACCEPTANCE-TEST line", async () => {
     const { actorId, ticket } = await seedTicket("No acceptance test in plan");
-    setScript("plan-no-acceptance,work,review-pass", true);
+    setScript("plan-no-acceptance,plan-no-acceptance,work,review-pass", true);
     const { runId } = await startPipeline(actorId, relayConfig(), {
       ticketId: ticket.id, planAgent: "fake", workAgent: "fake", reviewAgent: "fake",
     });
@@ -3236,6 +3238,40 @@ describe("protected paths named in the plan", () => {
     const comments = await listComments(ticket.id);
     expect(comments.filter((c) => c.kind === "plan")).toHaveLength(0);
     expect((await getTicket(ticket.id)).status).toBe("open");
+  });
+
+  it("an invalid acceptance line gets one correction round", async () => {
+    const { actorId, ticket } = await seedTicket("Invalid acceptance line");
+    setScript("plan-bad-acceptance,plan-files-ok,work,review-pass", true);
+    const promptOut = join(counterDir, "plan-prompt.txt");
+    process.env.FAKE_PROMPT_OUT = promptOut;
+    process.env.FAKE_PROMPT_MODE = "plan-files-ok";
+    const { runId } = await startPipeline(actorId, relayConfig(), {
+      ticketId: ticket.id, planAgent: "fake", workAgent: "fake", reviewAgent: "fake",
+    });
+    const persisted = await waitForPersistedRun(runId);
+    expect(persisted.cause).not.toBe("no_acceptance_test");
+    expect(modes().slice(0, 3)).toEqual(["plan-bad-acceptance", "plan-files-ok", "work"]);
+    expect(modes()).toContain("review-pass");
+    const planComments = (await listComments(ticket.id)).filter((c) => c.kind === "plan");
+    expect(planComments).toHaveLength(1);
+    expect(planComments[0].body).not.toContain("it's");
+    // The second planner gets the rejected plan, so it corrects one line and does not plan again.
+    expect(readFileSync(promptOut, "utf-8")).toContain("ACCEPTANCE-TEST: tests/a.test.ts::it's broken");
+  });
+
+  it("a second invalid acceptance line fails the run", async () => {
+    const { actorId, ticket } = await seedTicket("Second invalid acceptance line");
+    setScript("plan-bad-acceptance,plan-bad-acceptance,work,review-pass", true);
+    const { runId } = await startPipeline(actorId, relayConfig(), {
+      ticketId: ticket.id, planAgent: "fake", workAgent: "fake", reviewAgent: "fake",
+    });
+    const persisted = await waitForPersistedRun(runId);
+    expect(persisted.status).toBe("failed");
+    expect(persisted.cause).toBe("no_acceptance_test");
+    expect(modes().filter((m) => m.startsWith("plan"))).toHaveLength(2);
+    expect(modes()).not.toContain("work");
+    expect((await listComments(ticket.id)).filter((c) => c.kind === "plan")).toHaveLength(0);
   });
 
   it("rejects with cause acceptance_test when the acceptance test passes on base", async () => {

@@ -36,6 +36,8 @@ const OUTPUTS = {
   "plan-protected": "1. do the thing\nACCEPTANCE-TEST: none (fixture)\nFiles: package.json",
   "plan-protected-step": "1. step one\nFiles: tsconfig.json\n2. step two\nACCEPTANCE-TEST: none (fixture)\nFiles: forge-made.txt",
   "plan-no-acceptance": "1. do the thing\nFiles: forge-made.txt",
+  // ACCEPTANCE-TEST name with an apostrophe: not an allowed character.
+  "plan-bad-acceptance": "1. do the thing\nFiles: forge-made.txt\nACCEPTANCE-TEST: tests/a.test.ts::it's broken",
   work: "did it\nREPORT: changed x",
   "review-pass": "looks good\nVERDICT: PASS",
   "review-fail": "broken\nVERDICT: FAIL\n- fix y",
@@ -107,7 +109,7 @@ if (process.env.FAKE_LIMIT_HOME && process.env.FAKE_LIMIT_HOME.split("|").includ
 // Test hook: record the WORK-stage prompt this child received (argv[2]; the
 // forge-api config delivers via {prompt}). Lets a test assert an attached skill
 // body reached the worker. Mode-gated so plan/review invocations don't overwrite it.
-if (process.env.FAKE_PROMPT_OUT && mode === "work") {
+if (process.env.FAKE_PROMPT_OUT && mode === (process.env.FAKE_PROMPT_MODE ?? "work")) {
   writeFileSync(process.env.FAKE_PROMPT_OUT, prompt);
 }
 

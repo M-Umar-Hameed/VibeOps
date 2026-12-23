@@ -104,6 +104,18 @@ export function slmCorrection(violation: string): string {
   return `\n\n[CORRECTION: Your previous response ${violation}. Do NOT create, modify, or delete any files. Output ONLY a numbered step-by-step plan (1. ..., 2. ...) where each step touches 1-2 files and ends with \`Files: ...\`. ${SLM_NO_RED_STEP_RULE} ${SLM_NO_TEST_ONLY_STEP_RULE}]`;
 }
 
+// null when the ACCEPTANCE-TEST line is usable; otherwise the reason it is not.
+function acceptanceWhy(acc: AcceptanceSpec): string | null {
+  if (acc.kind === "missing") return "plan has no ACCEPTANCE-TEST line";
+  if (acc.kind === "invalid") return `plan ACCEPTANCE-TEST line is invalid: ${acc.why}`;
+  return null;
+}
+
+// Carries the rejected plan, so that the planner only corrects one line and does not plan again.
+function acceptanceCorrection(why: string, plan: string): string {
+  return `\n\n[CORRECTION: Your previous plan was rejected: ${why}. The plan is below. Output it again completely, with only that line corrected, as ACCEPTANCE-TEST: <path>::<test name> or ACCEPTANCE-TEST: none (<reason>). Allowed characters in the test name: letters, digits, space and . , : ( ) / - _ . Do NOT create, modify, or delete any files.]\n${fenceUntrusted("previous-plan", plan)}`;
+}
+
 export function slmPlanViolation(
   isSlm: boolean,
   isTooBig: boolean,
@@ -350,27 +362,30 @@ export async function pipeline(
         undefined, modelOf(run.agents.plan), run.logPath,
       ).then((r) => noteAccount(run, "plan", r)));
     });
-    let { result: res, strayPaths: planStray } = await runPlanAttempt();
-    if (planStray.length) append(run, `\n[forge: planner changed files in its read-only copy; discarded: ${planStray.join(", ")}]\n`);
-    run.child = undefined;
-    if (run.stopped) { setCause(run, run.stopCause ?? "stopped"); return settle(run, "stopped"); }
-    if (run.stallReason) { await bounce(run, actorId, run.stallReason, ""); setCause(run, "stall", run.stallReason); return settle(run, "failed"); }
-    applyVerification(res, run.agents.plan, run, config);
-    if (!res.ok) { const f = plannerFailure(res); await bounce(run, actorId, f.why, f.text); setCause(run, "planner", withFailureLine(f.why, [res.stderrTail ?? "", res.output].join("\n"))); return settle(run, "failed"); }
-    if (!res.output.trim()) { await bounce(run, actorId, "planner returned an empty plan", ""); setCause(run, "planner", "planner returned an empty plan"); return settle(run, "failed"); }
+    // One plan stage makes at most two attempts: the first, plus one correction
+    // (SLM step-plan rule or ACCEPTANCE-TEST line, whichever fires first).
+    let planAttempts = 1;
+    let res!: Awaited<ReturnType<typeof runPlanAttempt>>["result"];
+    let planStray!: string[];
+    // Returns true when the attempt ended the run (stop, stall, planner failure, empty output).
+    const planRound = async (correction = ""): Promise<boolean> => {
+      ({ result: res, strayPaths: planStray } = await runPlanAttempt(correction));
+      if (planStray.length) append(run, `\n[forge: planner changed files in its read-only copy; discarded: ${planStray.join(", ")}]\n`);
+      run.child = undefined;
+      if (run.stopped) { setCause(run, run.stopCause ?? "stopped"); settle(run, "stopped"); return true; }
+      if (run.stallReason) { await bounce(run, actorId, run.stallReason, ""); setCause(run, "stall", run.stallReason); settle(run, "failed"); return true; }
+      applyVerification(res, run.agents.plan, run, config);
+      if (!res.ok) { const f = plannerFailure(res); await bounce(run, actorId, f.why, f.text); setCause(run, "planner", withFailureLine(f.why, [res.stderrTail ?? "", res.output].join("\n"))); settle(run, "failed"); return true; }
+      if (!res.output.trim()) { await bounce(run, actorId, "planner returned an empty plan", ""); setCause(run, "planner", "planner returned an empty plan"); settle(run, "failed"); return true; }
+      return false;
+    };
+    if (await planRound()) return;
 
     const firstViolation = slmPlanViolation(isSlm, sizingTooBig, res.output, planStray);
     if (firstViolation) {
       append(run, `\n[forge: ${firstViolation}; retrying plan once with strict step-plan directive]\n`);
-      const correction = slmCorrection(firstViolation);
-      ({ result: res, strayPaths: planStray } = await runPlanAttempt(correction));
-      if (planStray.length) append(run, `\n[forge: planner changed files in its read-only copy; discarded: ${planStray.join(", ")}]\n`);
-      run.child = undefined;
-      if (run.stopped) { setCause(run, run.stopCause ?? "stopped"); return settle(run, "stopped"); }
-      if (run.stallReason) { await bounce(run, actorId, run.stallReason, ""); setCause(run, "stall", run.stallReason); return settle(run, "failed"); }
-      applyVerification(res, run.agents.plan, run, config);
-      if (!res.ok) { const f = plannerFailure(res); await bounce(run, actorId, f.why, f.text); setCause(run, "planner", withFailureLine(f.why, [res.stderrTail ?? "", res.output].join("\n"))); return settle(run, "failed"); }
-      if (!res.output.trim()) { await bounce(run, actorId, "planner returned an empty plan", ""); setCause(run, "planner", "planner returned an empty plan"); return settle(run, "failed"); }
+      planAttempts++;
+      if (await planRound(slmCorrection(firstViolation))) return;
       const retryViolation = slmPlanViolation(isSlm, sizingTooBig, res.output, planStray);
       if (retryViolation) {
         await bounce(run, actorId, retryViolation, res.output);
@@ -378,11 +393,16 @@ export async function pipeline(
         return settle(run, "failed");
       }
     }
-    const acc = parseAcceptanceTest(res.output);
-    if (acc.kind === "missing" || acc.kind === "invalid") {
-      const why = acc.kind === "missing" ? "plan has no ACCEPTANCE-TEST line" : `plan ACCEPTANCE-TEST line is invalid: ${acc.why}`;
-      await bounce(run, actorId, why, res.output);
-      setCause(run, "no_acceptance_test", why);
+    let accWhy = acceptanceWhy(parseAcceptanceTest(res.output));
+    if (accWhy && planAttempts < 2) {
+      append(run, `\n[forge: ${accWhy}; retrying plan once with the acceptance-line correction]\n`);
+      planAttempts++;
+      if (await planRound(acceptanceCorrection(accWhy, res.output))) return;
+      accWhy = acceptanceWhy(parseAcceptanceTest(res.output));
+    }
+    if (accWhy) {
+      await bounce(run, actorId, accWhy, res.output);
+      setCause(run, "no_acceptance_test", accWhy);
       return settle(run, "failed");
     }
     // Comments are the DURABLE record — redact them too, not just the console.

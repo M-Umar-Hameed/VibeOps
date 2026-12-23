@@ -8,7 +8,8 @@
  *   (`parseVerdict`). A ticket with no review counts as not passed. `null` when `tickets` is 0.
  * - `meanReviewRounds`: mean count of admin `kind='review'` comments per ticket promoted that week.
  *   `null` when `promoted` is 0.
- * - `causes`: count of settled runs (not tickets) in that week, keyed by `cause ?? "none"`.
+ * - `causes`: count of settled runs (not tickets) in that week that did not pass, keyed by `cause ?? "none"`;
+ *   a failed run without a cause shows as "none"; passed runs are not counted.
  * - `promoted`: distinct tickets with a `"forge: promoted"` comment that week.
  * - Only weeks with any activity are emitted, sorted ascending by week. Empty project returns `[]`.
  */
@@ -53,6 +54,7 @@ export async function forgeMetrics(opts: {
   const runs = await db
     .select({
       ticketId: forgeRuns.ticketId,
+      status: forgeRuns.status,
       cause: forgeRuns.cause,
       finishedAt: forgeRuns.finishedAt,
     })
@@ -118,8 +120,10 @@ export async function forgeMetrics(opts: {
     if (!r.finishedAt) continue;
     const b = getBucket(isoWeekKey(r.finishedAt));
     b.tickets.add(r.ticketId);
-    const causeKey = r.cause ?? "none";
-    b.causes[causeKey] = (b.causes[causeKey] ?? 0) + 1;
+    if (r.status !== "passed") {
+      const causeKey = r.cause ?? "none";
+      b.causes[causeKey] = (b.causes[causeKey] ?? 0) + 1;
+    }
   }
 
   for (const p of promotes) {

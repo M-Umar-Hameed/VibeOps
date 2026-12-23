@@ -1,4 +1,5 @@
 import { type Stage, type Run, append } from "./run-state.js";
+import { redactSecrets } from "./redact.js";
 import { type RelayConfig, type RelayAgent } from "../relay/config.js";
 import { type AgentResult } from "../relay/invoke.js";
 import { type Pick } from "./router.js";
@@ -52,6 +53,22 @@ export function plannerFailure(res: AgentResult): { why: string; text: string } 
   if (stdout) parts.push(`stdout:\n${stdout}`);
   if (!parts.length) return { why, text: `planner exited with no output ${where}` };
   return { why, text: [`planner exited ${where}`, ...parts].join("\n") };
+}
+
+const ERROR_WORD_RE = /errors?\b|\b(failed|failure|exception|fatal|panic|denied|refused|timeout|timed out|cannot|unable|ENOENT|EACCES)\b/i;
+
+// Pure. The most telling line of agent output: the last line with an error word, else the last non-empty line. Redacted, max 200 chars.
+export function failureLine(text: string): string | undefined {
+  const lines = text.split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
+  if (!lines.length) return undefined;
+  const hit = [...lines].reverse().find((l) => ERROR_WORD_RE.test(l)) ?? lines[lines.length - 1];
+  return redactSecrets(hit).slice(0, 200);
+}
+
+// Pure. Appends the failure line to why; the exit code stays in why.
+export function withFailureLine(why: string, text: string): string {
+  const line = failureLine(text);
+  return line ? `${why}: ${line}` : why;
 }
 
 export function getAgent(config: RelayConfig, name: string, role: Stage): RelayAgent {

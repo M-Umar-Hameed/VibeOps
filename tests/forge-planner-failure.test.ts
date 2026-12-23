@@ -18,7 +18,7 @@ vi.mock("../src/relay/dispatch.js", async (importOriginal) => {
 });
 
 import { startPipeline, awaitRun } from "../src/forge/runs.js";
-import { plannerFailure } from "../src/forge/run-agents.js";
+import { plannerFailure, failureLine } from "../src/forge/run-agents.js";
 import { createActor } from "../src/services/actors.js";
 import { createProject } from "../src/services/projects.js";
 import { createTicket } from "../src/services/tickets.js";
@@ -88,7 +88,7 @@ describe("planner failure records exit code and stderr", () => {
     expect(body).toContain("rate limited");
     expect(body).toContain("exit 1");
     expect(row.cause).toBe("planner");
-    expect(row.causeDetail).toBe("planner failed (exit 1)");
+    expect(row.causeDetail).toBe("planner failed (exit 1): rate limited");
   });
 
   it("no output, no stderr: the bounce body is never empty", async () => {
@@ -99,6 +99,25 @@ describe("planner failure records exit code and stderr", () => {
   it("signal kill: causeDetail names the signal", async () => {
     const { row } = await failPlanner({ ok: false, output: "", exitCode: null, signal: "SIGKILL" });
     expect(row.causeDetail).toBe("planner failed (signal SIGKILL)");
+  });
+});
+
+describe("failureLine", () => {
+  it("takes the last line with an error word, else the last non-empty line", () => {
+    expect(failureLine("start\nError: bad thing\nall done\n")).toBe("Error: bad thing");
+    expect(failureLine("start\nTypeError: x is not a function\n    at run (a.js:1:1)\n")).toBe("TypeError: x is not a function");
+    expect(failureLine("first\n\n  second  \n\n")).toBe("second");
+  });
+
+  it("caps at 200 chars and redacts secrets", () => {
+    expect(failureLine("error: " + "x".repeat(500))).toHaveLength(200);
+    const fake = "sk-ant-" + "api03-" + "A".repeat(28);
+    expect(failureLine(`error: token ${fake}`)).not.toContain(fake);
+  });
+
+  it("returns undefined on blank input", () => {
+    expect(failureLine("")).toBeUndefined();
+    expect(failureLine("  \n\r\n ")).toBeUndefined();
   });
 });
 

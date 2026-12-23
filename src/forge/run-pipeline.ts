@@ -29,7 +29,7 @@ import { resolveChecks, runChecks, formatChecks, selectChecks, filterCheckOutput
 import { declaredFullPaths, overlappingDeclared, plannedFiles, missingPlannedFiles } from "./gate.js";
 import { parseAcceptanceTest, checkAcceptance, runAcceptanceTest, resolveAcceptanceRunner, withBaseSource, type AcceptanceSpec } from "./acceptance.js";
 import { type Run, type Stage, append, enterStage, recordSpawn, recordChecksSpawn, setCause, settle, bounce, setStatus, activeRuns } from "./run-state.js";
-import { track, noteAccount, modelOf, applyVerification, plannerFailure } from "./run-agents.js";
+import { track, noteAccount, modelOf, applyVerification, plannerFailure, withFailureLine } from "./run-agents.js";
 import { knowledgeQuery, getKnowledgeSafe, getMemorySafe } from "./run-knowledge.js";
 import { reviewStage, baseSyncLine, acquireCheckSlot, releaseCheckSlot, type OperatorEvidence } from "./review-stage.js";
 
@@ -338,7 +338,7 @@ export async function pipeline(
     if (run.stopped) { setCause(run, run.stopCause ?? "stopped"); return settle(run, "stopped"); }
     if (run.stallReason) { await bounce(run, actorId, run.stallReason, ""); setCause(run, "stall", run.stallReason); return settle(run, "failed"); }
     applyVerification(res, run.agents.plan, run, config);
-    if (!res.ok) { const f = plannerFailure(res); await bounce(run, actorId, f.why, f.text); setCause(run, "planner", f.why); return settle(run, "failed"); }
+    if (!res.ok) { const f = plannerFailure(res); await bounce(run, actorId, f.why, f.text); setCause(run, "planner", withFailureLine(f.why, [res.stderrTail ?? "", res.output].join("\n"))); return settle(run, "failed"); }
     if (!res.output.trim()) { await bounce(run, actorId, "planner returned an empty plan", ""); setCause(run, "planner", "planner returned an empty plan"); return settle(run, "failed"); }
 
     const firstViolation = slmPlanViolation(isSlm, sizingTooBig, res.output, planStray);
@@ -351,7 +351,7 @@ export async function pipeline(
       if (run.stopped) { setCause(run, run.stopCause ?? "stopped"); return settle(run, "stopped"); }
       if (run.stallReason) { await bounce(run, actorId, run.stallReason, ""); setCause(run, "stall", run.stallReason); return settle(run, "failed"); }
       applyVerification(res, run.agents.plan, run, config);
-      if (!res.ok) { const f = plannerFailure(res); await bounce(run, actorId, f.why, f.text); setCause(run, "planner", f.why); return settle(run, "failed"); }
+      if (!res.ok) { const f = plannerFailure(res); await bounce(run, actorId, f.why, f.text); setCause(run, "planner", withFailureLine(f.why, [res.stderrTail ?? "", res.output].join("\n"))); return settle(run, "failed"); }
       if (!res.output.trim()) { await bounce(run, actorId, "planner returned an empty plan", ""); setCause(run, "planner", "planner returned an empty plan"); return settle(run, "failed"); }
       const retryViolation = slmPlanViolation(isSlm, sizingTooBig, res.output, planStray);
       if (retryViolation) {
@@ -617,7 +617,7 @@ export async function pipeline(
         : "";
       await bounce(run, actorId, "worker failed", res.output + note);
       if (run.limit || res.limit) setCause(run, "usage_limit", "worker failed: usage limit");
-      else setCause(run, "crash", "worker failed");
+      else setCause(run, "crash", withFailureLine("worker failed", [res.stderrTail ?? "", res.output].join("\n")));
       settle(run, "failed");
       return { settled: true };
     }

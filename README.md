@@ -1,20 +1,20 @@
 # VibeOps
 
-![VibeOps — your agents, supervised](docs/banner.webp)
+![VibeOps - your agents, supervised](docs/banner.webp)
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE) ![Platform: Windows | macOS | Linux](https://img.shields.io/badge/platform-Windows%20%7C%20macOS%20%7C%20Linux-blue)
 
 **Your agents, supervised.**
 
-VibeOps is a self-hosted agent ops console — the board is a work-order queue for supervised agents. It orchestrates a continuous loop of planning, sandboxed work, adversarial review, and human promotion, reachable over REST and MCP. A human in the desktop app and every AI coding agent you run (Claude Code, Codex, Gemini, Antigravity, Cursor) share the same queue, the same searchable memory, and the same append-only audit trail.
+VibeOps is a self-hosted agent ops console. The board is a work-order queue for supervised agents. It runs a continuous loop of planning, sandboxed work, adversarial review, and promotion, reachable over REST and MCP. A human in the desktop app and every AI coding agent you run (Claude Code, Codex, Gemini, Antigravity, Cursor) share the same queue, the same searchable memory, and the same append-only audit trail.
 
-Vibecoding with multiple agents has a coordination problem: each agent starts cold, re-derives decisions the last one already made, and nothing records who did what. VibeOps fixes the substrate — shared state, shared memory, per-agent identity — and installs as a single file with zero configuration.
+Vibecoding with multiple agents has a coordination problem. Each tool keeps its own memory, and nothing shares it across vendors. Nothing records who did what. VibeOps adds shared state, one searchable memory, and per-agent identity. It installs as a single file with zero configuration.
 
-**New here?** Start with [Project State](docs/PROJECT_STATE.md) for what this is, what it set out to do, and where it stands. If you are a non-developer looking to automate work, read the [End-User Guide](docs/USER_GUIDE.md). VibeOps never asks for your AI provider API keys; you bring your own CLI and keep your usage on your existing subscriptions.
+**New here?** Start with [Project State](docs/PROJECT_STATE.md) for what this is, what it set out to do, and where it stands. If you are a non-developer looking to automate work, read the [End-User Guide](docs/USER_GUIDE.md). VibeOps needs no AI provider API key; a key is optional in Settings; you bring your own CLI and keep your usage on your existing subscriptions.
 
 ## Why choose VibeOps
 
-Run Claude Code, Codex, Gemini or Cursor on their own and three things go wrong: every session starts cold, nobody checks the diff before it lands, and nothing records which agent did what. VibeOps fixes all three from one self-hosted app.
+Run Claude Code, Codex, Gemini or Cursor on their own and three things go wrong: each tool keeps its own memory, nobody checks the diff before it lands, and nothing records which agent did what. VibeOps adds three things on top of each tool's own memory: work across vendors, a local gate that forces FAIL, and one audit trail. It does this from one self-hosted app.
 
 ```mermaid
 flowchart LR
@@ -25,33 +25,33 @@ flowchart LR
   YOU["You, in the desktop app"] --> V
   V["VibeOps<br/>one queue, one memory, one audit trail"] --> K["Shared knowledge<br/>vault, notes, past sessions"]
   V --> F["Forge<br/>plan, sandbox, tests, review"]
-  F --> H["Your approval, then merge"]
+  F --> H["Promote, then merge"]
 ```
 
 | | Agents on their own | With VibeOps |
 |---|---|---|
-| Context at session start | Cold, every time | Primed with the relevant decisions, notes and past sessions |
-| Memory across agents | None; each tool keeps its own history | One searchable index every agent reads and writes |
+| Context at session start | Each tool's own memory only | Primed with the relevant decisions, notes and past sessions |
+| Memory across agents | Each tool keeps its own history; vendors do not share it | One searchable index every agent reads and writes |
 | After `/clear`, compaction or transcript cleanup | That history is out of reach | Still searchable: VibeOps keeps its own copy, and a growing session only adds to it |
 | Before code lands | The agent says "done" | Tests, typecheck, scope and secret checks, a second-model review, your approval |
-| Who did what | Scattered terminal history | Append-only audit trail, one key per agent |
+| Who did what | Scattered terminal history | Append-only audit trail; one key per actor, CLI lanes share one key |
 | Cost | Every token on your best model | Best model plans and reviews, cheap model writes; budget caps; real token usage per account |
 
-**Memory every agent shares.** One `search_knowledge` tool, over MCP or REST, covers your markdown and PDF vault (open it in Obsidian if you like), the decision notes agents write as they work, and transcripts of past Claude Code, Codex, Antigravity and claude-mem sessions. What one agent worked out on Monday, the next agent finds on Tuesday. That memory outlives the agent's own: Claude Code and Codex transcripts are indexed append-only, so a long or compacted session never pushes its earlier work out of the index, and nothing indexed is removed when Claude Code clears or deletes its transcripts. If VibeOps was off for a few days, the next sync catches up on everything since the last one, up to 30 days. A `SessionStart` hook primes every new session with the most relevant of it before the agent types a word. Embeddings run locally by default: no API key, and nothing leaves your machine.
+**Memory every agent shares.** One `search_knowledge` tool, over MCP or REST, covers your markdown and PDF vault (open it in Obsidian if you like), the decision notes agents write as they work, and transcripts of past Claude Code, Codex, Antigravity and claude-mem sessions. What one agent worked out on Monday, the next agent finds on Tuesday. That memory outlives the agent's own: Claude Code and Codex transcripts are indexed append-only, so a long or compacted session never pushes its earlier work out of the index, and nothing indexed is removed when Claude Code clears or deletes its transcripts. If VibeOps was off for a few days, the next sync catches up on everything since the last one, up to 30 days. A `SessionStart` hook primes every new session with the most relevant of it before the agent types a word. Embeddings run locally by default: no API key. Text leaves your machine only if you select Voyage.
 
-**Work that is checked before it lands.** The best model writes the plan. A cheap or local model does the work inside an isolated git worktree. Shell commands are parsed and checked before they run, so pushes, deletes outside the workspace and piped downloads are refused. Typecheck and tests run, scope and secret gates run, a second model reviews the diff cold, and a sentinel catches any write outside the sandbox. Nothing merges until you promote it.
+**Work that is checked before it lands.** The best model writes the plan. A cheap or local model does the work inside an isolated git worktree. Shell commands are parsed and checked before they run, so pushes, deletes outside the workspace and piped downloads are refused. Typecheck and tests run, scope and secret gates run, a second model reviews the diff cold, and a sentinel restores a short list of sensitive files if a run changes them. A failing check forces `VERDICT: FAIL`. Nothing merges until you promote it.
 
 **Ideas turned into specs, not vague tickets.** Describe an idea and a council of three personas (believer, investor, skeptic) debates it. A chairman rates it, asks you the open questions, and creates the ticket only once the spec is real.
 
 **A colleague you can talk to.** Operator Chat gives an agent real tools: knowledge search, the board, and live pages through the Chrome extension. Every finished turn becomes searchable memory, with nobody saving anything by hand.
 
-**Know who did what, and what it cost.** Each agent gets its own key and role. Every change is attributed in the audit trail. The Token Usage tab reads real usage per signed-in account from local logs, budget caps stop runaway tickets, and runs fail over to another account when one hits its usage limit.
+**Know who did what, and what it cost.** Each actor gets its own key and role, and CLI lanes share one member key. Every change is attributed in the audit trail. The Usage screen reads real usage per signed-in account from local logs, budget caps stop runaway tickets, and runs fail over to another account when one hits its usage limit.
 
-**Your accounts, your code.** Runs on the CLI subscriptions you already pay for and never asks for provider API keys. It never pushes; `git push` stays yours. It installs as a single file on Windows, macOS or Linux, with zero configuration.
+**Your accounts, your code.** Runs on the CLI subscriptions you already pay for and needs no AI provider API key; a key is optional in Settings. It never pushes; `git push` stays yours. It installs as a single file on Windows, macOS or Linux, with zero configuration.
 
 ### Proof: same tickets, with and without supervision
 
-30 closed tickets from this repo were replayed from their parent commit twice: once with bare `claude -p` (Sonnet), once through the forge (Opus plans and reviews, Sonnet writes the code). Each result was scored against the tests the real commit added, which neither run could see. 4 tickets were dropped: 2 whose tests pass without any change, and 2 where the real commit itself timed out in the test environment.
+30 closed tickets from this repo were replayed from their parent commit twice: once with bare `claude -p` (Sonnet), once through the forge (Opus plans and reviews, Sonnet writes the code). Each result was scored against the tests the real commit added, which neither run could see. 4 tickets were dropped: 2 whose tests pass without any change, and 2 where the real commit itself failed in the test environment. Full method and results: [docs/evals/2026-11-09-supervision-vs-bare-agents.md](docs/evals/2026-11-09-supervision-vs-bare-agents.md).
 
 ```mermaid
 xychart-beta
@@ -77,7 +77,7 @@ pie showData
 | Median wall time per ticket | 1.7 min | 11.4 min |
 | Review rounds needed | - | 1 round: 14, 2 rounds: 8, 3 rounds: 4 |
 
-Read these with care. 26 tickets is a small sample, and the gap is not statistically significant (exact McNemar p = 0.0625). The forge never lost a ticket the bare agent won, and it costs about ten extra minutes per ticket. Hidden tests often call the exact function names of the real commit, so both pass rates understate what either side can do. The review gate is not a guarantee: 14 of the 23 tickets it approved still failed the hidden tests, which is why promotion stays a human step.
+Read these with care. The two arms used different models: the bare arm used Sonnet alone, and the forge arm used Opus for plan and review and Sonnet for work. All 26 tickets are VibeOps tickets, not tickets from other repositories. The gap is not statistically significant (exact McNemar p = 0.0625), and 26 tickets is a small sample. The forge never lost a ticket the bare agent won, and it costs about ten extra minutes per ticket. Hidden tests often call the exact function names of the real commit, so both pass rates understate what either side can do. The review gate is not a guarantee: 14 of the 23 tickets it approved still failed the hidden tests, which is why a human should approve each promote.
 
 ### Proof: what the gate catches in daily use
 
@@ -123,20 +123,20 @@ flowchart LR
   G -- "touched harness/config" --> B["Promote blocked<br/>until waived"]
   G -- "clean" --> R["Review<br/>(your chosen model)"]
   R -- "VERDICT: FAIL" --> P
-  R -- "VERDICT: PASS" --> H["Human promote"]
+  R -- "VERDICT: PASS" --> H["Promote (needs an admin key)"]
   H --> M["Merged into your repo"]
 ```
 
-**The forge loop.** A coordinated pipeline of plan -> sandboxed work -> adversarial review -> human promote. The expensive reasoning model touches a task only twice (writing the plan, reviewing the diff), while a cheap or local model grinds through the implementation.
+**The forge loop.** A coordinated pipeline of plan -> sandboxed work -> adversarial review -> promote. The expensive reasoning model touches a task only twice (writing the plan, reviewing the diff), while a cheap or local model grinds through the implementation.
 
-Every run passes the gates below in order; a failed safety gate reverts and fails the run, and promotion is always a human step.
+Every run passes the gates below in order. A failed safety gate reverts and fails the run. Promotion needs an admin-authored PASS review. Any admin key can call the promote route, including a script. Whether a human must approve each promote is an open decision of the owner.
 
 ```mermaid
 flowchart TB
   T["Ticket (open)"] --> PLAN["Plan stage<br/>composePlanPrompt + PLAN_ONLY<br/>posts plan comment, status=planned"]
   PLAN --> WORK["Work stage (status=in_progress)<br/>ensureSandbox: git worktree add<br/>agent runs in sandbox, no git commit"]
-  WORK --> SENT{"Sandbox-escape sentinel<br/>detectAndRestore()"}
-  SENT -- "wrote outside worktree" --> FAIL["Run failed<br/>bytes restored, bounce to planned"]
+  WORK --> SENT{"Sentinel detectAndRestore()<br/>listed sensitive files"}
+  SENT -- "a listed file changed" --> FAIL["Run failed<br/>bytes restored, bounce to planned"]
   SENT -- "clean" --> DEPS{"Deps-leak guard<br/>detectDepsLeak()"}
   DEPS -- "wrote through shared node_modules" --> FAIL
   DEPS -- "clean" --> COMMIT["forgeCommit<br/>supervisor commits to forge/&lt;id&gt;<br/>posts report, status=review"]
@@ -146,7 +146,7 @@ flowchart TB
   POL -- "clean" --> REV["Review stage<br/>composeReviewPrompt on git diff HEAD...forge/&lt;id&gt;"]
   VIOL --> REV
   REV -- "VERDICT: FAIL" --> PLAN
-  REV -- "VERDICT: PASS" --> HUMAN["Human promote<br/>promoteSandbox: git merge --no-ff"]
+  REV -- "VERDICT: PASS" --> HUMAN["Promote<br/>promoteSandbox: git merge --no-ff"]
   VIOL -. "blocks" .-> HUMAN
   HUMAN --> MERGED["Merged into base repo"]
 ```
@@ -179,25 +179,25 @@ pie showData
 - **Work-order queue:** Real transactions, optimistic concurrency (409s instead of clobbering), tracking multi-step work as items other agents can see.
 - **Knowledge that survives sessions:** A pgvector index over three layers, searchable through one `search_knowledge` tool from any connected agent:
 
-- **Your vault** — `~/.vibeops/vault` is created on first run and indexed automatically. Drop markdown or PDF files in, or open it as an Obsidian vault (Obsidian is optional; any editor works). Point one setting at an external vault instead if you have one.
-- **Notes** — a writeable document workspace (titled, versioned, audited, soft-deleted) agents use to persist decisions and gotchas.
-- **Session memory** — transcripts from Claude Code, claude-mem, Codex, and Antigravity are ingested so what one agent did is retrievable by every other agent. Claude Code and Codex transcripts are read append-only from a per-file cursor, so indexed history survives compaction, `/clear` and the agent's own transcript cleanup.
-- **Chat memory** — every completed Operator Chat turn folds its transcript into the index under the session's project, so conversations become retrievable knowledge without anyone saving anything.
+- **Your vault**: `~/.vibeops/vault` is created on first run and indexed automatically. Drop markdown or PDF files in, or open it as an Obsidian vault (Obsidian is optional; any editor works). Point one setting at an external vault instead if you have one.
+- **Notes**: a writeable document workspace (titled, versioned, audited, soft-deleted) agents use to persist decisions and gotchas.
+- **Session memory**: transcripts from Claude Code, claude-mem, Codex, and Antigravity are ingested so what one agent did is retrievable by every other agent. Claude Code and Codex transcripts are read append-only from a per-file cursor, so indexed history survives compaction, `/clear` and the agent's own transcript cleanup.
+- **Chat memory**: every completed Operator Chat turn folds its transcript into the index under the session's project, so conversations become retrievable knowledge without anyone saving anything.
 
-**Zero-key by default.** Embeddings run on a local ONNX model (all-MiniLM, ~23MB one-time download) — knowledge search works out of the box with no API key. Bring a Voyage key later if you want API-grade embeddings.
+**Zero-key by default.** Embeddings run on a local ONNX model (all-MiniLM, ~23MB one-time download), so knowledge search works out of the box with no API key. If you add a Voyage key, embeddings use Voyage instead. Indexed text and search queries are then sent to Voyage.
 
 **One-click agent connection.** VibeOps serves MCP over streamable HTTP from the same process. The MCP settings card writes Cursor and Gemini configs for you (with a backup of anything it touches) and hands you a ready `claude mcp add` command for Claude Code.
 
 **Per-agent identity and roles.** The bootstrap owner key is admin; mint a member key per agent from the Actors card. Members get the full collaborative work surface; only admins touch settings, provider keys, filesystem indexing, config writes, or key minting. The audit trail answers "which agent did this."
 
-**Honest observability.** The Token Usage tab shows each coding agent's signed-in account and its real token usage read from local session logs — and explicitly tells you what VibeOps cannot see (provider-side quotas and reset limits). No fabricated dashboards.
+**Honest observability.** The Usage screen shows each coding agent's signed-in account and its real token usage, read from local session logs. It also tells you what VibeOps cannot see (provider-side quotas and reset limits). No fabricated dashboards.
 
 ## What it costs, measured
 
 VibeOps is built through its own pipeline and used daily on other codebases, so these are
 real numbers rather than a demo project's.
 
-- **515 tickets promoted** through plan -> sandboxed work -> review -> human promote,
+- **515 tickets promoted** through plan -> sandboxed work -> review -> promote,
   across three repositories, 2026-07-14 to 2026-11-11:
 
   | Repository | Promoted tickets | Average change per ticket |
@@ -214,7 +214,7 @@ real numbers rather than a demo project's.
   a median $0.51 of work; one that needed rework cost a median $2.71.
 
 Read that 46.5% carefully, because it is the number most likely to be oversold. It is the
-rate at which the review gate sent work back — not a proven defect count. A model
+rate at which the review gate sent work back, not a proven defect count. A model
 reviewed the diff and asked for changes; sometimes it was wrong. What it does show is
 that nearly half the time, the first thing the pipeline produced was not the thing that
 got merged. The controlled comparison against an unsupervised agent is the replay in
@@ -222,7 +222,7 @@ got merged. The controlled comparison against an unsupervised agent is the repla
 
 **Dollar cost is exact on one lane only.** Until 2026-08-12
 this project was not measuring it. Headless CLI agents report no token counts, so usage
-was estimated from the length of the model's *output* alone — ignoring the prompt, which
+was estimated from the length of the model's *output* alone, ignoring the prompt, which
 on a plan stage carries the ticket, the retrieved knowledge and the repo context and
 dominates the total. The same figure fed the per-ticket and per-day budget caps, so those
 caps were enforcing against a number that did not mean anything. The estimate now counts
@@ -231,7 +231,7 @@ dropping.
 
 **If you had already set `ai.budget.perTicketTokens` or `ai.budget.perDayTokens`, raise
 them.** Those caps are enforced against the number described above, which used to be far
-too small — often by more than an order of magnitude. A limit that never fired before may
+too small, often by more than an order of magnitude. A limit that never fired before may
 now stop a run part-way through a ticket, which surfaces as a 409 refusing to start the
 next stage. The caps did not get stricter; they started being real. Genuine per-call token and dollar figures still exist only on the lane whose
 API reports them (the Claude Agent SDK), which is why the spend above covers that lane's
@@ -242,17 +242,23 @@ work stage and nothing else. Plan and review run on CLI lanes that report estima
 Worth being precise about, because "supervised" can be read as a stronger promise than
 the one being made.
 
-- **The human promote step is the only hard gate.** Nothing reaches your branch without
-  someone approving it. Everything below is an aid to that decision, not a substitute.
+- **The promote route is the hard gate for merges, and it is not human-only.** Promote
+  merges a sandbox only when the ticket has an admin-authored PASS review and a non-empty
+  sandbox diff. The protected-path policy also blocks it until waived. Any admin key can
+  call the route, including a script, so no human step is enforced by the code. Whether
+  a human must approve each promote is an open decision of the owner.
 - **Checks are mechanical.** Typecheck and test commands run concurrently with the
   review, and a failing check forces `VERDICT: FAIL` no matter what the reviewer
-  concluded — the reviewer cannot talk a run past a red check.
-- **The reviewer is a model reading a diff.** It catches a great deal — 46.5% of tickets
-  went back at least once — and it is also wrong sometimes, in both directions.
+  concluded. The reviewer cannot talk a run past a red check.
+- **The reviewer is a model reading a diff.** It catches a great deal (46.5% of tickets
+  went back at least once), and it is also wrong sometimes, in both directions.
 - **The sandbox is a git worktree, not an OS jail.** A work agent's shell is not
-  kernel-confined. Writes outside the worktree are caught by a sentinel that snapshots
-  sensitive paths before the run and restores them after, which is detection and repair
-  rather than prevention.
+  kernel-confined. A sentinel snapshots a short list of sensitive files before the run and
+  restores them after. The list is `relay.json` and `credentials.json` under the VibeOps
+  home folder, and on Windows the installed `server.mjs`. The `forge.sensitivePaths`
+  setting can change the list. The sentinel does not watch any other path, so writes
+  elsewhere outside the worktree are not caught. This is detection and repair, not
+  prevention.
 - **Shell commands pass a parsing firewall first.** On the Claude Agent SDK, Claude Code
   CLI and Gemini (agy) work lanes, every shell command a work agent runs
   is parsed (quotes, heredocs, `$(...)`, `sh -c`, `eval`, `find -exec`, npm scripts)
@@ -273,38 +279,38 @@ the one being made.
 
 ## The desktop app, in practice
 
-What a day in the app looks like — every feature below is shipped and test-covered:
+What a day in the app looks like. Every feature below is shipped and test-covered:
 
-**First run.** A setup wizard detects your installed agent CLIs (via preflight probes of each binary), writes a starter `relay.json` with only the agents that actually work, creates your first project, and walks you to your first pipeline run. Folder fields use a native folder picker everywhere — no path typing required.
+**First run.** A setup wizard detects your installed agent CLIs (via preflight probes of each binary), writes a starter `relay.json` with only the agents that actually work, creates your first project, and walks you to your first pipeline run. Folder fields use a native folder picker everywhere, with no path typing required.
 
 **Projects as tenants.** Each project binds to its own repository; tickets, forge runs, and connections scope to the active project, with an all-projects view across them. Point "Import from folder" at a directory of repos and every git repo inside becomes a project in one click.
 
-**The Forge screen.** Select a work order, read its full spec (editable in place, version-guarded), pick agents and exact models per role — or leave everything on Auto and let the router pick by your cost strategy. While a run is live you watch the narrated console plus a sandbox-activity panel showing files changing in real time with add/delete counts. When it settles: a side-by-side per-file diff viewer with a plain-English "Explain changes" summary generated by the cheapest capable model (cached, so it costs tokens once), the reviewer's verdict, and a model-verification badge telling you whether the CLI actually used the model you requested. Promote merges; Request changes bounces the run with your feedback injected into the next attempt. Promote is impossible mid-run or on an empty sandbox — the gates fail closed.
+**The Forge screen.** Select a work order, read its full spec (editable in place, version-guarded), pick agents and exact models per role, or leave everything on Auto and let the router pick by your cost strategy. While a run is live you watch the narrated console plus a sandbox-activity panel showing files changing in real time with add/delete counts. When it settles: a side-by-side per-file diff viewer with a plain-English "Explain changes" summary generated by the cheapest capable model (cached, so it costs tokens once), the reviewer's verdict, and a model-verification badge telling you whether the CLI actually used the model you requested. Promote merges. Request changes posts your text as a `CHANGE REQUEST:` comment and moves a review ticket back to planned. Promote is impossible mid-run or on an empty sandbox: the gates fail closed.
 
 **Council intake.** Instead of writing tickets by hand, describe the idea and a three-persona council (believer, investor, skeptic) debates it; a chairman verdict rates it, asks clarifying questions, and only creates the ticket once it has a real spec. Failed sessions resume from the round that died instead of re-paying for the rounds that finished.
 
-**Operator Chat.** A conversational surface for work that shouldn't be a ticket: persistent per-project sessions where an agent holds real tools — knowledge search scoped to the session's project, board reading, and live browser snapshot/read through the extension. You iterate by replying; one turn at a time per session; completed turns feed the knowledge index automatically. The agent speaks like a colleague, and when a tool refuses (say, a browser action without a grant) it relays the refusal verbatim instead of hallucinating success.
+**Operator Chat.** A conversational surface for work that shouldn't be a ticket: persistent per-project sessions where an agent holds real tools: knowledge search scoped to the session's project, board reading, and live browser snapshot/read through the extension. You iterate by replying; one turn at a time per session; completed turns feed the knowledge index automatically. The agent speaks like a colleague, and when a tool refuses (say, a browser action without a grant) it relays the refusal verbatim instead of hallucinating success.
 
-**Browser extension.** A Chrome MV3 extension (`vibeops-browser-extension.zip` on every release, or Load-unpacked from `extension/`) that registers with your local server and executes action batches: accessibility-tree snapshots and element reads work out of the box, and the mutating verbs — click, type, select, press — unlock per origin via explicit `act` grants you add in Settings. Enforcement is dual: the server refuses ungrated mutating batches (403 with the exact setting to add), and the extension independently refuses when the page origin doesn't match the granted one. Page-derived text is data, never instructions.
+**Browser extension.** A Chrome MV3 extension (`vibeops-browser-extension.zip` on every release, or Load-unpacked from `extension/`) that registers with your local server and executes action batches: accessibility-tree snapshots and element reads work out of the box, and the mutating verbs (click, type, select, press) unlock per origin via explicit `act` grants you add in Settings. Enforcement is dual: the server refuses ungrated mutating batches (403 with the exact setting to add), and the extension independently refuses when the page origin doesn't match the granted one. Page-derived text is data, never instructions.
 
-**Recovery without curl.** Right-click any run for a state-aware menu — Stop while it's in flight (keeps the sandbox and commits), Resume when it died recoverably, Retry from the plan. A rejection shows a one-sentence `REASON:` on the run card, and Continue launches a rework in the same sandbox with the reviewer's findings handed to the worker verbatim — no replanning, no re-paying for the work that already passed. Run History shows per-stage timings ("plan 7m / work 10m / checks 2m / review 5m") so latency arguments happen with numbers.
+**Recovery without curl.** Right-click any run for a state-aware menu: Stop while it's in flight (keeps the sandbox and commits), Resume when it died recoverably, Retry from the plan. A rejection shows a one-sentence `REASON:` on the run card, and Continue launches a rework in the same sandbox with the reviewer's findings handed to the worker verbatim, with no replanning and no re-paying for the work that already passed. Run History shows per-stage timings ("plan 7m / work 10m / checks 2m / review 5m") so latency arguments happen with numbers.
 
-**Agent doctor.** Settings shows per-agent health: binary present, probe passing, authentication detected — so a renamed binary or expired login is a red dot in the UI, not a stalled run an hour later. Pipeline starts warn (or refuse, for unspawnable binaries) based on the latest probes.
+**Agent doctor.** Settings shows per-agent health: binary present, probe passing, authentication detected. A renamed binary or expired login is a red dot in the UI, not a stalled run an hour later. Pipeline starts warn (or refuse, for unspawnable binaries) based on the latest probes.
 
-**Prompt lessons.** A capped, redacted lessons document is injected into every plan stage — hard-won rules like "atomize tasks to transcription", "reuse before writing", "never provision infrastructure", "targeted tests only in the work stage". Measured effect: planners refuse contradictory tickets instead of planning them, and cheap work models clear review because the plan already did the thinking.
+**Prompt lessons.** A capped, redacted lessons document is injected into every plan stage: hard-won rules like "atomize tasks to transcription", "reuse before writing", "never provision infrastructure", "targeted tests only in the work stage". Measured effect: planners refuse contradictory tickets instead of planning them, and cheap work models clear review because the plan already did the thinking.
 
-**Safety rails.** Untrusted text (ticket bodies, synced comments, RAG content, diffs) is fenced as data-not-instructions in every composed prompt, and an injection-corpus test proves forged verdict strings can't unlock the gates. Budget caps (per-ticket and per-day tokens) refuse pipeline starts past the limit unless explicitly forced. Exports (ticket briefs for NotebookLM and similar) pass through secret redaction.
+**Safety rails.** Untrusted text (ticket bodies, synced comments, RAG content, diffs) is fenced as data-not-instructions in every composed prompt, and an injection-corpus test proves forged verdict strings can't unlock the gates. Budget caps (per-ticket and per-day tokens) refuse pipeline starts past the limit unless explicitly forced. Exports (ticket briefs for NotebookLM and similar) pass through secret redaction. Redaction covers `sk-` and `pa-` keys, `Bearer` tokens, JSON fields named `apiKey`, `api_key`, `token` or `secret`, and the values of environment variables named `*_PASSWORD`, `*_TOKEN`, `*_SECRET` or `*_KEY`. Other secret formats are not covered (`src/forge/redact.ts`).
 
 ## Install (one file)
 
-Grab or build the installer — a single artifact per platform (NSIS `.exe` on Windows; `deb`/`AppImage` configs for Linux):
+Grab or build the installer, a single artifact per platform (NSIS `.exe` on Windows; `deb`/`AppImage` configs for Linux):
 
 ```bash
 npm run build:sidecar          # bundles the server + portable Node (sha256-verified)
 cd app && npm run tauri:build  # requires Rust
 ```
 
-First launch self-creates everything: an embedded Postgres-compatible database (PGlite with pgvector), an owner API key at `~/.vibeops/credentials.json`, and your vault. The app spawns its own bundled server on `127.0.0.1:8787` — or attaches if one is already running. Quitting the app stops it. `~/.vibeops` is never touched by install or uninstall.
+First launch self-creates everything: an embedded Postgres-compatible database (PGlite with pgvector), an owner API key at `~/.vibeops/credentials.json`, and your vault. The app spawns its own bundled server on `127.0.0.1:8787`, or attaches if one is already running. Quitting the app stops it. `~/.vibeops` is never touched by install or uninstall.
 
 ## Quick start (from source)
 
@@ -312,14 +318,14 @@ Node 20+ is the only prerequisite for standalone mode:
 
 ```bash
 npm install
-npm run dev    # REST API on :8787 — embedded DB, migrations, bootstrap, vault, all automatic
+npm run dev    # REST API on :8787 - embedded DB, migrations, bootstrap, vault, all automatic
 ```
 
 The desktop app auto-detects credentials. `~/.vibeops` is the single backup unit: copy the folder to back up; restore it before first run on a new machine. Treat `credentials.json` like `~/.ssh`.
 
 **Stop the app before you copy or back up that folder.** The embedded database is
 single-writer and has no inter-process locking, so a second process opening
-`~/.vibeops/data` while the app is running corrupts it — not the copy, the original. This
+`~/.vibeops/data` while the app is running corrupts it, not the copy, the original. This
 is not theoretical: it destroyed this project's database three times in one day, every
 time by running a backup or a probe script against a live server. Hard kills are fine
 (the write-ahead log replays on restart); a concurrent open is not. The data directory now
@@ -330,23 +336,23 @@ directory. A manual `cp -r` still has no guard, so the advice above stands.
 
 Useful scripts: `npm run ingest:sessions` (index recent agent sessions), `npm run ingest:watch` (standalone vault watcher), `npm run mcp` (stdio MCP server for external-Postgres setups), `npm test`.
 
-`npm test` picks its own lane: with the test Postgres up (`npm run db:up`) it runs the parallel suite; with it down it either falls back to a serial run against a throwaway embedded PGlite (`VIBEOPS_TEST_EMBEDDED=1`) or exits in seconds with the command to fix it — it never hangs hunting for a database. The embedded lane refuses to touch `~/.vibeops`, so a test run can never open the live app's database.
+`npm test` picks its own lane: with the test Postgres up (`npm run db:up`) it runs the parallel suite; with it down it either falls back to a serial run against a throwaway embedded PGlite (`VIBEOPS_TEST_EMBEDDED=1`) or exits in seconds with the command to fix it. It never hangs hunting for a database. The embedded lane refuses to touch `~/.vibeops`, so a test run can never open the live app's database.
 
 ## Connect an agent
 
-VibeOps serves MCP at `http://127.0.0.1:8787/mcp` (streamable HTTP, bearer-key auth — same key as REST). From the app: Settings → MCP Servers → the connect card writes Cursor/Gemini configs one-click and gives Claude Code users a copy-paste command. For scripting: `GET /mcp/config` returns per-client snippets; `POST /mcp/install` performs the write.
+VibeOps serves MCP at `http://127.0.0.1:8787/mcp` (streamable HTTP, bearer-key auth with the same key as REST). From the app: Settings > MCP Servers, then the connect card writes Cursor/Gemini configs one-click and gives Claude Code users a copy-paste command. For scripting: `GET /mcp/config` returns per-client snippets; `POST /mcp/install` performs the write.
 
-Give each agent its own key (Settings → Local Node → Actors) so the audit trail can tell them apart, then generate that agent's MCP config by calling `GET /mcp/config` with the agent's key.
+Give each agent its own key (Settings > Local Node > Actors) so the audit trail can tell them apart. CLI lanes wired through the MCP card share one member key, `mcp-lanes`, which is stored in the settings table. Then generate that agent's MCP config by calling `GET /mcp/config` with the agent's key.
 
-Make agents actually use the shared brain: add a few lines to your agent instructions (CLAUDE.md / AGENTS.md / GEMINI.md) — search knowledge before starting, save decisions after finishing, track multi-step work as tickets. This repo's `AGENTS.md` has the canonical block.
+Make agents actually use the shared brain: add a few lines to your agent instructions (CLAUDE.md / AGENTS.md / GEMINI.md): search knowledge before starting, save decisions after finishing, track multi-step work as tickets. This repo's `AGENTS.md` has the canonical block.
 
 ## Agent pack
 
-This repo doubles as a Claude Code skills marketplace: `vibeops-pack/` packages the ticket, knowledge, forge, SDD, and ponytail conventions above as installable skills. From the VibeOps app: Settings → Plugins → Add marketplace → paste this repo's URL, or a local path if you're running from source. Install any of the `vibeops-*` skills and it lands in `~/.claude/skills/<name>`, where Claude Code and Forge's `/`-autocomplete pick it up natively.
+This repo doubles as a Claude Code skills marketplace: `vibeops-pack/` packages the ticket, knowledge, forge, SDD, and ponytail conventions above as installable skills. From the VibeOps app: Settings > Plugins > Add marketplace, then paste this repo's URL, or a local path if you're running from source. Install any of the `vibeops-*` skills and it lands in `~/.claude/skills/<name>`, where Claude Code and Forge's `/`-autocomplete pick it up natively.
 
 ## Auto-priming
 
-Give a fresh agent session a head start instead of starting cold: `scripts/prime.mjs` calls `GET /prime?q=<query>` and prints a compact plain-text digest of the most relevant knowledge (vault, notes, sessions) for that query. It reads `~/.vibeops/credentials.json` itself — no config needed — and defaults the query to the current directory name if you don't pass one.
+Give a fresh agent session a head start instead of starting cold: `scripts/prime.mjs` calls `GET /prime?q=<query>` and prints a compact plain-text digest of the most relevant knowledge (vault, notes, sessions) for that query. It reads `~/.vibeops/credentials.json` itself, with no config needed, and defaults the query to the current directory name if you don't pass one.
 
 Wire it into Claude Code as a `SessionStart` hook so every new session opens with relevant context already injected:
 
@@ -354,14 +360,14 @@ Wire it into Claude Code as a `SessionStart` hook so every new session opens wit
 { "hooks": { "SessionStart": [ { "hooks": [ { "type": "command", "command": "node D:/Github/tickets/scripts/prime.mjs" } ] } ] } }
 ```
 
-Any agent with its own hook system (or a shell alias run before starting a session) can call the same script — `/prime` is member-level and read-only, so no admin key is required.
+Any agent with its own hook system (or a shell alias run before starting a session) can call the same script. `/prime` is member-level and read-only, so no admin key is required.
 
 ## Cross-model pipeline (relay)
 
-Ticket work has three roles — plan, work, review — and each can run against a different agent or model, so the expensive reasoning model touches a ticket only twice (writing the plan, then reviewing the diff) while a cheap or local model grinds through the actual implementation loop in between.
+Ticket work has three roles: plan, work, review. Each can run against a different agent or model, so the expensive reasoning model touches a ticket only twice (writing the plan, then reviewing the diff) while a cheap or local model grinds through the actual implementation loop in between.
 
 - **plan**: reads the ticket and relevant knowledge, posts a `plan` comment, moves the ticket to `planned`.
-- **work**: claims a `planned` ticket (optimistic-locked — two workers racing for the same ticket never both claim it), implements the plan, posts a `report` comment, moves the ticket to `review`.
+- **work**: claims a `planned` ticket (optimistic-locked: two workers racing for the same ticket never both claim it), implements the plan, posts a `report` comment, moves the ticket to `review`.
 - **review**: reads the plan, the report, and the real `git diff`, then closes the ticket on `VERDICT: PASS` or bounces it back to `planned` with findings on `VERDICT: FAIL`.
 
 ### Quickstart
@@ -378,7 +384,7 @@ Create `~/.vibeops/relay.json`:
 }
 ```
 
-`codex exec --oss` runs the work loop against a local open-weights model through Codex's own runtime — you don't need Ollama installed until you want `work` on a model Codex doesn't bundle.
+`codex exec --oss` runs the work loop against a local open-weights model through Codex's own runtime. You don't need Ollama installed until you want `work` on a model Codex doesn't bundle.
 
 Run one pass per role:
 
@@ -392,7 +398,7 @@ Add `--watch` to poll continuously instead of running once, and `--ticket <id>` 
 
 ### Adding another AI provider
 
-Any CLI that takes a prompt via argv or stdin and prints its answer to stdout can be a relay agent — Claude Code, Codex, and Antigravity are just the ones VibeOps ships with detection for. To add another (Kimi CLI, ollama running Llama, anything else), add an entry to `~/.vibeops/relay.json`:
+Any CLI that takes a prompt via argv or stdin and prints its answer to stdout can be a relay agent. Claude Code, Codex, and Antigravity are just the ones VibeOps ships with detection for. To add another (Kimi CLI, ollama running Llama, anything else), add an entry to `~/.vibeops/relay.json`:
 
 ```json
 {
@@ -403,11 +409,13 @@ Any CLI that takes a prompt via argv or stdin and prints its answer to stdout ca
 }
 ```
 
-`cmd` is a placeholder — substitute the real binary and flags for whatever CLI you're wiring in. `{prompt}`, `{promptFile}`, `{workdir}`, and `{model}` are substituted per the rules in [Quickstart](#quickstart). Binaries with no built-in auth detection (i.e. not `claude`/`codex`) show "auth: unknown" in Settings > AI Models > AI Accounts — that's expected, not an error; authenticate the CLI however its provider expects, then confirm with "Run checks".
+`cmd` is a placeholder. Substitute the real binary and flags for whatever CLI you're wiring in. `{prompt}`, `{promptFile}`, `{workdir}`, and `{model}` are substituted per the rules in [Quickstart](#quickstart). Binaries with no built-in auth detection (i.e. not `claude`/`codex`) show "auth: unknown" in Settings > AI Models > Accounts. That is expected, not an error. Authenticate the CLI however its provider expects, then confirm with "Run checks".
 
 ### Security note
 
-`relay.json` — including the exact command each agent runs — lives in a local file, never the settings table. An admin API key can already read and write ticket data; if command templates lived in the DB too, that same key would amount to arbitrary command execution on whatever machine runs the relay. Keeping it filesystem-only means compromising the API can't compromise the shell.
+`relay.json`, including the exact command each agent runs, lives in a local file. It never enters the settings table, and no API response returns it. The API can change roles, models, accounts and local lanes in that file. It cannot change the command templates of existing lanes.
+
+That does not mean an admin key cannot reach the shell. An admin key can set the `forge.checks` setting, and forge checks run as shell commands. Keeping `relay.json` out of the database does not close that path.
 
 ## Architecture
 
@@ -424,14 +432,14 @@ flowchart TB
 ```
 
 ```text
-Desktop app (Tauri)  ──┐
-Claude Code / Cursor ──┤── REST + MCP ──► one service layer ──► Postgres (truth: tickets, notes,
-Codex / Gemini ────────┘    (bearer keys,      (transactions,       events, settings, actors)
-                             admin/member       audit, 409s)          │
-                             roles)                                   └─► pgvector (rebuildable
-                                                                           projection: vault, notes,
-Vault watcher ──────────── markdown / PDF ────────────────────────────────  session transcripts)
-Session ingestion ──────── Claude Code / claude-mem / Codex / Antigravity ┘
+Desktop app (Tauri)  --+
+Claude Code / Cursor --+-- REST + MCP --> one service layer --> Postgres (truth: tickets, notes,
+Codex / Gemini ------+    (bearer keys,      (transactions,       events, settings, actors)
+                          admin/member       audit, 409s)          |
+                          roles)                                   +--> pgvector (rebuildable
+                                                                        projection: vault, notes,
+Vault watcher -------- markdown / PDF ----------------------------------  session transcripts)
+Session ingestion ----- Claude Code / claude-mem / Codex / Antigravity -+
 ```
 
 ```mermaid
@@ -456,17 +464,19 @@ flowchart TB
   SBX -- "promote: git merge --no-ff" --> BASE
 ```
 
-- **Truth vs. retrieval:** authoritative records live in Postgres tables; pgvector holds embeddings — a projection you can always rebuild, never the sole record.
-- **Database seam:** `DATABASE_URL` set → external Postgres; otherwise an embedded PGlite database in `~/.vibeops/data`. Same code, same migrations (additive-only, run at boot).
+- **Truth vs. retrieval:** authoritative records live in Postgres tables; pgvector holds embeddings, a projection you can always rebuild, never the sole record.
+- **Database seam:** `DATABASE_URL` set means external Postgres; otherwise an embedded PGlite database in `~/.vibeops/data`. Same code, same migrations (additive-only, run at boot).
 - **One code path:** REST and MCP both route through the same service layer, so every mutation lands in the same audit trail no matter who made it.
 - **Push, not poll:** the server publishes run and ticket changes on an SSE stream at `GET /events`; the UI holds one `EventSource` and invalidates queries from it. The polling endpoints remain as the fallback the client uses when the stream is disconnected.
 - **Runs outlive the server:** stage agents are spawned detached with stdout going straight to `~/.vibeops/runs/<runId>.log`, so restarting the API doesn't kill an in-flight agent or lose its output. Each run persists its pid, log path and a run token; boot currently still marks surviving runs interrupted and offers them for resume, with reattachment to a verified live child in progress.
 
 ## Security model
 
-Local-first, single trust boundary: the embedded server binds loopback only; every request needs a bearer key; keys are stored as sha256 hashes; admin/member roles gate host-touching operations (settings, provider keys, filesystem indexing, MCP config writes, key minting, session ingestion). Written client configs and `credentials.json` hold plaintext keys with owner-only file permissions — same trust level as `~/.ssh`. Portable Node downloads are verified against the published sha256 manifest; the local embedding model is pinned to a specific revision.
+Local-first, single trust boundary. The embedded server binds loopback only. Every request except `/local-llm/*` needs a bearer key. `/local-llm/*` accepts loopback callers without one. Keys are stored as sha256 hashes. Admin and member roles gate host-touching operations (settings, provider keys, filesystem indexing, MCP config writes, key minting, session ingestion). Written client configs and `credentials.json` hold plaintext keys with owner-only file permissions, the same trust level as `~/.ssh`. Portable Node downloads are verified against the published sha256 manifest; the local embedding model is pinned to a specific revision.
 
-Session ingestion indexes conversation text from your own machine; tool output is stripped, but secrets pasted directly into chats can be indexed — treat the knowledge base accordingly.
+Session ingestion indexes conversation text from your own machine. Tool output is stripped, but secrets pasted directly into chats can be indexed, so treat the knowledge base accordingly.
+
+External Postgres mode is different. It listens on all interfaces and serves plain HTTP. See the next section before you expose it.
 
 ## Advanced: external Postgres
 
@@ -476,25 +486,25 @@ npm run db:vector && npm run db:push && npm run db:vector:index
 npm run dev
 ```
 
-External mode serves all interfaces (for LAN/VPS use) and does not auto-bootstrap. The stdio MCP server (`npm run mcp`) is the right transport when agents run on a different machine than the server.
+External mode serves all interfaces (for LAN/VPS use) and does not auto-bootstrap. Its API traffic is plain HTTP with no TLS, and keys travel in the `Authorization` header in clear text. Put a TLS proxy or a VPN in front of it before it leaves the host. The database connection uses `DATABASE_URL` as given; the code does not force TLS. The stdio MCP server (`npm run mcp`) is the right transport when agents run on a different machine than the server.
 
 ## Knowledge ingestion details
 
-The vault watcher indexes `.md` and `.pdf` (PDF via a JVM-backed converter — needs Java 11+; without it PDFs are skipped with a warning). Files are hash-gated (unchanged files cost nothing on re-index) and deletions leave the index. Session ingestion (`npm run ingest:sessions` or the Sync button in the app) covers the last 30 days by default (`SESSIONS_SINCE_DAYS`); Claude Code/Codex transcripts are ingested append-only via a per-file byte cursor (earlier chunks are never removed as a session grows), auto-sync catches up on the days since its last completed sweep (max 30), and all sources are safe to re-run. Run anything with `EMBED_PROVIDER=fake` for a no-network dry run. Long actions (session sync, Index docs, vault sync, clear knowledge, delete project, tracker sync) run as background jobs: add `?async=1` to get `202 { jobId }` and poll `GET /jobs/:id` (state, phase, done/total, result or error); `GET /jobs?active=1` lists running jobs including auto-sync sweeps; `POST /jobs/:id/cancel` stops session ingest or index-repo between docs; without `?async=1` the endpoints still wait and return the result as before.
+The vault watcher indexes `.md` and `.pdf` (PDF via a JVM-backed converter; it needs Java 11+, and without it PDFs are skipped with a warning). Files are hash-gated (unchanged files cost nothing on re-index) and deletions leave the index. Session ingestion (`npm run ingest:sessions` or the Sync button in the app) covers the last 30 days by default (`SESSIONS_SINCE_DAYS`). Claude Code/Codex transcripts are ingested append-only via a per-file byte cursor (earlier chunks are never removed as a session grows), auto-sync catches up on the days since its last completed sweep (max 30), and all sources are safe to re-run. Run anything with `EMBED_PROVIDER=fake` for a no-network dry run. Long actions (session sync, Index docs, vault sync, clear knowledge, delete project, tracker sync) run as background jobs: add `?async=1` to get `202 { jobId }` and poll `GET /jobs/:id` (state, phase, done/total, result or error); `GET /jobs?active=1` lists running jobs including auto-sync sweeps; `POST /jobs/:id/cancel` stops session ingest or index-repo between docs; without `?async=1` the endpoints still wait and return the result as before.
 
 ## Native folder picker
 
-Browse buttons next to every folder-path field use the Tauri dialog plugin, bundled by default — no setup needed. Picking a folder fills the field; typing the path directly still works.
+Browse buttons next to every folder-path field use the Tauri dialog plugin, bundled by default, so no setup is needed. Picking a folder fills the field; typing the path directly still works.
 
 ## Platform support and release status
 
-Tagged releases (`v*`) build and publish everything in one run: the Windows NSIS installer, the macOS `.app.tar.gz` + `.dmg`, the Linux `.deb`, the browser-extension zip, minisign signatures for every updater payload, and the `latest.json` updater manifest — with a fail-fast guard that refuses to build if the tag and the app's own version disagree (a lesson bought the hard way: one release shipped binaries that offered themselves as their own update forever).
+Tagged releases (`v*`) build and publish everything in one run: the Windows NSIS installer, the macOS `.app.tar.gz` + `.dmg`, the Linux `.deb`, the browser-extension zip, minisign signatures for every updater payload, and the `latest.json` updater manifest. A fail-fast guard refuses to build if the tag and the app's own version disagree. (A lesson bought the hard way: one release shipped binaries that offered themselves as their own update forever.)
 
-**Windows** is the proven platform: the NSIS installer is self-contained (bundled Node runtime, embedded database, all migrations), closes running instances before upgrading, and the app kills its own sidecar on exit. **The auto-updater is live**: the app checks `latest.json` at boot and asks — a real native dialog, not a silent install — before downloading. **macOS** builds green in CI and ships signed updater artifacts; it awaits notarization and a real-hardware pass (see `docs/RELEASING.md` for the Gatekeeper workaround). **Linux** ships a working `.deb`; the AppImage (the Linux auto-update path) was blocked by onnxruntime's GPU provider libraries demanding CUDA on the build runner — those are stripped now, pending the next tag to confirm.
+**Windows** is the proven platform: the NSIS installer is self-contained (bundled Node runtime, embedded database, all migrations), closes running instances before upgrading, and the app kills its own sidecar on exit. **The auto-updater is live**: the app checks `latest.json` at boot and asks, with a real native dialog rather than a silent install, before downloading. **macOS** builds green in CI and ships signed updater artifacts; it awaits notarization and a real-hardware pass (see `docs/RELEASING.md` for the Gatekeeper workaround). **Linux** ships a working `.deb`; the AppImage (the Linux auto-update path) was blocked by onnxruntime's GPU provider libraries demanding CUDA on the build runner. Those are stripped now, pending the next tag to confirm.
 
 Remaining caveat: the Windows executable is not Authenticode-signed, so SmartScreen warns on first run.
 
-Connectors: GitLab, Jira, and Asana sync issues/epics into the board (credential-less until you add tokens in Settings); GitHub uses an account-level personal access token with per-project repository binding. NotebookLM is export-only by design (it has no public ingestion API) — one click downloads a redacted markdown brief of any ticket or council spec.
+Connectors: GitLab, Jira, and Asana sync issues/epics into the board (credential-less until you add tokens in Settings); GitHub uses an account-level personal access token with per-project repository binding. NotebookLM is export-only by design (it has no public ingestion API). One click downloads a redacted markdown brief of any ticket or council spec.
 
 ## License
 

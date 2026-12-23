@@ -64,7 +64,6 @@ test("(b) issues + comments map correctly incl. ADF flattening and status", asyn
   const fetchImpl = makeFetch([
     {
       data: {
-        total: 2,
         issues: [
           {
             key: "ENG-1",
@@ -136,7 +135,7 @@ test("(b) issues + comments map correctly incl. ADF flattening and status", asyn
   expect(tickets[1].comments).toHaveLength(0);
 });
 
-test("(c) pagination follows startAt and caps at 10 pages", async () => {
+test("(c) pagination follows nextPageToken and caps at 10 pages", async () => {
   __setSettingsForTest({
     "jira.baseUrl": "https://test.atlassian.net",
     "jira.email": "t@t.com",
@@ -146,14 +145,14 @@ test("(c) pagination follows startAt and caps at 10 pages", async () => {
 
   const responses = [];
   let issueId = 1;
-  // Create 10 pages, total 500 issues (50 per page)
+  // Create 10 pages, 500 issues (50 per page); every page carries a token so the 10-page cap is what stops paging
   for (let i = 0; i < 10; i++) {
     const pageIssues = Array.from({ length: 50 }, () => ({
       key: `P-${issueId++}`,
       fields: { summary: "S", description: null, status: {}, updated: "2026-01-01T00:00:00Z" }
     }));
     responses.push({
-      data: { issues: pageIssues, total: 500, maxResults: 50, startAt: i * 50 }
+      data: { issues: pageIssues, nextPageToken: `t${i + 1}` }
     });
   }
   
@@ -171,7 +170,7 @@ test("(c) pagination follows startAt and caps at 10 pages", async () => {
 
 test("(d) cursor formatting: passed correctly into jql", async () => {
   __setSettingsForTest({ "jira.baseUrl": "https://test", "jira.email": "t", "jira.apiToken": "t", "jira.project": "P" });
-  const fetchImpl = makeFetch([{ data: { issues: [], total: 0 } }]);
+  const fetchImpl = makeFetch([{ data: { issues: [] } }]);
   const conn = makeJiraConnector(fetchImpl as any);
   const since = new Date("2026-06-01T12:34:56.000Z");
   await conn.listExternalTickets(since);
@@ -189,6 +188,48 @@ test("(e) non-2xx throws with status", async () => {
   await expect(conn.listExternalTickets()).rejects.toThrow(/503/);
 });
 
+test("reads all pages through nextPageToken", async () => {
+  __setSettingsForTest({ "jira.baseUrl": "https://test", "jira.email": "t", "jira.apiToken": "t", "jira.project": "P" });
+  const issue = (key: string) => ({ key, fields: { summary: "S", description: null, status: {}, updated: "2026-01-01T00:00:00Z" } });
+  const fetchImpl = makeFetch([
+    { data: { issues: [issue("P-1")], nextPageToken: "A" } },
+    { data: { issues: [issue("P-2")], nextPageToken: "B" } },
+    { data: { issues: [issue("P-3")], isLast: true } },
+    { data: { comments: [] } },
+    { data: { comments: [] } },
+    { data: { comments: [] } },
+  ]);
+  const conn = makeJiraConnector(fetchImpl as any);
+  const tickets = await conn.listExternalTickets();
+
+  expect(tickets).toHaveLength(3);
+  const searchCalls = fetchImpl.mock.calls.slice(0, 3).map((c) => new URL(c[0] as string));
+  expect(searchCalls[0].searchParams.get("nextPageToken")).toBeNull();
+  expect(searchCalls[1].searchParams.get("nextPageToken")).toBe("A");
+  expect(searchCalls[2].searchParams.get("nextPageToken")).toBe("B");
+  for (const u of searchCalls) expect(u.searchParams.has("startAt")).toBe(false);
+});
+
+test("requests the fields the import needs", async () => {
+  __setSettingsForTest({ "jira.baseUrl": "https://test", "jira.email": "t", "jira.apiToken": "t", "jira.project": "P" });
+  const fetchImpl = makeFetch([{ data: { issues: [] } }]);
+  const conn = makeJiraConnector(fetchImpl as any);
+  await conn.listExternalTickets();
+
+  const url = new URL(fetchImpl.mock.calls[0][0] as string);
+  expect(url.pathname).toBe("/rest/api/3/search/jql");
+  const fields = (url.searchParams.get("fields") ?? "").split(",");
+  for (const f of ["summary", "description", "status", "updated"]) expect(fields).toContain(f);
+  expect(url.searchParams.get("jql")).toContain("project=P");
+});
+
+test("an error answer is reported with its status", async () => {
+  __setSettingsForTest({ "jira.baseUrl": "https://test", "jira.email": "t", "jira.apiToken": "t", "jira.project": "P" });
+  const fetchImpl = vi.fn().mockResolvedValue({ ok: false, status: 401, statusText: "Unauthorized" });
+  const conn = makeJiraConnector(fetchImpl as any);
+  await expect(conn.listExternalTickets()).rejects.toThrow(/401/);
+});
+
 async function newProject() {
   const [p] = await db.insert(projects).values({ key: `p-${Date.now()}-${Math.random()}`, name: "P" }).returning();
   return p.id;
@@ -201,7 +242,7 @@ test("(f) engine e2e, idempotent second run", async () => {
   const projectId = await newProject();
   
   const responses = [
-    { data: { total: 1, issues: [{ key: ukey, fields: { summary: "Title", status: {}, updated: "2026-01-01T00:00:00Z" } }] } },
+    { data: { issues: [{ key: ukey, fields: { summary: "Title", status: {}, updated: "2026-01-01T00:00:00Z" } }] } },
     { data: { comments: [{ id: "100", body: { content: [] }, created: "2026-01-01T01:00:00Z" }] } }
   ];
   
@@ -213,7 +254,7 @@ test("(f) engine e2e, idempotent second run", async () => {
   expect(result.commentsAdded).toBe(1);
 
   const responses2 = [
-    { data: { total: 1, issues: [{ key: ukey, fields: { summary: "Title", status: {}, updated: "2026-01-01T00:00:00Z" } }] } },
+    { data: { issues: [{ key: ukey, fields: { summary: "Title", status: {}, updated: "2026-01-01T00:00:00Z" } }] } },
     { data: { comments: [{ id: "100", body: { content: [] }, created: "2026-01-01T01:00:00Z" }] } }
   ];
   fetchImpl = makeFetch(responses2);

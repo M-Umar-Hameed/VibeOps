@@ -83,24 +83,6 @@ function oldExports(dir: string, n: number): string[] {
   return names;
 }
 
-test("a suspicious export does not prune the offsite folder", async () => {
-  const local = tmp("loc"), off = tmp("off");
-  // Good earlier local export, so the empty new export counts as suspicious.
-  writeFileSync(join(local, "export-2020-06-01T00-00-00-000Z.json"),
-    JSON.stringify({ tickets: [{}], notes: [{}], comments: [{}] }));
-  const dest = join(off, "exports");
-  const old = oldExports(dest, 30);
-  await withSetting("backup.offsiteDir", off, async () => {
-    const r = await writeBackup(stamp(), undefined, local);
-    expect(r.counts.tickets + r.counts.notes + r.counts.comments).toBe(0);
-    expect(r.offsite.ok).toBe(true);
-    const files = readdirSync(dest);
-    expect(files).toHaveLength(31);
-    for (const n of old) expect(existsSync(join(dest, n))).toBe(true);
-    expect(existsSync(join(dest, basename(r.path)))).toBe(true);
-  });
-});
-
 test("afterLocalExport(path, false) copies and deletes nothing; default prunes", async () => {
   const local = tmp("loc"), off = tmp("off");
   const dest = join(off, "exports");

@@ -1565,6 +1565,120 @@ it("promote merge conflict compensates: ticket back to review with a comment, 40
   expect(comments.some((c) => c.body.includes("promote merge failed"))).toBe(true);
 });
 
+// Moves the base with a file the sandbox branch does not touch, so the moved-base merge is clean.
+function moveBase(): void {
+  writeFileSync(join(workdir, "other.txt"), "other\n");
+  execFileSync("git", ["add", "-A"], { cwd: workdir });
+  execFileSync("git", ["commit", "-m", "base moves"], { cwd: workdir });
+}
+
+// A check command that writes CHK_MARK, so a test can see whether checks ran. Returns the marker path and a cleanup.
+function checkMark(): { mark: string; cleanup: () => void } {
+  const dir = mkdtempSync(join(tmpdir(), "forge-api-mark-"));
+  const mark = join(dir, "ran.txt");
+  process.env.CHK_MARK = mark;
+  return { mark, cleanup: () => { delete process.env.CHK_MARK; rmSync(dir, { recursive: true, force: true }); } };
+}
+const MARK_CHECK = JSON.stringify(["node -e \"require('fs').writeFileSync(process.env.CHK_MARK,'x')\""]);
+
+it("promote runs checks when the base has moved", async () => {
+  const h = await adminHeaders();
+  const ticket = await seedTicket();
+  setScript("plan,work,review-pass", true);
+  await runToPassed(h, ticket.id);
+  moveBase();
+  const m = checkMark();
+  try {
+    await withSetting("forge.checks", MARK_CHECK, async () => {
+      const res = await app.request(`/forge/tickets/${ticket.id}/promote`, { method: "POST", headers: h });
+      expect(res.status).toBe(200);
+    });
+    expect(existsSync(m.mark)).toBe(true);
+    expect((await getTicket(ticket.id)).status).toBe("closed");
+    const log = execFileSync("git", ["log", "--name-only", "--format="], { cwd: workdir, encoding: "utf8" });
+    expect(log).toContain("other.txt");
+  } finally {
+    m.cleanup();
+  }
+});
+
+it("failed checks leave the base branch untouched and the ticket in review", async () => {
+  const h = await adminHeaders();
+  const ticket = await seedTicket();
+  setScript("plan,work,review-pass", true);
+  await runToPassed(h, ticket.id);
+  moveBase();
+  const headBefore = execFileSync("git", ["rev-parse", "HEAD"], { cwd: workdir, encoding: "utf8" }).trim();
+  await withSetting("forge.checks", JSON.stringify(['node -e "process.exit(1)"']), async () => {
+    const res = await app.request(`/forge/tickets/${ticket.id}/promote`, { method: "POST", headers: h });
+    expect(res.status).toBe(409);
+    expect((await res.json()).error).toContain("checks failed");
+  });
+  const headAfter = execFileSync("git", ["rev-parse", "HEAD"], { cwd: workdir, encoding: "utf8" }).trim();
+  expect(headAfter).toBe(headBefore);
+  expect((await getTicket(ticket.id)).status).toBe("review");
+  const comments = await listComments(ticket.id);
+  expect(comments.some((c) => c.body.includes("exit 1"))).toBe(true);
+  expect(comments.some((c) => c.body.includes("forge: promoted"))).toBe(false);
+  expect(sandbox.sandboxExists(ticket.id)).toBe(true);
+});
+
+it("promote without a moved base does not run checks", async () => {
+  const h = await adminHeaders();
+  const ticket = await seedTicket();
+  setScript("plan,work,review-pass", true);
+  await runToPassed(h, ticket.id);
+  const m = checkMark();
+  try {
+    await withSetting("forge.checks", MARK_CHECK, async () => {
+      const res = await app.request(`/forge/tickets/${ticket.id}/promote`, { method: "POST", headers: h });
+      expect(res.status).toBe(200);
+    });
+    expect(existsSync(m.mark)).toBe(false);
+  } finally {
+    m.cleanup();
+  }
+});
+
+it("promote with a moved base and no checks promotes as today", async () => {
+  const h = await adminHeaders();
+  const ticket = await seedTicket();
+  setScript("plan,work,review-pass", true);
+  await runToPassed(h, ticket.id);
+  moveBase();
+  await withSetting("forge.checks", "[]", async () => {
+    const res = await app.request(`/forge/tickets/${ticket.id}/promote`, { method: "POST", headers: h });
+    expect(res.status).toBe(200);
+  });
+  expect((await getTicket(ticket.id)).status).toBe("closed");
+});
+
+it("promote with a moved base that conflicts with the branch is refused before checks, ticket stays in review", async () => {
+  const h = await adminHeaders();
+  const ticket = await seedTicket();
+  setScript("plan,work,review-pass", true);
+  await runToPassed(h, ticket.id);
+  writeFileSync(join(workdir, "forge-made.txt"), "conflicting base content\n");
+  execFileSync("git", ["add", "-A"], { cwd: workdir });
+  execFileSync("git", ["commit", "-m", "conflict"], { cwd: workdir });
+  const headBefore = execFileSync("git", ["rev-parse", "HEAD"], { cwd: workdir, encoding: "utf8" }).trim();
+  const m = checkMark();
+  try {
+    await withSetting("forge.checks", MARK_CHECK, async () => {
+      const res = await app.request(`/forge/tickets/${ticket.id}/promote`, { method: "POST", headers: h });
+      expect(res.status).toBe(409);
+      expect((await res.json()).error).toContain("promote blocked");
+    });
+    expect(existsSync(m.mark)).toBe(false);
+  } finally {
+    m.cleanup();
+  }
+  expect(execFileSync("git", ["rev-parse", "HEAD"], { cwd: workdir, encoding: "utf8" }).trim()).toBe(headBefore);
+  expect((await getTicket(ticket.id)).status).toBe("review");
+  const comments = await listComments(ticket.id);
+  expect(comments.some((c) => c.body.includes("base moved and merge into sandbox failed") && c.body.includes("forge-made.txt"))).toBe(true);
+});
+
 it("boot reconcile closes a review ticket whose branch is merged and last run passed", async () => {
   const h = await adminHeaders();
   const ticket = await seedTicket();

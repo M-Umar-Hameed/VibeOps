@@ -18,7 +18,11 @@ import { startPipeline, resolvePicks, downEngineLanes, composite, listRunsWithHi
 import {
   sandboxExists, branchName, sandboxDiff, promoteSandbox, discardSandbox, assertTicketId, hasCommitsToPromote, sandboxDiffSummary, sandboxHeadHash, sandboxActivity, sandboxWorkingDiff, withReadOnlyView,
   attachmentsDir, exportOutputs, validateExportPath, workdirDirtyFiles, checkSandboxDisk, listSandboxTicketIds, sandboxSizeBytes,
+  sandboxPath, sandboxDiffNamesNoRenames, sandboxBaseMoved, syncSandboxWithBase,
 } from "../forge/sandbox.js";
+import { resolveChecks, selectChecks, runChecks, formatChecks } from "../forge/checks.js";
+import { redactSecrets } from "../forge/redact.js";
+import { startJob } from "../services/jobs.js";
 import { listSkillDir } from "../forge/skills.js";
 import { forgeMetrics, findRecurringFailures } from "../forge/metrics.js";
 import { indexRepoDocs } from "../services/knowledge.js";
@@ -40,6 +44,8 @@ import { getCandidates, getLessons, promoteCandidate, rejectCandidate } from "..
 export { attachmentsDir };
 
 const ATTACH_MAX_BYTES = 10 * 1024 * 1024;
+// Promote with checks runs as a job; answer inline only if it settles within this budget, else 202 {jobId}.
+const PROMOTE_INLINE_MS = 20_000;
 
 // Magic-byte sniff at the trust boundary — never trust client filename/ext.
 function sniffImageExt(buf: Buffer): "png" | "jpg" | "gif" | "webp" | null {
@@ -565,7 +571,10 @@ export function registerForgeRoutes(app: Hono<AppEnv>): void {
     const ticket = await getTicket(ticketId);
     const workdir = await resolveWorkdir(ticket.projectId, forgeConfig());
     const lockKey = process.platform === "win32" ? resolve(workdir).toLowerCase() : resolve(workdir);
-    return withWorkdirLock(lockKey, async () => {
+    const entries = resolveChecks(await getSetting(`forge.checks.${ticket.projectId}`), sandboxPath(ticketId), await getSetting("forge.checks"));
+    const { run } = selectChecks(entries, await sandboxDiffNamesNoRenames(workdir, ticketId));
+    const needsChecks = run.length > 0 && await sandboxBaseMoved(workdir, ticketId);
+    const locked = () => withWorkdirLock(lockKey, async () => {
       const again = await gate();
       if (again) return again;
       if (!(await hasCommitsToPromote(workdir, ticketId))) {
@@ -574,6 +583,23 @@ export function registerForgeRoutes(app: Hono<AppEnv>): void {
       const dirty = await workdirDirtyFiles(workdir);
       if (dirty.length) {
         return c.json({ error: `workdir has uncommitted changes; commit or stash before promoting: ${dirty.join(", ")}`, files: dirty }, 409);
+      }
+      // Base moved since the sandbox was cut: merge it into the sandbox and verify the merged tree
+      // before any DB write. Failure throws before "forge: promoted", so the ticket stays in review.
+      if (needsChecks) {
+        const sync = await syncSandboxWithBase(workdir, ticketId);
+        if (sync.state === "conflict" || sync.state === "unknown") {
+          const files = (sync.files ?? []).join(", ") || "merge-tree failed";
+          await addComment(c.get("actor").id, ticketId, `forge: promote blocked, base moved and merge into sandbox failed: ${files}`, "comment");
+          throw new ConflictError(`promote blocked: base moved and merge into sandbox failed: ${files}`);
+        }
+        const results = await runChecks(run, sandboxPath(ticketId));
+        const failed = results.filter((r) => r.code !== 0 || r.timedOut);
+        if (failed.length) {
+          await addComment(c.get("actor").id, ticketId,
+            redactSecrets(`forge: promote blocked, checks failed after merging the moved base\n${formatChecks(results)}`), "comment");
+          throw new ConflictError(`promote blocked: checks failed after merging the moved base: ${failed.map((r) => r.command).join(", ")}`);
+        }
       }
       const exportTo = parseExportTo(ticket.body ?? "");
       if (exportTo) {
@@ -628,6 +654,25 @@ export function registerForgeRoutes(app: Hono<AppEnv>): void {
         .catch((e) => console.warn(`repo re-index after promote failed: ${(e as Error).message}`));
       return c.json(updated);
     });
+    if (!needsChecks) return locked();
+    // Checks can outlast a request: run the locked promote as a job (same key = same live job, so a double click cannot start two).
+    const s = startJob("forge-promote", `forge-promote:${ticketId}`, `promote ${ticketId}`, async () => {
+      const r = await locked();
+      const body = await r.json();
+      if (!r.ok) throw new ConflictError(body.error);
+      return body;
+    }, { cancellable: false });
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const PENDING = Symbol("pending");
+    const budget = new Promise<typeof PENDING>((resolveBudget) => {
+      timer = setTimeout(() => resolveBudget(PENDING), PROMOTE_INLINE_MS);
+    });
+    try {
+      const out = await Promise.race([s.promise, budget]);
+      return out === PENDING ? c.json({ jobId: s.job.id }, 202) : c.json(out);
+    } finally {
+      clearTimeout(timer);
+    }
   });
 
   app.post("/forge/tickets/:id/export", requireAdmin, async (c) => {

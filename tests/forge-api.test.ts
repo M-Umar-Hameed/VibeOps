@@ -1672,6 +1672,82 @@ it("promote with a moved base and no checks promotes as today", async () => {
   expect((await getTicket(ticket.id)).status).toBe("closed");
 });
 
+it("promote checks stay owed after a failure, although the sandbox already contains the moved base", async () => {
+  const h = await adminHeaders();
+  const ticket = await seedTicket();
+  setScript("plan,work,review-pass", true);
+  await runToPassed(h, ticket.id);
+  moveBase();
+  const promote = () => app.request(`/forge/tickets/${ticket.id}/promote`, { method: "POST", headers: h });
+  await withSetting("forge.checks", JSON.stringify(['node -e "process.exit(1)"']), async () => {
+    expect((await promote()).status).toBe(409);
+    const again = await promote();
+    expect(again.status).toBe(409);
+    expect((await again.json()).error).toContain("checks failed");
+  });
+  const m = checkMark();
+  try {
+    await withSetting("forge.checks", MARK_CHECK, async () => { expect((await promote()).status).toBe(200); });
+    expect(existsSync(m.mark)).toBe(true);
+  } finally {
+    m.cleanup();
+  }
+  expect((await getTicket(ticket.id)).status).toBe("closed");
+});
+
+it("an admin review after failed promote checks lets promote go on without them", async () => {
+  const h = await adminHeaders();
+  const ticket = await seedTicket();
+  setScript("plan,work,review-pass", true);
+  await runToPassed(h, ticket.id);
+  moveBase();
+  await withSetting("forge.checks", JSON.stringify(['node -e "process.exit(1)"']), async () => {
+    const promote = () => app.request(`/forge/tickets/${ticket.id}/promote`, { method: "POST", headers: h });
+    expect((await promote()).status).toBe(409);
+    expect((await app.request(`/forge/tickets/${ticket.id}/approve`, { method: "POST", headers: h })).ok).toBe(true);
+    expect((await promote()).status).toBe(200);
+  });
+});
+
+it("promote stops when the base moves again while its checks run", async () => {
+  const h = await adminHeaders();
+  const ticket = await seedTicket();
+  setScript("plan,work,review-pass", true);
+  await runToPassed(h, ticket.id);
+  moveBase();
+  const moveAgain = `git -C "${workdir.replace(/\\/g, "/")}" commit --allow-empty -m "base moves again"`;
+  await withSetting("forge.checks", JSON.stringify([moveAgain]), async () => {
+    const res = await app.request(`/forge/tickets/${ticket.id}/promote`, { method: "POST", headers: h });
+    expect(res.status).toBe(409);
+    expect((await res.json()).error).toContain("promote again");
+  });
+  expect((await getTicket(ticket.id)).status).toBe("review");
+  expect((await listComments(ticket.id)).some((c) => c.body.includes("forge: promoted"))).toBe(false);
+});
+
+it("promote with a moved base names uncommitted files before it starts checks, and answers 202 with a job on async=1", async () => {
+  const h = await adminHeaders();
+  const ticket = await seedTicket();
+  setScript("plan,work,review-pass", true);
+  await runToPassed(h, ticket.id);
+  moveBase();
+  await withSetting("forge.checks", JSON.stringify(['node -e "process.exit(0)"']), async () => {
+    const promote = (query = "") => app.request(`/forge/tickets/${ticket.id}/promote${query}`, { method: "POST", headers: h });
+    writeFileSync(join(workdir, "other.txt"), "edited\n");
+    const dirty = await promote();
+    expect(dirty.status).toBe(409);
+    expect((await dirty.json()).files).toEqual(["other.txt"]);
+    execFileSync("git", ["checkout", "--", "other.txt"], { cwd: workdir });
+    const res = await promote("?async=1");
+    expect(res.status).toBe(202);
+    const { jobId } = await res.json();
+    await vi.waitFor(async () => {
+      expect((await (await app.request(`/jobs/${jobId}`, { headers: h })).json()).state).toBe("done");
+    }, { timeout: 30_000 });
+  });
+  expect((await getTicket(ticket.id)).status).toBe("closed");
+});
+
 it("promote with a moved base that conflicts with the branch is refused before checks, ticket stays in review", async () => {
   const h = await adminHeaders();
   const ticket = await seedTicket();

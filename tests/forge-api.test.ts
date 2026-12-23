@@ -1596,7 +1596,7 @@ function checkMark(): { mark: string; cleanup: () => void } {
   const dir = mkdtempSync(join(tmpdir(), "forge-api-mark-"));
   const mark = join(dir, "ran.txt");
   process.env.CHK_MARK = mark;
-  return { mark, cleanup: () => { delete process.env.CHK_MARK; rmSync(dir, { recursive: true, force: true }); } };
+  return { mark, cleanup: () => { delete process.env.CHK_MARK; rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 }); } };
 }
 const MARK_CHECK = JSON.stringify(["node -e \"require('fs').writeFileSync(process.env.CHK_MARK,'x')\""]);
 

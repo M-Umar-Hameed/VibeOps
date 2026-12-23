@@ -12,24 +12,26 @@ function flattenAdf(doc: any): string {
 }
 
 export function makeJiraConnector(fetchImpl: typeof fetch = fetch, bindingOverride?: string): SourceConnector {
+  // Docs: https://developer.atlassian.com/cloud/jira/platform/rest/v3/api-group-issue-search/
+  // Response shape ({issues, nextPageToken, isLast}) is NOT verified against live docs; see report.
   async function searchIssues(urlStr: string, headers: Record<string, string>): Promise<any[]> {
     const results: any[] = [];
-    let startAt: number = 0;
+    let nextPageToken: string | undefined;
     let pages: number = 0;
     while (pages < 10) {
       const url = new URL(urlStr);
-      url.searchParams.set("startAt", startAt.toString());
       url.searchParams.set("maxResults", "50");
+      if (nextPageToken) url.searchParams.set("nextPageToken", nextPageToken);
 
       const res = await fetchImpl(url.toString(), { headers });
       if (!res.ok) {
         throw new Error(`Jira API error: ${res.status} ${res.statusText}`);
       }
       const data = await res.json();
-      results.push(...data.issues);
+      results.push(...(data.issues ?? []));
       pages++;
-      startAt += data.issues.length;
-      if (startAt >= data.total || data.issues.length === 0) break;
+      if (!data.nextPageToken || data.isLast === true) break;
+      nextPageToken = data.nextPageToken;
     }
     return results;
   }
@@ -53,10 +55,12 @@ export function makeJiraConnector(fetchImpl: typeof fetch = fetch, bindingOverri
       };
 
       const cursorStr = since?.toISOString().slice(0, 16).replace("T", " ");
+      // project=<key> keeps the query bounded; /search/jql rejects unbounded JQL. Do not remove it.
       const jql = `project=${project}` + (since ? ` AND updated>="${cursorStr}"` : "") + ` ORDER BY updated ASC`;
 
-      const searchUrl = new URL(`${baseUrl}/rest/api/3/search`);
+      const searchUrl = new URL(`${baseUrl}/rest/api/3/search/jql`);
       searchUrl.searchParams.set("jql", jql);
+      searchUrl.searchParams.set("fields", "summary,description,status,updated");
 
       const issues = await searchIssues(searchUrl.toString(), headers);
       const out: ExternalTicket[] = [];

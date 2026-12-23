@@ -5,10 +5,14 @@ import { describe, expect, it, vi } from "vitest";
 import {
   AcceptanceReportMissing,
   acceptanceCommand,
+  acceptanceCommandNode,
   checkAcceptance,
   failureDetailFromReport,
+  failureDetailFromTap,
   parseAcceptanceTest,
   passedFromReport,
+  passedFromTap,
+  resolveAcceptanceRunner,
   runAcceptanceTest,
   withBaseSource,
 } from "../src/forge/acceptance.js";
@@ -288,6 +292,126 @@ describe("runAcceptanceTest", () => {
       rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
     }
   });
+});
+
+describe("resolveAcceptanceRunner", () => {
+  it("defaults to vitest and accepts node", () => {
+    expect(resolveAcceptanceRunner(null)).toBe("vitest");
+    expect(resolveAcceptanceRunner(undefined)).toBe("vitest");
+    expect(resolveAcceptanceRunner("")).toBe("vitest");
+    expect(resolveAcceptanceRunner("vitest")).toBe("vitest");
+    expect(resolveAcceptanceRunner("bogus")).toBe("vitest");
+    expect(resolveAcceptanceRunner(" Vitest ")).toBe("vitest");
+    expect(resolveAcceptanceRunner("node")).toBe("node");
+    expect(resolveAcceptanceRunner(" NODE ")).toBe("node");
+  });
+});
+
+describe("acceptanceCommandNode", () => {
+  it("builds node --test with escaped name pattern, TAP report and quoted path", () => {
+    const cmd = acceptanceCommandNode({ path: "tests/a.test.mjs", name: "handles foo (bar)" });
+    expect(cmd).toContain("node --test");
+    expect(cmd).toContain('--test-name-pattern="handles foo \\(bar\\)"');
+    expect(cmd).toContain("--test-reporter=tap");
+    expect(cmd).toContain("--test-reporter-destination=.forge/tmp/acceptance.tap");
+    expect(cmd).toContain('"tests/a.test.mjs"');
+  });
+
+  it("leaves the vitest command unchanged", () => {
+    expect(acceptanceCommand({ path: "tests/a.test.ts", name: "handles foo (bar)" })).toBe(
+      'npx vitest run "tests/a.test.ts" -t "handles foo \\(bar\\)" --reporter=json --outputFile=.forge/tmp/acceptance.json',
+    );
+  });
+});
+
+describe("passedFromTap", () => {
+  it("requires an ok line carrying the test name and # fail 0", () => {
+    const name = "handles foo (bar)";
+    const wrapper = "TAP version 13\n# Subtest: a.test.mjs\nok 1 - a.test.mjs\n";
+    expect(passedFromTap(`${wrapper}  ---\n  ...\n1..1\n# pass 1\n# fail 0\n`, name)).toBe(false);
+    expect(passedFromTap(`TAP version 13\n# Subtest: ${name}\nok 1 - ${name}\n# pass 1\n# fail 0\n`, name)).toBe(true);
+    expect(passedFromTap(`TAP version 13\n# Subtest: x\n    ok 1 - ${name}\n# pass 1\n# fail 0\n`, name)).toBe(true);
+    expect(passedFromTap(`TAP version 13\nnot ok 1 - ${name}\n# pass 0\n# fail 1\n`, name)).toBe(false);
+    expect(passedFromTap(`TAP version 13\nok 1 - ${name} # SKIP\n# pass 1\n# fail 0\n`, name)).toBe(false);
+    expect(passedFromTap("", name)).toBe(false);
+    expect(passedFromTap("garbage", name)).toBe(false);
+  });
+});
+
+describe("failureDetailFromTap", () => {
+  it("returns not ok blocks with YAML, strips ANSI, and truncates at the cap", () => {
+    const tap = [
+      "TAP version 13",
+      "# Subtest: ok one",
+      "ok 1 - passing one",
+      "not ok 2 - \u001b[31mfailing two\u001b[39m",
+      "  ---",
+      "  error: 'expected 1 to equal 2'",
+      "  ...",
+      "1..2",
+      "# pass 1",
+      "# fail 1",
+    ].join("\n");
+    const detail = failureDetailFromTap(tap);
+    expect(detail).toContain("[forge: acceptance failure detail]");
+    expect(detail).toContain("not ok 2 - failing two");
+    expect(detail).toContain("expected 1 to equal 2");
+    expect(detail).not.toContain("passing one");
+    expect(detail).not.toContain("\u001b[");
+    expect(failureDetailFromTap("not ok 1 - x\n  error: 'y'\n", 20)).toContain("[forge: failure detail truncated]");
+    expect(failureDetailFromTap("# pass 1\n# fail 0\n")).toBe("");
+  });
+});
+
+describe("runAcceptanceTest with node runner", () => {
+  const nodeTestFile = [
+    'import { test } from "node:test";',
+    'import assert from "node:assert";',
+    'test("handles foo (bar)", () => { assert.equal(1, 1); });',
+    'test("fails here", () => { assert.equal(1, 2); });',
+    "",
+  ].join("\n");
+
+  it("code 0 when the named test passes", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "forge-acc-node-"));
+    try {
+      writeFileSync(join(dir, "a.test.mjs"), nodeTestFile);
+      const r = await runAcceptanceTest(
+        dir,
+        { path: "a.test.mjs", name: "handles foo (bar)" },
+        undefined,
+        "node",
+      );
+      expect(r.code).toBe(0);
+    } finally {
+      rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
+    }
+  }, 60_000);
+
+  it("code 1 with failure detail when the named test fails", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "forge-acc-node-"));
+    try {
+      writeFileSync(join(dir, "a.test.mjs"), nodeTestFile);
+      const r = await runAcceptanceTest(dir, { path: "a.test.mjs", name: "fails here" }, undefined, "node");
+      expect(r.code).toBe(1);
+      expect(r.tail).toContain("[forge: acceptance failure detail]");
+      expect(r.tail).toContain("fails here");
+    } finally {
+      rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
+    }
+  }, 60_000);
+
+  it("code 1 when no test matches the name, even though node exits 0", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "forge-acc-node-"));
+    try {
+      writeFileSync(join(dir, "a.test.mjs"), nodeTestFile);
+      const r = await runAcceptanceTest(dir, { path: "a.test.mjs", name: "no such test" }, undefined, "node");
+      expect(r.code).toBe(1);
+      expect(r.tail).toContain("[forge: acceptance test matched no passing test]");
+    } finally {
+      rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
+    }
+  }, 60_000);
 });
 
 describe("withBaseSource", () => {

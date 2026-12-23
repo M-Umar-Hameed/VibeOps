@@ -15,6 +15,7 @@ const ACCEPTANCE_LINE = /^\s*\*{0,2}ACCEPTANCE-TEST\*{0,2}:\*{0,2}\s*(.+)$/;
 const PATH_RE = /^[\w@.\/-]+$/;
 const NAME_RE = /^[\w .,:()\/-]{1,200}$/;
 const REPORT_REL = ".forge/tmp/acceptance.json";
+const NODE_REPORT_REL = ".forge/tmp/acceptance.tap";
 const FAILURE_DETAIL_CAP = 3000;
 const ANSI_RE = /\u001b\[[0-9;]*m/g;
 
@@ -62,9 +63,22 @@ export function parseAcceptanceTest(plan: string): AcceptanceSpec {
   return { kind: "test", path, name };
 }
 
+export type AcceptanceRunner = "vitest" | "node";
+
+export function resolveAcceptanceRunner(raw: string | null | undefined): AcceptanceRunner {
+  return raw?.trim().toLowerCase() === "node" ? "node" : "vitest";
+}
+
+function escapeName(name: string): string {
+  return name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+}
+
 export function acceptanceCommand(s: { path: string; name: string }): string {
-  const escaped = s.name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-  return `npx vitest run "${s.path}" -t "${escaped}" --reporter=json --outputFile=${REPORT_REL}`;
+  return `npx vitest run "${s.path}" -t "${escapeName(s.name)}" --reporter=json --outputFile=${REPORT_REL}`;
+}
+
+export function acceptanceCommandNode(s: { path: string; name: string }): string {
+  return `node --test --test-name-pattern="${escapeName(s.name)}" --test-reporter=tap --test-reporter-destination=${NODE_REPORT_REL} "${s.path}"`;
 }
 
 export function passedFromReport(json: string): boolean {
@@ -78,6 +92,16 @@ export function passedFromReport(json: string): boolean {
   } catch {
     return false;
   }
+}
+
+// node --test also reports a file-level "ok <file>" line when the name pattern matches
+// nothing, so a pass needs an ok line that carries the test name itself.
+export function passedFromTap(tap: string, name: string): boolean {
+  const fail = /^# fail (\d+)\s*$/m.exec(tap);
+  if (fail === null || Number(fail[1]) !== 0) return false;
+  return tap
+    .split(/\r?\n/)
+    .some((line) => /^\s*ok \d+ - /.test(line) && line.includes(name) && !/# (SKIP|TODO)/.test(line));
 }
 
 export function failureDetailFromReport(json: string, cap = FAILURE_DETAIL_CAP): string {
@@ -125,6 +149,10 @@ export function failureDetailFromReport(json: string, cap = FAILURE_DETAIL_CAP):
     }
   }
 
+  return formatDetail(pieces, cap);
+}
+
+function formatDetail(pieces: string[], cap: number): string {
   if (pieces.length === 0) return "";
   const text = `[forge: acceptance failure detail]\n${pieces.join("\n")}`;
   if (text.length > cap) {
@@ -133,33 +161,55 @@ export function failureDetailFromReport(json: string, cap = FAILURE_DETAIL_CAP):
   return text;
 }
 
+export function failureDetailFromTap(tap: string, cap = FAILURE_DETAIL_CAP): string {
+  const pieces: string[] = [];
+  let capturing = false;
+  for (const line of tap.split(/\r?\n/)) {
+    if (/^\s*not ok\b/.test(line)) {
+      capturing = true;
+    } else if (!capturing || !/^\s+\S/.test(line) || /^\s*ok\b/.test(line)) {
+      capturing = false;
+      continue;
+    }
+    pieces.push(line.replace(ANSI_RE, ""));
+  }
+  return formatDetail(pieces, cap);
+}
+
 export async function runAcceptanceTest(
   cwd: string,
   spec: { path: string; name: string },
   onSpawn?: (child: ChildProcess) => void,
+  runner: AcceptanceRunner = "vitest",
 ): Promise<CheckResult> {
+  const node = runner === "node";
   mkdirSync(join(cwd, ".forge", "tmp"), { recursive: true });
-  const reportPath = join(cwd, REPORT_REL);
+  const reportPath = join(cwd, node ? NODE_REPORT_REL : REPORT_REL);
   rmSync(reportPath, { force: true });
 
-  const [r] = await runChecks([acceptanceCommand(spec)], cwd, CHECK_TIMEOUT_MS, onSpawn);
+  const [r] = await runChecks(
+    [node ? acceptanceCommandNode(spec) : acceptanceCommand(spec)],
+    cwd,
+    CHECK_TIMEOUT_MS,
+    onSpawn,
+  );
   if (r.timedOut) return r;
   if (r.code !== 0 && r.code !== 1) {
     throw new Error(`runner exited with code ${r.code}`);
   }
 
-  let reportJson: string;
+  let report: string;
   try {
-    reportJson = readFileSync(reportPath, "utf8");
+    report = readFileSync(reportPath, "utf8");
   } catch {
     throw new AcceptanceReportMissing();
   }
 
   if (r.code !== 0) {
-    const detail = failureDetailFromReport(reportJson);
+    const detail = node ? failureDetailFromTap(report) : failureDetailFromReport(report);
     return detail ? { ...r, tail: `${r.tail}\n${detail}`.trimStart() } : r;
   }
-  if (passedFromReport(reportJson)) return r;
+  if (node ? passedFromTap(report, spec.name) : passedFromReport(report)) return r;
 
   return {
     ...r,

@@ -40,7 +40,7 @@ async function makeDb(): Promise<void> {
   // postmaster.pid. Absent pid == prior close went through closeEmbedded.
   embeddedPrevShutdownClean = !existsSync(join(dataDir, "postmaster.pid"));
 
-  const makeClient = (dir: string) => yieldBetweenStatements(new PGlite(dir, { extensions: { vector } }));
+  const makeClient = (dir: string) => gateStatements(yieldBetweenStatements(new PGlite(dir, { extensions: { vector } })));
   let client;
   try {
     ({ client } = await openEmbedded(dataDir, {
@@ -82,24 +82,59 @@ async function makeDb(): Promise<void> {
   db = d as never;
 }
 
+// Statement gate for the boot copy. While held, new statements queue and the hold
+// waits for in-flight ones, so the copy sees files no statement is writing.
+let paused: Promise<void> | null = null;
+let inflight = 0;
+let drained: (() => void) | null = null;
+
+export function gateStatements(client: import("@electric-sql/pglite").PGlite): import("@electric-sql/pglite").PGlite {
+  const run = client.execProtocolRaw.bind(client);
+  client.execProtocolRaw = async (message, options) => {
+    while (paused) await paused;
+    inflight++;
+    try {
+      return await run(message, options);
+    } finally {
+      if (--inflight === 0) { drained?.(); drained = null; }
+    }
+  };
+  return client;
+}
+
+export async function holdStatements(): Promise<() => void> {
+  let release!: () => void;
+  paused = new Promise<void>((r) => (release = r));
+  const resume = release;
+  if (inflight > 0) await new Promise<void>((r) => (drained = r));
+  let done = false;
+  return () => {
+    if (done) return;
+    done = true;
+    paused = null;
+    resume();
+  };
+}
+
 // Rolling known-good snapshot of the embedded data dir. Called by the server at
 // boot only (NOT from makeDb, or every CLI import would copy ~450MB). Skips the
 // copy when the previous shutdown was clean and the newest snapshot is still
-// fresh (see shouldSnapshot); otherwise CHECKPOINTs and copies as before.
+// fresh (see shouldSnapshot); otherwise CHECKPOINTs and copies with statements held.
 export async function runBootSnapshot(
   client: import("@electric-sql/pglite").PGlite,
   dataDir: string,
   prevShutdownClean: boolean,
   now: number,
 ): Promise<{ path: string | null; taken: boolean; reason: string }> {
-  const { shouldSnapshot, snapshotGood } = await import("./snapshots.js");
+  const { shouldSnapshot, snapshotGood, removeTempSnapshots } = await import("./snapshots.js");
+  await removeTempSnapshots(dataDir);
   const { take, reason } = shouldSnapshot(dataDir, prevShutdownClean, now);
   if (!take) {
     console.log(`boot snapshot skipped: ${reason}`);
     return { path: null, taken: false, reason };
   }
   await client.exec("CHECKPOINT");
-  const path = snapshotGood(dataDir, new Date(now).toISOString().replace(/[:.]/g, "-"));
+  const path = await snapshotGood(dataDir, new Date(now).toISOString().replace(/[:.]/g, "-"), undefined, { hold: holdStatements });
   console.log(`boot snapshot taken: ${reason} -> ${path}`);
   return { path, taken: true, reason };
 }

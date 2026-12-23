@@ -37,7 +37,7 @@ In the **Integrations** tab, you can bind a project to a GitHub repository by pr
 ## Knowledge & vault
 Each project has its own vault so knowledge never gets entangled across repos. Drop markdown or PDF files into a project's vault (default `~/.vibeops/vaults/<project>`) and they are automatically indexed and scoped to that project — a search run for project A never returns project B's vault content. Override a project's vault path from Settings → Integrations while that project is active.
 
-The original shared vault at `~/.vibeops/vault` still works and is indexed as a legacy shared source visible to every project; new content should go to per-project vaults. The system falls back to a local, zero-key embedder if a vault is empty, so knowledge search works immediately without any API keys.
+The original shared vault at `~/.vibeops/vault` still works and is indexed as a legacy shared source visible to every project; new content should go to per-project vaults. To scope a folder of that shared vault to one project, set `obsidian.vault_projects` to a JSON map from top-level folder to project key with `PATCH /settings/obsidian.vault_projects` and body `{"value":"{\"Handbook\":\"vibeops\"}"}`. Mapped folders are then found only in that project (and in unscoped search); unmapped folders stay global. Changing the map updates the affected rows in place and does not re-embed them. The system falls back to a local, zero-key embedder if a vault is empty, so knowledge search works immediately without any API keys.
 
 ## Troubleshooting
 - **Too Many Requests (429):** The VibeOps window is holding a stale VibeOps API key (stored in the app's own settings store), not a provider key. Restart the app to refresh it.

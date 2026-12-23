@@ -1,18 +1,18 @@
 import { existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
-import { join, relative, sep } from "node:path";
+import { isAbsolute, join, relative, sep } from "node:path";
 import { pathToFileURL } from "node:url";
-import { and, eq } from "drizzle-orm";
+import { and, eq, inArray } from "drizzle-orm";
 import { db } from "../db/client.js";
 import { embeddings } from "../db/schema.js";
-import { upsertVaultFile, deleteVaultFile, fileHash, fileHashBytes } from "../services/knowledge.js";
+import { upsertVaultFile, deleteVaultFile, fileHash, fileHashBytes, WRITE_BATCH } from "../services/knowledge.js";
 import { sweepUnindexedNotes } from "../services/notes.js";
 import { sql } from "drizzle-orm";
 import { getEmbedder, type Embedder } from "../knowledge/embedder.js";
 import { convertPdf } from "./pdf.js";
 import { getSetting } from "../services/settings.js";
 import { listProjects } from "../services/projects.js";
-import { defaultProjectVaultPath, resolveProjectVaultPath } from "./vault-path.js";
+import { defaultProjectVaultPath, resolveProjectVaultPath, vaultFolderProject, vaultProjectMap } from "./vault-path.js";
 
 let pdfConverter: (path: string) => Promise<string> = convertPdf;
 export function setPdfConverter(fn: (path: string) => Promise<string>) { pdfConverter = fn; }
@@ -35,8 +35,44 @@ export async function reindexFile(absPath: string, embedder: Embedder, ref: stri
     .where(and(eq(embeddings.sourceKind, "vault"), eq(embeddings.sourceRef, ref))).limit(1);
   if (existing && existing.h === hash) return false;
   const text = isPdf ? await pdfConverter(absPath) : readFileSync(absPath, "utf8");
-  await upsertVaultFile(ref, text, embedder, hash);
+  // Legacy global refs (ref === absPath) take their project from the folder map; project-vault
+  // refs keep their uuid scope. ponytail: root is the configured vault path, so a startWatcher(customPath)
+  // override that differs from it gets no folder mapping; one map read + project lookup per file.
+  const projectId = ref === absPath
+    ? vaultFolderProject(await vaultProjectMap(), await resolveVaultPath(), absPath)
+    : undefined;
+  await upsertVaultFile(ref, text, embedder, hash, projectId);
   return true;
+}
+
+// Re-scope legacy vault rows to the current folder map. Writes project_id in place; takes no
+// embedder, so nothing is re-embedded. Project-vault refs ("<uuid>:...") are left alone.
+export async function applyVaultProjectMap(): Promise<number> {
+  const root = await resolveVaultPath();
+  const map = await vaultProjectMap();
+  const rows = await db.selectDistinct({ ref: embeddings.sourceRef, pid: embeddings.projectId })
+    .from(embeddings).where(eq(embeddings.sourceKind, "vault"));
+  const moves = new Map<string | null, Set<string>>();
+  for (const { ref, pid } of rows) {
+    if (/^[0-9a-fA-F-]{36}:/.test(ref)) continue;
+    // Files outside the configured root (old vault path) are not this map's to re-scope.
+    const rel = relative(root, ref);
+    if (rel.startsWith("..") || isAbsolute(rel)) continue;
+    const target = vaultFolderProject(map, root, ref);
+    if (target === pid) continue;
+    if (!moves.has(target)) moves.set(target, new Set());
+    moves.get(target)!.add(ref);
+  }
+  let changed = 0;
+  for (const [target, refSet] of moves) {
+    const list = [...refSet];
+    changed += list.length;
+    for (let i = 0; i < list.length; i += WRITE_BATCH) {
+      await db.update(embeddings).set({ projectId: target })
+        .where(and(eq(embeddings.sourceKind, "vault"), inArray(embeddings.sourceRef, list.slice(i, i + WRITE_BATCH))));
+    }
+  }
+  return changed;
 }
 
 export async function indexVaultOnce(

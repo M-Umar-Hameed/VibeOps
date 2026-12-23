@@ -1,4 +1,4 @@
-import { readFileSync, writeFileSync, mkdtempSync, rmSync, readdirSync, copyFileSync, existsSync } from "node:fs";
+import { readFileSync, writeFileSync, mkdtempSync, mkdirSync, rmSync, readdirSync, copyFileSync, existsSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expect, test, describe, it, vi } from "vitest";
@@ -178,6 +178,50 @@ test("runAgent filters diagnostic stderr on claude lane", async () => {
     );
     expect(res.output).toBe("model output");
     expect(res.output).not.toContain("Warning: no stdin");
+  } finally {
+    try { rmSync(dir, { recursive: true, force: true }); } catch {}
+  }
+});
+
+test("every agy run gets the firewall hook", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "vibeops-agy-hook-"));
+  const wd = join(dir, "work");
+  mkdirSync(wd);
+  const hookFile = join(wd, ".agents", "hooks.json");
+  const fake = join(dir, process.platform === "win32" ? "agy.exe" : "agy");
+  copyFileSync(process.execPath, fake);
+  // The stub reports whether the hook file exists during the run and what it holds.
+  const scriptPath = join(dir, "script.js");
+  writeFileSync(scriptPath,
+    `const fs=require("fs");const p=${JSON.stringify(hookFile)};` +
+    `process.stdout.write(fs.existsSync(p)?"HOOK:"+fs.readFileSync(p,"utf8"):"NO-HOOK");`);
+  try {
+    const res = await runAgent({ cmd: [fake, scriptPath], roles: [] }, "unused", wd);
+    expect(res.output).toContain("vibeops-firewall");
+    expect(existsSync(hookFile)).toBe(false);
+
+    // A non-agy command gets no hook during its run.
+    const plain = await runAgent({ cmd: [process.execPath, scriptPath], roles: [] }, "unused", wd);
+    expect(plain.output).toBe("NO-HOOK");
+  } finally {
+    try { rmSync(dir, { recursive: true, force: true }); } catch {}
+  }
+});
+
+test("a hook install failure rejects before the agy stub runs", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "vibeops-agy-hook-fail-"));
+  const wd = join(dir, "work");
+  mkdirSync(wd);
+  const marker = join(dir, "ran.txt");
+  const fake = join(dir, process.platform === "win32" ? "agy.exe" : "agy");
+  copyFileSync(process.execPath, fake);
+  const scriptPath = join(dir, "script.js");
+  writeFileSync(scriptPath, `require("fs").writeFileSync(${JSON.stringify(marker)}, "ran");`);
+  // A file where the .agents folder must go makes the hook install throw.
+  writeFileSync(join(wd, ".agents"), "not a folder");
+  try {
+    await expect(runAgent({ cmd: [fake, scriptPath], roles: [] }, "unused", wd)).rejects.toThrow();
+    expect(existsSync(marker)).toBe(false);
   } finally {
     try { rmSync(dir, { recursive: true, force: true }); } catch {}
   }

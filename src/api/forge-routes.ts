@@ -13,7 +13,7 @@ import { addLocalLane, localLaneConfigDir, localLanesRoot, upstreamKeySetting } 
 import { engine } from "../local-llm/engine.js";
 import { runLocalCheck } from "../relay/local-check.js";
 import { runDoctor } from "../relay/doctor.js";
-import { parseVerdict } from "../relay/prompts.js";
+import { parseVerdict, fenceUntrusted, UNTRUSTED_CLAUSE } from "../relay/prompts.js";
 import { startPipeline, resolvePicks, downEngineLanes, composite, listRunsWithHistory, getRunOutput, getSettledRunOutput, stopRun, resolveWorkdir, hasActiveRun, latestRunStatus, reviewDiffPayload, activeStageForTicket, latestRunPolicy, markPolicyWaived, listInterruptedRuns, cleanupMergedSandboxes, parsePair, RUN_STATUSES, type RunListOpts, resolveMinFreeBytes } from "../forge/runs.js";
 import {
   sandboxExists, branchName, sandboxDiff, promoteSandbox, discardSandbox, assertTicketId, hasCommitsToPromote, sandboxDiffSummary, sandboxHeadHash, sandboxActivity, sandboxWorkingDiff, withReadOnlyView,
@@ -507,7 +507,7 @@ export function registerForgeRoutes(app: Hono<AppEnv>): void {
     if (!agentDef) return c.json({ error: "no review agent configured" }, 500);
 
     const agent = { ...agentDef, cmd: resolveCmd(agentDef, pick.model) };
-    const prompt = `Summarize this diff for a non-programmer: what changed, where, and why it matters. No jargon, max 10 bullet-free sentences.\n\n${payload}`;
+    const prompt = `Summarize this diff for a non-programmer: what changed, where, and why it matters. No jargon, max 10 bullet-free sentences.\n\n${fenceUntrusted("diff", payload)}${UNTRUSTED_CLAUSE}`;
     
     // A closed tab or cancelled request must not leave the agent running until its timeout.
     const signal = c.req.raw.signal;

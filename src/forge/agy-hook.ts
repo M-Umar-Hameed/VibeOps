@@ -1,5 +1,5 @@
 import { existsSync, mkdirSync, readFileSync, writeFileSync, rmSync, rmdirSync, readdirSync } from "node:fs";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 
 import { binBasename } from "../relay/doctor.js";
 
@@ -7,17 +7,35 @@ export const AGY_HOOK_NAME = "vibeops-firewall";
 
 export const needsAgyHook = (cmd: readonly string[]): boolean => binBasename(cmd[0] ?? "").toLowerCase() === "agy";
 
-// Fail closed: if install throws, fn never runs (agy never spawns) and the partial install is undone.
-export async function withAgyHook<T>(cmd: readonly string[], root: string, hookCommand: () => string, fn: () => Promise<T> | T, onInstalled?: () => void): Promise<T> {
+// Runs in flight per resolved root folder. The hook is installed for the first run and restored after the last one ends.
+const active = new Map<string, number>();
+
+// Fail closed: if install throws, fn never runs (agy never spawns), the partial install is undone and the count stays put.
+// ponytail: the count is per process, so two VibeOps processes in one folder are not covered.
+export async function withAgyHook<T>(cmd: readonly string[], root: string, hookCommand: () => string, fn: () => Promise<T> | T): Promise<T> {
   if (!needsAgyHook(cmd)) return fn();
-  try {
-    installAgyHook(root, hookCommand());
-  } catch (e) {
-    try { restoreAgyHook(root); } catch { /* backup removed in restore's finally */ }
-    throw e;
+  const key = resolve(root);
+  const n = active.get(key) ?? 0;
+  if (n === 0) {
+    try {
+      installAgyHook(root, hookCommand());
+    } catch (e) {
+      try { restoreAgyHook(root); } catch { /* backup removed in restore's finally */ }
+      throw e;
+    }
   }
-  onInstalled?.();
-  try { return await fn(); } finally { restoreAgyHook(root); }
+  active.set(key, n + 1);
+  try {
+    return await fn();
+  } finally {
+    const left = (active.get(key) ?? 1) - 1;
+    if (left > 0) {
+      active.set(key, left);
+    } else {
+      active.delete(key);
+      restoreAgyHook(root);
+    }
+  }
 }
 const hookFile = (root: string) => join(root, ".agents", "hooks.json");
 const backupFile = (root: string) => join(root, ".forge", "agy-hook-backup.json");

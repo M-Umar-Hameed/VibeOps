@@ -168,4 +168,61 @@ describe("withAgyHook", () => {
     await withAgyHook(["claude"], sp, () => "dummy", () => { had = existsSync(join(sp, ".agents", "hooks.json")); });
     expect(had).toBe(false);
   });
+
+  it("two agy runs in one folder keep the hook until the last one ends", async () => {
+    const sp = await ensureSandbox(workdir, TID);
+    const hook = join(sp, ".agents", "hooks.json");
+    let endFirst!: () => void;
+    let endSecond!: () => void;
+    const first = withAgyHook(AGY, sp, () => "dummy", () => new Promise<void>((r) => { endFirst = r; }));
+    const second = withAgyHook(AGY, sp, () => "dummy", () => new Promise<void>((r) => { endSecond = r; }));
+    endFirst();
+    await first;
+    expect(existsSync(hook)).toBe(true);
+    expect(AGY_HOOK_NAME in (JSON.parse(readFileSync(hook, "utf-8")) as Record<string, unknown>)).toBe(true);
+    endSecond();
+    await second;
+    expect(existsSync(hook)).toBe(false);
+  });
+
+  it("a failed run also gives its place back", async () => {
+    const sp = await ensureSandbox(workdir, TID);
+    const hook = join(sp, ".agents", "hooks.json");
+    let endSecond!: () => void;
+    const first = withAgyHook(AGY, sp, () => "dummy", async () => { throw new Error("boom"); });
+    const second = withAgyHook(AGY, sp, () => "dummy", () => new Promise<void>((r) => { endSecond = r; }));
+    await expect(first).rejects.toThrow("boom");
+    expect(existsSync(hook)).toBe(true);
+    endSecond();
+    await second;
+    expect(existsSync(hook)).toBe(false);
+  });
+
+  it("a failed install leaves no place taken: a later run installs and removes the hook", async () => {
+    const sp = await ensureSandbox(workdir, TID);
+    const hook = join(sp, ".agents", "hooks.json");
+    writeFileSync(join(sp, ".agents"), "i am a file\n");
+    await expect(withAgyHook(AGY, sp, () => "dummy", async () => {})).rejects.toThrow();
+    rmSync(join(sp, ".agents"));
+    let seen = false;
+    await withAgyHook(AGY, sp, () => "dummy", async () => {
+      seen = existsSync(hook);
+    });
+    expect(seen).toBe(true);
+    expect(existsSync(hook)).toBe(false);
+    expect(existsSync(join(sp, ".forge", "agy-hook-backup.json"))).toBe(false);
+  });
+
+  it("restores a pre-existing .agents/hooks.json byte for byte after two runs", async () => {
+    const sp = await ensureSandbox(workdir, TID);
+    const origBytes = Buffer.from('{"other":{"PreToolUse":[]}}\r\n', "utf-8");
+    mkdirSync(join(sp, ".agents"), { recursive: true });
+    writeFileSync(join(sp, ".agents", "hooks.json"), origBytes);
+    let endFirst!: () => void;
+    const first = withAgyHook(AGY, sp, () => "dummy", () => new Promise<void>((r) => { endFirst = r; }));
+    await withAgyHook(AGY, sp, () => "dummy", async () => {});
+    endFirst();
+    await first;
+    expect(readFileSync(join(sp, ".agents", "hooks.json"))).toEqual(origBytes);
+  });
 });

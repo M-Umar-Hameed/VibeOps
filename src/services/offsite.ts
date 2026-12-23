@@ -83,7 +83,7 @@ export async function getBackupStatus(): Promise<BackupStatus> {
   return { ...readBackupStatus(), offsiteDir: o.dir, offsiteError: o.error, sameVolume: o.sameVolume };
 }
 
-export async function afterLocalExport(localPath: string): Promise<OffsiteExportResult> {
+export async function afterLocalExport(localPath: string, prune = true): Promise<OffsiteExportResult> {
   let tmp: string | undefined;
   try {
     updateBackupStatus({ lastLocalExport: { at: new Date().toISOString(), path: localPath } });
@@ -100,7 +100,7 @@ export async function afterLocalExport(localPath: string): Promise<OffsiteExport
     tmp = `${final}.tmp`;
     await copyFile(localPath, tmp);
     await rename(tmp, final);
-    pruneBackups(dest, OFFSITE_TIERS);
+    if (prune) pruneBackups(dest, OFFSITE_TIERS);
     updateBackupStatus({ lastOffsiteExport: { at: new Date().toISOString(), ok: true } });
     return { ok: true, path: final };
   } catch (e) {

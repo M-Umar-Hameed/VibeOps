@@ -228,12 +228,13 @@ export async function writeBackup(
   writeFileSync(path, JSON.stringify(dump), { mode: 0o600 });
   const empty = GUARDED.every((k) => counts[k] === 0);
   const shrunk = prev !== null && GUARDED.some((k) => counts[k] < prev[k] / 2);
-  if (empty || shrunk) {
+  const suspicious = empty || shrunk;
+  if (suspicious) {
     console.warn(`backup ${name}: pruning skipped, suspicious export. new tickets/notes/comments=${counts.tickets}/${counts.notes}/${counts.comments}; earlier=${prev ? `${prev.tickets}/${prev.notes}/${prev.comments}` : "none"}`);
   } else pruneBackups(dir, tiers);
   // Never throws: offsite failures are recorded in backup-status.json, not raised.
   const { afterLocalExport } = await import("./offsite.js");
-  const offsite = await afterLocalExport(path);
+  const offsite = await afterLocalExport(path, !suspicious);
   return { path, counts, offsite };
 }
 

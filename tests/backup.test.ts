@@ -1,5 +1,5 @@
 import { expect, test, vi } from "vitest";
-import { mkdtempSync, writeFileSync, readdirSync, rmSync } from "node:fs";
+import { mkdirSync, mkdtempSync, writeFileSync, readdirSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -7,6 +7,7 @@ import { randomUUID } from "node:crypto";
 import * as schema from "../src/db/schema.js";
 import { projects, actors, tickets, notes, comments, events, embeddings } from "../src/db/schema.js";
 import { dumpDurable, restoreDurable, countDump, countTables, pruneBackups, writeBackup } from "../src/services/backup.js";
+import { withSetting } from "./helpers/settings.js";
 
 async function freshDb() {
   const { PGlite } = await import("@electric-sql/pglite");
@@ -152,6 +153,26 @@ test("a normal export still prunes by tier", async () => {
   warn.mockRestore();
   rmSync(dir, { recursive: true, force: true });
   await src.client.close();
+});
+
+test("a suspicious export does not prune the offsite folder", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "vibeops-bkp-"));
+  const off = mkdtempSync(join(tmpdir(), "vibeops-off-"));
+  writeFileSync(join(dir, EARLIER[0]), JSON.stringify({ tickets: [1, 2], notes: [1], comments: [1] }));
+  const old = Array.from({ length: 30 }, (_, i) => `export-2025-01-${String(i + 1).padStart(2, "0")}T01-00-00-000Z.json`);
+  mkdirSync(join(off, "exports"), { recursive: true });
+  for (const f of old) writeFileSync(join(off, "exports", f), "{}");
+  const empty = await freshDb();
+  const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+  await withSetting("backup.offsiteDir", off, async () => {
+    const r = await writeBackup(NOW, empty.d, dir, TIERS);
+    expect(r.offsite.ok).toBe(true);
+    expect(readdirSync(join(off, "exports")).sort()).toEqual([...old, NEW].sort());
+  });
+  warn.mockRestore();
+  rmSync(dir, { recursive: true, force: true });
+  rmSync(off, { recursive: true, force: true });
+  await empty.client.close();
 });
 
 test("an unreadable earlier export does not block pruning", async () => {

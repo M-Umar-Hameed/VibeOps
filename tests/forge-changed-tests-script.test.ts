@@ -76,7 +76,7 @@ test("a failed lane fails the check and prints last", () => {
   }
 });
 
-test("files that failed run once more, alone, and only then decide", () => {
+test("a failed lane runs once more with all its files, and only then decides", () => {
   const repo = mkdtempSync(join(tmpdir(), "forge-changed-rerun-"));
   const git = (...a: string[]) => execFileSync("git", ["-c", "user.email=t@t", "-c", "user.name=t", ...a], { cwd: repo });
   try {
@@ -102,9 +102,9 @@ if (files.includes("tests/a.test.ts") && runs <= Number(process.env.FAILS)) { co
 
     const once = run("1");
     expect(once.status).toBe(0);
-    expect(once.last).toBe("tests/a.test.ts"); // lane 1 had a and g, the rerun has only a
+    expect(once.last).toBe("tests/a.test.ts tests/g.test.ts");
     expect(once.lanes).toBe(7);
-    expect(once.stdout).toContain("run again alone: tests/a.test.ts");
+    expect(once.stdout).toMatch(/lane 1 failed in its first run:\n.*tests\/a\.test\.ts > slow one.*\n== and was run again:\n== server tests, lane 1 of 6: passed/);
 
     const twice = run("2");
     expect(twice.status).toBe(1);

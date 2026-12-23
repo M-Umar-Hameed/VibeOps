@@ -57,11 +57,6 @@ export function splitLanes(files, shardable, max = LANES) {
   return Array.from({ length: n }, (_, i) => [...(slow ? [SLOW] : []), ...rest.filter((_, j) => j % n === i)]);
 }
 
-export function failedFiles(out) {
-  const plain = out.replace(/\x1b\[[0-9;]*m/g, "");
-  return [...new Set([...plain.matchAll(/^\s*FAIL\s+(?:\|\w+\|\s+)?(tests\/\S+\.test\.ts)/gm)].map((m) => m[1]))];
-}
-
 // test-lane.mjs gives each lane its own home and embedded database.
 function runLane(files, i, n, env) {
   return new Promise((resolve) => {
@@ -75,7 +70,7 @@ function runLane(files, i, n, env) {
     child.on("error", (e) => { out += String(e); });
     child.on("close", (code) => {
       const ok = code === 0;
-      resolve({ ok, files: failedFiles(out), text: `\n== server tests, lane ${i + 1} of ${n}: ${ok ? "passed" : `FAILED (exit ${code})`}\n${ok ? out.trimEnd().split("\n").slice(-5).join("\n") : out}` });
+      resolve({ ok, failures: out.split("\n").filter((l) => /\bFAIL\b|Error\b.*:/.test(l)).slice(0, 12).join("\n"), text: `\n== server tests, lane ${i + 1} of ${n}: ${ok ? "passed" : `FAILED (exit ${code})`}\n${ok ? out.trimEnd().split("\n").slice(-5).join("\n") : out}` });
     });
   });
 }
@@ -119,13 +114,14 @@ async function main() {
     if (existsSync("scripts/test-lane.mjs")) {
       const lanes = splitLanes(serverFiles, existsSync(SLOW) && readFileSync(SLOW, "utf8").includes("FORGE_RUNS_SHARD"));
       const results = await Promise.all(lanes.map((files, i) => runLane(files, i, lanes.length, env)));
-      // Six lanes on a busy machine push some tests over their time limits. The failed files get one more
-      // run, alone; a real fault fails again.
-      for (const [i, l] of results.entries()) {
-        if (l.ok || !l.files.length) continue;
-        const again = await runLane(l.files, i, lanes.length, env);
-        results[i] = { ok: again.ok, text: `\n== failed in the first run, run again alone: ${l.files.join(", ")}${again.text}` };
-      }
+      // Six lanes on a busy machine push some tests over their time limits, so a failed lane runs once more.
+      // The whole lane, not only the failed file: a file that fails because of what an earlier file left in
+      // the shared database would pass alone.
+      await Promise.all(results.map(async (l, i) => {
+        if (l.ok) return;
+        const again = await runLane(lanes[i], i, lanes.length, env);
+        results[i] = { ok: again.ok, text: `\n== lane ${i + 1} failed in its first run:\n${l.failures}\n== and was run again:${again.text}` };
+      }));
       // Failed lanes last: Forge keeps only the end of the output.
       for (const l of results.sort((a, b) => Number(b.ok) - Number(a.ok))) console.log(l.text);
       if (results.some((l) => !l.ok)) failed = true;

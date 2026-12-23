@@ -45,7 +45,9 @@ if (up) {
   mkdirSync(home);
   process.stderr.write(`test Postgres :${PORT} down; running SERIAL EMBEDDED PGlite lane in ${home}\n`);
   const env = { ...process.env, ...tmpEnv, VIBEOPS_HOME: home, VIBEOPS_TEST_EMBEDDED: "1" };
-  const r = spawnSync("npx", ["vitest", "run", "--no-file-parallelism", ...extra], { stdio: "inherit", env, shell: win });
+  // No cache: vitest starts with the files that failed last time. In one shared database that changes the
+  // order, and a file that depends on the order passes in the second run.
+  const r = spawnSync("npx", ["vitest", "run", "--no-file-parallelism", "--cache=false", ...extra], { stdio: "inherit", env, shell: win });
   finish(r.status);
 } else {
   process.stderr.write(`test Postgres :${PORT} is down. Run 'npm run db:up', or set VIBEOPS_TEST_EMBEDDED=1 to use the serial embedded PGlite lane.\n`);

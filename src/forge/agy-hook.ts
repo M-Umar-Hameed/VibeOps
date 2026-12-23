@@ -12,7 +12,7 @@ const active = new Map<string, number>();
 
 // Fail closed: if install throws, fn never runs (agy never spawns), the partial install is undone and the count stays put.
 // ponytail: the count is per process, so two VibeOps processes in one folder are not covered.
-export async function withAgyHook<T>(cmd: readonly string[], root: string, hookCommand: () => string, fn: () => Promise<T> | T, onInstalled?: () => void): Promise<T> {
+export async function withAgyHook<T>(cmd: readonly string[], root: string, hookCommand: () => string, fn: () => Promise<T> | T): Promise<T> {
   if (!needsAgyHook(cmd)) return fn();
   const key = resolve(root);
   const n = active.get(key) ?? 0;
@@ -26,7 +26,6 @@ export async function withAgyHook<T>(cmd: readonly string[], root: string, hookC
   }
   active.set(key, n + 1);
   try {
-    onInstalled?.();
     return await fn();
   } finally {
     const left = (active.get(key) ?? 1) - 1;

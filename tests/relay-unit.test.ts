@@ -208,6 +208,25 @@ test("every agy run gets the firewall hook", async () => {
   }
 });
 
+test("a hook install failure rejects before the agy stub runs", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "vibeops-agy-hook-fail-"));
+  const wd = join(dir, "work");
+  mkdirSync(wd);
+  const marker = join(dir, "ran.txt");
+  const fake = join(dir, process.platform === "win32" ? "agy.exe" : "agy");
+  copyFileSync(process.execPath, fake);
+  const scriptPath = join(dir, "script.js");
+  writeFileSync(scriptPath, `require("fs").writeFileSync(${JSON.stringify(marker)}, "ran");`);
+  // A file where the .agents folder must go makes the hook install throw.
+  writeFileSync(join(wd, ".agents"), "not a folder");
+  try {
+    await expect(runAgent({ cmd: [fake, scriptPath], roles: [] }, "unused", wd)).rejects.toThrow();
+    expect(existsSync(marker)).toBe(false);
+  } finally {
+    try { rmSync(dir, { recursive: true, force: true }); } catch {}
+  }
+});
+
 test("runAgent smoke: succeeds and captures stdout", async () => {
   const result = await runAgent(
     { cmd: [process.execPath, "-e", "console.log('hi')"], roles: [] },

@@ -37,7 +37,9 @@ Periodic checkpoints run every 2 minutes by default (tunable via `VIBEOPS_CHECKP
 These reduce WAL replay time on startup, not data loss (WAL replay already recovers all
 committed transactions).
 
-One known-good snapshot (`~/.vibeops/data.good-<ts>`) is taken at boot. Logical JSON exports
+One known-good snapshot (`~/.vibeops/data.good-<ts>`) is taken at boot, unless the last shutdown was
+clean and the newest snapshot is recent. The server keeps running during the copy, but requests that
+need the database wait until it ends. With a database of several GB that can take minutes. Logical JSON exports
 run at boot, every 6 hours, a few minutes after writes, and on clean shutdown, into
 `~/.vibeops/backups/`. Retention: the newest 10, plus the newest per day for 7 days, plus the
 newest per ISO week for 4 weeks. Use `npm run backup` and `npm run restore <file>` for

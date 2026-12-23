@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { db } from "../src/db/client.js";
 import { embeddings } from "../src/db/schema.js";
-import { upsertSourceDoc, getKnowledgeSource } from "../src/services/knowledge.js";
+import { appendSourceDoc, upsertSourceDoc, getKnowledgeSource } from "../src/services/knowledge.js";
 import { reindexFile } from "../src/ingest/watch.js";
 import { FakeEmbedder } from "../src/knowledge/embedder.js";
 import { snapshot } from "../src/services/metrics.js";
@@ -156,4 +156,58 @@ test("a document that was cut off while it was written is indexed again", async 
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
+});
+
+test("other queries run while a large append is written", async () => {
+  const ref = uniqRef("inc-append-interleave");
+  await upsertSourceDoc("session", ref, doc(["first"]), emb);
+  const text = doc(Array.from({ length: 60 }, (_, i) => `body ${i}`));
+  let done = false;
+  const p = appendSourceDoc("session", ref, text, emb).finally(() => { done = true; });
+  const counts: number[] = [];
+  while (!done) {
+    counts.push((await rows("session", ref)).length);
+    await new Promise((r) => setImmediate(r));
+  }
+  await p;
+  expect((await rows("session", ref)).length).toBe(61);
+  expect(counts.some((c) => c > 1 && c < 61)).toBe(true);
+});
+
+test("a failed append leaves no rows behind, so its retry stores every part once", async () => {
+  const ref = uniqRef("inc-append-cutoff");
+  await upsertSourceDoc("session", ref, doc(["first"]), emb);
+  const text = doc(Array.from({ length: 30 }, (_, i) => `part ${i} body`));
+  // One vector of the wrong length near the end: its insert fails after others were written.
+  const bad = {
+    model: "fake",
+    dim: 1024,
+    embed: async (texts: string[]) => {
+      const v = await emb.embed(texts);
+      v[v.length - 1] = [1, 2, 3];
+      return v;
+    },
+  };
+  await expect(appendSourceDoc("session", ref, text, bad)).rejects.toThrow();
+  expect((await rows("session", ref)).map((r) => r.content)).toEqual(["# H0\nfirst"]);
+  await appendSourceDoc("session", ref, text, emb);
+  const stored = await rows("session", ref);
+  expect(stored.length).toBe(31);
+  expect(new Set(stored.map((r) => r.chunkIndex)).size).toBe(31);
+});
+
+test("a failed append keeps the rows that another append wrote to the same ref", async () => {
+  const ref = uniqRef("inc-append-overlap");
+  await upsertSourceDoc("session", ref, doc(["first"]), emb);
+  // While the first append embeds, a second one takes the same chunk indexes.
+  const slow = {
+    model: "fake",
+    dim: 1024,
+    embed: async (texts: string[]) => {
+      await appendSourceDoc("session", ref, doc(["other"]), emb);
+      return emb.embed(texts);
+    },
+  };
+  await expect(appendSourceDoc("session", ref, doc(["mine"]), slow)).rejects.toThrow();
+  expect((await rows("session", ref)).map((r) => r.content).sort()).toEqual(["# H0\nfirst", "# H0\nother"]);
 });

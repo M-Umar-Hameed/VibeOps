@@ -1,4 +1,4 @@
-import { createHash } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { statSync, readdirSync, readFileSync, existsSync } from "node:fs";
 import { readFile, realpath } from "node:fs/promises";
 import { isAbsolute, join, relative, sep } from "node:path";
@@ -239,12 +239,18 @@ export async function appendSourceDoc(
   const hash = contentHash ?? fileHash(text);
   const scopeId = projectId !== undefined ? projectId : refProjectId(ref);
   const rows = contents.map((content, i) => ({
-    sourceKind: kind, sourceRef: ref, chunkIndex: base + i, content, embedding: vecs[i],
+    id: randomUUID(), sourceKind: kind, sourceRef: ref, chunkIndex: base + i, content, embedding: vecs[i],
     model: embedder.model, dim: embedder.dim, contentHash: hash, projectId: scopeId,
   }));
-  await db.transaction(async (tx) => {
-    for (let i = 0; i < rows.length; i += WRITE_BATCH) await tx.insert(embeddings).values(rows.slice(i, i + WRITE_BATCH));
-  });
+  // Not one transaction, for the reason given in writeSourceDoc. A failed append removes what it
+  // wrote, because the caller appends the same text again on its next run. By id: a second append
+  // to the same ref can run after a cancelled job, and its rows must stay.
+  try {
+    for (let i = 0; i < rows.length; i += WRITE_BATCH) await db.insert(embeddings).values(rows.slice(i, i + WRITE_BATCH));
+  } catch (e) {
+    await db.delete(embeddings).where(inArray(embeddings.id, rows.map((r) => r.id)));
+    throw e;
+  }
   bump("embed.chunks", vecs.length);
   return vecs.length;
 }

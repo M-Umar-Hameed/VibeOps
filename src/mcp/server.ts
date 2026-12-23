@@ -3,7 +3,7 @@ import { z } from "zod";
 import { resolveActor } from "../services/actors.js";
 import { createTicket, updateTicket } from "../services/tickets.js";
 import { addComment } from "../services/comments.js";
-import { getTicketHistory, searchTickets } from "../services/history.js";
+import { getTicket, getTicketHistory, searchTicketsPreview } from "../services/history.js";
 import { saveNote, updateNote, deleteNote, listNotes, similarActiveDecisions } from "../services/notes.js";
 import { searchKnowledge } from "../services/knowledge.js";
 import { listProjects } from "../services/projects.js";
@@ -63,8 +63,22 @@ export async function buildServer(apiKey: string) {
     async ({ ticketId, body, kind }) => ({ content: [{ type: "text", text: JSON.stringify(await addComment(actor.id, ticketId, body, kind)) }] }));
 
   server.registerTool("search_tickets",
-    { inputSchema: { q: z.string() } },
-    async ({ q }) => ({ content: [{ type: "text", text: JSON.stringify(await searchTickets(q)) }] }));
+    { description: "Search tickets by title and body. Returns previews only: 300 characters around the first match, or the start of the body for a title match. Title matches come first, then newest update. Returns at most limit tickets (default 20, max 50). total is how many matched; when total is larger than returned, narrow with projectId or status. Use get_ticket for a full body.",
+      inputSchema: {
+        q: z.string(),
+        limit: z.number().int().min(1).max(50).optional(),
+        projectId: z.string().optional(),
+        status: z.enum(["open", "in_progress", "closed", "planned", "review"]).optional(),
+      } },
+    async ({ q, limit, projectId, status }) => {
+      const { total, tickets } = await searchTicketsPreview(q, { limit, projectId, status });
+      return { content: [{ type: "text", text: JSON.stringify({ total, returned: tickets.length, tickets }) }] };
+    });
+
+  server.registerTool("get_ticket",
+    { description: "Get one ticket by id, including its full body.",
+      inputSchema: { id: z.string() } },
+    async ({ id }) => ({ content: [{ type: "text", text: JSON.stringify(await getTicket(id)) }] }));
 
   server.registerTool("get_ticket_history",
     { inputSchema: { ticketId: z.string() } },

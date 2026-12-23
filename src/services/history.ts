@@ -1,4 +1,4 @@
-import { and, asc, desc, eq, getTableColumns, ilike, or, sql, type SQL } from "drizzle-orm";
+import { and, asc, count, desc, eq, getTableColumns, ilike, or, sql, type SQL } from "drizzle-orm";
 import { db } from "../db/client.js";
 import { pageAll } from "../db/page-all.js";
 import type { Db } from "./backup.js";
@@ -36,4 +36,30 @@ export async function searchTickets(term: string): Promise<Ticket[]> {
   return pageAll(db, (tx, limit, offset) => tx.select().from(tickets)
     .where(or(ilike(tickets.title, pattern), ilike(tickets.body, pattern)))
     .orderBy(tickets.id).limit(limit).offset(offset));
+}
+
+export type TicketHit = {
+  id: string; projectId: string; title: string; status: Ticket["status"]; updatedAt: Date; preview: string;
+};
+
+// Title matches first, then newest update. The body is trimmed to a preview in SQL,
+// so a multi-MB body never leaves the database. `total` counts every match.
+export async function searchTicketsPreview(
+  term: string,
+  opts: { limit?: number; projectId?: string; status?: string } = {},
+): Promise<{ total: number; tickets: TicketHit[] }> {
+  const pattern = `%${term.replace(/[\\%_]/g, "\\$&")}%`;
+  const conds: (SQL | undefined)[] = [or(ilike(tickets.title, pattern), ilike(tickets.body, pattern))];
+  if (opts.projectId) conds.push(eq(tickets.projectId, opts.projectId));
+  if (opts.status) conds.push(sql`${tickets.status} = ${opts.status}`);
+  const where = and(...conds);
+  const at = sql`strpos(lower(${tickets.body}), lower(${term}))`;
+  const preview = sql<string>`case when ${at} > 0 then substr(${tickets.body}, greatest(${at} - 100, 1), 300) else left(${tickets.body}, 300) end`;
+  const titleFirst = sql`case when ${tickets.title} ilike ${pattern} then 0 else 1 end`;
+  const [{ total }] = await db.select({ total: count() }).from(tickets).where(where);
+  const rows = await db.select({
+    id: tickets.id, projectId: tickets.projectId, title: tickets.title, status: tickets.status, updatedAt: tickets.updatedAt, preview,
+  }).from(tickets).where(where).orderBy(titleFirst, desc(tickets.updatedAt), tickets.id)
+    .limit(Math.min(opts.limit ?? 20, 50));
+  return { total, tickets: rows };
 }

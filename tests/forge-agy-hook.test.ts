@@ -198,6 +198,21 @@ describe("withAgyHook", () => {
     expect(existsSync(hook)).toBe(false);
   });
 
+  it("a failed install leaves no place taken: a later run installs and removes the hook", async () => {
+    const sp = await ensureSandbox(workdir, TID);
+    const hook = join(sp, ".agents", "hooks.json");
+    writeFileSync(join(sp, ".agents"), "i am a file\n");
+    await expect(withAgyHook(AGY, sp, () => "dummy", async () => {})).rejects.toThrow();
+    rmSync(join(sp, ".agents"));
+    let seen = false;
+    await withAgyHook(AGY, sp, () => "dummy", async () => {
+      seen = existsSync(hook);
+    });
+    expect(seen).toBe(true);
+    expect(existsSync(hook)).toBe(false);
+    expect(existsSync(join(sp, ".forge", "agy-hook-backup.json"))).toBe(false);
+  });
+
   it("restores a pre-existing .agents/hooks.json byte for byte after two runs", async () => {
     const sp = await ensureSandbox(workdir, TID);
     const origBytes = Buffer.from('{"other":{"PreToolUse":[]}}\r\n', "utf-8");

@@ -12,13 +12,14 @@ import { createProject } from "../src/services/projects.js";
 import { createTicket, updateTicket } from "../src/services/tickets.js";
 import { getTicket } from "../src/services/history.js";
 import { app } from "../src/api/app.js";
+import { lastVerdict } from "../src/api/forge-routes.js";
 import { updateProjectRepo } from "../src/services/projects.js";
 import { indexRepoDocs, searchKnowledge, repoIndexed } from "../src/services/knowledge.js";
 import * as knowledgeSvc from "../src/services/knowledge.js";
 import { resolveSyncActor } from "../src/sync/actor.js";
 import { addComment, listComments } from "../src/services/comments.js";
 import * as commentsSvc from "../src/services/comments.js";
-import { settleAll, reconcileMergedTickets, stopRun, awaitRun, activeStageForTicket, listRuns } from "../src/forge/runs.js";
+import { settleAll, reconcileMergedTickets, stopRun, awaitRun, activeStageForTicket, latestRunPolicy, listRuns } from "../src/forge/runs.js";
 import { resetLessonsEndpointStatus } from "../src/forge/lessons.js";
 import { resetSizingEndpointStatus } from "../src/forge/sizing.js";
 import { withSetting } from "./helpers/settings.js";
@@ -154,6 +155,27 @@ describe("forge API", () => {
 
     const openT = await createTicket(actor.id, { projectId: project.id, title: "open row" });
 
+    // A member's PASS never counts, and each row gets its own newest admin verdict.
+    const failed = await createTicket(actor.id, { projectId: project.id, title: "failed row", status: "review" });
+    await addComment(admin.actor.id, failed.id, "VERDICT: PASS", "review");
+    await addComment(admin.actor.id, failed.id, "VERDICT: FAIL", "review");
+    await addComment(actor.id, failed.id, "VERDICT: PASS", "review");
+    const memberOnly = await createTicket(actor.id, { projectId: project.id, title: "member row", status: "review" });
+    await addComment(actor.id, memberOnly.id, "VERDICT: PASS", "review");
+    const rerun = await createTicket(actor.id, { projectId: project.id, title: "newer run row", status: "review" });
+    await addComment(admin.actor.id, rerun.id, "VERDICT: PASS", "review");
+    await db.insert(forgeRuns).values([-60_000, 60_000].map((ms) => ({
+      id: randomUUID(), ticketId: rerun.id, status: "failed", stage: "work", planAgent: "a", workAgent: "a", reviewAgent: "a", startedAt: new Date(Date.now() + ms),
+    })));
+
+    // More rows than one database read takes.
+    const more = [];
+    for (let i = 0; i < 5; i++) {
+      const row = await createTicket(actor.id, { projectId: project.id, title: `more ${i}`, status: "review" });
+      await addComment(admin.actor.id, row.id, "VERDICT: PASS", "review");
+      more.push(row.id);
+    }
+
     const res = await app.request(`/tickets?projectId=${project.id}`, { headers: h });
     expect(res.status).toBe(200);
     const rows = await res.json() as any[];
@@ -161,6 +183,12 @@ describe("forge API", () => {
     const opn = rows.find((r) => r.id === openT.id);
     expect(rev.sandbox).toEqual({ exists: false, lastVerdict: "pass" });
     expect(opn.sandbox).toBeUndefined();
+    const verdictOf = (id: string) => rows.find((r) => r.id === id).sandbox.lastVerdict;
+    expect([failed.id, memberOnly.id, rerun.id].map(verdictOf)).toEqual(["fail", null, null]);
+    expect(more.map(verdictOf)).toEqual(Array(5).fill("pass"));
+    // The routes accept an id in upper case.
+    expect(await lastVerdict(review.id.toUpperCase())).toBe("pass");
+    expect((await latestRunPolicy(rerun.id.toUpperCase()))?.startedAt.getTime()).toBeGreaterThan(Date.now());
   });
 
   it("malformed run and ticket ids get a clean 4xx, never a 500 or a raw query", async () => {

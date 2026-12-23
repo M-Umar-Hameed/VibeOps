@@ -35,7 +35,7 @@ import { loadRelayConfig } from "../relay/config.js";
 import { db } from "../db/client.js";
 import { projects, type Actor } from "../db/schema.js";
 import { registerMcpRoutes } from "./mcp-routes.js";
-import { registerForgeRoutes, lastVerdict } from "./forge-routes.js";
+import { registerForgeRoutes, lastVerdicts } from "./forge-routes.js";
 import { requestShutdown, isShutdownWired } from "./shutdown.js";
 import { registerSkillsRoutes } from "./skills-routes.js";
 import { registerCouncilRoutes } from "./council-routes.js";
@@ -247,17 +247,15 @@ app.get("/tickets", async (c) => {
   const bodyPreview = c.req.query("bodyPreview") === "1" ? 500 : undefined;
   const list = await listTickets({ projectId: c.req.query("projectId"), status: c.req.query("status"), limit, bodyPreview });
   // Fold sandbox status for review rows so the forge screen needs no per-ticket
-  // /sandbox poll (kills the client N+1). Bounded by the number of review
-  // tickets; non-review rows are returned untouched.
-  const hasReview = list.some((t) => t.status === "review");
-  const admins = hasReview ? new Set((await listActors()).filter((a) => a.role === "admin").map((a) => a.id)) : undefined;
-  const enriched = await Promise.all(list.map(async (t) => {
+  // /sandbox poll (kills the client N+1). Non-review rows are returned untouched.
+  const verdicts = await lastVerdicts(list.filter((t) => t.status === "review").map((t) => t.id));
+  const enriched = list.map((t) => {
     const active = activeRunForTicket(t.id);
     const base = t.status === "review"
-      ? { ...t, sandbox: { exists: sandboxExists(t.id), lastVerdict: await lastVerdict(t.id, admins) } }
+      ? { ...t, sandbox: { exists: sandboxExists(t.id), lastVerdict: verdicts.get(t.id) ?? null } }
       : t;
     return active ? { ...base, activeRun: active } : base;
-  }));
+  });
   return c.json(enriched);
 });
 app.get("/search", async (c) => c.json(await searchTickets(c.req.query("q") ?? "")));

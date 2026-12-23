@@ -5,7 +5,7 @@ import { setRelayWriteGuard } from "../relay/bootstrap-config.js";
 import { parseReason } from "../relay/prompts.js";
 import { redactSecrets } from "./redact.js";
 import { listComments } from "../services/comments.js";
-import { desc, isNull, eq, gte, lte, and, lt, or, getTableColumns } from "drizzle-orm";
+import { desc, isNull, eq, gte, lte, and, lt, or, inArray, getTableColumns } from "drizzle-orm";
 import { db } from "../db/client.js";
 import { forgeRuns, aiUsageLogs, tickets, type Comment } from "../db/schema.js";
 import { computeVerificationStatus, loadAdminIds } from "./verify.js";
@@ -58,15 +58,21 @@ export type RunPolicy = { runId: string; paths: string[]; waived: boolean; start
 // Protected-path violation for the ticket's most recent run: the durable gate
 // promote/approve/waive all read. Empty paths => nothing to block.
 export async function latestRunPolicy(ticketId: string): Promise<RunPolicy | null> {
-  const [row] = await db.select({
+  // Not .get(ticketId): the caller may spell the id in upper case, the row never does.
+  return [...(await latestRunPolicies([ticketId])).values()][0] ?? null;
+}
+
+export async function latestRunPolicies(ticketIds: string[]): Promise<Map<string, RunPolicy>> {
+  const rows = await db.selectDistinctOn([forgeRuns.ticketId], {
+    ticketId: forgeRuns.ticketId,
     id: forgeRuns.id,
     violations: forgeRuns.protectedViolations,
     waivedAt: forgeRuns.policyWaivedAt,
     startedAt: forgeRuns.startedAt,
     cause: forgeRuns.cause,
-  }).from(forgeRuns).where(eq(forgeRuns.ticketId, ticketId)).orderBy(desc(forgeRuns.startedAt)).limit(1);
-  if (!row) return null;
-  return { runId: row.id, paths: row.violations ?? [], waived: row.waivedAt !== null, startedAt: row.startedAt, cause: row.cause };
+  }).from(forgeRuns).where(inArray(forgeRuns.ticketId, ticketIds)).orderBy(forgeRuns.ticketId, desc(forgeRuns.startedAt));
+  return new Map(rows.map((row) => [row.ticketId,
+    { runId: row.id, paths: row.violations ?? [], waived: row.waivedAt !== null, startedAt: row.startedAt, cause: row.cause }]));
 }
 
 export async function markPolicyWaived(runId: string): Promise<void> {

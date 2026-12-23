@@ -4,9 +4,9 @@ import type { ChildProcess } from "node:child_process";
 import { homedir } from "node:os";
 import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import type { Hono } from "hono";
-import { and, eq, ne } from "drizzle-orm";
+import { and, desc, eq, inArray, ne } from "drizzle-orm";
 import { db } from "../db/client.js";
-import { tickets, type Actor } from "../db/schema.js";
+import { comments, tickets, type Actor } from "../db/schema.js";
 import { loadRelayConfig } from "../relay/config.js";
 import { relayConfigPath, writeRelayConfig } from "../relay/bootstrap-config.js";
 import { addLocalLane, localLaneConfigDir, localLanesRoot, upstreamKeySetting } from "../relay/local-lane.js";
@@ -14,7 +14,7 @@ import { engine } from "../local-llm/engine.js";
 import { runLocalCheck } from "../relay/local-check.js";
 import { runDoctor } from "../relay/doctor.js";
 import { parseVerdict, fenceUntrusted, UNTRUSTED_CLAUSE } from "../relay/prompts.js";
-import { startPipeline, resolvePicks, downEngineLanes, composite, listRunsWithHistory, getRunOutput, getSettledRunOutput, stopRun, resolveWorkdir, hasActiveRun, latestRunStatus, reviewDiffPayload, activeStageForTicket, latestRunPolicy, markPolicyWaived, listInterruptedRuns, cleanupMergedSandboxes, parsePair, RUN_STATUSES, type RunListOpts, resolveMinFreeBytes } from "../forge/runs.js";
+import { startPipeline, resolvePicks, downEngineLanes, composite, listRunsWithHistory, getRunOutput, getSettledRunOutput, stopRun, resolveWorkdir, hasActiveRun, latestRunStatus, reviewDiffPayload, activeStageForTicket, latestRunPolicy, latestRunPolicies, markPolicyWaived, listInterruptedRuns, cleanupMergedSandboxes, parsePair, RUN_STATUSES, type RunListOpts, resolveMinFreeBytes } from "../forge/runs.js";
 import {
   sandboxExists, branchName, sandboxDiff, promoteSandbox, discardSandbox, assertTicketId, hasCommitsToPromote, sandboxDiffSummary, sandboxHeadHash, sandboxActivity, sandboxWorkingDiff, withReadOnlyView,
   attachmentsDir, exportOutputs, validateExportPath, workdirDirtyFiles, checkSandboxDisk, sandboxUsage,
@@ -33,7 +33,7 @@ import { resolveCmd } from "../relay/config.js";
 import { createTicket, updateTicket } from "../services/tickets.js";
 import { getTicket } from "../services/history.js";
 import { parseGateOverrides, parseExportTo } from "../forge/policy.js";
-import { addComment, listComments } from "../services/comments.js";
+import { addComment, listComments, COMMENT_PAGE } from "../services/comments.js";
 import { listActors } from "../services/actors.js";
 import { ConflictError, NotFoundError, publicMessage } from "../services/errors.js";
 import { deleteSetting, getSetting, setSetting } from "../services/settings.js";
@@ -114,19 +114,32 @@ async function withWorkdirLock<T>(key: string, fn: () => Promise<T>): Promise<T>
 // count, or any member key could post "VERDICT: PASS" and unlock Promote for
 // unreviewed sandbox code. (Forge itself writes reviews as the admin who
 // started the run; member relay reviewers still close tickets their own way.)
-export async function lastVerdict(ticketId: string, adminSet?: Set<string>): Promise<"pass" | "fail" | null> {
-  const admins = adminSet ?? new Set((await listActors()).filter((a) => a.role === "admin").map((a) => a.id));
-  const review = [...(await listComments(ticketId))].reverse()
-    .find((c) => c.kind === "review" && admins.has(c.authorId));
-  if (!review) return null;
-  // A verdict belongs to the run that produced it. If the latest run started
-  // after this review was written, the review is a PREVIOUS run's verdict --
-  // show none until the current run produces its own review.
-  const policy = await latestRunPolicy(ticketId);
-  if (policy && new Date(review.createdAt).getTime() < policy.startedAt.getTime()) return null;
-  // The sentinel can fire after the reviewer's PASS was stored; that PASS must not unlock promote.
-  if (policy?.cause === "sandbox_escape") return "fail";
-  return parseVerdict(review.body).pass ? "pass" : "fail";
+export async function lastVerdict(ticketId: string): Promise<"pass" | "fail" | null> {
+  return [...(await lastVerdicts([ticketId])).values()][0] ?? null;
+}
+
+export async function lastVerdicts(ticketIds: string[]): Promise<Map<string, "pass" | "fail">> {
+  const admins = (await listActors()).filter((a) => a.role === "admin").map((a) => a.id);
+  const reviews: { ticketId: string; createdAt: Date; pass: boolean }[] = [];
+  for (let i = 0; i < ticketIds.length; i += COMMENT_PAGE) {
+    const ids = ticketIds.slice(i, i + COMMENT_PAGE);
+    const rows = await db.selectDistinctOn([comments.ticketId], { ticketId: comments.ticketId, body: comments.body, createdAt: comments.createdAt })
+      .from(comments).where(and(inArray(comments.ticketId, ids), eq(comments.kind, "review"), inArray(comments.authorId, admins)))
+      .orderBy(comments.ticketId, desc(comments.createdAt), desc(comments.id));
+    reviews.push(...rows.map((r) => ({ ticketId: r.ticketId, createdAt: r.createdAt, pass: parseVerdict(r.body).pass })));
+  }
+  const verdicts = new Map<string, "pass" | "fail">();
+  const policies = await latestRunPolicies(reviews.map((r) => r.ticketId));
+  for (const review of reviews) {
+    // A verdict belongs to the run that produced it. If the latest run started
+    // after this review was written, the review is a PREVIOUS run's verdict --
+    // show none until the current run produces its own review.
+    const policy = policies.get(review.ticketId);
+    if (policy && review.createdAt.getTime() < policy.startedAt.getTime()) continue;
+    // The sentinel can fire after the reviewer's PASS was stored; that PASS must not unlock promote.
+    verdicts.set(review.ticketId, review.pass && policy?.cause !== "sandbox_escape" ? "pass" : "fail");
+  }
+  return verdicts;
 }
 
 // Failed or interrupted promote checks leave the merged base in the sandbox branch, so the branch then looks

@@ -6,7 +6,7 @@ import { NotFoundError } from "./errors.js";
 import { emitEvent } from "../api/events.js";
 
 // Comment bodies have no size cap, and PGlite breaks on a result of ~16 MiB (see page-all.ts).
-const COMMENT_PAGE = 4;
+export const COMMENT_PAGE = 4;
 
 export async function listComments(ticketId: string): Promise<Comment[]> {
   return pageAll(db, (tx, limit, offset) => tx.select().from(comments).where(eq(comments.ticketId, ticketId))

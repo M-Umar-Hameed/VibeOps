@@ -97,7 +97,7 @@ export function passedFromReport(json: string): boolean {
 // node --test also reports a file-level "ok <file>" line when the name pattern matches
 // nothing, so a pass needs an ok line that carries the test name itself.
 export function passedFromTap(tap: string, name: string): boolean {
-  const fail = /^# fail (\d+)\s*$/m.exec(tap);
+  const fail = tap.match(/^# fail (\d+)\s*$/m);
   if (fail === null || Number(fail[1]) !== 0) return false;
   return tap
     .split(/\r?\n/)

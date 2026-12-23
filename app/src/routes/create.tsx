@@ -66,7 +66,7 @@ export function CreateScreen() {
         <div className="glass-card rounded-lg p-8 relative overflow-hidden">
           <div className="absolute top-0 left-0 w-full h-[2px] bg-gradient-to-r from-primary-fixed-dim via-transparent to-transparent opacity-50"></div>
           <div className="mb-10 text-center">
-            <h2 className="font-code-label text-2xl text-primary-fixed-dim tracking-[0.2em] uppercase terminal-cursor">INITIALIZE_WORK_ORDER</h2>
+            <h2 className="font-code-label text-2xl text-primary-fixed-dim tracking-[0.2em] uppercase terminal-cursor">New ticket</h2>
             <div className="h-[1px] w-24 bg-primary-fixed-dim/30 mx-auto mt-4"></div>
           </div>
           <WorkOrderComposer
@@ -503,7 +503,7 @@ function CouncilPanel({ projects, activeProjectId, nav }: { projects: Project[];
               onChange={(e) => setCouncilProjectId(e.target.value)}
               disabled={!!activeProjectId}
             >
-              <option value="">Select target namespace</option>
+              <option value="">Choose a project</option>
               {projects.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}
             </select>
           </div>
@@ -598,7 +598,7 @@ function CouncilPanel({ projects, activeProjectId, nav }: { projects: Project[];
             disabled={creatingTicket || (councilDecision !== "GO" && !forceCreate)}
             className="w-full px-10 py-4 bg-primary-fixed-dim text-on-primary font-code-label font-bold uppercase tracking-[0.15em] rounded-sm disabled:opacity-50 cursor-pointer"
           >
-            {councilDecision === "GO" ? "Create work order" : "Create ticket"}
+            Create ticket
           </button>
         </div>
       )}

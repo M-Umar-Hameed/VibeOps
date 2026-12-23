@@ -85,7 +85,7 @@ export function WorkOrderComposer({ createTicket, launchPipeline, onCreated, sub
     <div className="space-y-2">
       <textarea
         className="w-full bg-surface-container/50 border border-white/10 rounded px-3 py-2 text-sm text-on-surface outline-none focus-visible:ring-1 focus-visible:ring-primary-fixed-dim min-h-[96px] resize-y"
-        aria-label="Work order description"
+        aria-label="Ticket description"
         placeholder="Describe the work. First line becomes the title."
         value={text}
         onChange={e => setText(e.target.value)}

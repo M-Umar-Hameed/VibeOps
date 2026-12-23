@@ -24,7 +24,6 @@ export function Sidebar({ setIsOpen = (_v: boolean) => {} }) {
   const [needsGitInitFor, setNeedsGitInitFor] = useState<string | null>(null);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [canBrowse, setCanBrowse] = useState(false);
-  const [libraryOpen, setLibraryOpen] = useState(false);
   const [menu, setMenu] = useState<{ project: Project; x: number; y: number } | null>(null);
 
   useEffect(() => {
@@ -97,7 +96,6 @@ export function Sidebar({ setIsOpen = (_v: boolean) => {} }) {
     <aside className={`fixed left-0 top-0 h-full w-[280px] bg-surface-container/95 md:bg-surface-container/60 backdrop-blur-xl border-r border-white/10 flex flex-col py-6 z-50 translate-x-0`}>
       <div className="px-6 mb-10 shrink-0">
         <h1 className="font-headline-md text-headline-md font-bold text-primary tracking-tighter">VibeOps</h1>
-        <p className="font-code-label text-code-label text-on-surface-variant opacity-60">Terminal Access</p>
       </div>
       
       <div className="flex-1 overflow-y-auto overflow-x-hidden flex flex-col">
@@ -124,7 +122,7 @@ export function Sidebar({ setIsOpen = (_v: boolean) => {} }) {
             }`}
           >
             <span className="material-symbols-outlined" style={{ fontVariationSettings: isActive("/create") ? "'FILL' 1" : "" }}>confirmation_number</span>
-            <span className="font-body-md">New Work Order</span>
+            <span className="font-body-md">New ticket</span>
           </Link>
           <Link
             to="/forge"
@@ -149,6 +147,18 @@ export function Sidebar({ setIsOpen = (_v: boolean) => {} }) {
           >
             <span className="material-symbols-outlined" style={{ fontVariationSettings: isActive("/chat") ? "'FILL' 1" : "" }}>chat</span>
             <span className="font-body-md">Chat</span>
+          </Link>
+          <Link
+            to="/knowledge"
+            onClick={() => setIsOpen(false)}
+            className={`flex items-center gap-3 px-4 py-3 transition-all duration-200 active:scale-[0.98] ${
+              isActive("/knowledge")
+                ? "border-l-2 border-primary-fixed-dim bg-primary-fixed-dim/5 text-primary-fixed-dim"
+                : "text-on-surface-variant hover:bg-white/5 hover:text-on-surface"
+            }`}
+          >
+            <span className="material-symbols-outlined" style={{ fontVariationSettings: isActive("/knowledge") ? "'FILL' 1" : "" }}>analytics</span>
+            <span className="font-body-md">Knowledge</span>
           </Link>
           <Link
             to="/usage"
@@ -176,29 +186,6 @@ export function Sidebar({ setIsOpen = (_v: boolean) => {} }) {
           </Link>
         </nav>
 
-        <button
-          onClick={() => setLibraryOpen(!libraryOpen)}
-          className="w-full px-4 mb-2 flex items-center justify-between text-on-surface-variant hover:text-on-surface transition-colors"
-        >
-          <span className="text-xs font-bold uppercase tracking-wider pl-2">Library</span>
-          <span className={`material-symbols-outlined text-sm transition-transform duration-200 ${libraryOpen ? "rotate-180" : ""}`}>expand_more</span>
-        </button>
-        {libraryOpen && (
-          <nav className="space-y-1 mb-8">
-            <Link
-              to="/knowledge"
-              onClick={() => setIsOpen(false)}
-              className={`flex items-center gap-3 px-4 py-3 transition-all duration-200 active:scale-[0.98] ${
-                isActive("/knowledge")
-                  ? "border-l-2 border-primary-fixed-dim bg-primary-fixed-dim/5 text-primary-fixed-dim"
-                  : "text-on-surface-variant hover:bg-white/5 hover:text-on-surface"
-              }`}
-            >
-              <span className="material-symbols-outlined" style={{ fontVariationSettings: isActive("/knowledge") ? "'FILL' 1" : "" }}>analytics</span>
-              <span className="font-body-md">Knowledge</span>
-            </Link>
-          </nav>
-        )}
 
         <div className="px-4 mb-2">
           <h2 className="text-xs font-bold text-on-surface-variant uppercase tracking-wider pl-2">Projects</h2>

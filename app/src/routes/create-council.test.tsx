@@ -160,7 +160,7 @@ test("decided GO renders spec and Create ticket posts { projectId } then navigat
   expect(screen.getByText("Costly but fine")).toBeInTheDocument();
   expect(screen.getByText("Meh")).toBeInTheDocument();
 
-  fireEvent.click(screen.getByText(/Create work order/i));
+  fireEvent.click(screen.getByText(/Create ticket/i));
 
   await waitFor(() => expect(apiFetch).toHaveBeenCalledWith("/council/c1/create-ticket", {
     method: "POST", body: { projectId: "p1", requiresVerification: false },

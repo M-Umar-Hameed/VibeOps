@@ -1,5 +1,5 @@
 import { expect, test, vi } from "vitest";
-import { render, screen, fireEvent, within } from "@testing-library/react";
+import { render, screen, within } from "@testing-library/react";
 
 vi.mock("../../lib/api.js", () => ({ 
   api: { get: vi.fn(async () => ({})), post: vi.fn(async () => ({})), patch: vi.fn(async () => ({})) } 
@@ -25,30 +25,23 @@ vi.mock("@tanstack/react-router", () => ({
 
 import { Sidebar } from "./Sidebar.js";
 
-test("primary nav renders 6 links and Library section toggles", () => {
+test("Knowledge is visible in the menu without opening a group", () => {
   render(<Sidebar />);
 
   const navs = document.querySelectorAll("nav");
-  expect(navs.length).toBe(1); 
+  expect(navs.length).toBe(1);
 
   const primaryNav = navs[0];
-  const primaryLinks = primaryNav.querySelectorAll("a");
-  expect(primaryLinks.length).toBe(6);
-  
+  expect(primaryNav.querySelectorAll("a").length).toBe(7);
+
   expect(within(primaryNav).getByText("Board")).toBeInTheDocument();
-  expect(within(primaryNav).getByText("New Work Order")).toBeInTheDocument();
+  expect(within(primaryNav).getByText("New ticket")).toBeInTheDocument();
   expect(within(primaryNav).getByText("Forge")).toBeInTheDocument();
+  expect(within(primaryNav).getByText("Knowledge")).toBeInTheDocument();
   expect(within(primaryNav).getByText("Usage")).toBeInTheDocument();
   expect(within(primaryNav).getByText("Settings")).toBeInTheDocument();
 
-  expect(screen.queryByText("Knowledge")).not.toBeInTheDocument();
-
-  fireEvent.click(screen.getByText("Library"));
-
-  const navsAfter = document.querySelectorAll("nav");
-  expect(navsAfter.length).toBe(2);
-  
-  const libraryNav = navsAfter[1];
-  expect(within(libraryNav).getByText("Knowledge")).toBeInTheDocument();
-  expect(within(libraryNav).queryByText("New Work Order")).not.toBeInTheDocument();
+  expect(screen.queryByText("Library")).not.toBeInTheDocument();
+  expect(screen.queryByText("New Work Order")).not.toBeInTheDocument();
+  expect(screen.queryByText("Terminal Access")).not.toBeInTheDocument();
 });

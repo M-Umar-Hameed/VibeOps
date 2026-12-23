@@ -156,7 +156,7 @@ export function SandboxPane({
       <h3 className="font-headline-sm text-on-surface font-bold border-b border-white/5 pb-2">Sandbox</h3>
       {(sandboxQError || sandboxError) && <div className="text-error text-sm">{sandboxQError || sandboxError}</div>}
       {promoted && (
-        <div className="text-sm text-green-400" data-testid="promote-done">Promoted. The sandbox was merged into the project repository and the work order is closed.</div>
+        <div className="text-sm text-green-400" data-testid="promote-done">Promoted. The sandbox was merged into the project repository and the ticket is closed.</div>
       )}
       
       {sandbox?.exists ? (

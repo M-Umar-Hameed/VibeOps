@@ -1,4 +1,4 @@
-import { expect, test } from "vitest";
+import { expect, test, vi } from "vitest";
 import { mkdtempSync, writeFileSync, readdirSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -6,7 +6,7 @@ import { fileURLToPath } from "node:url";
 import { randomUUID } from "node:crypto";
 import * as schema from "../src/db/schema.js";
 import { projects, actors, tickets, notes, comments, events, embeddings } from "../src/db/schema.js";
-import { dumpDurable, restoreDurable, countDump, countTables, pruneBackups } from "../src/services/backup.js";
+import { dumpDurable, restoreDurable, countDump, countTables, pruneBackups, writeBackup } from "../src/services/backup.js";
 
 async function freshDb() {
   const { PGlite } = await import("@electric-sql/pglite");
@@ -120,4 +120,50 @@ test("pruneBackups applies tiers and deletes only export-*.json", () => {
   pruneBackups(dir, { recent: 1, days: 2, weeks: 0 }, Date.parse("2026-11-23T12:00:00.000Z"));
   expect(readdirSync(dir).sort()).toEqual(["export-bad.json", "keep.txt", exports[3], exports[5]].sort());
   rmSync(dir, { recursive: true, force: true });
+});
+
+const TIERS = { recent: 1, days: 0, weeks: 0 };
+const NOW = "2026-11-29T01-00-00-000Z";
+const NEW = `export-${NOW}.json`;
+const EARLIER = [21, 22, 23].map((d) => `export-2026-11-${d}T01-00-00-000Z.json`);
+
+test("an empty export does not prune earlier exports", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "vibeops-bkp-"));
+  for (const f of EARLIER) writeFileSync(join(dir, f), JSON.stringify({ tickets: [1, 2], notes: [1], comments: [1] }));
+  const empty = await freshDb();
+  const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+  await writeBackup(NOW, empty.d, dir, TIERS);
+  expect(readdirSync(dir).sort()).toEqual([...EARLIER, NEW].sort());
+  expect(warn).toHaveBeenCalledTimes(1);
+  warn.mockRestore();
+  rmSync(dir, { recursive: true, force: true });
+  await empty.client.close();
+});
+
+test("a normal export still prunes by tier", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "vibeops-bkp-"));
+  for (const f of EARLIER) writeFileSync(join(dir, f), JSON.stringify({ tickets: [1], notes: [1], comments: [1] }));
+  const src = await freshDb();
+  await seed(src.d);
+  const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+  await writeBackup(NOW, src.d, dir, TIERS);
+  expect(readdirSync(dir)).toEqual([NEW]);
+  expect(warn).not.toHaveBeenCalled();
+  warn.mockRestore();
+  rmSync(dir, { recursive: true, force: true });
+  await src.client.close();
+});
+
+test("an unreadable earlier export does not block pruning", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "vibeops-bkp-"));
+  for (const f of EARLIER) writeFileSync(join(dir, f), "not json");
+  const src = await freshDb();
+  await seed(src.d);
+  const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+  await writeBackup(NOW, src.d, dir, TIERS);
+  expect(readdirSync(dir)).toEqual([NEW]);
+  expect(warn).not.toHaveBeenCalled();
+  warn.mockRestore();
+  rmSync(dir, { recursive: true, force: true });
+  await src.client.close();
 });

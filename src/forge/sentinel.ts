@@ -88,7 +88,7 @@ export function detectAndRestore(snaps: Snapshot[]): string[] {
 // or drops a hook in its sandbox changes what runs in the base repo on the next
 // commit or merge. Snapshotted before work, compared again when the run settles.
 type HookFile = { bytes: Buffer; mode: number };
-export type GitControl = { workdir: string; common: string; hooks: Map<string, HookFile>; keys: Map<string, string[]> };
+export type GitControl = { workdir: string; common: string; hooks: Map<string, HookFile>; configHash: string; keys: Map<string, string[]> };
 
 // Keys that run commands or choose what runs. `git config --list` lowercases
 // section and key names, so match case-insensitively. branch.* and remote.* are
@@ -130,9 +130,14 @@ function commandKeys(cfg: string, workdir: string): Map<string, string[]> {
   return keys;
 }
 
+function configHash(cfg: string): string {
+  return existsSync(cfg) ? hashBytes(readFileSync(cfg)) : "";
+}
+
 export function snapshotGitControl(workdir: string): GitControl {
   const common = gitCommonDir(workdir);
-  return { workdir, common, hooks: hookFiles(common), keys: commandKeys(join(common, "config"), workdir) };
+  const cfg = join(common, "config");
+  return { workdir, common, hooks: hookFiles(common), configHash: configHash(cfg), keys: commandKeys(cfg, workdir) };
 }
 
 // Reverts each hook file and each command key that differs from the snapshot and
@@ -162,6 +167,8 @@ export function detectGitControlChange(c: GitControl): string[] {
   }
   try {
     const cfg = join(c.common, "config");
+    // Unchanged bytes => unchanged keys: skip the git spawn on the common path.
+    if (configHash(cfg) === c.configHash) return changed;
     const now = commandKeys(cfg, c.workdir);
     const set = (...args: string[]) => execFileSync("git", ["config", "--file", cfg, ...args], { cwd: c.workdir, stdio: "ignore", windowsHide: true });
     for (const key of new Set([...c.keys.keys(), ...now.keys()])) {

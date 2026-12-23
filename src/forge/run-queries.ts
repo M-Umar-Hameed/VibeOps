@@ -227,12 +227,14 @@ export function getRunTimings(id: string) {
 }
 
 // Test-teardown hook: resolve once every in-flight run has fully settled. Deleting a
-// workdir while a run is still winding down (later stages, analyzer, git) EPERMs on
+// workdir while a run is still winding down (later stages, lesson step, git) EPERMs on
 // Windows. Production never needs this - stop stays prompt.
 export async function settleAll(): Promise<void> {
-  await Promise.allSettled([...runs.values()].map((r) => r.done));
+  await Promise.allSettled([...runs.keys()].map(awaitRun));
 }
 
-export function awaitRun(id: string): Promise<void> {
-  return runs.get(id)?.done ?? Promise.resolve();
+export async function awaitRun(id: string): Promise<void> {
+  const run = runs.get(id);
+  await run?.done;
+  await run?.harvested;
 }

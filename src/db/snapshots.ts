@@ -1,4 +1,5 @@
-import { cpSync, readdirSync, rmSync, statSync } from "node:fs";
+import { readdirSync, rmSync, statSync } from "node:fs";
+import { cp, readdir, rename, rm } from "node:fs/promises";
 import { basename, dirname, join } from "node:path";
 
 // Rolling known-good copies of the embedded data dir. Siblings named
@@ -10,9 +11,39 @@ function prefix(dataDir: string): string {
   return `${basename(dataDir)}.good-`;
 }
 
-export function snapshotGood(dataDir: string, ts: string, keep = KEEP_SNAPSHOTS): string {
+// In-progress copies. Not prefixed `.good-`, so latest/prune never see them.
+function tmpPrefix(dataDir: string): string {
+  return `${basename(dataDir)}.goodtmp-`;
+}
+
+export async function removeTempSnapshots(dataDir: string): Promise<void> {
+  const dir = dirname(dataDir);
+  const pref = tmpPrefix(dataDir);
+  for (const f of (await readdir(dir)).filter((f) => f.startsWith(pref)))
+    await rm(join(dir, f), { recursive: true, force: true });
+}
+
+// Copies into a temp sibling, renames to `<data>.good-<ts>` only when complete,
+// then prunes. `hold` pauses writers for the copy and returns the release.
+export async function snapshotGood(
+  dataDir: string,
+  ts: string,
+  keep = KEEP_SNAPSHOTS,
+  deps: { cp?: typeof cp; hold?: () => Promise<() => void> } = {},
+): Promise<string> {
   const path = `${dataDir}.good-${ts}`;
-  cpSync(dataDir, path, { recursive: true });
+  const tmp = join(dirname(dataDir), `${tmpPrefix(dataDir)}${ts}`);
+  await removeTempSnapshots(dataDir);
+  const release = deps.hold ? await deps.hold() : () => {};
+  try {
+    await (deps.cp ?? cp)(dataDir, tmp, { recursive: true });
+  } catch (e) {
+    await rm(tmp, { recursive: true, force: true });
+    throw e;
+  } finally {
+    release();
+  }
+  await rename(tmp, path);
   pruneSnapshots(dataDir, keep);
   return path;
 }

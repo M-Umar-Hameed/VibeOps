@@ -35,7 +35,7 @@ describe.skipIf(process.platform !== "win32")("windows console inheritance", () 
       expect(res.ok).toBe(true);
       shared(res.output);
     } finally {
-      rmSync(wd, { recursive: true, force: true });
+      rmSync(wd, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
     }
   }, 60_000);
 
@@ -50,7 +50,7 @@ describe.skipIf(process.platform !== "win32")("windows console inheritance", () 
       expect(res.ok).toBe(true);
       shared(res.output);
     } finally {
-      rmSync(wd, { recursive: true, force: true });
+      rmSync(wd, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
     }
   }, 60_000);
 
@@ -61,7 +61,7 @@ describe.skipIf(process.platform !== "win32")("windows console inheritance", () 
       expect(results[0].code).toBe(0);
       shared(results[0].tail);
     } finally {
-      rmSync(wd, { recursive: true, force: true });
+      rmSync(wd, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
     }
   }, 60_000);
 
@@ -103,7 +103,7 @@ describe.skipIf(process.platform !== "win32")("windows console inheritance", () 
       }
       expect(pidAlive(agentPid!)).toBe(false);
     } finally {
-      rmSync(wd, { recursive: true, force: true });
+      rmSync(wd, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
     }
   }, 60_000);
 
@@ -137,7 +137,7 @@ describe.skipIf(process.platform !== "win32")("windows console inheritance", () 
       }
       expect(pidAlive(agentPid!)).toBe(false);
     } finally {
-      rmSync(wd, { recursive: true, force: true });
+      rmSync(wd, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
     }
   }, 60_000);
 });

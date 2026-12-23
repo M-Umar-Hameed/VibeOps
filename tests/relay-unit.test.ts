@@ -1,4 +1,4 @@
-import { readFileSync, writeFileSync, mkdtempSync, rmSync, readdirSync, copyFileSync } from "node:fs";
+import { readFileSync, writeFileSync, mkdtempSync, rmSync, readdirSync, copyFileSync, existsSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expect, test, describe, it, vi } from "vitest";
@@ -590,18 +590,16 @@ test("runAgent settles immediately via close in the normal case, not waiting for
   // Companion to the above: when close fires normally (no pipe held open), runAgent
   // settles immediately — it does NOT wait the full EXIT_DRAIN_MS. This proves the
   // fix doesn't regress the common case.
-  const start = Date.now();
   const result = await runAgent(
-    { cmd: [process.execPath, "-e", "console.log('fast');process.exit(0)"], roles: [] },
+    { cmd: [process.execPath, "-e", "console.log('fast', Date.now());process.exit(0)"], roles: [] },
     "unused", process.cwd(),
   );
-  const elapsed = Date.now() - start;
-
-  expect(result.output).toContain("fast");
+  // Counted from the exit of the child: a slow process start is not a slow settle.
+  const elapsed = Date.now() - Number(/fast (\d+)/.exec(result.output)?.[1]);
   expect(result.ok).toBe(true);
   // Normal case: close fires immediately, well under EXIT_DRAIN_MS.
   expect(elapsed).toBeLessThan(EXIT_DRAIN_MS - 500);
-}, 5_000);
+});
 
 describe("parseReason", () => {
   it("extracts the explicit REASON line", () => {
@@ -1033,5 +1031,23 @@ test("runAgent: a worker never inherits the server's VIBEOPS_HOME or DATABASE_UR
   } finally {
     if (saved.home === undefined) delete process.env.VIBEOPS_HOME; else process.env.VIBEOPS_HOME = saved.home;
     if (saved.db === undefined) delete process.env.DATABASE_URL; else process.env.DATABASE_URL = saved.db;
+  }
+});
+
+test("runAgent removes the throwaway home it made and never a lane's own", async () => {
+  const own = mkdtempSync(join(tmpdir(), "vibeops-own-home-"));
+  const write = "const p=process.env.VIBEOPS_HOME; require('fs').writeFileSync(p + '/db', 'x'); console.log('home=' + p)";
+  try {
+    // The lane runs first: a wrong removal of its home has finished by the last line.
+    const lane = await runAgent({ cmd: [process.execPath, "-e", write], roles: [], timeoutMs: 60_000, env: { VIBEOPS_HOME: own } }, "unused", process.cwd());
+    expect(lane.output).toContain(`home=${own}`);
+
+    const made = await runAgent({ cmd: [process.execPath, "-e", write], roles: [], timeoutMs: 60_000 }, "unused", process.cwd());
+    const home = /home=(.+)/.exec(made.output)![1].trim();
+    expect(home).toContain("vibeops-worker-home-");
+    await vi.waitFor(() => expect(existsSync(home)).toBe(false), { timeout: 10_000 });
+    expect(existsSync(join(own, "db"))).toBe(true);
+  } finally {
+    rmSync(own, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
   }
 });

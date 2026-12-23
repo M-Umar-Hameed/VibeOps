@@ -1,6 +1,6 @@
 import { spawn, type ChildProcess } from "node:child_process";
 import { randomUUID } from "node:crypto";
-import { writeFile, unlink } from "node:fs/promises";
+import { writeFile, unlink, rm } from "node:fs/promises";
 import { existsSync, mkdirSync, openSync, readSync, fstatSync, closeSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, dirname } from "node:path";
@@ -20,6 +20,12 @@ const LOCAL_TIMEOUT_MS = 2 * 60 * 60_000;
 
 export function agentTimeoutMs(agent: RelayAgent): number {
   return agent.timeoutMs ?? (agent.local ? LOCAL_TIMEOUT_MS : DEFAULT_TIMEOUT_MS);
+}
+
+// Not awaited: a process that outlives its stage can hold a file in there, and that must not delay the result.
+// Retries multiply per folder level, so one is enough. Pass only a path made here, never env.VIBEOPS_HOME.
+export function dropTestHome(dir: string): void {
+  void rm(dir, { recursive: true, force: true, maxRetries: 1, retryDelay: 1000 }).catch(() => {});
 }
 const KILL_TIMEOUT_MS = 10_000;
 const EXIT_DRAIN_MS = 2_000;
@@ -217,7 +223,6 @@ export async function runAgent(
     childEnv = { ...(childEnv ?? baseEnv), ENABLE_PROMPT_CACHING_1H: "1" };
   }
   const workerTestHome = join(tmpdir(), `vibeops-worker-home-${randomUUID()}`);
-  mkdirSync(workerTestHome, { recursive: true });
   childEnv = {
     ...(childEnv ?? baseEnv),
     [ALLOW_COMMAND_ENV]: (agent.liftedRules ?? []).join(","),
@@ -247,6 +252,7 @@ export async function runAgent(
   }
 
   try {
+    mkdirSync(workerTestHome, { recursive: true });
     // Written inside try so the finally unlinks it on every exit path (spawn
     // throw, agent failure, timeout/kill), never only the happy return.
     if (needsFile) await writeFile(promptFile, prompt, { encoding: "utf-8", mode: 0o600 });
@@ -396,5 +402,6 @@ export async function runAgent(
     if (readFd !== undefined) closeSync(readFd);
     if (outFd !== undefined) closeSync(outFd);
     if (needsFile) await unlink(promptFile).catch(() => {});
+    dropTestHome(workerTestHome);
   }
 }

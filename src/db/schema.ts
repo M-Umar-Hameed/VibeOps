@@ -92,6 +92,11 @@ export const notes = pgTable("notes", {
   createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
 });
 
+// The words of a chunk for exact-word search; the query must repeat it literally to use the index.
+// left(): to_tsvector fails above 1 MB. is_document_kind (migration 0031) is "not a session": the enum literal
+// itself is refused while migrations of a new database run in one transaction, and ::text is not immutable.
+export const embeddingTerms = sql`to_tsvector('simple', left("content", 20000) || ' ' || regexp_replace(regexp_replace(left("content", 20000), '([a-z0-9])([A-Z])', '\\1 \\2', 'g'), '[^A-Za-z0-9]+', ' ', 'g'))`;
+
 export const embeddings = pgTable("embeddings", {
   id: uuid("id").primaryKey().defaultRandom(),
   sourceKind: sourceKind("source_kind").notNull(),
@@ -108,6 +113,7 @@ export const embeddings = pgTable("embeddings", {
   srcIdx: index("embeddings_src_idx").on(t.sourceKind, t.sourceRef),
   uniqChunk: uniqueIndex("embeddings_uniq_chunk").on(t.sourceKind, t.sourceRef, t.chunkIndex),
   projectIdx: index("embeddings_project_idx").on(t.projectId),
+  termsIdx: index("embeddings_terms_idx").using("gin", embeddingTerms).where(sql`is_document_kind("source_kind")`),
 }));
 
 export const syncLinks = pgTable("sync_links", {

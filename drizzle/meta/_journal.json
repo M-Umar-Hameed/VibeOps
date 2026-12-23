@@ -218,6 +218,13 @@
       "when": 1796932835097,
       "tag": "0030_drop_forge_queue",
       "breakpoints": true
+    },
+    {
+      "idx": 31,
+      "version": "7",
+      "when": 1798034456363,
+      "tag": "0031_knowledge_terms_index",
+      "breakpoints": true
     }
   ]
 }

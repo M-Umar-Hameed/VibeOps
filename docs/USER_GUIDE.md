@@ -47,7 +47,7 @@ Right-click a session in the council list to stop it, resume it, retry it or dis
 
 ## Knowledge
 Click **Knowledge** in the sidebar. It has four tabs: **Search**, **Sessions**, **Graph** and **Index**.
-- **Search** runs a search over your indexed knowledge. Type a query and click **Search**. If a search returns nothing, **Write a note** opens the note editor.
+- **Search** runs a search over your indexed knowledge. It matches by meaning and also by exact words, so a name in code such as `checkTimeoutMs` is found in documents and notes (not in session transcripts). Type a query and click **Search**. If a search returns nothing, **Write a note** opens the note editor.
 - **Sessions** lists indexed agent sessions. Click **Sync sessions** to index new ones.
 - **Index** shows what is indexed per kind, who searches, and how many searches found nothing.
 - The note editor, titled **Save Knowledge Node**, saves a note to the index. Pick a scope: **Global Space**, **Project Local** or **Ticket Context**.
@@ -72,6 +72,7 @@ The original shared vault at `~/.vibeops/vault` still works and is indexed as a 
 ## Troubleshooting
 - **Too Many Requests (429):** The same key failed 20 times within one minute, so the server blocks it for up to a minute. If the key is stale, restart the app to reload its key.
 - **Red dot in Agent Doctor:** The CLI is either not installed or not authenticated. Run the vendor login command again, then click **Run checks**.
+- **Lane is paused:** When the last two runs of a lane failed less than an hour ago with the same planner or worker error, a new run on that lane is refused. Choose another lane or fix the cause; the pause ends one hour after the last failure, and an admin can start with `force` through the API.
 - **Empty diff on forge run:** This is often caused by missing agent permission flags (e.g., missing `--sandbox` or dangerously flags).
 - **Where usage is shown:** Open **Usage** in the sidebar, or scroll to the usage section at the bottom of **Settings > AI Models**. It reads token usage from local session logs for all projects.
 - **Slow answers:** Keep the data folder on an SSD. One search reads several hundred small blocks of the search index, and indexing one text chunk reads about 1,800. On a hard disk this can block the server for minutes when Windows has not cached the files.

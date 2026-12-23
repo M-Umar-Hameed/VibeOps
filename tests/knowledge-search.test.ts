@@ -1,8 +1,8 @@
-import { expect, test } from "vitest";
+import { expect, test, vi } from "vitest";
 import { eq, sql } from "drizzle-orm";
 import { FakeEmbedder } from "../src/knowledge/embedder.js";
 import { SharedVectorEmbedder, withRef } from "./helpers/shared-vector-embedder.js";
-import { upsertVaultFile, upsertSourceDoc, searchKnowledge, MIN_SCORE } from "../src/services/knowledge.js";
+import { upsertVaultFile, upsertSourceDoc, searchKnowledge, fileHash, termQuery, MIN_SCORE } from "../src/services/knowledge.js";
 import { db } from "../src/db/client.js";
 import { embeddings } from "../src/db/schema.js";
 import { createActor } from "../src/services/actors.js";
@@ -142,7 +142,7 @@ test("results below MIN_SCORE are dropped", async () => {
   await upsertSourceDoc("session", refA, contentA, emb);
 
   const unrelated = await searchKnowledge(`Completely unrelated query ${uniq}`, { limit: 20 }, emb);
-  expect(unrelated.some((h) => h.sourceRef === refA)).toBe(false);
+  expect(unrelated.filter((h) => h.sourceRef === refA)).toEqual([]);
 
   const matched = await searchKnowledge(contentA, { limit: 20 }, emb);
   expect(matched.some((h) => h.sourceRef === refA)).toBe(true);
@@ -202,4 +202,111 @@ test("provenance weights rank owner > agent > auto for equal raw score", async (
   expect(agentIdx).toBeLessThan(autoIdx);
   expect(hits[ownerIdx].score).toBeGreaterThan(hits[agentIdx].score);
   expect(hits[agentIdx].score).toBeGreaterThan(hits[autoIdx].score);
+});
+
+// Each test gets its own query axis, so rows of other tests stay far from its query.
+// cos is the cosine similarity of a row to that query.
+function axisVec(axis: number, cos: number): number[] {
+  const v = new Array<number>(1024).fill(0);
+  v[axis] = cos;
+  v[axis + 1] = Math.sqrt(1 - cos * cos);
+  return v;
+}
+const axisEmbedder = (axis: number) => ({ model: "axis", dim: 1024, embed: async (texts: string[]) => texts.map(() => axisVec(axis, 1)) });
+
+async function seed(projectId: string, rows: { ref: string; content: string; vec: number[] }[]) {
+  await db.insert(embeddings).values(rows.map((r) => ({
+    sourceKind: "repo" as const, sourceRef: r.ref, chunkIndex: 0, content: r.content, embedding: r.vec,
+    model: "axis", dim: 1024, contentHash: fileHash(r.content), projectId,
+  })));
+}
+
+const closer = (uniq: string, axis: number, n: number) => Array.from({ length: n }, (_, i) =>
+  ({ ref: `${uniq}-closer-${i}`, content: `closer ${uniq} ${i}`, vec: axisVec(axis, 0.99 - i * 0.001) }));
+
+test("finds an exact identifier that vector search ranks low", async () => {
+  const uniq = `ident-${Date.now()}`;
+  const name = `specEditedSince${Date.now()}`;
+  const p = await createProject({ key: uniq, name: uniq });
+  await seed(p.id, [...closer(uniq, 700, 25), { ref: `${uniq}-wanted`, content: `The check reads ${name} first.`, vec: axisVec(700, 0) }]);
+
+  const hits = await searchKnowledge(`what does ${name} do`, { limit: 5, projectId: p.id }, axisEmbedder(700));
+  const wanted = hits.find((h) => h.sourceRef === `${uniq}-wanted`);
+  expect(wanted).toBeDefined();
+  expect(wanted!.score).toBeCloseTo(0);
+});
+
+test("text search respects project visibility", async () => {
+  const uniq = `vis-${Date.now()}`;
+  const name = `hiddenName${Date.now()}`;
+  const own = await createProject({ key: uniq, name: uniq });
+  const other = await createProject({ key: `${uniq}-other`, name: uniq });
+  const replay = await createProject({ key: `replay-${uniq}`, name: uniq });
+  await seed(own.id, [{ ref: `${uniq}-own`, content: `own ${name}`, vec: axisVec(710, 0) }]);
+  await seed(other.id, [{ ref: `${uniq}-other`, content: `other ${name}`, vec: axisVec(710, 0) }]);
+  await seed(replay.id, [{ ref: `${uniq}-replay`, content: `replay ${name}`, vec: axisVec(710, 0) }]);
+
+  const scoped = await searchKnowledge(name, { limit: 20, projectId: own.id }, axisEmbedder(710));
+  expect(scoped.map((h) => h.sourceRef)).toEqual([`${uniq}-own`]);
+  const all = (await searchKnowledge(name, { limit: 20 }, axisEmbedder(710))).map((h) => h.sourceRef);
+  expect(all).toContain(`${uniq}-other`);
+  expect(all).not.toContain(`${uniq}-replay`);
+});
+
+test("a failed text query falls back to vector results", async () => {
+  const uniq = `fail-${Date.now()}`;
+  const name = `brokenName${Date.now()}`;
+  const p = await createProject({ key: uniq, name: uniq });
+  await seed(p.id, [...closer(uniq, 720, 2), { ref: `${uniq}-wanted`, content: name, vec: axisVec(720, 0) }]);
+
+  const first = db.transaction.bind(db);
+  const tx = vi.spyOn(db, "transaction")
+    .mockImplementationOnce(first)
+    .mockImplementationOnce(async () => { throw new Error("text boom"); });
+  const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+  try {
+    const hits = await searchKnowledge(name, { limit: 5, projectId: p.id }, axisEmbedder(720));
+    expect(hits.map((h) => h.sourceRef)).toEqual([`${uniq}-closer-0`, `${uniq}-closer-1`]);
+    expect(warn).toHaveBeenCalledTimes(1);
+    expect(warn.mock.calls[0][0]).toContain("text boom");
+  } finally {
+    tx.mockRestore();
+    warn.mockRestore();
+  }
+});
+
+test("words found in too many chunks do not change the vector order", async () => {
+  const uniq = `common-${Date.now()}`;
+  const name = `commonName${Date.now()}`;
+  const p = await createProject({ key: uniq, name: uniq });
+  // The worst vector matches repeat the word, so a text ranking would lift them.
+  await seed(p.id, Array.from({ length: 201 }, (_, i) =>
+    ({ ref: `${uniq}-${i}`, content: `row ${i} ${`${name} `.repeat(i < 190 ? 1 : 20)}`, vec: axisVec(730, 0.99 - i * 0.001) })));
+
+  const hits = await searchKnowledge(name, { limit: 5, projectId: p.id }, axisEmbedder(730));
+  expect(hits.map((h) => h.sourceRef)).toEqual([0, 1, 2, 3, 4].map((i) => `${uniq}-${i}`));
+});
+
+test("termQuery keeps identifiers, joins plain words and stays safe", () => {
+  expect(termQuery("specEditedSince")).toBe("(spec <-> edited <-> since)");
+  expect(termQuery("forge.checkTimeoutMs limit")).toBe("(forge <-> check <-> timeout <-> ms)");
+  expect(termQuery("Why does the nightly backup fail?")).toBe("(nightly) & (backup) & (fail)");
+  expect(termQuery("run42a or v1_2")).toBe("(run42a) | (v1 <-> 2)");
+  expect(termQuery(`it's "a\\b" & !c | (d):* <-> ___`)).toBe("(s) & (b) & (c) & (d)");
+  expect(termQuery("")).toBeNull();
+  expect(termQuery("what is the __ ?!")).toBeNull();
+  const many = Array.from({ length: 20 }, (_, i) => `w${i}`).join(" ");
+  expect(termQuery(many)!.split(" & ")).toHaveLength(16);
+});
+
+test("a chunk above one megabyte can be stored and searched", async () => {
+  const uniq = `huge-${Date.now()}`;
+  const name = `hugeName${Date.now()}`;
+  const p = await createProject({ key: uniq, name: uniq });
+  const filler = Array.from({ length: 170_000 }, (_, i) => `t${i.toString(36)}x`).join(" ");
+  await seed(p.id, [{ ref: `${uniq}-huge`, content: `${name} ${filler}`, vec: axisVec(740, 0) }]);
+  expect(filler.length).toBeGreaterThan(1024 * 1024);
+
+  const hits = await searchKnowledge(name, { limit: 5, projectId: p.id }, axisEmbedder(740));
+  expect(hits.map((h) => h.sourceRef)).toEqual([`${uniq}-huge`]);
 });

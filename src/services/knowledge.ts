@@ -5,7 +5,7 @@ import { isAbsolute, join, relative, sep } from "node:path";
 import { resolveProjectVaultPath } from "../ingest/vault-path.js";
 import { and, eq, isNull, inArray, like, ne, notInArray, or, sql as dsql } from "drizzle-orm";
 import { db } from "../db/client.js";
-import { embeddings, notes, projects, tickets } from "../db/schema.js";
+import { embeddings, embeddingTerms, notes, projects, tickets } from "../db/schema.js";
 import { ConflictError, NotFoundError } from "./errors.js";
 
 type Executor = typeof db | Parameters<Parameters<typeof db.transaction>[0]>[0];
@@ -542,6 +542,23 @@ export function projectVisibleWhere(projectId: string) {
 // ponytail: fixed floor, not per-embedder (unmeasured for both all-MiniLM-L6-v2 and voyage-code-3; tune on real data). Ceiling: a different embedder shifts the scale. Upgrade: calibrate per embedder.model and store it in settings.
 export const MIN_SCORE = 0.35;
 
+const STOP_WORDS = new Set(("a an and are as at be by can did do does for from has have how i if in into is it its of on or our " +
+  "out so than that the their them then there this to was we what when where which while who why will with you your my me not no yes").split(" "));
+// Above this many matching chunks the words pick nothing out.
+const TEXT_MATCH_CAP = 200;
+
+// tsquery text for exact-word search: identifiers if the query has any, else all its words.
+export function termQuery(query: string): string | null {
+  const words = [...new Set(query.match(/[A-Za-z0-9_][A-Za-z0-9_./:-]*[A-Za-z0-9_]|[A-Za-z0-9]+/g) ?? [])]
+    .filter((w) => /[A-Za-z0-9]/.test(w) && !STOP_WORDS.has(w.toLowerCase()));
+  const ids = words.filter((w) => /[a-z0-9][A-Z]|[A-Za-z0-9][_./][A-Za-z0-9]/.test(w) || (w.length >= 6 && /\d/.test(w) && /[A-Za-z]/.test(w)));
+  const terms = (ids.length ? ids : words).slice(0, 16).map((w) => {
+    const parts = w.replace(/([a-z0-9])([A-Z])/g, "$1 $2").replace(/[^A-Za-z0-9]+/g, " ").trim().toLowerCase().split(" ");
+    return `(${parts.join(" <-> ")})`;
+  });
+  return terms.length ? terms.join(ids.length ? " | " : " & ") : null;
+}
+
 export async function searchKnowledge(
   query: string,
   opts: { limit?: number; projectId?: string; caller?: string; minScore?: number } = {},
@@ -554,6 +571,19 @@ export async function searchKnowledge(
   const scope = opts.projectId
     ? dsql`AND ${projectVisibleWhere(opts.projectId)}`
     : dsql`AND (project_id IS NULL OR project_id NOT IN (select id from projects where left(key, 7) = 'replay-'))`;
+  // Source and provenance weight of a candidate row c (joined to its note n).
+  const weight = dsql`(case
+                when c.source_kind = 'session'
+                  then (1.0 / (1.0 + extract(epoch from (now() - c.created_at)) / (86400.0 * 90)))
+                else 1.0::float8 end)
+           * (case
+                when c.source_kind = 'session' then ${SESSION_WEIGHT}::float8
+                when c.source_kind = 'note' then (case n.provenance
+                  when 'owner' then ${PROVENANCE_WEIGHT.owner}::float8
+                  when 'auto'  then ${PROVENANCE_WEIGHT.auto}::float8
+                  else ${PROVENANCE_WEIGHT.agent}::float8 end)
+                else 1.0::float8 end)`;
+  const score = dsql`(1 - c.cosine_distance) * ${weight}`;
   // Cosine distance; filter to active dim so mixed-dim rows never compare.
   // SET LOCAL needs the same connection as the query, hence the transaction.
   // ef_search 100 (default 40): the dim filter runs AFTER the ANN scan, so
@@ -567,18 +597,7 @@ export async function searchKnowledge(
     await tx.execute(dsql`set local hnsw.ef_search = 200`);
     return tx.execute(dsql`
     select c.source_kind, c.source_ref, c.content, c.created_at,
-           (1 - c.cosine_distance)
-           * (case
-                when c.source_kind = 'session'
-                  then (1.0 / (1.0 + extract(epoch from (now() - c.created_at)) / (86400.0 * 90)))
-                else 1.0::float8 end)
-           * (case
-                when c.source_kind = 'session' then ${SESSION_WEIGHT}::float8
-                when c.source_kind = 'note' then (case n.provenance
-                  when 'owner' then ${PROVENANCE_WEIGHT.owner}::float8
-                  when 'auto'  then ${PROVENANCE_WEIGHT.auto}::float8
-                  else ${PROVENANCE_WEIGHT.agent}::float8 end)
-                else 1.0::float8 end) as score
+           ${score} as score
     from (
       select source_kind, source_ref, content, created_at,
              embedding <=> ${lit}::vector as cosine_distance
@@ -593,17 +612,55 @@ export async function searchKnowledge(
     order by score desc
     limit ${limit * 2}`);
   });
-  const rows = (Array.isArray(res) ? res : (res as { rows: unknown[] }).rows) as any[];
-  const seenHashes = new Set<string>();
-  const out = rows
-    .filter((r: any) => {
-      const h = fileHash(r.content);
-      if (seenHashes.has(h)) return false;
-      seenHashes.add(h);
-      return true;
-    })
+  // Exact words, which vector search misses for identifiers. No minScore: a row that has them is relevant.
+  let textRes: unknown = [];
+  // ponytail: a phrase whose parts are common but rarely adjacent is rechecked row by row (about 0.35 ms each);
+  // a stored tsvector would remove that, at the price of a table rewrite.
+  const terms = termQuery(query);
+  if (terms) {
+    try {
+      textRes = await db.transaction(async (tx) => {
+        // No statistics in the embedded database: a sequential scan would compute the words of every row.
+        await tx.execute(dsql`set local enable_seqscan = off`);
+        return tx.execute(dsql`
+        with m as materialized (
+          select id from embeddings
+          where ${embeddingTerms} @@ ${terms}::tsquery and is_document_kind(source_kind) and dim = ${embedder.dim}
+          ${scope}
+          limit ${TEXT_MATCH_CAP + 1}
+        )
+        select c.source_kind, c.source_ref, c.content, c.created_at, ${score} as score
+        from (
+          select source_kind, source_ref, content, created_at,
+                 embedding <=> ${lit}::vector as cosine_distance
+          from embeddings
+          where id in (select id from m) and (select count(*) from m) <= ${TEXT_MATCH_CAP}
+        ) c
+        left join notes n on c.source_kind = 'note' and n.id::text = c.source_ref
+        order by ts_rank_cd(${embeddingTerms}, ${terms}::tsquery, 1) * ${weight} desc
+        limit ${limit * 2}`);
+      });
+    } catch (e) {
+      console.warn(`knowledge: text search failed: ${(e as Error).message}`);
+    }
+  }
+  // Merge both lists by reciprocal rank; a chunk found by both rises.
+  const merged = new Map<string, { row: any; points: number }>();
+  for (const list of [res, textRes]) {
+    const seen = new Set<string>();
+    for (const row of (Array.isArray(list) ? list : (list as { rows: unknown[] }).rows) as any[]) {
+      const h = fileHash(row.content);
+      if (seen.has(h)) continue;
+      seen.add(h);
+      const m = merged.get(h) ?? { row, points: 0 };
+      m.points += 1 / (60 + seen.size);
+      merged.set(h, m);
+    }
+  }
+  const out = [...merged.values()]
+    .sort((a, b) => b.points - a.points)
     .slice(0, limit)
-    .map((r: any) => ({
+    .map(({ row: r }) => ({
       content: r.content, sourceKind: r.source_kind, sourceRef: r.source_ref,
       score: Number(r.score), citation: r.source_ref,
       createdAt: new Date(r.created_at).toISOString(),
@@ -612,7 +669,7 @@ export async function searchKnowledge(
     caller: opts.caller ?? "unknown",
     projectId: opts.projectId,
     hitKinds: out.map((h) => h.sourceKind),
-    topScore: out[0]?.score,
+    topScore: out.length ? Math.max(...out.map((h) => h.score)) : undefined,
     queryText: query,
   });
   return out;

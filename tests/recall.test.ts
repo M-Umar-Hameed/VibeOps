@@ -215,7 +215,7 @@ test("note-kind hits with non-uuid refs are treated as knowledge, not a crash", 
   await upsertSourceDoc("note", `fs-note-1-${marker}`, text, emb);
   const r = await recall(text, { projectId: project.id, limit: 500 }, emb);
   expect(r.knowledge.some((h) => h.content.includes(marker))).toBe(true);
-  expect(r.decisions.length).toBe(0);
+  expect(r.decisions.some((d) => d.body.includes(marker))).toBe(false);
 });
 
 test("recallBlock returns '' when nothing matches", async () => {

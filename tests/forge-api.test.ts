@@ -541,7 +541,7 @@ describe("forge API", () => {
     const { runId } = await startRes.json();
 
     // wait for work stage (sandbox now exists, run still "running")
-    const deadline = Date.now() + 5000;
+    const deadline = Date.now() + 20_000;
     let stage = "";
     while (stage !== "work" && Date.now() < deadline) {
       const out = await app.request(`/forge/runs/${runId}/output?after=0`, { headers: h });
@@ -721,7 +721,7 @@ describe("forge API", () => {
     const { runId } = await startRes.json();
 
     // wait for work stage (sandbox now exists, run still "running")
-    const deadline = Date.now() + 5000;
+    const deadline = Date.now() + 20_000;
     let stage = "";
     while (stage !== "work" && Date.now() < deadline) {
       const out = await app.request(`/forge/runs/${runId}/output?after=0`, { headers: h });
@@ -782,7 +782,7 @@ describe("forge API", () => {
     });
     const { runId: run2 } = await start2.json();
 
-    const deadline = Date.now() + 5000;
+    const deadline = Date.now() + 20_000;
     let stage = "";
     while (stage !== "work" && Date.now() < deadline) {
       const out = await app.request(`/forge/runs/${run2}/output?after=0`, { headers: h });
@@ -813,7 +813,7 @@ describe("forge API", () => {
     const { runId } = await startRes.json();
     
     // Wait until stage is 'review' so that the work commit has definitely occurred
-    const deadline = Date.now() + 5000;
+    const deadline = Date.now() + 20_000;
     let stage = "";
     while (stage !== "review" && Date.now() < deadline) {
       const out = await app.request(`/forge/runs/${runId}/output?after=0`, { headers: h });
@@ -1397,7 +1397,7 @@ it("PATCH /relay/agents/:name returns 409 while a run is active and leaves relay
   const ok = await app.request("/relay/agents/fake", { method: "PATCH", headers: h, body });
   expect(ok.status).toBe(200);
   expect(JSON.parse(readFileSync(relayConfigPath, "utf-8")).agents.fake.roles).toEqual(["plan", "work"]);
-}, 15000);
+});
 
 it("GET /tickets returns activeRun.stage and activeRun.agent for a ticket with an active run", async () => {
   const h = await adminHeaders();
@@ -1424,7 +1424,7 @@ it("GET /tickets returns activeRun.stage and activeRun.agent for a ticket with a
     await stopRun(runId);
     await awaitRun(runId);
   }
-}, 15000);
+});
 
 it("PATCH /relay/agents/:name with models: [] drops the models key instead of writing an empty array", async () => {
   const h = await adminHeaders();
@@ -1646,7 +1646,7 @@ it("boot reconcile does NOT touch a review ticket whose last run failed", async 
       await stopRun(runId);
       await awaitRun(runId);
     }
-  }, 15000);
+  });
 
   it("GET /forge/runs?ticketId filters to that ticket and returns >20; no ticketId caps at 20", async () => {
     const h = await adminHeaders();

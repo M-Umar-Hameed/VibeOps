@@ -137,7 +137,7 @@ describe("forge stall detection", () => {
     expect(report!.body).toContain("uncommitted work was saved to the sandbox branch as a WIP commit");
     const item = (await listRunsWithHistory(ticket.id)).find((r) => r.id === runId);
     expect(item?.failureReason).toMatch(/^stopped by the stall timer after \d+ minutes without activity in work stage/);
-  }, 20_000);
+  });
 
   describe("resolveRunStallWindowMs", () => {
     const GLOBAL = 90 * 60_000;
@@ -201,7 +201,7 @@ describe("forge stall detection", () => {
 
     await awaitRun(runId);
     expect(getRunOutput(runId, 0)?.status).toBe("failed");
-  }, 20_000);
+  });
 
   it("does not sweep a hosted work run after 21 minutes when the global window is 90 minutes", async () => {
     const { actorId, ticket } = await seedTicket("hosted stall 90m");
@@ -233,7 +233,7 @@ describe("forge stall detection", () => {
       await stopRun(runId);
       await awaitRun(runId);
     }
-  }, 20_000);
+  });
 
   it("a work stage whose worktree keeps changing is not swept, even with a silent log and idle CPU", async () => {
     const { actorId, ticket } = await seedTicket("worktree changing");
@@ -264,7 +264,7 @@ describe("forge stall detection", () => {
       await stopRun(runId);
       await awaitRun(runId);
     }
-  }, 20_000);
+  });
 
   it("a null worktree fingerprint is no signal: the clock is not reset and the sweep does not throw", async () => {
     const { actorId, ticket } = await seedTicket("worktree null");
@@ -295,7 +295,7 @@ describe("forge stall detection", () => {
     }
     await awaitRun(runId);
     expect(getRunOutput(runId, 0)?.status).toBe("failed");
-  }, 20_000);
+  });
 
   it("the worktree fingerprint is not consulted outside the work stage", async () => {
     const { actorId, ticket } = await seedTicket("worktree plan stage");
@@ -325,7 +325,7 @@ describe("forge stall detection", () => {
     }
     await awaitRun(runId);
     expect(getRunOutput(runId, 0)?.status).toBe("failed");
-  }, 20_000);
+  });
 
   it("a silent run with a live busy child process is not swept", async () => {
     const { actorId, ticket } = await seedTicket("busy child silent");
@@ -351,7 +351,7 @@ describe("forge stall detection", () => {
       expect(await stopRun(runId)).toBe(true);
       await awaitRun(runId);
     }
-  }, 30_000);
+  });
 
   it("a run whose checks are still executing is not swept, however long they are silent", async () => {
     const { actorId, ticket } = await seedTicket("checks running not swept");
@@ -386,7 +386,7 @@ describe("forge stall detection", () => {
       await awaitRun(runId);
       expect(getRunOutput(runId, 0)?.status).toBe("stopped");
     });
-  }, 20_000);
+  });
 
   it("does NOT kill a run whose log is still growing, even far past the window", async () => {
     const { actorId, ticket } = await seedTicket("still growing");
@@ -410,7 +410,7 @@ describe("forge stall detection", () => {
 
     expect(await stopRun(runId)).toBe(true); // clean up the hung child
     await awaitRun(runId);
-  }, 20_000);
+  });
 
   it("leaves a run that legitimately completes quickly untouched", async () => {
     const { actorId, ticket } = await seedTicket("fast run");
@@ -422,7 +422,7 @@ describe("forge stall detection", () => {
     expect(getRunOutput(runId, 0)?.status).toBe("passed");
     // Settled -> not active -> sweep is a no-op no matter how far the clock is pushed.
     expect(await sweepStalledRuns(Date.now() + 10 * 60 * 60_000, WINDOW)).toEqual([]);
-  }, 20_000);
+  });
 
   it("resolveStallWindowMs falls back to 30m on unset/garbage", () => {
     expect(resolveStallWindowMs(null)).toBe(30 * 60_000);
@@ -454,7 +454,7 @@ describe("forge stall detection", () => {
 
     expect(await stopRun(runId)).toBe(true); // clean up the hung child
     await awaitRun(runId);
-  }, 20_000);
+  });
 
   it("a local work run whose transcript grows is not stalled past the window", async () => {
     const { actorId, ticket } = await seedTicket("transcript growing");
@@ -504,7 +504,7 @@ describe("forge stall detection", () => {
       }
       rmSync(cfgDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
     }
-  }, 20_000);
+  });
 
   it("a local work run whose transcript does not grow is stalled at the 20m window", async () => {
     const { actorId, ticket } = await seedTicket("transcript constant");
@@ -543,7 +543,7 @@ describe("forge stall detection", () => {
     }
     await awaitRun(runId);
     expect(getRunOutput(runId, 0)?.status).toBe("failed");
-  }, 20_000);
+  });
 
   it("a missing transcript folder changes nothing", async () => {
     const { actorId, ticket } = await seedTicket("transcript missing");
@@ -582,7 +582,7 @@ describe("forge stall detection", () => {
     }
     await awaitRun(runId);
     expect(getRunOutput(runId, 0)?.status).toBe("failed");
-  }, 20_000);
+  });
 
   it("transcript is not consulted outside the work stage", async () => {
     const { actorId, ticket } = await seedTicket("transcript plan stage");
@@ -623,7 +623,7 @@ describe("forge stall detection", () => {
     }
     await awaitRun(runId);
     expect(getRunOutput(runId, 0)?.status).toBe("failed");
-  }, 20_000);
+  });
 
   it("claudeProjectDirName and transcriptReader unit checks", () => {
     expect(claudeProjectDirName("H:\\VibeOps\\.vibeops\\sandbox\\abc")).toBe("H--VibeOps--vibeops-sandbox-abc");

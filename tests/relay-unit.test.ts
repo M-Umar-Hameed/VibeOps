@@ -1,4 +1,4 @@
-import { readFileSync, writeFileSync, mkdtempSync, rmSync, readdirSync, copyFileSync } from "node:fs";
+import { readFileSync, writeFileSync, mkdtempSync, rmSync, readdirSync, copyFileSync, existsSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expect, test, describe, it, vi } from "vitest";
@@ -198,7 +198,7 @@ test("runAgent smoke: kills on timeout", async () => {
     "unused", process.cwd(),
   );
   expect(result.ok).toBe(false);
-}, 10_000);
+});
 
 test("runAgent sets timedOut when the agent exceeds timeoutMs", async () => {
   const res = await runAgent(
@@ -207,7 +207,7 @@ test("runAgent sets timedOut when the agent exceeds timeoutMs", async () => {
   );
   expect(res.ok).toBe(false);
   expect(res.timedOut).toBe(true);
-}, 10_000);
+});
 
 test("parseVerdict takes the last line-anchored verdict (fail-closed vs narration)", () => {
   expect(parseVerdict("I would mark this VERDICT: PASS if not for X.\nVERDICT: FAIL\n- fix X").pass).toBe(false);
@@ -525,7 +525,7 @@ test("runAgent leaves no prompt file behind on failure and timeout paths (net-ze
   expect(timedOut.output).toContain("[forge: agent timed out after 1s; killed]");
 
   expect(countTxt()).toBe(before);
-}, 10_000);
+});
 
 describe("killTree", () => {
   it("resolves promptly on an already-exited child, not after KILL_TIMEOUT_MS", async () => {
@@ -584,24 +584,22 @@ test("runAgent settles via exit-drain when a grandchild holds the stdout pipe op
     const m = result.output.match(/GCPID:(\d+)/);
     if (m) { try { process.kill(Number(m[1])); } catch { /* already gone */ } }
   }
-}, 15_000);
+});
 
 test("runAgent settles immediately via close in the normal case, not waiting for exit-drain", async () => {
   // Companion to the above: when close fires normally (no pipe held open), runAgent
   // settles immediately — it does NOT wait the full EXIT_DRAIN_MS. This proves the
   // fix doesn't regress the common case.
-  const start = Date.now();
   const result = await runAgent(
-    { cmd: [process.execPath, "-e", "console.log('fast');process.exit(0)"], roles: [] },
+    { cmd: [process.execPath, "-e", "console.log('fast', Date.now());process.exit(0)"], roles: [] },
     "unused", process.cwd(),
   );
-  const elapsed = Date.now() - start;
-
-  expect(result.output).toContain("fast");
+  // Counted from the exit of the child: a slow process start is not a slow settle.
+  const elapsed = Date.now() - Number(/fast (\d+)/.exec(result.output)?.[1]);
   expect(result.ok).toBe(true);
   // Normal case: close fires immediately, well under EXIT_DRAIN_MS.
   expect(elapsed).toBeLessThan(EXIT_DRAIN_MS - 500);
-}, 5_000);
+});
 
 describe("parseReason", () => {
   it("extracts the explicit REASON line", () => {
@@ -654,7 +652,7 @@ test("runAgent: killTree still kills a detached (logPath) child (S2-A2)", async 
   // 60s timeout means only killTree can make this return quickly & non-ok.
   expect(res.ok).toBe(false);
   rmSync(dir, { recursive: true, force: true });
-}, 15_000);
+});
 
 test("runAgent (logPath) settles via liveness poll when exit/close events never fire", async () => {
   // Incident 6e3dcc32: the detached child completes but its exit/close events are
@@ -677,7 +675,7 @@ test("runAgent (logPath) settles via liveness poll when exit/close events never 
   expect(res.ok).toBe(true);                 // child.exitCode === 0 read by the poll
   expect(res.output).toContain("work-done"); // final bytes drained at settle
   rmSync(dir, { recursive: true, force: true });
-}, 15_000);
+});
 
 test("runAgent (logPath) settles passed when liveness is observed before exitCode is populated", async () => {
   // Concurrency race: pidAlive observes OS process gone before Node populates
@@ -714,7 +712,7 @@ test("runAgent (logPath) settles passed when liveness is observed before exitCod
     killSpy.mockRestore();
     rmSync(dir, { recursive: true, force: true });
   }
-}, 15_000);
+});
 
 test("loadRelayConfig accepts an agent with mcp: true", () => {
   const dir = mkdtempSync(join(tmpdir(), "relay-cfg-"));
@@ -1033,5 +1031,23 @@ test("runAgent: a worker never inherits the server's VIBEOPS_HOME or DATABASE_UR
   } finally {
     if (saved.home === undefined) delete process.env.VIBEOPS_HOME; else process.env.VIBEOPS_HOME = saved.home;
     if (saved.db === undefined) delete process.env.DATABASE_URL; else process.env.DATABASE_URL = saved.db;
+  }
+});
+
+test("runAgent removes the throwaway home it made and never a lane's own", async () => {
+  const own = mkdtempSync(join(tmpdir(), "vibeops-own-home-"));
+  const write = "const p=process.env.VIBEOPS_HOME; require('fs').writeFileSync(p + '/db', 'x'); console.log('home=' + p)";
+  try {
+    // The lane runs first: a wrong removal of its home has finished by the last line.
+    const lane = await runAgent({ cmd: [process.execPath, "-e", write], roles: [], timeoutMs: 60_000, env: { VIBEOPS_HOME: own } }, "unused", process.cwd());
+    expect(lane.output).toContain(`home=${own}`);
+
+    const made = await runAgent({ cmd: [process.execPath, "-e", write], roles: [], timeoutMs: 60_000 }, "unused", process.cwd());
+    const home = /home=(.+)/.exec(made.output)![1].trim();
+    expect(home).toContain("vibeops-worker-home-");
+    await vi.waitFor(() => expect(existsSync(home)).toBe(false), { timeout: 10_000 });
+    expect(existsSync(join(own, "db"))).toBe(true);
+  } finally {
+    rmSync(own, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
   }
 });

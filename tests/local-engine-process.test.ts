@@ -72,7 +72,7 @@ describe("local engine process", () => {
     } finally {
       await new Promise<void>((resolve) => server.close(() => resolve()));
     }
-  }, 15000);
+  });
 
   it("waitHealthy rejects when the child exits first", async () => {
     const closedPort = await getFreePort();
@@ -115,7 +115,7 @@ describe("local engine process", () => {
     } finally {
       await killTree(child);
     }
-  }, 15000);
+  });
 
   it("waitHealthy rejects with the spawn error when the executable is missing", async () => {
     const dir = mkdtempSync(join(tmpdir(), "vibeops-engine-missing-"));

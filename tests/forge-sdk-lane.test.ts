@@ -1,4 +1,4 @@
-import { mkdtempSync, rmSync } from "node:fs";
+import { existsSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
@@ -20,6 +20,25 @@ describe("forge SDK lane", () => {
   afterEach(() => {
     rmSync(workdir, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
     delete process.env.CLAUDE_CODE_OAUTH_TOKEN;
+  });
+
+  it("removes the throwaway home it made and never a lane's own", async () => {
+    const seen: { home: string; existed: boolean }[] = [];
+    (query as any).mockImplementation(async function* (args: any) {
+      const home = args.options.env.VIBEOPS_HOME;
+      seen.push({ home, existed: existsSync(home) });
+      yield { type: "result", subtype: "success", is_error: false };
+    });
+
+    // The lane runs first: a wrong removal of its home has finished by the last line.
+    await runAgentSdk({ type: "sdk", roles: ["work"], cmd: [], env: { VIBEOPS_HOME: "{workdir}" } }, "prompt", workdir);
+    expect(seen[0].home).toBe(workdir);
+
+    await runAgentSdk({ type: "sdk", roles: ["work"], cmd: [] }, "prompt", workdir);
+    expect(seen[1].home).toContain("vibeops-worker-home-");
+    expect(seen[1].existed).toBe(true);
+    await vi.waitFor(() => expect(existsSync(seen[1].home)).toBe(false), { timeout: 10_000 });
+    expect(existsSync(workdir)).toBe(true);
   });
 
   it("yields telemetry correctly", async () => {

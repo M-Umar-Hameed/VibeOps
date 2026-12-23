@@ -62,6 +62,28 @@ describe("buildSnapshot", () => {
       expect(snap.nodes[0].value).toBe("v");
     });
 
+    it("never returns the value of a password field", () => {
+      const doc = dom('<label for="p">Password</label><input id="p" type="password">');
+      (doc.getElementById("p") as HTMLInputElement).value = "hunter2-secret";
+      const snap = buildSnapshot(doc, "inst1");
+      expect(snap.nodes[0].role).toBe("textbox");
+      expect(snap.nodes[0].name).toBe("Password");
+      expect(snap.nodes[0].ref).toBeDefined();
+      expect(snap.nodes[0].value).toBeUndefined();
+      expect(JSON.stringify(snap)).not.toContain("hunter2-secret");
+    });
+
+    it("never returns the value of a shown password", () => {
+      const doc = dom('<label for="p">Password</label><input id="p" type="text" autocomplete="current-password">');
+      (doc.getElementById("p") as HTMLInputElement).value = "shown-secret-9";
+      const snap = buildSnapshot(doc, "inst1");
+      expect(snap.nodes[0].role).toBe("textbox");
+      expect(snap.nodes[0].name).toBe("Password");
+      expect(snap.nodes[0].ref).toBeDefined();
+      expect(snap.nodes[0].value).toBeUndefined();
+      expect(JSON.stringify(snap)).not.toContain("shown-secret-9");
+    });
+
     it("captures disabled state", () => {
       const doc = dom("<button disabled>Go</button>");
       const snap = buildSnapshot(doc, "inst1");

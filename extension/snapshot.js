@@ -130,13 +130,21 @@ function getAccessibleName(el, doc, ctx) {
   return text;
 }
 
+// Autocomplete tokens that mark a field as secret even when a "show password" toggle has switched its type to "text".
+const SECRET_AUTOCOMPLETE = new Set(["current-password", "new-password", "one-time-code", "cc-number", "cc-csc"]);
+
 /**
- * Get value for inputs/textarea/select.
+ * Get value for inputs/textarea/select. Secret inputs (password, or secret autocomplete) return undefined.
  * @param {Element} el
  * @param {string} role
  * @returns {string|undefined}
  */
 function getValue(el, role) {
+  if (el.tagName === "INPUT") {
+    if (String(el.type).toLowerCase() === "password") return undefined;
+    const ac = (el.getAttribute("autocomplete") || "").toLowerCase().split(/\s+/);
+    if (ac.some((t) => SECRET_AUTOCOMPLETE.has(t))) return undefined;
+  }
   if (role === "textbox" || role === "combobox") {
     return el.value !== undefined ? String(el.value) : undefined;
   }

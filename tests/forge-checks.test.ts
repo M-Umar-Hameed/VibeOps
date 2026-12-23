@@ -109,8 +109,20 @@ describe("forge checks", () => {
       let during: string[] = [];
       const [r] = await runChecks([command], tmp, timeoutMs, () => { during = homes(); });
       expect(during).toHaveLength(1);
-      expect(r.code === 0).toBe(code === 0);
+      expect(r.code).toBe(code);
       await vi.waitFor(() => expect(homes()).toEqual([]), { timeout: 10_000 });
+    } finally {
+      vi.unstubAllEnvs();
+      rmSync(tmp, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
+    }
+  });
+
+  it("runChecks removes the throwaway home when the check cannot start", async () => {
+    const tmp = mkdtempSync(join(tmpdir(), "forge-checks-home-"));
+    for (const k of ["TEMP", "TMP", "TMPDIR"]) vi.stubEnv(k, tmp);
+    try {
+      await expect(runChecks(["echo \0"], tmp)).rejects.toThrow();
+      await vi.waitFor(() => expect(readdirSync(tmp)).toEqual([]), { timeout: 10_000 });
     } finally {
       vi.unstubAllEnvs();
       rmSync(tmp, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });

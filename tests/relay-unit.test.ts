@@ -1040,13 +1040,14 @@ test("runAgent removes the throwaway home it made and never a lane's own", async
   const own = mkdtempSync(join(tmpdir(), "vibeops-own-home-"));
   const write = "const p=process.env.VIBEOPS_HOME; require('fs').writeFileSync(p + '/db', 'x'); console.log('home=' + p)";
   try {
+    // The lane runs first: a wrong removal of its home has finished by the last line.
+    const lane = await runAgent({ cmd: [process.execPath, "-e", write], roles: [], timeoutMs: 60_000, env: { VIBEOPS_HOME: own } }, "unused", process.cwd());
+    expect(lane.output).toContain(`home=${own}`);
+
     const made = await runAgent({ cmd: [process.execPath, "-e", write], roles: [], timeoutMs: 60_000 }, "unused", process.cwd());
     const home = /home=(.+)/.exec(made.output)![1].trim();
     expect(home).toContain("vibeops-worker-home-");
     await vi.waitFor(() => expect(existsSync(home)).toBe(false), { timeout: 10_000 });
-
-    const lane = await runAgent({ cmd: [process.execPath, "-e", write], roles: [], timeoutMs: 60_000, env: { VIBEOPS_HOME: own } }, "unused", process.cwd());
-    expect(lane.output).toContain(`home=${own}`);
     expect(existsSync(join(own, "db"))).toBe(true);
   } finally {
     rmSync(own, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });

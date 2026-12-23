@@ -30,13 +30,14 @@ describe("forge SDK lane", () => {
       yield { type: "result", subtype: "success", is_error: false };
     });
 
-    await runAgentSdk({ type: "sdk", roles: ["work"], cmd: [] }, "prompt", workdir);
-    expect(seen[0].home).toContain("vibeops-worker-home-");
-    expect(seen[0].existed).toBe(true);
-    await vi.waitFor(() => expect(existsSync(seen[0].home)).toBe(false), { timeout: 10_000 });
-
+    // The lane runs first: a wrong removal of its home has finished by the last line.
     await runAgentSdk({ type: "sdk", roles: ["work"], cmd: [], env: { VIBEOPS_HOME: "{workdir}" } }, "prompt", workdir);
-    expect(seen[1].home).toBe(workdir);
+    expect(seen[0].home).toBe(workdir);
+
+    await runAgentSdk({ type: "sdk", roles: ["work"], cmd: [] }, "prompt", workdir);
+    expect(seen[1].home).toContain("vibeops-worker-home-");
+    expect(seen[1].existed).toBe(true);
+    await vi.waitFor(() => expect(existsSync(seen[1].home)).toBe(false), { timeout: 10_000 });
     expect(existsSync(workdir)).toBe(true);
   });
 

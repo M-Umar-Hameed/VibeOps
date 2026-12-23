@@ -96,7 +96,7 @@ describe("runAgentSdk credentials", () => {
       if (prevCfg !== undefined) process.env.CLAUDE_CONFIG_DIR = prevCfg;
       if (prevHome !== undefined) process.env.HOME = prevHome; else delete process.env.HOME;
       if (prevUP !== undefined) process.env.USERPROFILE = prevUP; else delete process.env.USERPROFILE;
-      rmSync(emptyHome, { recursive: true, force: true });
+      rmSync(emptyHome, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
     }
   });
 });

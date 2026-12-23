@@ -13,7 +13,7 @@ function flattenAdf(doc: any): string {
 
 export function makeJiraConnector(fetchImpl: typeof fetch = fetch, bindingOverride?: string): SourceConnector {
   // Docs: https://developer.atlassian.com/cloud/jira/platform/rest/v3/api-group-issue-search/
-  // Response shape ({issues, nextPageToken, isLast}) is NOT verified against live docs; see report.
+  // The last page has no nextPageToken. Without "fields" the endpoint returns only ids.
   async function searchIssues(urlStr: string, headers: Record<string, string>): Promise<any[]> {
     const results: any[] = [];
     let nextPageToken: string | undefined;

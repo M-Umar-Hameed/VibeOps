@@ -59,6 +59,16 @@ function nodeShape(shape: NodeShape, x: number, y: number) {
   }
 }
 
+type KnowledgeUsage = {
+  bySource: { kind: string; documents: number; chunks: number; newest: string | null }[];
+  byCaller: { caller: string; scope: string; queries: number; hits: number }[];
+  byKind: { kind: string; hits: number }[];
+  zeroHitSearches?: number;
+  totalSearches?: number;
+};
+
+const INDEX_KINDS = ["repo", "note", "vault", "session", "chat"] as const;
+
 export function KnowledgeScreen() {
   const nav = useNavigate();
   const qc = useQueryClient();
@@ -66,13 +76,16 @@ export function KnowledgeScreen() {
   const [q, setQ] = useState("");
   const [submitted, setSubmitted] = useState("");
   const [activeSource, setActiveSource] = useState<{kind: string, ref: string, citation: string} | null>(null);
-  const [tab, setTab] = useState<"Search" | "Sessions" | "Graph">("Search");
+  const [tab, setTab] = useState<"Search" | "Sessions" | "Graph" | "Index">("Search");
   const [sessionFilter, setSessionFilter] = useState("");
   const [graphLimit, setGraphLimit] = useState(200);
 
   const sq = useQuery({ queryKey: ["knowledge", submitted, activeProjectId], queryFn: () => knowledge.search(submitted, undefined, activeProjectId), enabled: !!submitted });
   const sessionsQuery = useQuery({ queryKey: ["sessions", activeProjectId], queryFn: () => apiFetch("/knowledge/sessions", activeProjectId ? { query: { project: activeProjectId } } : undefined) as Promise<{ref: string, chunkCount: number, created_at: string, excerpt: string}[]>, enabled: tab === "Sessions" });
   const graphQuery = useQuery({ queryKey: ["graph", activeProjectId, graphLimit], queryFn: () => apiFetch("/knowledge/graph", { query: { limit: String(graphLimit), ...(activeProjectId ? { project: activeProjectId } : {}) } }) as Promise<{nodes: any[], edges: any[]}>, enabled: tab === "Graph" });
+  const usageQuery = useQuery({ queryKey: ["knowledge", "usage"], queryFn: () => apiFetch("/system/knowledge-usage") as Promise<KnowledgeUsage>, enabled: tab === "Index" });
+  const indexRows = INDEX_KINDS.map((kind) => usageQuery.data?.bySource.find((s) => s.kind === kind) ?? { kind, documents: 0, chunks: 0, newest: null });
+  const indexEmpty = !!usageQuery.data && usageQuery.data.bySource.length === 0 && usageQuery.data.byCaller.length === 0;
   
   const sourceQuery = useQuery({
     queryKey: ["source", activeSource?.kind, activeSource?.ref],
@@ -125,7 +138,7 @@ export function KnowledgeScreen() {
       <section className="flex-1 flex flex-col items-center pt-16 px-gutter max-w-5xl mx-auto w-full">
         <div className="w-full max-w-3xl space-y-6">
           <div className="text-center space-y-2 mb-8">
-            <h2 className="font-headline-lg text-headline-lg text-on-surface">Universal Knowledge Index</h2>
+            <h2 className="font-headline-lg text-headline-lg text-on-surface">Knowledge</h2>
             <p className="font-code-sm text-on-surface-variant/70 uppercase tracking-widest">Accessing local vault: //{typeof window !== 'undefined' ? window.location.host : 'sys'}/obsidian_core</p>
             <div className="flex justify-center gap-8 mt-4 border-b border-white/10 w-full max-w-sm mx-auto">
               <button 
@@ -140,6 +153,10 @@ export function KnowledgeScreen() {
                 className={`font-code-label text-sm uppercase tracking-widest pb-2 border-b-2 transition-colors cursor-pointer ${tab === "Graph" ? "border-primary text-primary" : "border-transparent text-on-surface-variant hover:text-on-surface"}`}
                 onClick={() => setTab("Graph")}
               >Graph</button>
+              <button
+                className={`font-code-label text-sm uppercase tracking-widest pb-2 border-b-2 transition-colors cursor-pointer ${tab === "Index" ? "border-primary text-primary" : "border-transparent text-on-surface-variant hover:text-on-surface"}`}
+                onClick={() => setTab("Index")}
+              >Index</button>
             </div>
             <div className="flex flex-col items-center justify-center gap-3 pt-4">
               <div className="flex items-center justify-center gap-3">
@@ -259,9 +276,10 @@ export function KnowledgeScreen() {
                   />
                   <button 
                     className="bg-primary-fixed-dim text-on-primary font-code-label px-3 md:px-4 py-2 rounded-sm uppercase tracking-widest hover:brightness-110 active:scale-95 transition-all cursor-pointer shadow-[0_0_15px_rgba(0,219,233,0.3)] ml-2 md:ml-4 text-xs md:text-sm"
+                    aria-label="Run search"
                     onClick={() => setSubmitted(q)}
                   >
-                    Scan
+                    Search
                   </button>
                 </div>
               </div>
@@ -306,12 +324,91 @@ export function KnowledgeScreen() {
                 <div className="text-center mt-24 flex flex-col items-center">
                   <span className="material-symbols-outlined text-6xl text-on-surface-variant/30 mb-6">analytics</span>
                   <div className="text-on-surface-variant max-w-md">
-                    <p className="mb-6 text-lg">Knowledge is your centralized graph of code context and agent sessions.</p>
+                    <p className="mb-6 text-lg">Knowledge holds your documents, notes, decisions and session summaries. It does not hold source code.</p>
                     <button onClick={() => setTerminalOpen(true)} className="bg-primary text-on-primary px-6 py-2 rounded font-bold uppercase tracking-widest cursor-pointer hover:brightness-110">Write a note</button>
                   </div>
                 </div>
               )}
             </>
+          ) : tab === "Index" ? (
+            <div className="w-full space-y-8 mt-12">
+              <p className="font-code-sm text-[10px] text-on-surface-variant/60 uppercase tracking-widest text-center">The index covers all projects. Search counts are not split by project.</p>
+              {usageQuery.isPending && <div className="text-center text-on-surface-variant font-code-sm uppercase tracking-widest">Loading index...</div>}
+              {usageQuery.isError && <div className="text-error text-xs">{usageQuery.error.message}</div>}
+              {indexEmpty && <div className="text-center text-on-surface-variant italic">Nothing indexed yet</div>}
+              {usageQuery.data && !indexEmpty && (
+                <>
+                  <div className="space-y-3">
+                    <h3 className="font-code-label text-sm uppercase tracking-widest text-on-surface-variant">Indexed</h3>
+                    <table className="w-full text-left">
+                      <thead>
+                        <tr className="font-code-label text-[10px] uppercase tracking-widest text-on-surface-variant border-b border-white/10">
+                          <th className="py-2 font-normal">Kind</th>
+                          <th className="py-2 font-normal text-right">Documents</th>
+                          <th className="py-2 font-normal text-right">Chunks</th>
+                          <th className="py-2 font-normal text-right">Newest</th>
+                        </tr>
+                      </thead>
+                      <tbody className="font-code-sm text-on-surface">
+                        {indexRows.map((r) => (
+                          <tr key={r.kind} className="border-b border-white/5">
+                            <td className="py-2">{r.kind}</td>
+                            <td className="py-2 text-right tabular-nums">{r.documents}</td>
+                            <td className="py-2 text-right tabular-nums">{r.chunks}</td>
+                            <td className="py-2 text-right">{r.newest ? new Date(r.newest).toLocaleString() : "-"}</td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                  <div className="space-y-3">
+                    <h3 className="font-code-label text-sm uppercase tracking-widest text-on-surface-variant">Searches by caller</h3>
+                    {typeof usageQuery.data.zeroHitSearches === "number" && (
+                      <p className="font-code-sm text-on-surface">{`Searches with no hits: ${usageQuery.data.zeroHitSearches} of ${usageQuery.data.totalSearches ?? 0}`}</p>
+                    )}
+                    <table className="w-full text-left">
+                      <thead>
+                        <tr className="font-code-label text-[10px] uppercase tracking-widest text-on-surface-variant border-b border-white/10">
+                          <th className="py-2 font-normal">Caller</th>
+                          <th className="py-2 font-normal">Scope</th>
+                          <th className="py-2 font-normal text-right">Queries</th>
+                          <th className="py-2 font-normal text-right">Hits</th>
+                        </tr>
+                      </thead>
+                      <tbody className="font-code-sm text-on-surface">
+                        {usageQuery.data.byCaller.map((r) => (
+                          <tr key={`${r.caller}-${r.scope}`} className="border-b border-white/5">
+                            <td className="py-2">{r.caller}</td>
+                            <td className="py-2">{r.scope}</td>
+                            <td className="py-2 text-right tabular-nums">{r.queries}</td>
+                            <td className="py-2 text-right tabular-nums">{r.hits}</td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                  <div className="space-y-3">
+                    <h3 className="font-code-label text-sm uppercase tracking-widest text-on-surface-variant">Hits by source kind</h3>
+                    <table className="w-full text-left">
+                      <thead>
+                        <tr className="font-code-label text-[10px] uppercase tracking-widest text-on-surface-variant border-b border-white/10">
+                          <th className="py-2 font-normal">Kind</th>
+                          <th className="py-2 font-normal text-right">Hits</th>
+                        </tr>
+                      </thead>
+                      <tbody className="font-code-sm text-on-surface">
+                        {usageQuery.data.byKind.map((r) => (
+                          <tr key={r.kind} className="border-b border-white/5">
+                            <td className="py-2">{r.kind}</td>
+                            <td className="py-2 text-right tabular-nums">{r.hits}</td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                </>
+              )}
+            </div>
           ) : (
             <div className="w-full space-y-6 mt-12">
               <div className="relative flex items-center bg-surface-container-lowest border border-white/10 px-4 py-3 rounded">

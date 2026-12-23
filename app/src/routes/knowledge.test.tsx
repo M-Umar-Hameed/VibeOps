@@ -1,5 +1,5 @@
 import { expect, test, vi, beforeEach } from "vitest";
-import { render, screen, fireEvent, waitFor } from "@testing-library/react";
+import { render, screen, fireEvent, waitFor, within } from "@testing-library/react";
 import { QueryClientProvider, QueryClient } from "@tanstack/react-query";
 import { StaleVersionError } from "../api/errors.js";
 
@@ -46,7 +46,7 @@ beforeEach(() => {
 test("search shows results with citation", async () => {
   render(wrap(<KnowledgeScreen />));
   fireEvent.change(screen.getByPlaceholderText(/Search Obsidian Vault/i), { target: { value: "backup" } });
-  fireEvent.click(screen.getByText("Scan"));
+  fireEvent.click(screen.getByRole("button", { name: "Run search" }));
   await waitFor(() => expect(screen.getByText(/backup nightly/)).toBeInTheDocument());
   expect(screen.getByText(/sop.md/)).toBeInTheDocument();
 });
@@ -164,7 +164,7 @@ test("switching the active project changes the graph query key and refetches", a
 
 const runSearch = () => {
   fireEvent.change(screen.getByPlaceholderText(/Search Obsidian Vault/i), { target: { value: "backup" } });
-  fireEvent.click(screen.getByText("Scan"));
+  fireEvent.click(screen.getByRole("button", { name: "Run search" }));
 };
 
 test("search sends the active project", async () => {
@@ -503,11 +503,72 @@ test("a failed search or graph load shows the error, not the empty state", async
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   render(<QueryClientProvider client={client}><KnowledgeScreen /></QueryClientProvider>);
   fireEvent.change(screen.getByPlaceholderText(/Search Obsidian Vault/i), { target: { value: "x" } });
-  fireEvent.click(screen.getByText("Scan"));
+  fireEvent.click(screen.getByRole("button", { name: "Run search" }));
   expect(await screen.findByText("cannot reach server: Failed to fetch")).toBeInTheDocument();
-  expect(screen.queryByText(/Knowledge is your centralized graph/)).toBeNull();
+  expect(screen.queryByText(/It does not hold source code/)).toBeNull();
   fireEvent.click(screen.getByText("Graph"));
   expect(await screen.findByText("graph failed: 500")).toBeInTheDocument();
+});
+
+const usagePayload = {
+  bySource: [{ kind: "vault", documents: 3, chunks: 12, newest: "2026-12-20T10:00:00.000Z" }],
+  byCaller: [{ caller: "mcp-agent", scope: "global", queries: 7, hits: 5 }],
+  byKind: [{ kind: "vault", hits: 5 }],
+  zeroHitSearches: 2,
+  totalSearches: 7,
+};
+
+test("index tab renders per-kind numbers, caller and kind use, and zero-hit searches", async () => {
+  apiFetch.mockImplementation(async (url: string) => (url === "/system/knowledge-usage" ? usagePayload : {}));
+  render(wrap(<KnowledgeScreen />));
+  fireEvent.click(screen.getByRole("button", { name: "Index" }));
+  await waitFor(() => expect(apiFetch).toHaveBeenCalledWith("/system/knowledge-usage"));
+
+  const indexedTable = (await screen.findByText("Indexed")).parentElement!.querySelector("table")!;
+  const vaultRow = within(indexedTable).getByText("vault", { selector: "td" }).closest("tr")!;
+  expect(within(vaultRow).getByText("3")).toBeInTheDocument();
+  expect(within(vaultRow).getByText("12")).toBeInTheDocument();
+  expect(within(vaultRow).getByText(new Date("2026-12-20T10:00:00.000Z").toLocaleString())).toBeInTheDocument();
+
+  const repoRow = within(indexedTable).getByText("repo", { selector: "td" }).closest("tr")!;
+  expect(within(repoRow).getAllByText("0")).toHaveLength(2);
+  expect(within(repoRow).getByText("-")).toBeInTheDocument();
+
+  const callerRow = screen.getByText("mcp-agent").closest("tr")!;
+  expect(within(callerRow).getByText("global")).toBeInTheDocument();
+  expect(within(callerRow).getByText("7")).toBeInTheDocument();
+  expect(within(callerRow).getByText("5")).toBeInTheDocument();
+
+  const kindTable = screen.getByText("Hits by source kind").parentElement!.querySelector("table")!;
+  expect(within(kindTable).getByText("vault")).toBeInTheDocument();
+  expect(within(kindTable).getByText("5")).toBeInTheDocument();
+
+  expect(screen.getByText("Searches with no hits: 2 of 7")).toBeInTheDocument();
+});
+
+test("index tab shows the empty state", async () => {
+  apiFetch.mockImplementation(async (url: string) => (url === "/system/knowledge-usage" ? { bySource: [], byCaller: [], byKind: [] } : {}));
+  render(wrap(<KnowledgeScreen />));
+  fireEvent.click(screen.getByRole("button", { name: "Index" }));
+  expect(await screen.findByText("Nothing indexed yet")).toBeInTheDocument();
+});
+
+test("index tab shows the error message", async () => {
+  apiFetch.mockImplementation(async (url: string) => {
+    if (url === "/system/knowledge-usage") throw new Error("usage failed: 500");
+    return {};
+  });
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  render(<QueryClientProvider client={client}><KnowledgeScreen /></QueryClientProvider>);
+  fireEvent.click(screen.getByRole("button", { name: "Index" }));
+  expect(await screen.findByText("usage failed: 500")).toBeInTheDocument();
+});
+
+test("title and empty text use plain words", () => {
+  render(wrap(<KnowledgeScreen />));
+  expect(screen.getByRole("heading", { name: "Knowledge" })).toBeInTheDocument();
+  expect(screen.queryByText("Universal Knowledge Index")).toBeNull();
+  expect(screen.getByText(/It does not hold source code/)).toBeInTheDocument();
 });
 
 test("closed side panels are inert so keyboard focus cannot land in them", async () => {

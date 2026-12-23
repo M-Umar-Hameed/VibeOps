@@ -45,7 +45,7 @@ beforeEach(() => {
 
 test("search shows results with citation", async () => {
   render(wrap(<KnowledgeScreen />));
-  fireEvent.change(screen.getByPlaceholderText(/Search Obsidian Vault/i), { target: { value: "backup" } });
+  fireEvent.change(screen.getByPlaceholderText(/Search knowledge/i), { target: { value: "backup" } });
   fireEvent.click(screen.getByText("Scan"));
   await waitFor(() => expect(screen.getByText(/backup nightly/)).toBeInTheDocument());
   expect(screen.getByText(/sop.md/)).toBeInTheDocument();
@@ -163,7 +163,7 @@ test("switching the active project changes the graph query key and refetches", a
 });
 
 const runSearch = () => {
-  fireEvent.change(screen.getByPlaceholderText(/Search Obsidian Vault/i), { target: { value: "backup" } });
+  fireEvent.change(screen.getByPlaceholderText(/Search knowledge/i), { target: { value: "backup" } });
   fireEvent.click(screen.getByText("Scan"));
 };
 
@@ -502,7 +502,7 @@ test("a failed search or graph load shows the error, not the empty state", async
   apiFetch.mockRejectedValue(new Error("graph failed: 500"));
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   render(<QueryClientProvider client={client}><KnowledgeScreen /></QueryClientProvider>);
-  fireEvent.change(screen.getByPlaceholderText(/Search Obsidian Vault/i), { target: { value: "x" } });
+  fireEvent.change(screen.getByPlaceholderText(/Search knowledge/i), { target: { value: "x" } });
   fireEvent.click(screen.getByText("Scan"));
   expect(await screen.findByText("cannot reach server: Failed to fetch")).toBeInTheDocument();
   expect(screen.queryByText(/Knowledge is your centralized graph/)).toBeNull();
@@ -516,4 +516,36 @@ test("closed side panels are inert so keyboard focus cannot land in them", async
   expect(textarea.closest("[inert]")).not.toBeNull();
   fireEvent.click(screen.getByTitle("Save Note"));
   await waitFor(() => expect(textarea.closest("[inert]")).toBeNull());
+});
+
+test("a note result shows its first line and not its id", async () => {
+  knowledgeSearch.mockResolvedValue([{ content: "\n\n## Backup policy\nbody", sourceKind: "note", sourceRef: "3f2b8c1e-0000-4000-8000-123456789abc", score: 0.8, citation: "3f2b8c1e-0000-4000-8000-123456789abc" }]);
+  render(wrap(<KnowledgeScreen />));
+  fireEvent.change(screen.getByPlaceholderText(/Search knowledge/i), { target: { value: "backup" } });
+  fireEvent.click(screen.getByText("Scan"));
+  expect(await screen.findByText("Backup policy")).toBeInTheDocument();
+  expect(screen.queryByText(/3f2b8c1e/)).toBeNull();
+});
+
+test("a result card opens with the Enter key", async () => {
+  render(wrap(<KnowledgeScreen />));
+  fireEvent.change(screen.getByPlaceholderText(/Search knowledge/i), { target: { value: "backup" } });
+  fireEvent.click(screen.getByText("Scan"));
+  const card = await screen.findByRole("button", { name: /sop.md/ });
+  card.focus();
+  expect(document.activeElement).toBe(card);
+  fireEvent.keyDown(card, { key: "Enter" });
+  await waitFor(() => expect(knowledgeGetSource).toHaveBeenCalledWith("vault", "sop.md"));
+});
+
+test("the page shows no placeholder signals", async () => {
+  const { container } = render(wrap(<KnowledgeScreen />));
+  fireEvent.change(screen.getByPlaceholderText(/Search knowledge/i), { target: { value: "backup" } });
+  fireEvent.click(screen.getByText("Scan"));
+  await screen.findByText("sop.md");
+  expect(container.textContent).not.toMatch(/INDEX_MATCH/);
+  expect(container.textContent).not.toMatch(/obsidian_core/);
+  expect(container.textContent).not.toMatch(/\bstar\b/);
+  expect(screen.queryByText("star")).toBeNull();
+  expect(Array.from(container.querySelectorAll(".material-symbols-outlined")).some((el) => el.textContent === "star")).toBe(false);
 });

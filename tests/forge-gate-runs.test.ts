@@ -76,6 +76,24 @@ describe("runGate integration", () => {
     expect(finding!.detail).not.toContain("src/x.ts");
   });
 
+  it("file-set: the block message names ALLOW-FILES", async () => {
+    const sp = await ensureSandbox(workdir, TID);
+    writeFileSync(join(sp, "target.txt"), "hi\n");
+    await forgeCommit(TID, "changes");
+
+    const gate = await runGate({
+      workdir, ticketId: TID,
+      planText: "edit src/x.ts",
+      ticketBody: "",
+      maxSourceFiles: 3,
+      mutationCmd: () => null,
+    });
+    const finding = gate.findings.find(f => f.check === "file-set" && f.severity === "block");
+    expect(finding!.detail).toContain("target.txt");
+    expect(finding!.detail).toContain("Files:");
+    expect(finding!.detail).toContain("ALLOW-FILES");
+  });
+
   it("file-set: ALLOW-FILES waiver honored", async () => {
     const sp = await ensureSandbox(workdir, TID);
     writeFileSync(join(sp, "src", "x.ts"), "export const x = 2;\n");

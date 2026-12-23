@@ -287,13 +287,20 @@ export async function pipeline(
       }
     }
     const slmDirective = slmStepDirective(isSlm);
+    // A re-plan on a branch with earlier changes must name them, or the gate blocks the files it did not list.
+    const branchNames = await sandboxDiffNames(workdir, ticket.id).catch(() => [] as string[]);
+    const branchClause = branchNames.length
+      ? `\n\nThe ticket branch already changes these files from earlier runs. The Files line must list each of them that stays, next to the new ones.\n`
+        + fenceUntrusted("branch-files", branchNames.slice(0, 50).join("\n")
+          + (branchNames.length > 50 ? `\n...and ${branchNames.length - 50} more` : ""))
+      : "";
     const runPlanAttempt = (correction = "") => withReadOnlyView(workdir, ticket.id, "plan", "HEAD", (view) => {
       const opEv = operatorEvidence ? mirrorOperatorEvidence(operatorEvidence.dir, view, operatorEvidence.files) : [];
       const planPrompt = composePlanPrompt({
         ticket, knowledge, memory,
         skillIndex: formatSkillIndex(skillsForAgent(catalogue, agents.plan.skillAllowlist), `${ticket.title}\n${ticket.body ?? ""}`),
         operatorEvidence: opEv.length ? opEv : undefined,
-      }) + PLAN_ONLY + slmDirective + lessons + sizingClause + roleStyle("plan", styleSetting) + extra + correction;
+      }) + PLAN_ONLY + slmDirective + lessons + sizingClause + roleStyle("plan", styleSetting) + extra + branchClause + correction;
       return track(actorId, ticket.id, "plan", run.agents.plan, planPrompt.length, () => runAgent(
         { ...agents.plan, projectId: ticket.projectId, ...evidenceDirs }, planPrompt, view, onData,
         (child) => recordSpawn(run, child),

@@ -84,6 +84,16 @@ describe("extractDeclaredPaths", () => {
 });
 
 describe("unexpectedFiles", () => {
+  it("a planned file without an extension is not blocked", () => {
+    const plan = "1. edit\nFiles: CREDITS, .gitignore, Dockerfile";
+    expect(unexpectedFiles(["CREDITS", ".gitignore", "Dockerfile"], extractDeclaredPaths(plan), [])).toEqual([]);
+    const nested = "1. edit\nFiles: docker/Dockerfile";
+    expect(unexpectedFiles(["docker/Dockerfile"], extractDeclaredPaths(nested), [])).toEqual([]);
+  });
+  it("an unplanned file without an extension is still blocked", () => {
+    const plan = "1. edit\nFiles: CREDITS";
+    expect(unexpectedFiles(["CREDITS", "LICENSE", "Makefile"], extractDeclaredPaths(plan), [])).toEqual(["LICENSE", "Makefile"]);
+  });
   it("returns files not in declared set", () => {
     const declared = new Set(["src/forge/gate.ts", "gate.ts"]);
     const result = unexpectedFiles(["src/forge/gate.ts", "target.txt", "query"], declared, []);

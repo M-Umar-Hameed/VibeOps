@@ -7,7 +7,7 @@ import {
   assertTicketId, sandboxPath, sandboxExists, ensureSandbox, branchName,
   forgeCommit, sandboxDiff, sandboxDiffSummary, promoteSandbox, discardSandbox,
   unlinkDeps, hasCommitsToPromote, sandboxActivity, sandboxWorkingDiff,
-  snapshotDeps, emptyDepsDirs, detectDepsLeak, listSandboxTicketIds, sandboxSizeBytes, withReadOnlyView,
+  snapshotDeps, emptyDepsDirs, detectDepsLeak, listSandboxTicketIds, sandboxSizeBytes, sandboxUsage, resetSandboxUsageCache, withReadOnlyView,
   validateExportPath, exportOutputs, copyEvidence, EVIDENCE_MAX_BYTES,
   DEPS_DIRS, resolveDepsDirs, resolveFrontendDeps,
   stageOperatorEvidence, mirrorOperatorEvidence, OPERATOR_EVIDENCE_MAX_FILES, OPERATOR_EVIDENCE_MAX_TOTAL, OPERATOR_EVIDENCE_DIR,
@@ -476,10 +476,18 @@ describe("forge sandbox", () => {
     expect(ids).not.toContain("not-a-uuid");
   });
 
+  it("a discarded sandbox leaves the cached usage list at once", async () => {
+    resetSandboxUsageCache();
+    await ensureSandbox(workdir, TID);
+    expect((await sandboxUsage()).map((s) => s.ticketId)).toContain(TID);
+    await discardSandbox(workdir, TID);
+    expect((await sandboxUsage()).map((s) => s.ticketId)).not.toContain(TID);
+  });
+
   it("sandboxSizeBytes counts sandbox files but not the base node_modules junction", async () => {
     const sp = await ensureSandbox(workdir, TID);            // node_modules is a junction here
     writeFileSync(join(sp, "big.txt"), "y".repeat(5000));
-    const size = sandboxSizeBytes(TID);
+    const size = await sandboxSizeBytes(TID);
     expect(size).toBeGreaterThanOrEqual(5000);
     // base node_modules marker (via junction) must NOT be counted
     expect(size).toBeLessThan(50_000);

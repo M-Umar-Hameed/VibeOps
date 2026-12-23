@@ -1041,6 +1041,7 @@ describe("forge API", () => {
     expect(memberRes.status).toBe(403);
 
     const h = await adminHeaders();
+    sandbox.resetSandboxUsageCache();
     const adminRes = await app.request("/forge/sandboxes/usage", { method: "GET", headers: h });
     expect(adminRes.status).toBe(200);
     const body = await adminRes.json();
@@ -1053,6 +1054,7 @@ describe("forge API", () => {
 
     const ticket = await seedTicket();
     await sandbox.ensureSandbox(workdir, ticket.id);
+    sandbox.resetSandboxUsageCache();
     const adminRes2 = await app.request("/forge/sandboxes/usage", { method: "GET", headers: h });
     const body2 = await adminRes2.json();
     const sbx = body2.sandboxes.find((s: { ticketId: string }) => s.ticketId === ticket.id);

@@ -74,6 +74,11 @@ export async function updateTicket(
       throw new StaleVersionError(expectedVersion, current.version);
     }
     if (patch.body !== undefined) await assertDirectivesAllowed(tx, actorId, current.body ?? "", patch.body);
+    // Switching verification off skips the close gate below, so only an admin may do it. Turning it on is open to all.
+    if (patch.requiresVerification === false && current.requiresVerification) {
+      const [actor] = await tx.select({ role: actors.role }).from(actors).where(eq(actors.id, actorId)).limit(1);
+      if (actor?.role !== "admin") throw new ForbiddenError("switching off requiresVerification requires an admin actor");
+    }
 
     if (patch.status === "closed" && current.requiresVerification) {
       const authzRows = await tx.select({ body: comments.body }).from(comments)

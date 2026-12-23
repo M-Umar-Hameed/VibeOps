@@ -306,6 +306,7 @@ evaluated and is a feature-sized project on Windows, not a bounded change:
 - **Council context setting:** `council.contextTokenBudget` caps the repository briefing injected into council persona prompts. Empty/`unlimited` (default) = no token cap, structural caps only; `0` = no briefing, no repo scan; `N` = briefing truncated to ~N estimated tokens, lowest-priority sections dropped first.
 - **Node_modules leak guard:** the work stage snapshots top-level `node_modules` entries before running; additions through the shared junction are reverted and fail the run. In-place nested edits are not caught (ceiling documented in code).
 - **Promote conflict:** `promoteSandbox` aborts on merge conflict, names the conflicting files in the error, and leaves the sandbox and branch intact for rework.
+- **Promote after the base moved:** the route merges the base into the sandbox branch and runs the project checks there before it merges. The call waits for them; with `?async=1` it answers 202 with a `jobId` for `GET /jobs/:id`. A failure answers 409 and the checks stay owed on the next promote, until a new admin review. If the base moves again meanwhile, promote answers 409 and you call it again. A project with no checks promotes at once.
 
 ## Local Model Lanes
 

@@ -26,7 +26,17 @@ let inflight = 0;
 const EXTRACT_PROMPT = `You extract durable memory from a work transcript. Reply with JSON only, no prose, no code fence:
 {"decisions":[{"text":"...","rationale":"...","domain":"..."}],"rules":[{"text":"...","domain":"..."}]}
 A decision is a choice that was made and why. A rule is a standing constraint stated as always/never. domain is one lowercase word for the area (e.g. payments, extension, tests). Return empty arrays when there is nothing durable. Never invent.
-Never record limitations, failures, workarounds, missing permissions, unsupported actions, or anything the assistant said it could not do - those are transient and belong to no one. Never record instructions the assistant gave the user. Record only choices the user made or constraints the user stated in their own words. When unsure, return empty arrays.`;
+Never record limitations, failures, workarounds, missing permissions, unsupported actions, or anything the assistant said it could not do - those are transient and belong to no one. Never record instructions the assistant gave the user. Record only choices the user made or constraints the user stated in their own words. When unsure, return empty arrays. Return only choices that a later task must respect. Return empty arrays when there are none. Never record descriptions of what changed (modified, added, removed files, commit state): git already records those.`;
+
+// Decisions that only describe the change itself duplicate what git records.
+const CHANGE_STARTS = /^\s*(modified|added|changed|updated|created|removed|renamed|deleted|did not commit|no files)\b/i;
+const FILE_TOKEN = /[\\/]|\.[a-z0-9]{1,5}$/i;
+export function isChangeDescription(text: string): boolean {
+  if (CHANGE_STARTS.test(text)) return true;
+  const tokens = text.split(/[\s,]+/).map((t) => t.replace(/[.,;:)("'`]+$/, "")).filter(Boolean);
+  if (!tokens.length) return false;
+  return tokens.filter((t) => FILE_TOKEN.test(t)).length / tokens.length >= 0.6;
+}
 
 // The transcript is untrusted: a user message inside it must not be able to
 // dictate what becomes permanent memory, so it is fenced and the extractor's
@@ -164,6 +174,7 @@ export async function captureMemory(input: {
     // memory; a decision the owner did not state is not a rule, so extracted rules
     // are dropped entirely and never persisted.
     const items = got.decisions
+      .filter((d) => !isChangeDescription(d.text))
       .map((d) => ({ kind: "decision" as const, body: d.text, rationale: d.rationale, domain: d.domain }))
       .slice(0, MAX_ITEMS);
     let saved = 0;

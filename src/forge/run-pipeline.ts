@@ -22,7 +22,9 @@ import { getProjectSettings } from "../services/projects.js";
 import { StaleVersionError } from "../services/errors.js";
 import { listActors } from "../services/actors.js";
 import { captureMemory, reportTail } from "../services/memory-capture.js";
-import { type Ticket } from "../db/schema.js";
+import { type Ticket, projects } from "../db/schema.js";
+import { db } from "../db/client.js";
+import { eq } from "drizzle-orm";
 import { resolveChecks, runChecks, formatChecks, selectChecks, filterCheckOutputToChanged, environmentFailure, resolveRequiredTools, missingRequiredTools, resolveCheckTimeoutMs, type CheckResult } from "./checks.js";
 import { declaredFullPaths, overlappingDeclared, plannedFiles, missingPlannedFiles } from "./gate.js";
 import { parseAcceptanceTest, checkAcceptance, runAcceptanceTest, withBaseSource, type AcceptanceSpec } from "./acceptance.js";
@@ -225,7 +227,9 @@ export async function pipeline(
     append(run, `\n=== FORGE resume: straight to review (existing sandbox) ===\n`);
     const resumeSkills = selectSkills(plan, agents.review.skillAllowlist);
     if (resumeSkills.names.length) append(run, `\nforge: skills attached: ${resumeSkills.names.join(", ")}\n`);
-    return reviewStage(run, actorId, agents.review, workdir, sandbox, ticket, plan, report, styleSetting, config, undefined, resumeSkills.bodies, operatorEvidence, undefined, run.fastPath);
+    await reviewStage(run, actorId, agents.review, workdir, sandbox, ticket, plan, report, styleSetting, config, undefined, resumeSkills.bodies, operatorEvidence, undefined, run.fastPath);
+    await captureOnPass(run, actorId, ticket, report);
+    return;
   }
 
   const allComments = await listComments(ticket.id);
@@ -747,7 +751,6 @@ export async function pipeline(
     }
   }
   await addComment(actorId, ticket.id, redactSecrets(workReport), "report");
-  void captureMemory({ actorId, text: redactSecrets(reportTail(workReport)), projectId: ticket.projectId ?? undefined });
 
   const accSpec: AcceptanceSpec = parseAcceptanceTest(plan);
   let acceptanceText: string | undefined;
@@ -786,7 +789,23 @@ export async function pipeline(
   const report = crashed
     ? `WORKER CRASHED before finishing (${crashed}). The diff may be incomplete: check every plan step and acceptance criterion against the diff, not against the report; FAIL if any step is missing.\n\n${workReport}`
     : workReport;
-  return reviewStage(run, actorId, agents.review, workdir, sandbox, ticket, plan, report, styleSetting, config, amendments, selectSkills(plan, agents.review.skillAllowlist).bodies, operatorEvidence, acceptanceText, fastPath);
+  await reviewStage(run, actorId, agents.review, workdir, sandbox, ticket, plan, report, styleSetting, config, amendments, selectSkills(plan, agents.review.skillAllowlist).bodies, operatorEvidence, acceptanceText, fastPath);
+  await captureOnPass(run, actorId, ticket, workReport);
+}
+
+// Automatic decisions come only from a run that passed review. Replay projects
+// (benchmark runs) are excluded, as search already excludes them. Fail-open.
+async function captureOnPass(run: Run, actorId: string, ticket: Ticket, report: string): Promise<void> {
+  if (run.status !== "passed") return;
+  try {
+    if (ticket.projectId) {
+      const [proj] = await db.select({ key: projects.key }).from(projects).where(eq(projects.id, ticket.projectId));
+      if (proj?.key.startsWith("replay-")) return;
+    }
+    void captureMemory({ actorId, text: redactSecrets(reportTail(report)), projectId: ticket.projectId ?? undefined });
+  } catch (e) {
+    console.warn(`memory capture skipped: ${(e as Error).message}`);
+  }
 }
 
 // Known-benign SDK worker errors: matched only on the supervisor marker lines from invoke-sdk.ts, never worker text.

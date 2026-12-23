@@ -128,7 +128,7 @@ Both call `saveNote` with the kind. Scope defaults to `project` when the chat
 session has a project, else `global`. Domain is lowercased.
 
 **Automatic.** After a chat turn's assistant message is stored, and after a
-forge work stage reports, `captureMemory({ text, projectId, source: "auto" })`
+forge run settles as passed (replay projects excluded), `captureMemory({ text, projectId, source: "auto" })`
 runs in the background (not awaited by the turn):
 
 - Extractor: the cheapest available lane. v1 uses the SDK lane with model

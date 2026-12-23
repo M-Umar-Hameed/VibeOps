@@ -5,7 +5,7 @@ import { notes } from "../src/db/schema.js";
 import { createActor } from "../src/services/actors.js";
 import { createProject } from "../src/services/projects.js";
 import { setSetting, deleteSetting } from "../src/services/settings.js";
-import { captureMemory, setMemoryExtractor, parseExtraction, reportTail, buildExtractorRequest, httpExtractor } from "../src/services/memory-capture.js";
+import { captureMemory, setMemoryExtractor, parseExtraction, reportTail, buildExtractorRequest, httpExtractor, isChangeDescription } from "../src/services/memory-capture.js";
 import { UNTRUSTED_CLAUSE } from "../src/relay/prompts.js";
 import * as store from "../src/chat/store.js";
 import { setChatAgent, runTurn } from "../src/chat/turns.js";
@@ -44,6 +44,21 @@ describe("buildExtractorRequest", () => {
     const { systemPrompt } = buildExtractorRequest("x");
     expect(systemPrompt).toContain("Never record limitations");
   });
+
+  it("tells the extractor to return only choices a later task must respect", () => {
+    const { systemPrompt } = buildExtractorRequest("x");
+    expect(systemPrompt).toContain("later task must respect");
+  });
+});
+
+describe("isChangeDescription", () => {
+  it("flags change descriptions and keeps choices", () => {
+    expect(isChangeDescription("Modified src/a.ts and tests/a.test.ts")).toBe(true);
+    expect(isChangeDescription("Did not commit changes")).toBe(true);
+    expect(isChangeDescription("No files touched")).toBe(true);
+    expect(isChangeDescription("src/a.ts, src/b.ts, tests/c.test.ts")).toBe(true);
+    expect(isChangeDescription("Use UTC for all stored timestamps")).toBe(false);
+  });
 });
 
 describe("captureMemory", () => {
@@ -66,6 +81,25 @@ describe("captureMemory", () => {
 
     const again = await captureMemory({ actorId: actor.id, text: "irrelevant", projectId: project.id });
     expect(again).toBe(0); // every item already exists
+  });
+
+  it("change descriptions are dropped", async () => {
+    const { actor } = await createActor({ name: uniq("cap-change"), kind: "human" });
+    const project = await createProject({ key: uniq("k"), name: uniq("CapChange") });
+    const kept = `Use UTC ${uniq("m")} for all stored timestamps`;
+    setMemoryExtractor(async () => ({
+      decisions: [
+        { text: "Modified src/a.ts and tests/a.test.ts", rationale: "r" },
+        { text: "Did not commit changes", rationale: "r" },
+        { text: "No files touched", rationale: "r" },
+        { text: "src/a.ts, src/b.ts, tests/c.test.ts", rationale: "r" },
+        { text: kept, rationale: "r" },
+      ],
+      rules: [],
+    }));
+    expect(await captureMemory({ actorId: actor.id, text: "x", projectId: project.id })).toBe(1);
+    const rows = await db.select().from(notes).where(and(eq(notes.refId, project.id), eq(notes.source, "auto")));
+    expect(rows.map((r) => r.body)).toEqual([kept]);
   });
 
   it("is a no-op when memory.autoCapture is off, and when the extractor fails", async () => {

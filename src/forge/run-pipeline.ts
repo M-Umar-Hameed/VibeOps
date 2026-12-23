@@ -26,7 +26,7 @@ import { captureMemory, reportTail } from "../services/memory-capture.js";
 import { type Ticket } from "../db/schema.js";
 import { resolveChecks, runChecks, formatChecks, selectChecks, filterCheckOutputToChanged, environmentFailure, resolveRequiredTools, missingRequiredTools } from "./checks.js";
 import { declaredFullPaths, overlappingDeclared, plannedFiles, missingPlannedFiles } from "./gate.js";
-import { parseAcceptanceTest, checkAcceptance, runAcceptanceTest, withBaseSource, type AcceptanceSpec } from "./acceptance.js";
+import { parseAcceptanceTest, checkAcceptance, runAcceptanceTest, resolveAcceptanceRunner, withBaseSource, type AcceptanceSpec } from "./acceptance.js";
 import { type Run, type Stage, append, enterStage, recordSpawn, setCause, settle, bounce, setStatus, activeRuns } from "./run-state.js";
 import { track, noteAccount, modelOf, applyVerification, plannerFailure } from "./run-agents.js";
 import { knowledgeQuery, getKnowledgeSafe, getMemorySafe } from "./run-knowledge.js";
@@ -739,9 +739,10 @@ export async function pipeline(
     append(run, `\n=== FORGE acceptance test ===\n`);
     try {
       const onSpawn = (c: Parameters<typeof recordSpawn>[1]) => recordSpawn(run, c);
+      const runner = resolveAcceptanceRunner(await getSetting(`forge.acceptanceRunner.${ticket.projectId}`));
       const out = await checkAcceptance(accSpec, (where) => where === "base"
-        ? withBaseSource(workdir, ticket.id, () => runAcceptanceTest(sandbox, accSpec, onSpawn))
-        : runAcceptanceTest(sandbox, accSpec, onSpawn));
+        ? withBaseSource(workdir, ticket.id, () => runAcceptanceTest(sandbox, accSpec, onSpawn, runner))
+        : runAcceptanceTest(sandbox, accSpec, onSpawn, runner));
       run.child = undefined;
       if (await settleIfInterrupted("WIP")) return;
       if (!out.ok) {

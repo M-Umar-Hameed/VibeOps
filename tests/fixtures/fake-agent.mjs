@@ -109,7 +109,7 @@ if (process.env.FAKE_LIMIT_HOME && process.env.FAKE_LIMIT_HOME.split("|").includ
 // Test hook: record the WORK-stage prompt this child received (argv[2]; the
 // forge-api config delivers via {prompt}). Lets a test assert an attached skill
 // body reached the worker. Mode-gated so plan/review invocations don't overwrite it.
-if (process.env.FAKE_PROMPT_OUT && mode === "work") {
+if (process.env.FAKE_PROMPT_OUT && mode === (process.env.FAKE_PROMPT_MODE ?? "work")) {
   writeFileSync(process.env.FAKE_PROMPT_OUT, prompt);
 }
 

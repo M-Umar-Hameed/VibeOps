@@ -109,8 +109,9 @@ function acceptanceWhy(acc: AcceptanceSpec): string | null {
   return null;
 }
 
-function acceptanceCorrection(why: string): string {
-  return `\n\n[CORRECTION: Your previous response was rejected: ${why}. Output the same plan again with only that ACCEPTANCE-TEST line corrected, as ACCEPTANCE-TEST: <path>::<test name> or ACCEPTANCE-TEST: none (<reason>). Allowed characters in the test name: letters, digits, space and . , : ( ) / - _ . Do NOT create, modify, or delete any files.]`;
+// Carries the rejected plan, so that the planner only corrects one line and does not plan again.
+function acceptanceCorrection(why: string, plan: string): string {
+  return `\n\n[CORRECTION: Your previous plan was rejected: ${why}. The plan is below. Output it again completely, with only that line corrected, as ACCEPTANCE-TEST: <path>::<test name> or ACCEPTANCE-TEST: none (<reason>). Allowed characters in the test name: letters, digits, space and . , : ( ) / - _ . Do NOT create, modify, or delete any files.]\n${fenceUntrusted("previous-plan", plan)}`;
 }
 
 export function slmPlanViolation(
@@ -344,7 +345,7 @@ export async function pipeline(
     if (accWhy && planAttempts < 2) {
       append(run, `\n[forge: ${accWhy}; retrying plan once with the acceptance-line correction]\n`);
       planAttempts++;
-      if (await planRound(acceptanceCorrection(accWhy))) return;
+      if (await planRound(acceptanceCorrection(accWhy, res.output))) return;
       accWhy = acceptanceWhy(parseAcceptanceTest(res.output));
     }
     if (accWhy) {

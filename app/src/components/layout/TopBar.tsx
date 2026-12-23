@@ -83,7 +83,7 @@ export function TopBar() {
               if (q) setIsOpen(true);
             }}
           />
-          <span className="text-[10px] text-on-surface-variant/40 px-1.5 py-0.5 border border-white/10 rounded uppercase font-code-sm">Ctrl K</span>
+          <span className="text-[11px] text-on-surface-variant/40 px-1.5 py-0.5 border border-white/10 rounded uppercase font-code-sm">Ctrl K</span>
         </div>
 
         {isOpen && q && (

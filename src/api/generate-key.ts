@@ -9,7 +9,7 @@ async function main() {
       role: "admin",
     });
     console.log("\n=====================================");
-    console.log("🗝️  YOUR NEW API KEY");
+    console.log("YOUR NEW API KEY");
     console.log("=====================================");
     console.log(apiKey);
     console.log("=====================================\n");

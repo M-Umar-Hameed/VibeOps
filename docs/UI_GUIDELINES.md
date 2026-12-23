@@ -14,7 +14,7 @@ React 19, TanStack Router, TanStack Query, Tailwind 4 with the theme in `app/src
 
 Use theme tokens, never hex, never Tailwind palette colours (`gray-500`, `blue-400`). The palette is Material dark: `bg-background`, `bg-surface`, `bg-surface-container`, `bg-surface-container-lowest/low/high/highest`, text `text-on-surface`, muted `text-on-surface-variant`, accent `text-primary` / `bg-primary-fixed-dim text-on-primary-fixed`, purple accent `text-secondary`, errors `text-error`. Borders are `border-white/5` at rest and `border-white/20` on hover; the selected row is `bg-primary-fixed-dim/10 border-primary-fixed-dim text-primary`.
 
-Type scale: `font-headline-md` for a screen title, `font-code-label text-code-label uppercase tracking-widest` for group headings and labels, `font-code-sm` for ids, hashes and timestamps, `text-sm` body inside panes. Status pills are `text-[10px] font-code-label uppercase` and use the green/red pair already in `RunHistoryPane` (`bg-green-500/20 text-green-400`, `bg-red-500/20 text-red-400`); that pair is the one sanctioned non-token colour.
+Type scale: `font-headline-md` for a screen title, `font-code-label text-code-label uppercase tracking-widest` for group headings and labels, `font-code-sm` for ids, hashes and timestamps, `text-sm` body inside panes. Status pills are `text-[11px] font-code-label uppercase` and use the green/red pair already in `RunHistoryPane` (`bg-green-500/20 text-green-400`, `bg-red-500/20 text-red-400`); that pair is the one sanctioned non-token colour.
 
 ## Layout
 

@@ -38,7 +38,7 @@ function RunContext({ runId }: { runId: string }) {
           <ul className="space-y-1">
             {docs.map((h) => (
               <li key={`${h.kind}:${h.ref}`} title={h.ref} className="flex items-center gap-3 text-xs">
-                <span className="w-16 font-code-label text-[10px] uppercase text-on-surface-variant">{h.kind}</span>
+                <span className="w-16 font-code-label text-[11px] uppercase text-on-surface-variant">{h.kind}</span>
                 <span className="flex-1 min-w-0 truncate text-on-surface">{hitTitle({ sourceKind: h.kind, sourceRef: h.ref, content: h.title ?? "", createdAt: "" })}</span>
                 <span className="font-code-sm text-on-surface-variant/70">{scorePct(h.score)}</span>
               </li>

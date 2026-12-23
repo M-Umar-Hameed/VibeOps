@@ -49,7 +49,7 @@ export function JobProgress({ job, formatResult }: { job: Job; formatResult?: (r
 
   return (
     <div className="space-y-1.5 p-2 rounded bg-surface-container border border-white/5 text-left">
-      <div className="flex items-center justify-between gap-2 font-code-label text-[10px] uppercase tracking-widest text-on-surface-variant">
+      <div className="flex items-center justify-between gap-2 font-code-label text-[11px] uppercase tracking-widest text-on-surface-variant">
         <span>{job.label}</span>
         {job.phase && <span>{job.phase}</span>}
       </div>
@@ -62,14 +62,14 @@ export function JobProgress({ job, formatResult }: { job: Job; formatResult?: (r
             aria-label={`${job.label} progress`}
             className="w-full h-1 accent-primary"
           />
-          <div className="font-code-sm text-[10px] text-on-surface-variant/70">
+          <div className="font-code-sm text-[11px] text-on-surface-variant/70">
             {`${job.done ?? 0} of ${job.total}`}
           </div>
         </div>
       )}
 
       <div className="flex items-center justify-between gap-2">
-        <span className="font-code-sm text-[10px] text-on-surface-variant/70">
+        <span className="font-code-sm text-[11px] text-on-surface-variant/70">
           {`${elapsedSec}s`}
         </span>
         {isActive(job) && job.cancellable && (
@@ -81,7 +81,7 @@ export function JobProgress({ job, formatResult }: { job: Job; formatResult?: (r
               await api.post(`/jobs/${job.id}/cancel`);
               qc.invalidateQueries({ queryKey: ["jobs"] });
             }}
-            className="text-[10px] px-2 py-0.5 rounded border border-white/10 hover:border-white/20 text-on-surface-variant hover:text-error transition-colors disabled:opacity-50"
+            className="text-[11px] px-2 py-0.5 rounded border border-white/10 hover:border-white/20 text-on-surface-variant hover:text-error transition-colors disabled:opacity-50"
           >
             Cancel
           </button>
@@ -92,12 +92,12 @@ export function JobProgress({ job, formatResult }: { job: Job; formatResult?: (r
         <div className="text-error text-xs font-code-sm">{job.error}</div>
       )}
       {job.state === "cancelled" && (
-        <div className="font-code-label text-[10px] uppercase tracking-widest text-on-surface-variant">
+        <div className="font-code-label text-[11px] uppercase tracking-widest text-on-surface-variant">
           CANCELLED
         </div>
       )}
       {job.state === "done" && formatResult && job.result && (
-        <div className="font-code-sm text-[10px] text-on-surface-variant/70">
+        <div className="font-code-sm text-[11px] text-on-surface-variant/70">
           {formatResult(job.result)}
         </div>
       )}

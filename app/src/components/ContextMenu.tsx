@@ -116,10 +116,10 @@ export function ContextMenu({ items, x, y, label, onClose }: {
                   {it.label}
                 </span>
                 {it.hint && !it.disabled && (
-                  <span className="block text-[10px] text-on-surface-variant/70">{it.hint}</span>
+                  <span className="block text-[11px] text-on-surface-variant/70">{it.hint}</span>
                 )}
                 {it.disabled && it.disabledReason && (
-                  <span className="block text-[10px] text-on-surface-variant/70">{it.disabledReason}</span>
+                  <span className="block text-[11px] text-on-surface-variant/70">{it.disabledReason}</span>
                 )}
               </button>
             ))}

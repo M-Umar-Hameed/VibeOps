@@ -673,7 +673,7 @@ function SpecBlock({ spec, onExpand }: { spec: string; onExpand: () => void }) {
           type="button"
           aria-label="Expand spec"
           onClick={onExpand}
-          className="text-[10px] uppercase tracking-wider text-primary-fixed-dim hover:underline cursor-pointer"
+          className="text-[11px] uppercase tracking-wider text-primary-fixed-dim hover:underline cursor-pointer"
         >
           Expand
         </button>
@@ -705,10 +705,10 @@ function CouncilList({ rows, activeCount, max, onOpen, onRowMenu }: {
                 onContextMenu={(e) => { e.preventDefault(); onRowMenu(r, e.clientX, e.clientY); }}
                 className={`w-full text-left flex items-center gap-3 px-3 py-2 pr-9 rounded-sm border cursor-pointer ${awaiting ? "border-amber-500/40 bg-amber-500/10" : "border-white/10 bg-surface-container-lowest"}`}
               >
-                <span className={`px-2 py-0.5 rounded-sm text-[10px] uppercase tracking-wider ${awaiting ? "bg-amber-500/20 text-amber-400" : "bg-surface-container-highest text-on-surface-variant"}`}>{r.status}</span>
+                <span className={`px-2 py-0.5 rounded-sm text-[11px] uppercase tracking-wider ${awaiting ? "bg-amber-500/20 text-amber-400" : "bg-surface-container-highest text-on-surface-variant"}`}>{r.status}</span>
                 <span className="text-xs text-on-surface-variant">R{r.round}</span>
                 <span className="flex-1 truncate text-sm text-on-surface">{r.promptPreview}</span>
-                {awaiting && <span className="text-[10px] uppercase tracking-wider text-amber-400">Answer</span>}
+                {awaiting && <span className="text-[11px] uppercase tracking-wider text-amber-400">Answer</span>}
               </button>
               <button
                 type="button"
@@ -766,14 +766,14 @@ export function VerdictCard({ rating, decision, councilId }: { rating?: number; 
             <button
               type="button"
               onClick={handleSendToNotebookLM}
-              className="px-2 py-0.5 rounded font-code-sm text-[10px] uppercase tracking-wider bg-primary/20 text-primary hover:bg-primary/30 border border-primary/30 cursor-pointer transition-colors"
+              className="px-2 py-0.5 rounded font-code-sm text-[11px] uppercase tracking-wider bg-primary/20 text-primary hover:bg-primary/30 border border-primary/30 cursor-pointer transition-colors"
             >
               Send to NotebookLM
             </button>
             <button
               type="button"
               onClick={handleExport}
-              className="px-2 py-0.5 rounded font-code-sm text-[10px] uppercase tracking-wider bg-primary/20 text-primary hover:bg-primary/30 border border-primary/30 cursor-pointer transition-colors"
+              className="px-2 py-0.5 rounded font-code-sm text-[11px] uppercase tracking-wider bg-primary/20 text-primary hover:bg-primary/30 border border-primary/30 cursor-pointer transition-colors"
             >
               Export brief
             </button>
@@ -797,7 +797,7 @@ function PersonaCard({ name, text, onExpand }: { name: string; text?: string; on
             type="button"
             aria-label={`Expand ${name}`}
             onClick={onExpand}
-            className="text-[10px] uppercase tracking-wider text-primary-fixed-dim hover:underline cursor-pointer"
+            className="text-[11px] uppercase tracking-wider text-primary-fixed-dim hover:underline cursor-pointer"
           >
             Expand
           </button>

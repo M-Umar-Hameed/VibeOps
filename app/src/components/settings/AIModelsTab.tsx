@@ -408,7 +408,7 @@ export function AIModelsTab() {
             <div className="ml-2 pt-2">
               <h3 className="text-xs font-code-sm uppercase tracking-widest text-on-surface-variant/50">Embeddings (used by VibeOps)</h3>
               <p className="text-xs text-on-surface-variant/70 mt-1 max-w-3xl">
-                Unlike the passthrough keys above, VibeOps itself uses this key, for semantic search over your tickets and knowledge. Optional: a local, zero-key embedder is the default.
+                Unlike the passthrough keys above, VibeOps itself uses this key, for semantic search over your tickets and knowledge. Optional: a local, zero-key embedder is the default. With a key, the text of tickets, notes, documents and indexed sessions is sent to Voyage.
               </p>
             </div>
             <ProviderCard

@@ -16,7 +16,7 @@ export function AuditTimeline({ events, actorName }: { events: Event[] | undefin
                   <p key={k}>{k}: {String(v.from)} {"->"} {String(v.to)}</p>
                 ))}
               </div>
-              <p className="text-on-surface-variant text-[10px] mt-1 font-code-sm opacity-60">
+              <p className="text-on-surface-variant text-[11px] mt-1 font-code-sm opacity-60">
                 By {actorName(event.actorId)}
               </p>
             </div>

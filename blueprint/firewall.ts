@@ -1097,10 +1097,8 @@ function remoteRule(k: K): Verdict | undefined {
 }
 
 const INL = ["system(", "exec(", "execSync", "spawn", "popen", "subprocess", "child_process", "os.remove", "os.unlink", "unlink(", "rmtree", "rmSync", "rmdirSync", "unlinkSync", "fetch(", "urlopen", "requests.", "http.request", "https.request", "socket", "XMLHttpRequest", "Net::HTTP", "LWP::"];
-const NET_WORD = /fetch|urlopen|urllib|requests|httpx|aiohttp|\bhttps?\.|["'](?:node:)?(?:https?|net|undici)["']|HTTP(S?Connection|::)|HTTParty|Faraday|open-uri|URI\.|file_get_contents|fopen|XMLHttpRequest|WebSocket|EventSource|axios|got\(|socket|connect|LWP|curl|Invoke-|import\(|subprocess|child_process|exec|system|spawn/i;
-
-// Code that only rewrites the address in a file does not call it. Anything else naming the port counts as a call.
-const rewritesText = (x: string) => /\.replace\(|\bre\.subn?\(/.test(x) && /write/i.test(x) && !NET_WORD.test(x);
+// The text that a replace call looks for is not an address that the code calls.
+const withoutSearched = (x: string) => x.replace(/(\.replace(?:All)?\(|\bre\.subn?\()\s*[rb]*(["'`])(?:\\.|(?!\2)[^\\])*\2/g, "$1");
 
 const INTERP = /^(python[\d.]*|py|node|deno|bun|perl|ruby|php)$/;
 const inlineFlag = (x: string) => /^--(eval|print)(=|$)/.test(x) || /^-[A-Za-z]*[ceEpr]$/.test(x);
@@ -1113,7 +1111,7 @@ const codeArgs = (a: string[]) =>
 
 function inlineRule(k: K): Verdict | undefined {
   if (!INTERP.test(k.name)) return;
-  if (k.c.guard && [...codeArgs(k.a), ...k.docs].some((x) => !rewritesText(x) && codeCallsApi(x, k.c))) {
+  if (k.c.guard && [...codeArgs(k.a), ...k.docs].some((x) => codeCallsApi(withoutSearched(x), k.c))) {
     const v = d(k, "vibeops-api", "calls the VibeOps API; only /mcp is open");
     if (v) return v;
   }
@@ -1253,6 +1251,11 @@ const isParam = (t: string, full: string) => {
   return t[0] === "-" && p !== "" && full.startsWith(p);
 };
 
+// A harmless .NET type (cast or call) or a hashtable; commands in parentheses are judged apart, a block in braces is not.
+const PLAIN_VALUE = /^(?:\[(?:System\.)?(?:string|u?int(?:16|32|64)?|long|double|decimal|bool(?:ean)?|char|byte|datetime|timespan|guid|version|uri|xml|array|hashtable|ordered|pscustomobject|regex|void|math|convert|io\.path|text\.encoding)(?:\[\])?\]|@\{)/i;
+const plainValue = (words: Word[]) =>
+  words.length > 0 && PLAIN_VALUE.test(words[0].raw) && (words.length === 1 || !words.some((w) => w.raw.includes("{")));
+
 function cmd(words0: Word[], pipe: number, c: Ctx, stdin: boolean, sql?: string, call = false, docs: string[] = []): Verdict {
   let words = words0;
   const sub = (s: string, dialect: Dialect) => run(s, { ...c, dialect, depth: c.depth + 1 });
@@ -1282,11 +1285,13 @@ function cmd(words0: Word[], pipe: number, c: Ctx, stdin: boolean, sql?: string,
       const raw = w0.raw.slice(glued);
       words = words.slice(1);
       if (raw && !/^["']/.test(raw)) words = [{ ...mk(w0.text.slice(glued)), raw }, ...words];
+      if (plainValue(words)) return ALLOW;
       continue;
     }
     if (top && c.dialect === "powershell" && w0.dynamic && !w0.quoted && w0.raw[0] === "$") {
       if (!/^([+\-*\/%]|\?\?)?=$/.test(words[1]?.text ?? "")) return ALLOW;
       words = words.slice(2);
+      if (plainValue(words)) return ALLOW;
       continue;
     }
     top = false;

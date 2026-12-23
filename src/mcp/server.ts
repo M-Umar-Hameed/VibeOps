@@ -4,7 +4,7 @@ import { resolveActor } from "../services/actors.js";
 import { createTicket, updateTicket } from "../services/tickets.js";
 import { addComment } from "../services/comments.js";
 import { getTicketHistory, searchTickets } from "../services/history.js";
-import { saveNote, updateNote, deleteNote, listNotes } from "../services/notes.js";
+import { saveNote, updateNote, deleteNote, listNotes, similarActiveDecisions } from "../services/notes.js";
 import { searchKnowledge } from "../services/knowledge.js";
 import { listProjects } from "../services/projects.js";
 import { fetchDocs } from "../knowledge/docs.js";
@@ -77,11 +77,14 @@ export async function buildServer(apiKey: string) {
     }));
 
   server.registerTool("save_decision",
-    { description: "Record a decision with its rationale so it is recalled unasked in matching contexts. Only for choices or constraints the owner stated. Never record a tool limitation, a failure, a missing permission, or your own inability - those are transient.",
+    { description: "Record a decision with its rationale so it is recalled unasked in matching contexts. Only for choices or constraints the owner stated. Never record a tool limitation, a failure, a missing permission, or your own inability - those are transient. If one of the similarActive decisions is now wrong, save again with supersedesId, or mark it superseded with update_note.",
       inputSchema: { text, rationale: z.string(), domain: z.string().optional(), scope: z.enum(["global", "project", "ticket"]).default("global"), refId: z.string().optional(), supersedesId: z.string().optional() } },
-    async ({ text, rationale, domain, scope, refId, supersedesId }) => ({
-      content: [{ type: "text", text: JSON.stringify(await saveNote(actor.id, { body: text, rationale, domain, kind: "decision", scope, refId, supersedesId })) }],
-    }));
+    async ({ text, rationale, domain, scope, refId, supersedesId }) => {
+      const saved = await saveNote(actor.id, { body: text, rationale, domain, kind: "decision", scope, refId, supersedesId });
+      // The decision is already saved; a failed lookup must not turn that into an error.
+      const similarActive = await similarActiveDecisions(saved).catch(() => []);
+      return { content: [{ type: "text", text: JSON.stringify(similarActive.length ? { ...saved, similarActive } : saved) }] };
+    });
 
   server.registerTool("save_rule",
     { description: "Record a standing rule for a domain; it fires in every matching context. domain is optional; a rule without a domain is stored with domain null and fires everywhere in its scope. A project-scoped rule fires in its project whatever its domain. Only for choices or constraints the owner stated. Never record a tool limitation, a failure, a missing permission, or your own inability - those are transient.",

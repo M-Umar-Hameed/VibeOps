@@ -1,4 +1,4 @@
-import { and, desc, eq, inArray, isNull } from "drizzle-orm";
+import { and, cosineDistance, desc, eq, gte, inArray, isNull, ne, sql } from "drizzle-orm";
 import { db } from "../db/client.js";
 import { notes, events, tickets, projects, embeddings, actors, type Note } from "../db/schema.js";
 import { ForbiddenError, NotFoundError, StaleVersionError, ValidationError } from "./errors.js";
@@ -86,6 +86,26 @@ export async function saveNote(
   } catch {
     return note; // truth kept; sweep will re-index
   }
+}
+
+// Measured with voyage-code-3 on the decisions of this repo: a decision and the one that reversed it 0.90,
+// two about the same choice 0.79. ponytail: one floor for every embedder, like MIN_SCORE.
+const SIMILAR_DECISION_MIN = 0.7;
+
+// Active decisions with the same scope and refId that are close to this one. Compares the stored vectors,
+// so it costs no embedding call and other kinds of documents cannot take the places.
+export async function similarActiveDecisions(note: Note, limit = 3): Promise<{ id: string; text: string; date: Date }[]> {
+  const [own] = await db.select({ vector: embeddings.embedding, model: embeddings.model }).from(embeddings)
+    .where(and(eq(embeddings.sourceKind, "note"), eq(embeddings.sourceRef, note.id))).orderBy(embeddings.chunkIndex).limit(1);
+  if (!own) return [];
+  const similarity = sql<number>`1 - min(${cosineDistance(embeddings.embedding, own.vector)})`;
+  return db.select({ id: notes.id, text: sql<string>`left(${notes.body}, 200)`, date: notes.createdAt }).from(notes)
+    .innerJoin(embeddings, and(eq(embeddings.sourceKind, "note"), eq(embeddings.sourceRef, sql`${notes.id}::text`), eq(embeddings.model, own.model)))
+    .where(and(
+      ne(notes.id, note.id), eq(notes.kind, "decision"), eq(notes.status, "active"), isNull(notes.deletedAt),
+      eq(notes.scope, note.scope), note.refId ? eq(notes.refId, note.refId) : isNull(notes.refId),
+    ))
+    .groupBy(notes.id).having(gte(similarity, SIMILAR_DECISION_MIN)).orderBy(desc(similarity)).limit(limit);
 }
 
 export async function sweepUnindexedNotes(embedder: Embedder = getEmbedder()): Promise<number> {

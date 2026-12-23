@@ -66,6 +66,7 @@ export type Run = {
   stopCause?: string;
   done: Promise<void>;
   persisted?: Promise<void>; // settle()'s history write; run.done awaits it
+  harvested?: Promise<void>; // settle()'s lesson step; only the test-teardown hooks await it
 };
 
 export const runs = new Map<string, Run>();
@@ -170,7 +171,7 @@ export function settle(run: Run, status: Status): void {
   // so until this row lands a settled run still reads as active. That gap used to
   // be covered by the analyzer's extra await; deleting the analyzer exposed it.
   run.persisted = persistRun(run).catch(() => {});
-  void harvestRunLessons(run, status).catch(() => {});
+  run.harvested = harvestRunLessons(run, status).catch(() => {});
 }
 
 async function harvestRunLessons(run: Run, status: Status): Promise<void> {

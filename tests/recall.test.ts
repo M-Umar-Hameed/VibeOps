@@ -38,6 +38,30 @@ test("rules fire by domain match or null domain, never by similarity", async () 
   expect(bodies).not.toContain(`${marker} billing rule`);
 });
 
+test("a project rule fires in its own project whatever its domain", async () => {
+  const { actor, project: a } = await fixture();
+  const b = await createProject({ key: uniq("k"), name: uniq("Other App") });
+  const marker = uniq("rule-own");
+  await saveNote(actor.id, { body: `${marker} forge project rule`, scope: "project", refId: a.id, kind: "rule", domain: "forge" }, emb);
+
+  const inA = await recall("plain query no tags", { projectId: a.id }, emb);
+  expect(inA.rules.map((n) => n.body)).toContain(`${marker} forge project rule`);
+  const inB = await recall("plain query no tags", { projectId: b.id }, emb);
+  expect(inB.rules.map((n) => n.body)).not.toContain(`${marker} forge project rule`);
+});
+
+test("a global rule with an unmatched domain still does not fire", async () => {
+  const { actor, project } = await fixture();
+  const marker = uniq("rule-glob");
+  await saveNote(actor.id, { body: `${marker} unrelated global rule`, scope: "global", kind: "rule", domain: "forge-unrelated" }, emb);
+  await saveNote(actor.id, { body: `${marker} null domain global rule`, scope: "global", kind: "rule" }, emb);
+
+  const r = await recall("plain query no tags", { projectId: project.id }, emb);
+  const bodies = r.rules.map((n) => n.body);
+  expect(bodies).not.toContain(`${marker} unrelated global rule`);
+  expect(bodies).toContain(`${marker} null domain global rule`);
+});
+
 test("an auto-sourced rule never fires; a manual one does", async () => {
   const { actor, project } = await fixture();
   const marker = uniq("rule-src");

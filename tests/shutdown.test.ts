@@ -229,3 +229,49 @@ test("makeShutdown bounds a server close that never calls back and still checkpo
   exit.mockRestore();
   err.mockRestore();
 });
+
+test("a slow pre-close export does not stop the database from closing", async () => {
+  vi.useFakeTimers();
+  const exit = vi.spyOn(process, "exit").mockImplementation((() => undefined) as never);
+  const err = vi.spyOn(console, "error").mockImplementation(() => {});
+  const serverClose = vi.fn((cb: () => void) => cb());
+  const onBeforeClose = vi.fn(() => new Promise<void>(() => {})); // export never finishes
+  const closeDb = vi.fn(async () => {});
+  const shutdown = makeShutdown({ close: serverClose } as never, closeDb, onBeforeClose);
+
+  const p = shutdown("SIGTERM");
+  await vi.advanceTimersByTimeAsync(20000);
+  await p;
+
+  expect(onBeforeClose).toHaveBeenCalledTimes(1);
+  expect(closeDb).toHaveBeenCalledTimes(1);
+  expect(exit).toHaveBeenCalledWith(0);
+  expect(err).toHaveBeenCalledWith(expect.stringContaining("pre-close export exceeded"));
+
+  vi.useRealTimers();
+  exit.mockRestore();
+  err.mockRestore();
+});
+
+test("a pre-close export that fails after its deadline is absorbed", async () => {
+  vi.useFakeTimers();
+  const exit = vi.spyOn(process, "exit").mockImplementation((() => undefined) as never);
+  const err = vi.spyOn(console, "error").mockImplementation(() => {});
+  const serverClose = vi.fn((cb: () => void) => cb());
+  // dump keeps reading after the deadline, then rejects once closeDb has closed the db
+  const onBeforeClose = vi.fn(() => new Promise<void>((_, rej) => setTimeout(() => rej(new Error("db closed")), 25000)));
+  const closeDb = vi.fn(async () => {});
+  const shutdown = makeShutdown({ close: serverClose } as never, closeDb, onBeforeClose);
+
+  const p = shutdown("SIGTERM");
+  await vi.advanceTimersByTimeAsync(20000);
+  await p;
+  await vi.advanceTimersByTimeAsync(5000); // late rejection fires here
+
+  expect(closeDb).toHaveBeenCalledTimes(1);
+  expect(exit).toHaveBeenCalledWith(0);
+
+  vi.useRealTimers();
+  exit.mockRestore();
+  err.mockRestore();
+});

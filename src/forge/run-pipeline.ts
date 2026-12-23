@@ -245,9 +245,10 @@ export async function pipeline(
   // Only admin comments are operator scope (amendments). Other authors' comments
   // (members, synced tracker comments) reach the planner as fenced context only.
   const humanComments = recentComments.filter(c => c.kind === "comment");
+  // One budget shared by both groups: admin comments take it first, other authors get what is left.
+  let budget = CHANGE_REQUEST_BUDGET;
   const takeNewest = (texts: string[]) => {
     const kept: string[] = [];
-    let budget = CHANGE_REQUEST_BUDGET;
     for (const t of [...texts].reverse()) {
       if (t.length > budget) break;
       kept.push(t);

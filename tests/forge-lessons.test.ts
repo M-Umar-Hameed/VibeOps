@@ -7,10 +7,12 @@ import { execFileSync } from "node:child_process";
 import { getLessons, setLessons, getCandidates, promoteCandidate, rejectCandidate, lessonsClause, harvestLessons, getLessonsEndpointStatus, resetLessonsEndpointStatus, LESSONS_CAP, capLessons } from "../src/forge/lessons.js";
 import { NotFoundError, ConflictError } from "../src/services/errors.js";
 import { startPipeline, awaitRun } from "../src/forge/runs.js";
-import { createActor } from "../src/services/actors.js";
+import { createActor, listActors } from "../src/services/actors.js";
 import { createProject } from "../src/services/projects.js";
 import { createTicket } from "../src/services/tickets.js";
-import { saveNote } from "../src/services/notes.js";
+import { saveNote, listNotes } from "../src/services/notes.js";
+import { addComment } from "../src/services/comments.js";
+import { settle, type Run } from "../src/forge/run-state.js";
 import { randomUUID } from "node:crypto";
 import type { RelayConfig } from "../src/relay/config.js";
 import { UNTRUSTED_CLAUSE } from "../src/relay/prompts.js";
@@ -349,6 +351,52 @@ describe("harvestLessons", () => {
   });
 });
 
+describe("harvestRunLessons", () => {
+  it("harvested lessons are written by an admin even when the first actor is a member", async () => {
+    const cfgPath = join(tmpdir(), `relay-cfg-${Date.now()}-${randomUUID().slice(0, 6)}.json`);
+    writeFileSync(cfgPath, JSON.stringify({
+      workdir: ".",
+      agents: {
+        agy: {
+          cmd: ["agy", "-p", "--model", "{model}", "{prompt}"],
+          roles: ["plan"],
+          models: [{ name: "gemini-4-hydrogen-low", tier: "free", quality: 2 }],
+        },
+      },
+    }));
+    const prevCfg = process.env.VIBEOPS_RELAY_CONFIG;
+    process.env.VIBEOPS_RELAY_CONFIG = cfgPath;
+
+    const { actor: member } = await createActor({ name: uniq("lessons-member"), kind: "human" });
+    const { actor: admin } = await createActor({ name: uniq("lessons-admin"), kind: "human", role: "admin" });
+    const project = await mkProject();
+    const ticket = await createTicket(admin.id, { projectId: project.id, title: "Harvest by admin" });
+    await addComment(admin.id, ticket.id, "VERDICT: FAIL\nCritical: missing export", "review");
+    const uniqueLesson = `Always export ${uniq("lesson")}`;
+    runAgentStub.fn = async () => ({ ok: true, output: `RULE: ${uniqueLesson}` });
+    try {
+      settle({
+        id: randomUUID(), ticketId: ticket.id, stage: "review", status: "rejected",
+        agents: { plan: "agy", work: "agy", review: "agy" }, startedAt: new Date().toISOString(),
+        logPath: join(tmpdir(), `run-${randomUUID()}.log`), runToken: randomUUID(),
+      } as unknown as Run, "rejected");
+      await vi.waitFor(async () => {
+        expect((await getCandidates(project.id)).some((c) => c.includes(uniqueLesson))).toBe(true);
+      });
+      // The first admin in the shared DB may be an earlier test's admin, so check the role, not the id.
+      const [note] = await listNotes({ scope: "project", refId: project.id, title: "prompt-lessons-candidates" });
+      const author = (await listActors()).find((a) => a.id === note.actorId);
+      expect(author?.role).toBe("admin");
+      expect(note.actorId).not.toBe(member.id);
+    } finally {
+      runAgentStub.fn = undefined;
+      if (prevCfg === undefined) delete process.env.VIBEOPS_RELAY_CONFIG;
+      else process.env.VIBEOPS_RELAY_CONFIG = prevCfg;
+      try { unlinkSync(cfgPath); } catch {}
+    }
+  });
+});
+
 describe("harvestLessons endpoint status", () => {
   let cfgPath = "";
   const prevCfg = process.env.VIBEOPS_RELAY_CONFIG;
@@ -539,7 +587,7 @@ describe("harvestLessons endpoint status", () => {
       hookExistedDuringCall = existsSync(join(cwd, ".agents", "hooks.json"));
       return { ok: true, output: "RULE: Always validate inputs" };
     };
-    const { actor } = await createActor({ name: uniq("lessons-actor"), kind: "human", role: "admin" });
+    const { actor } = await createActor({ name: uniq("lessons-actor"), kind: "human" });
     const project = await mkProject();
     await harvestLessons(actor.id, {
       projectId: project.id,

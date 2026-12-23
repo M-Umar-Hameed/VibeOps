@@ -1,5 +1,5 @@
 import { runDoctor, type ProbeStatus } from "../src/relay/doctor.js";
-import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
+import { describe, it as vitestIt, expect, beforeEach, afterEach, vi } from "vitest";
 import { mkdtempSync, writeFileSync, existsSync, rmSync, mkdirSync, readFileSync, realpathSync, utimesSync } from "node:fs";
 import { tmpdir, homedir } from "node:os";
 import { dirname, join, basename } from "node:path";
@@ -53,6 +53,13 @@ import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { buildServer } from "../src/mcp/server.js";
 
 process.env.EMBED_PROVIDER = "fake";
+vi.setConfig({ testTimeout: 60_000 }); // hundreds of process starts; a loaded machine needs longer than the default
+
+// This file needs about 17 minutes. FORGE_RUNS_SHARD=2/4 runs every fourth test, starting with the second.
+const [shard, shards] = (process.env.FORGE_RUNS_SHARD ?? "1/1").split("/").map(Number);
+if (!(shard >= 1 && shard <= shards)) throw new Error("FORGE_RUNS_SHARD must look like 2/4");
+let testIndex = 0;
+const it = ((...args: Parameters<typeof vitestIt>) => (testIndex++ % shards === shard - 1 ? vitestIt : vitestIt.skip)(...args)) as typeof vitestIt;
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const FAKE_AGENT = join(__dirname, "fixtures", "fake-agent.mjs");
@@ -160,7 +167,7 @@ function setScript(script: string, write?: boolean): void {
   else delete process.env.FAKE_WRITE;
 }
 
-async function waitForStage(runId: string, stage: string, timeoutMs = 5000): Promise<void> {
+async function waitForStage(runId: string, stage: string, timeoutMs = 20_000): Promise<void> {
   const start = Date.now();
   while (Date.now() - start < timeoutMs) {
     if (getRunOutput(runId, 0)?.stage === stage) return;
@@ -172,7 +179,7 @@ async function waitForStage(runId: string, stage: string, timeoutMs = 5000): Pro
 // waitForStage flips when the work agent is spawned, which on a loaded runner is
 // BEFORE the fixture writes its partial file. Poll the file so a stop can't land
 // on a still-clean tree. Bounded; no sleeps.
-async function waitForFile(path: string, timeoutMs = 5000): Promise<void> {
+async function waitForFile(path: string, timeoutMs = 20_000): Promise<void> {
   const start = Date.now();
   while (Date.now() - start < timeoutMs) {
     if (existsSync(path)) return;
@@ -372,7 +379,7 @@ describe("forge run manager", () => {
     expect((frames[settledIdx].data as { status?: string }).status).toBe("passed");
     // Build item 3: updateTicket emits ticket.changed on the same bus.
     expect(frames.some((f) => f.event === "ticket.changed")).toBe(true);
-  }, 30_000);
+  });
 
   it("FAIL verdict settles rejected, bounces to planned, sandbox kept", async () => {
     const { actorId, ticket } = await seedTicket("Fail path");
@@ -539,7 +546,7 @@ describe("forge run manager", () => {
       expect(persisted.cause).toBe("stopped");
       expect((await getTicket(ticket.id)).status).toBe("planned");
     });
-  }, 15_000);
+  });
 
   it("all checks timed out with reviewer PASS settles failed with cause check_timeout", async () => {
     const spy = vi.spyOn(checksMod, "runChecks").mockImplementation(async (cmds) => cmds.map((command) => ({ command, code: 124, timedOut: true, tail: "[forge: check timed out after 60s]" })));
@@ -845,7 +852,7 @@ describe("forge run manager", () => {
     })).rejects.toThrow(ConflictError);
 
     await awaitRun(runId);
-  }, 15_000);
+  });
 
   it("planned ticket skips the plan stage", async () => {
     const { actorId, ticket } = await seedTicket("Skip plan path");
@@ -1202,7 +1209,7 @@ describe("forge run manager", () => {
     expect((await getTicket(ticket.id)).status).toBe("planned");
     const summary = listRuns().find((r) => r.id === runId);
     expect(summary?.finishedAt).toBeTruthy();
-  }, 15_000);
+  });
 
   it("stop preserves uncommitted work as a WIP commit, note in report", async () => {
     const { actorId, ticket } = await seedTicket("Stop saves WIP path");
@@ -1225,7 +1232,7 @@ describe("forge run manager", () => {
 
     const report = [...(await listComments(ticket.id))].reverse().find((c) => c.kind === "report");
     expect(report?.body).toContain("uncommitted work was saved to the sandbox branch as a WIP commit");
-  }, 15_000);
+  });
 
   it("work stage editing a protected path records a durable violation without forcing the verdict", async () => {
     const { actorId, ticket } = await seedTicket("Protected path violation");
@@ -1658,7 +1665,7 @@ describe("forge run manager", () => {
       for (;;) {
         [row] = await db.select().from(forgeRuns).where(eq(forgeRuns.id, runId));
         if (row && row.pid != null) break;
-        if (Date.now() - start > 5000) throw new Error("timed out waiting for a persisted pid");
+        if (Date.now() - start > 20_000) throw new Error("timed out waiting for a persisted pid");
         await new Promise((r) => setTimeout(r, 20));
       }
       expect(typeof row.pid).toBe("number");
@@ -1669,7 +1676,7 @@ describe("forge run manager", () => {
       await stopRun(runId);
       await awaitRun(runId);
     }
-  }, 15000);
+  });
 
   it("clears pid on settle but keeps logPath and runToken", async () => {
     const { actorId, ticket } = await seedTicket("Identity settled");
@@ -1767,7 +1774,7 @@ it("hasActiveRun is true mid-run and false after settle", async () => {
   await stopRun(runId);
   await awaitRun(runId);
   expect(await hasActiveRun(ticket.id)).toBe(false);
-}, 15_000);
+});
 
 describe("model verification", () => {
   it("warns when the agent reports a different model than requested", async () => {
@@ -1884,7 +1891,7 @@ it("exceeding configured cap rejects with ConflictError naming active runs", asy
       await awaitRun(runId);
     }
   });
-}, 15_000);
+});
 
 describe("concurrency integration", () => {
   it("two concurrent pipelines produce their own correct diffs with no cross-contamination", async () => {
@@ -2001,7 +2008,7 @@ const file2 = "run2-output.txt";
     expect(output?.status).toBe("passed");
     expect(output?.chunk).not.toContain("DEPS-LEAK");
     expect(existsSync(join(workdir, "node_modules", ".vite", "vitest", "results.json"))).toBe(true);
-  }, 20_000);
+  });
 
   it("write to node_modules/<package>/index.js during work still fails the run", async () => {
     seedPkgs(join(workdir, "node_modules"));
@@ -2026,7 +2033,7 @@ const file2 = "run2-output.txt";
     expect(output?.chunk).toContain("DEPS-LEAK");
     expect(output?.chunk).toContain("some-pkg");
     expect(output?.chunk).not.toContain(".vite");
-  }, 20_000);
+  });
 
   it("deps leak in app/node_modules without frontendDeps prints the setting hint", async () => {
     seedPkgs(join(workdir, "app", "node_modules"));
@@ -2128,7 +2135,7 @@ const file2 = "run2-output.txt";
     });
     // the work-stage edits survive as a commit on the sandbox branch
     expect(await hasCommitsToPromote(workdir, ticket.id)).toBe(true);
-  }, 20_000);
+  });
 
   it("empty base node_modules at work start fails with deps_missing", async () => {
     mkdirSync(join(workdir, "node_modules"), { recursive: true });
@@ -2163,7 +2170,7 @@ const file2 = "run2-output.txt";
     expect(existsSync(join(workdir, "node_modules", "LEAK.txt"))).toBe(false); // reverted
     // the work-stage edits survive as a commit on the sandbox branch
     expect(await hasCommitsToPromote(workdir, ticket.id)).toBe(true);
-  }, 20_000);
+  });
 
   it("promote conflict end-to-end: second promote fails, names file, sandbox intact", async () => {
     const { actorId: a1, ticket: t1 } = await seedTicket("Promote conflict 1");
@@ -2465,8 +2472,9 @@ const file2 = "run2-output.txt";
       },
     });
 
+    const release = join(counterDir, "release-checks");
     await withSettings({
-      "forge.checks": JSON.stringify([`node "${join(__dirname, "fixtures", "check-slow.mjs")}"`]),
+      "forge.checks": JSON.stringify([`node "${join(__dirname, "fixtures", "check-slow.mjs")}" "${release}"`]),
       "forge.maxConcurrentChecks": "1"
     }, async () => {
       const origLogRead = logSizeReader.read;
@@ -2495,9 +2503,14 @@ const file2 = "run2-output.txt";
         }
         expect(waiter).not.toBe("");
 
-        await sweepStalledRuns(Date.now(), 1000);
+        // The other run holds the slot until the release file exists. The window reaches back to the
+        // first sweep, so one sign of life since then is enough, however slow the machine is.
+        const firstSweep = Date.now();
+        await sweepStalledRuns(firstSweep, 1000);
         await new Promise((r) => setTimeout(r, 1200));
-        const killed = await sweepStalledRuns(Date.now(), 1000);
+        const now = Date.now();
+        const killed = await sweepStalledRuns(now, now - firstSweep - 1);
+        writeFileSync(release, "");
         expect(killed).not.toContain(waiter);
 
         await Promise.all([awaitRun(r1.runId), awaitRun(r2.runId)]);
@@ -2513,7 +2526,7 @@ const file2 = "run2-output.txt";
         treeCpuReader.read = origCpuRead;
       }
     });
-  }, 30_000);
+  });
 
   it("path-scoped check skipped when no changed path matches", async () => {
     const { actorId, ticket } = await seedTicket("Scoped check skip");
@@ -2560,7 +2573,7 @@ describe("forge emits run lifecycle events", () => {
     } finally {
       events.off("event", onEvent);
     }
-  }, 30_000);
+  });
 });
 
 describe("read-only stage views", () => {

@@ -344,7 +344,7 @@ describe("forge SLM step-by-step runner", () => {
       );
       expect(commitSubjects).toContain("(step 1/3)");
     });
-  }, 20_000);
+  });
 
   it("finishes all steps within forge.slmStepTimeoutMs exactly as today", async () => {
     await withSetting("forge.slmStepTimeoutMs", "600000", async () => {

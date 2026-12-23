@@ -1,5 +1,5 @@
 import { execFileSync, spawnSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { afterAll, beforeAll, expect, test } from "vitest";
@@ -71,6 +71,44 @@ test("a failed lane fails the check and prints last", () => {
 
     rmSync(join(repo, "tests/a.test.ts"));
     expect(run().status).toBe(0);
+  } finally {
+    rmSync(repo, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
+  }
+});
+
+test("files that failed run once more, alone, and only then decide", () => {
+  const repo = mkdtempSync(join(tmpdir(), "forge-changed-rerun-"));
+  const git = (...a: string[]) => execFileSync("git", ["-c", "user.email=t@t", "-c", "user.name=t", ...a], { cwd: repo });
+  try {
+    mkdirSync(join(repo, "scripts"));
+    mkdirSync(join(repo, "tests"));
+    // Prints a coloured vitest failure for a.test.ts as long as the file "times" has fewer lines than FAILS.
+    writeFileSync(join(repo, "scripts/test-lane.mjs"), `
+import { appendFileSync, readFileSync } from "node:fs";
+const files = process.argv.slice(2);
+appendFileSync("times", files.join(" ") + "\\n");
+const runs = readFileSync("times", "utf8").split("\\n").filter((l) => l.includes("a.test.ts")).length;
+if (files.includes("tests/a.test.ts") && runs <= Number(process.env.FAILS)) { console.log("\\x1b[31m FAIL \\x1b[39m |main|  tests/a.test.ts > slow one"); process.exit(1); }
+`);
+    git("init", "-q", "-b", "master");
+    git("add", "-A");
+    git("commit", "-q", "-m", "base");
+    for (const f of ["a", "b", "c", "d", "e", "f", "g"]) writeFileSync(join(repo, `tests/${f}.test.ts`), "");
+    const run = (fails: string) => {
+      rmSync(join(repo, "times"), { force: true });
+      const r = spawnSync(process.execPath, [resolve("scripts/forge-changed-tests.mjs"), "master"], { cwd: repo, encoding: "utf8", env: { ...process.env, FAILS: fails } });
+      return { ...r, last: readFileSync(join(repo, "times"), "utf8").trim().split("\n").pop(), lanes: readFileSync(join(repo, "times"), "utf8").trim().split("\n").length };
+    };
+
+    const once = run("1");
+    expect(once.status).toBe(0);
+    expect(once.last).toBe("tests/a.test.ts"); // lane 1 had a and g, the rerun has only a
+    expect(once.lanes).toBe(7);
+    expect(once.stdout).toContain("run again alone: tests/a.test.ts");
+
+    const twice = run("2");
+    expect(twice.status).toBe(1);
+    expect(twice.lanes).toBe(7);
   } finally {
     rmSync(repo, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
   }

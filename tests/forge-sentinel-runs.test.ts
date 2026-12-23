@@ -91,7 +91,7 @@ describe("forge sandbox-escape sentinel (integration through runs.ts)", () => {
     });
 
     expect(readFileSync(installed, "utf-8")).toBe("GOOD SERVER PAYLOAD\n"); // reverted
-  }, 20_000);
+  });
 
   it("a clean work stage that does not escape passes untouched", async () => {
     const { actorId, ticket } = await seedTicket("sentinel clean");
@@ -112,7 +112,7 @@ describe("forge sandbox-escape sentinel (integration through runs.ts)", () => {
       expect(out?.chunk ?? "").not.toContain("SANDBOX-ESCAPE");
     });
     expect(readFileSync(installed, "utf-8")).toBe("GOOD SERVER PAYLOAD\n");
-  }, 20_000);
+  });
 
   it("a work stage overwriting relay.json is reverted, surfaced, and fails the run", async () => {
     const { actorId, ticket } = await seedTicket("sentinel relay.json");
@@ -135,5 +135,5 @@ describe("forge sandbox-escape sentinel (integration through runs.ts)", () => {
     });
 
     expect(readFileSync(relay, "utf-8")).toBe("GOOD RELAY CONFIG\n"); // reverted
-  }, 20_000);
+  });
 });

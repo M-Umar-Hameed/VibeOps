@@ -161,4 +161,19 @@ describe("notes workspace", () => {
     await deleteNote(admin.id, autoNote.id, 2);
     await expect(getNote(ownerNote.id)).rejects.toBeInstanceOf(NotFoundError);
   });
+
+  it("a human member can still update, replace and delete the note they wrote", async () => {
+    const { actor: member } = await createActor({ name: uniq(), kind: "human" });
+    const note = await saveNote(member.id, { body: uniq(), scope: "global" }, emb);
+    expect(note.provenance).toBe("owner");
+
+    const updated = await updateNote(member.id, note.id, 1, { body: uniq() }, emb);
+    expect(updated.version).toBe(2);
+
+    const replacement = await saveNote(member.id, { body: uniq(), scope: "global", supersedesId: note.id }, emb);
+    expect((await getNote(note.id)).status).toBe("superseded");
+
+    await deleteNote(member.id, replacement.id, 1);
+    await expect(getNote(replacement.id)).rejects.toBeInstanceOf(NotFoundError);
+  });
 });

@@ -23,9 +23,9 @@ function assertNoteSize(body: unknown, title: unknown): void {
   if (typeof title === "string" && title.length > NOTE_TITLE_MAX) throw new ValidationError(`title exceeds ${NOTE_TITLE_MAX} characters`);
 }
 
-// Only an admin may change or remove an owner-written note; members save a new one instead.
+// An owner-written note may be changed by its author or an admin; other members save a new note instead.
 async function assertMayChange(tx: Executor, actorId: string, note: Note): Promise<void> {
-  if (note.provenance !== "owner") return;
+  if (note.provenance !== "owner" || note.actorId === actorId) return;
   const [actor] = await tx.select({ role: actors.role }).from(actors).where(eq(actors.id, actorId)).limit(1);
   if (actor?.role !== "admin") throw new ForbiddenError("only the owner can change this note; save a new note instead");
 }

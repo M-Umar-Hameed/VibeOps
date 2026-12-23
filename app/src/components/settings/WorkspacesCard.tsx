@@ -58,6 +58,7 @@ export function ProjectWorkspaceRow({ project }: { project: Project }) {
     },
     onSettled: () => {
       queryClient.invalidateQueries({ queryKey: ["jobs"] });
+      queryClient.invalidateQueries({ queryKey: ["knowledge", "sources"] });
     },
   });
 

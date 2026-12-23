@@ -559,12 +559,13 @@ export function termQuery(query: string): string | null {
     .filter((w) => /[\p{L}\p{N}]/u.test(w) && !STOP_WORDS.has(w.toLowerCase()));
   const ids = words.filter((w) => /[a-z0-9][A-Z]/.test(w)
     || (/\p{L}/u.test(w) && (/[^._/]{2}[._/][^._/]{2}/.test(w) || (w.length >= 6 && /\d/.test(w)))));
-  const terms = (ids.length ? ids.slice(0, 8) : words.slice(0, 16)).map((w) => {
+  // Two spellings of one name are one term; twice, it would reach the cap at half the matches.
+  const terms = [...new Set((ids.length ? ids : words).map((w) => {
     // Only ASCII is lowercased here; to_tsquery folds the rest the same way the index does.
     const parts = w.replace(/([a-z0-9])([A-Z])/g, "$1 $2").replace(/[^\p{L}\p{M}\p{N}]+/gu, " ").trim()
       .replace(/[A-Z]+/g, (s) => s.toLowerCase()).split(" ");
     return `(${parts.join(" <-> ")})`;
-  });
+  }))].slice(0, ids.length ? 8 : 16);
   return terms.length ? terms.join(ids.length ? " | " : " & ") : null;
 }
 

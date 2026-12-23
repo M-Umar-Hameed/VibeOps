@@ -27,7 +27,7 @@ vi.mock("../context/project.js", () => ({
   useProject: () => ({ projects: [], activeProjectId: mockProjectId, setActiveProject: () => {}, refreshProjects: async () => {} }),
 }));
 
-import { KnowledgeScreen } from "./knowledge.js";
+import { KnowledgeScreen, sourceName } from "./knowledge.js";
 const wrap = (ui: any) => <QueryClientProvider client={new QueryClient()}>{ui}</QueryClientProvider>;
 
 const note = { id: "n1", actorId: "a1", body: "First line\nmore body", title: null, scope: "global", refId: null, indexed: true, version: 1, deletedAt: null, createdAt: "2026-01-01" };
@@ -828,4 +828,13 @@ test("the source panel takes the focus and gives it back", async () => {
   await waitFor(() => expect(document.activeElement).toBe(screen.getByRole("heading", { name: "near.md" })));
   fireEvent.click(within(screen.getByRole("heading", { name: "near.md" }).parentElement!.parentElement!).getByRole("button", { name: "Close" }));
   await waitFor(() => expect(document.activeElement).toBe(opener));
+});
+
+test.each([
+  ["rollout-2026-12-01T10-00-00-0f5c1ab2-1111-4222-8333-444455556666", "0f5c1ab2"],
+  ["claude-mem#1234", "1234"],
+  ["brain/77aa88bb-1111-4222-8333-444455556666/plan.md", "77aa88bb"],
+  ["aaaaaaaa-1111-4222-8333-444455556666", "aaaaaaaa"],
+])("the name of session %s ends with %s", (ref, id) => {
+  expect(sourceName("session", ref, null, "2026-12-01T10:00:00Z").endsWith(` \u00b7 ${id}`)).toBe(true);
 });

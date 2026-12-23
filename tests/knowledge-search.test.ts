@@ -352,6 +352,7 @@ test("termQuery keeps identifiers, joins plain words and stays safe", () => {
   expect(termQuery("forge.checkTimeoutMs limit")).toBe("(forge <-> check <-> timeout <-> ms)");
   expect(termQuery("Why does the nightly backup fail?")).toBe("(nightly) & (backup) & (fail)");
   expect(termQuery("run42a or v1_2")).toBe("(run42a)");
+  expect(termQuery("getUserName get_user_name GetUserName")).toBe("(get <-> user <-> name)");
   expect(termQuery("e.g. the backup fails")).toBe("(backup) & (fails)");
   expect(termQuery("i.e. etc. vs backup")).toBe("(backup)");
   expect(termQuery("upgrade to 2.0 broke login")).toBe("(upgrade) & (2 <-> 0) & (broke) & (login)");

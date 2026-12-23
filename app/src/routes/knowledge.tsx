@@ -75,10 +75,11 @@ export type SearchHit = { kind: string; ref: string; score: number; exact?: bool
 export const matchText = (h: { score: number; exact?: boolean }) => (h.exact ? "exact words" : scorePct(h.score));
 export type SearchRow = { id: string; createdAt: string; caller: string; projectName: string | null; hitCount: number; topScore: number | null; hits: SearchHit[] | null };
 
-const sourceName = (kind: string, ref: string, title: string | null, createdAt: string) => {
+export const sourceName = (kind: string, ref: string, title: string | null, createdAt: string) => {
   const name = hitTitle({ sourceKind: kind, sourceRef: ref, content: title ?? "", createdAt });
-  // Sessions and chats of one day share a title; a chat ref starts with its project id.
-  return kind === "session" || kind === "chat" ? `${name} \u00b7 ${ref.replace(/^[0-9a-f-]{36}:/, "").slice(0, 8)}` : name;
+  // Sessions and chats of one day share a title; the first 8 characters behind the fixed start of the ref differ.
+  const id = ref.replace(/^([0-9a-f-]{36}:|rollout-[\dT-]{19}-|claude-mem#|(brain|conversations)\/)/, "").slice(0, 8);
+  return kind === "session" || kind === "chat" ? `${name} \u00b7 ${id}` : name;
 };
 
 // The most rows /knowledge/sources returns.

@@ -748,16 +748,75 @@ function dbRule(k: K): Verdict | undefined {
 
 const NET = new Set(["curl", "wget", "http", "https", "xh", "nc", "ncat", "netcat", "socat", "telnet", "ftp", "sftp", "tftp", "invoke-webrequest", "iwr", "invoke-restmethod", "irm", "start-bitstransfer"]);
 const HOSTARG = new Set(["nc", "ncat", "netcat", "telnet", "ftp", "sftp", "tftp"]);
+const HTTPC = new Set(["curl", "wget", "http", "https", "xh", "invoke-webrequest", "iwr", "invoke-restmethod", "irm", "start-bitstransfer"]);
+const PSC = new Set(["invoke-webrequest", "iwr", "invoke-restmethod", "irm", "start-bitstransfer"]);
+const HTTP_VALS = ["-o", "--output", "--auth", "-A", "--session"];
+const VALS: Record<string, string[]> = {
+  curl: ["-o", "-H", "-d", "-X", "-A", "-e", "-u", "-b", "-c", "-F", "-T", "-m", "-w", "-K", "--output", "--header", "--data", "--data-raw", "--data-binary", "--data-urlencode", "--request", "--user-agent", "--referer", "--user", "--cookie", "--cookie-jar", "--form", "--upload-file", "--max-time", "--write-out", "--config", "--json"],
+  wget: ["-O", "-o", "-P", "-U", "-e", "-t", "-T", "-i", "--header", "--user-agent", "--post-data", "--post-file", "--output-document", "--directory-prefix"],
+  http: HTTP_VALS, https: HTTP_VALS, xh: HTTP_VALS,
+};
+const PS_VALS = ["-outfile", "-headers", "-body", "-method", "-contenttype", "-useragent", "-infile", "-credential", "-timeoutsec", "-destination", "-source"];
+const FILE_EXT = /\.(json|txt|html|sh|zip|tar|gz|log|md|js|ts)$/i;
+
+// A schemeless word that names a host: dotted name, IPv4 or [IPv6], optional :port and /path tail.
+function bareHost(x: string): string | undefined {
+  const m = /^(?:[^@/\s]+@)?(\[[0-9a-f:]+\]|\d{1,3}(?:\.\d{1,3}){3}|(?:[a-z0-9-]+\.)+[a-z0-9-]+\.?)(:\d+)?([/?#]\S*)?$/i.exec(x);
+  if (!m || (!m[2] && !m[3] && FILE_EXT.test(m[1]))) return;
+  return m[1].toLowerCase();
+}
+
+// Option token -> [name, glued value]. Long: --x=v. PowerShell: -x:v. Short: -Xv only when -X takes a value.
+function optParts(t: string, ps: boolean, vals: string[]): [string, string | undefined] {
+  if (ps) {
+    const c = t.indexOf(":");
+    return c > 0 ? [t.slice(0, c).toLowerCase(), t.slice(c + 1)] : [t.toLowerCase(), undefined];
+  }
+  if (t.startsWith("--")) {
+    const e = t.indexOf("=");
+    return e > 0 ? [t.slice(0, e), t.slice(e + 1)] : [t, undefined];
+  }
+  return t.length > 2 && vals.includes(t.slice(0, 2)) ? [t.slice(0, 2), t.slice(2)] : [t, undefined];
+}
+
+// Hosts named by positional words and glued option values of an HTTP client. Value-taking options consume their value.
+function httpHosts(name: string, args: Word[]): string[] {
+  const ps = PSC.has(name);
+  const vals = ps ? PS_VALS : VALS[name];
+  const out: string[] = [];
+  let dd = false;
+  for (let i = 0; i < args.length; i++) {
+    const t = args[i].text;
+    if (dd || t[0] !== "-") out.push(t);
+    else if (t === "--") dd = true;
+    else {
+      const [o, glued] = optParts(t, ps, vals);
+      if (vals.includes(o)) {
+        if (glued === undefined) i++;
+      } else if (glued !== undefined) out.push(glued);
+    }
+  }
+  return out.map(bareHost).filter((h): h is string => h !== undefined);
+}
 
 function egressRule(k: K): Verdict | undefined {
   const { name, a } = k;
   if (!NET.has(name)) return;
   const hosts = urlHosts(a);
+  if (HTTPC.has(name)) hosts.push(...httpHosts(name, k.args));
   if (HOSTARG.has(name)) {
     const h = nonOpt(k.args)[0];
     if (h) hosts.push(hostOf(h.text));
   }
   if (name === "socat") for (const x of a) { const m = /^(?:tcp|udp|ssl|openssl)[a-z0-9-]*:([^:]+)/i.exec(x); if (m) hosts.push(m[1].toLowerCase()); }
+  if (name === "curl") {
+    const i = k.args.findIndex((x) => /^(-K|--config)(=|$)|^-K./.test(x.text));
+    if (i >= 0) {
+      const t = k.args[i].text;
+      const v = /^(-K|--config)$/.test(t) ? k.args[i + 1] : { ...k.args[i], text: t.replace(/^(-K|--config)=?/, "") };
+      if (!v || v.dynamic || v.text === "" || v.text === "-" || v.text === "/dev/stdin" || /:\/\//.test(v.text) || bareHost(v.text)) return d(k, "egress", "curl config file hides the target host");
+    }
+  }
   const bad = hosts.find((h) => !okHost(h, k.c));
   if (bad) return d(k, "egress", `network access to non-allowed host ${bad}`);
   const upload = a.some((x, i) =>

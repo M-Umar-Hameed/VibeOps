@@ -29,7 +29,10 @@ test.skipIf(EMBEDDED)("forge gap columns and tickets.source_key exist", async ()
   expect(srcIdx).toMatch(/\(project_id, source_key\)/);
 });
 
-test("forge_queue is gone from the schema and dropped by migration 0030", () => {
+test("schema does not export forgeQueue", () => {
   expect("forgeQueue" in schema).toBe(false);
+});
+
+test("migration 0030 drops the forge_queue table", () => {
   expect(readFileSync("drizzle/0030_drop_forge_queue.sql", "utf-8")).toMatch(/DROP TABLE IF EXISTS "forge_queue"/);
 });

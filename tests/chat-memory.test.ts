@@ -8,6 +8,7 @@ import { buildChatTools } from "../src/chat/tools.js";
 import { db } from "../src/db/client.js";
 import { notes } from "../src/db/schema.js";
 import { eq } from "drizzle-orm";
+import { z } from "zod";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { buildServer } from "../src/mcp/server.js";
@@ -69,6 +70,17 @@ describe("explicit memory tools", () => {
     await (tools.find((t) => t.name === "save_rule") as any).handler({ text: marker, domain: "ops" }, {});
     const [row] = await db.select().from(notes).where(eq(notes.body, marker));
     expect(row.scope).toBe("global");
+  });
+
+  it("chat save_rule accepts no domain", async () => {
+    const { actor } = await createActor({ name: uniq("rule-nodom"), kind: "human" });
+    const rule = buildChatTools(actor, []).find((t) => t.name === "save_rule") as any;
+    const marker = uniq("nodomain-rule");
+    expect(z.object(rule.inputSchema).safeParse({ text: marker }).success).toBe(true);
+    await rule.handler({ text: marker }, {});
+    const [row] = await db.select().from(notes).where(eq(notes.body, marker));
+    expect(row.kind).toBe("rule");
+    expect(row.domain).toBeNull();
   });
 
   it("the MCP server exposes the same tools", async () => {

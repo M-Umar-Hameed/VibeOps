@@ -111,12 +111,12 @@ export function buildChatTools(actor: Actor, calls: ToolCall[], projectId?: stri
     tool(
       "save_rule",
       "Record a standing rule for a domain (e.g. 'payments'); it fires in every future turn whose project or #domain matches. Scope defaults to this session's project. Only for choices or constraints the owner stated. Never record a tool limitation, a failure, a missing permission, or your own inability - those are transient.",
-      { text: z.string(), domain: z.string() },
+      { text: z.string(), domain: z.string().optional() },
       async ({ text: body, domain }) => {
         const scope = projectId ? "project" : "global";
         const n = await saveNote(actor.id, { body, domain, kind: "rule", scope, refId: projectId });
         rec("save_rule", { text: body, domain }, `saved ${n.id.slice(0, 8)}`);
-        return text(`rule saved (${scope}, domain ${n.domain})`);
+        return text(`rule saved (${scope}${n.domain ? `, domain ${n.domain}` : ""})`);
       },
     ),
     tool(

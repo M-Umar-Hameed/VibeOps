@@ -49,7 +49,7 @@ export function ListScreen() {
           <select 
             className="w-full bg-surface-container-highest border border-white/10 rounded px-3 py-1.5 pr-8 text-xs text-on-surface appearance-none outline-none focus-visible:ring-1 focus-visible:ring-primary-fixed-dim cursor-pointer focus:border-primary-fixed-dim disabled:opacity-50 disabled:cursor-not-allowed" 
             value={activeProjectId ?? projectId} 
-            onChange={(e) => setProjectId(e.target.value)}
+            aria-label="Project" onChange={(e) => setProjectId(e.target.value)}
             disabled={!!activeProjectId}
           >
             <option value="">All Projects</option>
@@ -58,14 +58,14 @@ export function ListScreen() {
           <span className="absolute right-2 top-1/2 -translate-y-1/2 material-symbols-outlined text-sm opacity-50 pointer-events-none">expand_more</span>
         </div>
         <div className="relative w-full sm:w-auto">
-          <select className="w-full bg-surface-container-highest border border-white/10 rounded px-3 py-1.5 pr-8 text-xs text-on-surface appearance-none outline-none focus-visible:ring-1 focus-visible:ring-primary-fixed-dim cursor-pointer focus:border-primary-fixed-dim" value={status} onChange={(e) => setStatus(e.target.value)}>
+          <select className="w-full bg-surface-container-highest border border-white/10 rounded px-3 py-1.5 pr-8 text-xs text-on-surface appearance-none outline-none focus-visible:ring-1 focus-visible:ring-primary-fixed-dim cursor-pointer focus:border-primary-fixed-dim" value={status} aria-label="Status" onChange={(e) => setStatus(e.target.value)}>
             <option value="">Any Status</option><option value="open">Open</option><option value="in_progress">In Progress</option><option value="closed">Closed</option><option value="planned">Planned</option><option value="review">Review</option>
           </select>
           <span className="absolute right-2 top-1/2 -translate-y-1/2 material-symbols-outlined text-sm opacity-50 pointer-events-none">expand_more</span>
         </div>
         <input 
           className="bg-surface-container-highest border border-white/10 rounded px-3 py-1.5 text-xs text-on-surface placeholder-on-surface-variant/50 w-full sm:flex-1 sm:max-w-xs" 
-          placeholder="Filter active work orders..." 
+          aria-label="Filter active work orders" placeholder="Filter active work orders..." 
           value={q} 
           onChange={(e) => setQ(e.target.value)} 
         />
@@ -150,7 +150,7 @@ export function ListScreen() {
                     </div>
                   </td>
                   <td className="px-6 py-4">
-                    <span className="px-2 py-0.5 rounded text-[10px] font-code-label border border-primary-fixed-dim/50 bg-primary-fixed-dim/10 text-primary-fixed-dim uppercase">
+                    <span className="px-2 py-0.5 rounded text-[11px] font-code-label border border-primary-fixed-dim/50 bg-primary-fixed-dim/10 text-primary-fixed-dim uppercase">
                       {t.priority}
                     </span>
                   </td>
@@ -160,7 +160,7 @@ export function ListScreen() {
                       {t.activeRun && (
                         <span
                           data-testid="active-run-badge"
-                          className="px-2 py-0.5 rounded text-[10px] font-code-label border border-secondary/50 bg-secondary/10 text-secondary uppercase neon-pulse"
+                          className="px-2 py-0.5 rounded text-[11px] font-code-label border border-secondary/50 bg-secondary/10 text-secondary uppercase neon-pulse"
                         >
                           {t.activeRun.stage}
                         </span>
@@ -200,7 +200,7 @@ export function ListScreen() {
               <div className="w-2 h-2 rounded-full bg-secondary/40"></div>
               <div className="w-2 h-2 rounded-full bg-primary-fixed-dim/40"></div>
             </div>
-            <span className="font-code-label text-[10px] uppercase text-on-surface-variant/60">System_Log_v2.0.4</span>
+            <span className="font-code-label text-[11px] uppercase text-on-surface-variant/60">System_Log_v2.0.4</span>
             <span aria-hidden="true" className={`material-symbols-outlined text-base text-on-surface-variant ${logsOpen ? "rotate-180" : ""}`}>expand_more</span>
           </button>
           {logsOpen && (

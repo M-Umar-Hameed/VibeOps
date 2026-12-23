@@ -91,7 +91,7 @@ function parseCheckResult(raw: unknown): LocalCheckResult | null {
 function StatusPill({ ok }: { ok: boolean }) {
   return (
     <span
-      className={`text-[10px] font-code-label uppercase px-1.5 rounded ${
+      className={`text-[11px] font-code-label uppercase px-1.5 rounded ${
         ok ? "bg-green-500/20 text-green-400" : "bg-red-500/20 text-red-400"
       }`}
     >

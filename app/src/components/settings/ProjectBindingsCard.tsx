@@ -103,7 +103,7 @@ export function ProjectBindingsCard({
           <h3 className="font-headline-sm text-on-surface font-bold flex items-center gap-2">
             {title}
             {hasGlobalCredential && (
-              <span className="text-[10px] px-1.5 py-0.5 rounded bg-green-500/20 text-green-400 font-medium tracking-wide">
+              <span className="text-[11px] px-1.5 py-0.5 rounded bg-green-500/20 text-green-400 font-medium tracking-wide">
                 CONFIGURED
               </span>
             )}
@@ -137,19 +137,20 @@ export function ProjectBindingsCard({
         ) : (
           <form onSubmit={handleSave} className="flex flex-col flex-1 gap-4">
             <div>
-              <label className="text-xs font-code-sm text-on-surface-variant/70 mb-1 block">
+              <label htmlFor={bindingKey} className="text-xs font-code-sm text-on-surface-variant/70 mb-1 block">
                 {label}
               </label>
               <input 
                 type="text" 
                 className="w-full bg-surface-container-lowest/50 border border-white/10 rounded px-3 py-2 text-sm text-on-surface focus:border-primary outline-none focus-visible:ring-1 focus-visible:ring-primary-fixed-dim transition-colors"
+                id={bindingKey}
                 placeholder={placeholder}
                 value={value}
                 onChange={(e) => setValue(e.target.value)}
               />
             </div>
             
-            <p className="text-[10px] text-on-surface-variant/60 italic mt-auto">
+            <p className="text-[11px] text-on-surface-variant/60 italic mt-auto">
               Credentials are global — set them in All projects
             </p>
             

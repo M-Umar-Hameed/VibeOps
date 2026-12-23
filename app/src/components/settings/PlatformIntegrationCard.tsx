@@ -89,13 +89,14 @@ export function PlatformIntegrationCard({ id, title, subtitle, icon, borderColor
                 <label className="text-xs font-code-sm text-on-surface-variant/70 mb-1 block flex justify-between">
                   <span>{field.label}</span>
                   {field.link && (
-                    <a href={field.link.url} target="_blank" rel="noreferrer" className="text-primary hover:underline text-[10px]">
+                    <a href={field.link.url} target="_blank" rel="noreferrer" className="text-primary hover:underline text-[11px]">
                       {field.link.text} &rarr;
                     </a>
                   )}
                 </label>
-                <input 
-                  type={field.type || "text"} 
+                <input
+                  aria-label={field.label}
+                  type={field.type || "text"}
                   className="w-full bg-surface-container-lowest/50 border border-white/10 rounded px-3 py-2 text-sm text-on-surface focus:border-primary outline-none focus-visible:ring-1 focus-visible:ring-primary-fixed-dim transition-colors"
                   placeholder={field.placeholder}
                   value={values[field.key] || ""}

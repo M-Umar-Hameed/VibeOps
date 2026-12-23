@@ -137,9 +137,9 @@ function AccountRow({ lane, account: a, index, runsActive, onUp, onDown }: {
     <div className={`p-3 rounded border border-white/5 space-y-1 ${a.disabled ? "opacity-60" : ""}`}>
       <div className="flex items-center gap-2 flex-wrap">
         <span className="text-sm font-bold text-on-surface">{a.label || a.id}</span>
-        <span className="text-[10px] font-code-label uppercase text-primary">{index === 0 ? "Primary" : `Backup ${index}`}</span>
-        <span className={`text-[10px] font-code-label uppercase px-1.5 rounded ${pill}`}>{login}</span>
-        {a.disabled && <span className="text-[10px] font-code-label uppercase text-on-surface-variant">disabled</span>}
+        <span className="text-[11px] font-code-label uppercase text-primary">{index === 0 ? "Primary" : `Backup ${index}`}</span>
+        <span className={`text-[11px] font-code-label uppercase px-1.5 rounded ${pill}`}>{login}</span>
+        {a.disabled && <span className="text-[11px] font-code-label uppercase text-on-surface-variant">disabled</span>}
         <div className="ml-auto flex gap-1">
           <button type="button" aria-label={`Move ${a.label} up`} onClick={onUp} disabled={!onUp || runsActive} title={lock} className={btn}>
             <span className="material-symbols-outlined text-[16px]">arrow_upward</span>

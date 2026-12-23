@@ -115,6 +115,7 @@ export function ActorsCard() {
               type="text"
               required
               className="flex-1 bg-surface-container-lowest/50 border border-white/10 rounded px-3 py-2 text-sm text-on-surface font-code-sm outline-none focus-visible:ring-1 focus-visible:ring-primary-fixed-dim"
+              aria-label="Agent name"
               placeholder="Agent name"
               value={name}
               onChange={(e) => setName(e.target.value)}
@@ -136,6 +137,7 @@ export function ActorsCard() {
               <input
                 type="text"
                 readOnly
+                aria-label="Generated agent key"
                 value={newKey}
                 className="flex-1 bg-surface-container-lowest/50 border border-white/10 rounded px-3 py-2 text-xs text-on-surface font-code-sm outline-none focus-visible:ring-1 focus-visible:ring-primary-fixed-dim"
               />

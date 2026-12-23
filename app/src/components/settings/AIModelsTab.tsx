@@ -46,8 +46,9 @@ function VoyageModelSelect() {
   });
   return (
     <div className="mt-2 flex items-center gap-2">
-      <label className="text-[11px] text-on-surface-variant/70 font-code-sm">Model</label>
+      <label htmlFor="voyageModel" className="text-[11px] text-on-surface-variant/70 font-code-sm">Model</label>
       <select
+        id="voyageModel"
         value={data ?? "voyage-3"}
         onChange={(e) => save.mutate(e.target.value)}
         className="bg-surface-container-lowest/50 border border-white/10 rounded px-2 py-1 text-xs text-on-surface outline-none focus-visible:ring-1 focus-visible:ring-primary-fixed-dim"
@@ -255,8 +256,9 @@ export function AIModelsTab() {
             
             <div className="flex gap-4">
               <div className="flex flex-col gap-1 w-1/2">
-                <label className="text-sm text-on-surface">Per-work-order token cap</label>
+                <label htmlFor="perTicketTokens" className="text-sm text-on-surface">Per-work-order token cap</label>
                 <DraftInput
+                  id="perTicketTokens"
                   type="number"
                   className="bg-surface-container-highest border border-white/10 rounded-md px-3 py-2 text-sm text-on-surface focus:outline-none focus-visible:ring-1 focus-visible:ring-primary-fixed-dim focus:border-primary transition-colors"
                   value={perTicketTokens ?? ""}
@@ -266,8 +268,9 @@ export function AIModelsTab() {
                 <SaveError error={setPerTicketTokens.error} />
               </div>
               <div className="flex flex-col gap-1 w-1/2">
-                <label className="text-sm text-on-surface">Daily token cap</label>
+                <label htmlFor="perDayTokens" className="text-sm text-on-surface">Daily token cap</label>
                 <DraftInput
+                  id="perDayTokens"
                   type="number"
                   className="bg-surface-container-highest border border-white/10 rounded-md px-3 py-2 text-sm text-on-surface focus:outline-none focus-visible:ring-1 focus-visible:ring-primary-fixed-dim focus:border-primary transition-colors"
                   value={perDayTokens ?? ""}
@@ -278,8 +281,9 @@ export function AIModelsTab() {
               </div>
             </div>
             <div className="flex flex-col gap-1 w-1/2">
-              <label className="text-sm text-on-surface">Concurrent run cap</label>
+              <label htmlFor="maxActiveRuns" className="text-sm text-on-surface">Concurrent run cap</label>
               <DraftInput
+                id="maxActiveRuns"
                 type="number"
                 data-testid="maxActiveRuns"
                 className="bg-surface-container-highest border border-white/10 rounded-md px-3 py-2 text-sm text-on-surface focus:outline-none focus-visible:ring-1 focus-visible:ring-primary-fixed-dim focus:border-primary transition-colors"
@@ -318,6 +322,7 @@ export function AIModelsTab() {
             
             <div className="mt-2">
               <select
+                aria-label="Communication profile"
                 className="w-full sm:w-auto bg-surface-container-highest border border-white/10 rounded-md px-3 py-2 text-sm text-on-surface focus:outline-none focus-visible:ring-1 focus-visible:ring-primary-fixed-dim focus:border-primary transition-colors"
                 value={commProfile === "off" ? "off" : "auto"}
                 onChange={(e) => setCommProfile.mutate(e.target.value as CommProfile)}

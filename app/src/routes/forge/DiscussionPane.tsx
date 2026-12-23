@@ -79,6 +79,7 @@ export function DiscussionPane({ selectedTicket, actors, onTicketUpdated }: Disc
       <div className="relative mt-4">
         <textarea 
           className="w-full bg-surface-container-lowest border border-white/10 rounded-xl p-4 text-sm text-on-surface focus:border-primary-fixed-dim focus:ring-1 focus:ring-primary-fixed-dim/30 outline-none transition-all min-h-[100px] resize-y pb-12" 
+          aria-label="Comment"
           placeholder="Type your comment... prefix with CHANGE REQUEST: or use the button."
           value={commentInput}
           onChange={(e) => setCommentInput(e.target.value)}

@@ -129,6 +129,24 @@ test("Run pipeline posts untouched defaults without model keys", async () => {
   }));
 });
 
+test("Forge with a ticket selected: every input, select and textarea has an accessible name", async () => {
+  apiFetch.mockImplementation(async (path) => {
+    if (path === "/tickets") return [{ id: "t1", title: "My Ticket", status: "open" }];
+    if (path === "/forge/agents") return [{ name: "PlanGPT", roles: ["plan"] }];
+    if (path === "/forge/skills") return [];
+    if (path.includes("/sandbox")) return { exists: false };
+    return {};
+  });
+  const { container } = render(wrap(<ForgeScreen />));
+  await waitFor(() => expect(screen.getByText("My Ticket")).toBeInTheDocument());
+  fireEvent.click(screen.getByText("My Ticket"));
+  await waitFor(() => expect(screen.getByText("Pipeline Settings")).toBeInTheDocument());
+  const unnamed = Array.from(container.querySelectorAll<HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement>("input:not([type=hidden]):not([type=file]), select, textarea"))
+    .filter((el) => !el.getAttribute("aria-label") && !Array.from(el.labels ?? []).some((l) => l.textContent?.trim()))
+    .map((el) => el.outerHTML);
+  expect(unnamed).toEqual([]);
+});
+
 test("Promote button disabled when lastVerdict is not pass and enabled when it is", async () => {
   apiFetch.mockImplementation(async (path) => {
     if (path === "/tickets") return [{ id: "t2", title: "Review Ticket", status: "review" }];

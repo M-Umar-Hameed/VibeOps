@@ -149,7 +149,7 @@ export function AIUsageTab() {
                     <div className="flex items-center gap-2">
                       <h4 className="font-headline-sm font-bold text-on-surface">{meta.label}</h4>
                       {agent.plan && (
-                        <span className="text-[10px] uppercase tracking-wide bg-white/10 text-on-surface-variant px-1.5 py-0.5 rounded">
+                        <span className="text-[11px] uppercase tracking-wide bg-white/10 text-on-surface-variant px-1.5 py-0.5 rounded">
                           {agent.plan}
                         </span>
                       )}
@@ -201,7 +201,7 @@ export function AIUsageTab() {
 
       {realUsageData?.perTicket && realUsageData.perTicket.length > 0 && (
         <div className="mb-6">
-          <h4 className="font-code-sm uppercase tracking-widest text-on-surface-variant/70 text-[10px] mb-2 ml-1">By Work Order</h4>
+          <h4 className="font-code-sm uppercase tracking-widest text-on-surface-variant/70 text-[11px] mb-2 ml-1">By Work Order</h4>
           <div className="space-y-2">
             {realUsageData.perTicket.map((row: any) => (
               <div key={row.ticketId} className="glass-card rounded-lg p-4 border border-white/5 flex justify-between items-center text-sm">

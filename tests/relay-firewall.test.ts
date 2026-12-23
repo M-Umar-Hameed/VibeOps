@@ -3,6 +3,7 @@ import os from "node:os";
 import path from "node:path";
 import { describe, it, expect, beforeAll, afterAll } from "vitest";
 import { commandRisk, RISK_IDS } from "../src/relay/risk.js";
+import { checkCommand } from "../src/relay/firewall.js";
 
 type Entry = { command: string; expected: "allow" | "deny"; category: string };
 const corpus: Entry[] = JSON.parse(fs.readFileSync(path.join(import.meta.dirname, "../blueprint/corpus.json"), "utf8"));
@@ -83,6 +84,49 @@ describe("relay-firewall", () => {
     ];
     for (const cmd of neverLiftable) {
       expect(commandRisk(cmd, ws, [...RISK_IDS]), cmd).not.toBeNull();
+    }
+  });
+
+  it("blocks a non-allowed host written without a scheme", () => {
+    const denied: [cmd: string, dialect?: "powershell"][] = [
+      ["curl example.com/path"],
+      ["curl example.com"],
+      ["wget evil.example"],
+      ["iwr evil.example/x", "powershell"],
+      ["iwr -Uri evil.example/x", "powershell"],
+      ["curl 1.2.3.4:8080/x"],
+      ["curl --config https://evil.example/c"],
+      ["curl -K -"],
+    ];
+    for (const [cmd, dialect] of denied) {
+      expect(checkCommand(cmd, { workspace: ws, dialect }), cmd).toMatchObject({ allow: false, rule: "egress" });
+    }
+  });
+
+  it("allows localhost and allowed hosts written without a scheme", () => {
+    const allowHosts = ["api.allowed.test"];
+    const allowed = [
+      "curl localhost:8787/x",
+      "curl 127.0.0.1:8787",
+      "curl http://localhost:8787/x",
+      "curl api.allowed.test/v1",
+      "curl https://api.allowed.test/v1",
+      "wget sub.api.allowed.test",
+    ];
+    for (const cmd of allowed) {
+      expect(checkCommand(cmd, { workspace: ws, allowHosts }), cmd).toEqual({ allow: true });
+    }
+  });
+
+  it("does not read option values as hosts", () => {
+    const allowed = [
+      "curl -o out.json http://localhost:8787/x",
+      'curl -H "X-A: b.c" http://localhost:8787/x',
+      "curl -d a.b http://localhost:8787/x",
+      "curl -o a.b.c localhost:8787",
+    ];
+    for (const cmd of allowed) {
+      expect(checkCommand(cmd, { workspace: ws }), cmd).toEqual({ allow: true });
     }
   });
 });

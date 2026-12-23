@@ -11,9 +11,9 @@ import { antigravityKey, keepNewest } from "./session-key.js";
 const SUBDIRS = ["brain", "conversations"];
 const EXTS = [".md", ".txt"];
 
-// brain/<conv>/**/*.txt are raw tool output dumps (e.g. .system_generated/steps/<n>/output.txt), not artifacts.
+// Raw tool output dumps: brain/<conv>/.system_generated/steps/<n>/output.txt. Exactly this path; other .txt files stay artifacts.
 export function isRawToolOutput(key: string): boolean {
-  return /^brain\/.+\.txt$/.test(key);
+  return /^brain\/[^/]+\/\.system_generated\/steps\/\d+\/output\.txt$/.test(key);
 }
 
 function* walkFiles(dir: string): Generator<string> {

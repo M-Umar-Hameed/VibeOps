@@ -22,18 +22,19 @@ test("raw tool output is not indexed as a session", async () => {
     mkdirSync(steps, { recursive: true });
     writeFileSync(join(steps, "output.txt"), "OK");
     writeFileSync(join(root, "brain", conv, "plan.md"), "# Plan\nThis plan has more than forty characters in it.");
-    writeFileSync(join(root, "brain", conv, "short.md"), "too short");
+    writeFileSync(join(root, "brain", conv, "notes.txt"), "Notes: ordinary text kept as an artifact.");
 
     // Stale row from before raw output was excluded: the next ingest must remove it.
     const rawRef = `brain/${conv}/.system_generated/steps/1/output.txt`;
     await upsertSourceDoc("session", rawRef, "stale raw OK", emb);
 
     const res = await ingestSessions([makeAntigravitySource([root], { resolveProject: async () => null })], emb);
-    expect(res.antigravity.indexed).toBe(1);
+    expect(res.antigravity.indexed).toBe(2);
 
     const rows = await db.select({ ref: embeddings.sourceRef }).from(embeddings)
       .where(and(eq(embeddings.sourceKind, "session"), like(embeddings.sourceRef, `brain/${conv}/%`)));
-    expect([...new Set(rows.map((r) => r.ref))]).toEqual([`brain/${conv}/plan.md`]);
+    expect([...new Set(rows.map((r) => r.ref))].sort()).toEqual([`brain/${conv}/notes.txt`, `brain/${conv}/plan.md`].sort());
+    expect(rows.some((r) => r.ref === rawRef)).toBe(false);
   } finally {
     rmSync(root, { recursive: true, force: true });
   }

@@ -11,8 +11,6 @@ import { startJob, type JobCtx } from "../../services/jobs.js";
 // huge transcript otherwise means thousands of chunk writes holding the embedded
 // database for seconds; raise it if long sessions need full recall.
 export const MAX_SESSION_DOC_CHARS = 2_000_000;
-// Session docs shorter than this (trimmed) are not indexed; rows already indexed are removed.
-export const MIN_SESSION_DOC_CHARS = 40;
 const sessionText = (raw: string) => {
   const t = compressSessionText(raw);
   return t.length > MAX_SESSION_DOC_CHARS ? t.slice(-MAX_SESSION_DOC_CHARS) : t;
@@ -53,8 +51,8 @@ export async function ingestSessions(
     const seenRefs = new Set<string>();
     docs = docs.filter((d) => (seenRefs.has(d.ref) ? false : (seenRefs.add(d.ref), true)));
     if (src.source === "antigravity") {
-      // Raw tool output (brain/**/*.txt, see isRawToolOutput) is no longer listed; drop rows indexed before that.
-      await db.delete(embeddings).where(and(eq(embeddings.sourceKind, "session"), like(embeddings.sourceRef, "brain/%.txt")));
+      // Raw tool output (see isRawToolOutput) is no longer listed; drop rows indexed before that.
+      await db.delete(embeddings).where(and(eq(embeddings.sourceKind, "session"), like(embeddings.sourceRef, "brain/%/.system_generated/steps/%/output.txt")));
     }
 
     ctx?.progress({ phase: `${tag}: checking`, done: 0, total: docs.length });
@@ -65,12 +63,6 @@ export async function ingestSessions(
       if (ctx?.cancelled) break;
       if (doc.append) { appends.push(doc); continue; }
       try {
-        if (doc.text.trim().length < MIN_SESSION_DOC_CHARS) {
-          await db.delete(embeddings).where(and(eq(embeddings.sourceKind, "session"), eq(embeddings.sourceRef, doc.ref)));
-          r.skipped++;
-          ctx?.progress({ done: ++done });
-          continue;
-        }
         const [existing] = await db.select({ h: embeddings.contentHash })
           .from(embeddings)
           .where(and(eq(embeddings.sourceKind, "session"), eq(embeddings.sourceRef, doc.ref)))

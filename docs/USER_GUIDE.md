@@ -7,7 +7,7 @@ VibeOps is a self-hosted operations console. It runs your coding agents through 
 Grab the Windows installer (or build from source per [README.md#install-one-file](../README.md#install-one-file)). On your first boot, VibeOps self-creates everything it needs: an embedded PGlite database, your vault, and your owner credentials at `~/.vibeops/credentials.json`. The application spawns a local server on `127.0.0.1:8787`. If you ever uninstall the app, the `~/.vibeops` directory is intentionally left untouched so your data remains safe.
 
 ## Connect your agents
-VibeOps never asks for your AI provider API keys. You install and sign in to each agent CLI yourself, once, on your machine, through the vendor's own login. VibeOps only runs those binaries and checks that they work. Your usage and billing stay on your existing subscriptions.
+VibeOps needs no AI provider API key; a key is optional in Settings. You install and sign in to each agent CLI yourself, once, on your machine, through the vendor's own login. VibeOps only runs those binaries and checks that they work. Your usage and billing stay on your existing subscriptions.
 
 | Agent | Install Command | Login Flow |
 | --- | --- | --- |

@@ -65,7 +65,7 @@ Prompt injection via untrusted text (ticket bodies, synced comments, RAG knowled
 ## Best-effort, not guaranteed
 Fencing and reviewer instructions raise the bar but a sufficiently crafted injection can still degrade WORK quality or bias a model's narrative. This is a property of LLMs reading text, not something a string wrapper can fully close.
 
-The backstop is structural, not persuasive. The forge promote route (`/forge/tickets/:id/promote`) requires an admin-authored PASS review and a non-empty sandbox diff (`src/api/forge-routes.ts:546-560`, `111-122`). No prompt content can forge that review row. But any admin key can call the route, including a script, so no human step is enforced by the code. Ticket 9ed7e4a8 holds the decision on that.
+The backstop is structural, not persuasive. The forge promote route (`/forge/tickets/:id/promote`) requires an admin-authored PASS review and a non-empty sandbox diff (`src/api/forge-routes.ts:546-560`, `111-122`). No prompt content can forge that review row. But any admin key can call the route, including a script, so no human step is enforced by the code. Whether a human must approve each promote is an open decision of the owner.
 
 Two other closes differ:
 - The relay review runner closes a ticket on `VERDICT: PASS` (`src/relay/runner.ts:105`).

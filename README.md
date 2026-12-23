@@ -10,7 +10,7 @@ VibeOps is a self-hosted agent ops console. The board is a work-order queue for 
 
 Vibecoding with multiple agents has a coordination problem. Each tool keeps its own memory, and nothing shares it across vendors. Nothing records who did what. VibeOps adds shared state, one searchable memory, and per-agent identity. It installs as a single file with zero configuration.
 
-**New here?** Start with [Project State](docs/PROJECT_STATE.md) for what this is, what it set out to do, and where it stands. If you are a non-developer looking to automate work, read the [End-User Guide](docs/USER_GUIDE.md). VibeOps never asks for your AI provider API keys; you bring your own CLI and keep your usage on your existing subscriptions.
+**New here?** Start with [Project State](docs/PROJECT_STATE.md) for what this is, what it set out to do, and where it stands. If you are a non-developer looking to automate work, read the [End-User Guide](docs/USER_GUIDE.md). VibeOps needs no AI provider API key; a key is optional in Settings; you bring your own CLI and keep your usage on your existing subscriptions.
 
 ## Why choose VibeOps
 
@@ -25,7 +25,7 @@ flowchart LR
   YOU["You, in the desktop app"] --> V
   V["VibeOps<br/>one queue, one memory, one audit trail"] --> K["Shared knowledge<br/>vault, notes, past sessions"]
   V --> F["Forge<br/>plan, sandbox, tests, review"]
-  F --> H["Your approval, then merge"]
+  F --> H["Promote, then merge"]
 ```
 
 | | Agents on their own | With VibeOps |
@@ -47,11 +47,11 @@ flowchart LR
 
 **Know who did what, and what it cost.** Each actor gets its own key and role, and CLI lanes share one member key. Every change is attributed in the audit trail. The Usage screen reads real usage per signed-in account from local logs, budget caps stop runaway tickets, and runs fail over to another account when one hits its usage limit.
 
-**Your accounts, your code.** Runs on the CLI subscriptions you already pay for and never asks for provider API keys. It never pushes; `git push` stays yours. It installs as a single file on Windows, macOS or Linux, with zero configuration.
+**Your accounts, your code.** Runs on the CLI subscriptions you already pay for and needs no AI provider API key; a key is optional in Settings. It never pushes; `git push` stays yours. It installs as a single file on Windows, macOS or Linux, with zero configuration.
 
 ### Proof: same tickets, with and without supervision
 
-30 closed tickets from this repo were replayed from their parent commit twice: once with bare `claude -p` (Sonnet), once through the forge (Opus plans and reviews, Sonnet writes the code). Each result was scored against the tests the real commit added, which neither run could see. 4 tickets were dropped: 2 whose tests pass without any change, and 2 where the real commit itself timed out in the test environment.
+30 closed tickets from this repo were replayed from their parent commit twice: once with bare `claude -p` (Sonnet), once through the forge (Opus plans and reviews, Sonnet writes the code). Each result was scored against the tests the real commit added, which neither run could see. 4 tickets were dropped: 2 whose tests pass without any change, and 2 where the real commit itself failed in the test environment. Full method and results: [docs/evals/2026-11-09-supervision-vs-bare-agents.md](docs/evals/2026-11-09-supervision-vs-bare-agents.md).
 
 ```mermaid
 xychart-beta
@@ -123,13 +123,13 @@ flowchart LR
   G -- "touched harness/config" --> B["Promote blocked<br/>until waived"]
   G -- "clean" --> R["Review<br/>(your chosen model)"]
   R -- "VERDICT: FAIL" --> P
-  R -- "VERDICT: PASS" --> H["Human promote"]
+  R -- "VERDICT: PASS" --> H["Promote (needs an admin key)"]
   H --> M["Merged into your repo"]
 ```
 
 **The forge loop.** A coordinated pipeline of plan -> sandboxed work -> adversarial review -> promote. The expensive reasoning model touches a task only twice (writing the plan, reviewing the diff), while a cheap or local model grinds through the implementation.
 
-Every run passes the gates below in order. A failed safety gate reverts and fails the run. Promotion needs an admin-authored PASS review. Any admin key can call the promote route, including a script. Ticket 9ed7e4a8 holds the decision on whether a human must approve each promote.
+Every run passes the gates below in order. A failed safety gate reverts and fails the run. Promotion needs an admin-authored PASS review. Any admin key can call the promote route, including a script. Whether a human must approve each promote is an open decision of the owner.
 
 ```mermaid
 flowchart TB
@@ -245,8 +245,8 @@ the one being made.
 - **The promote route is the hard gate for merges, and it is not human-only.** Promote
   merges a sandbox only when the ticket has an admin-authored PASS review and a non-empty
   sandbox diff. The protected-path policy also blocks it until waived. Any admin key can
-  call the route, including a script, so no human step is enforced by the code. Ticket
-  9ed7e4a8 holds the decision on that.
+  call the route, including a script, so no human step is enforced by the code. Whether
+  a human must approve each promote is an open decision of the owner.
 - **Checks are mechanical.** Typecheck and test commands run concurrently with the
   review, and a failing check forces `VERDICT: FAIL` no matter what the reviewer
   concluded. The reviewer cannot talk a run past a red check.

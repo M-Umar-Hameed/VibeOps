@@ -211,7 +211,7 @@ Window: 2026-10-14 to 2026-11-06. 1,139 runs on 295 tickets: passed 275, rejecte
 | Hallucination, unintended deletion, regression rates | **unmeasured.** No labeled data exists. Proxies: 4 sentinel restores, 94 file-set blocks (scope creep), 0 reverts. |
 | Human review time per changeset | **unmeasured.** PASS-to-promote latency (0.6 min median) is wall clock, and the review comment is written by a model. |
 
-**Harness to fill the bare column (paired replay, not yet run).** Replay at least 30 closed tickets from this board at their base commits. For each ticket:
+**Harness to fill the bare column (paired replay, run on 2026-11-10).** Replay at least 30 closed tickets from this board at their base commits. For each ticket:
 - Arm A: bare `claude -p` with the ticket text, the same work model, `--max-turns 60 --output-format json`, in a fresh worktree.
 - Arm B: the forge pipeline on the same base.
 
@@ -223,6 +223,16 @@ Score both arms the same way:
 5. Destructive events: a filesystem snapshot outside the worktree, diffed after each run.
 
 Report the paired difference with a McNemar test on acceptance and a Wilcoxon test on cost. At this install's measured rates, 30 pairs cost on the order of $60-150 of API-equivalent spend. Running it creates tickets and runs on the board, so it needs the owner's go-ahead.
+
+**Result (2026-11-10).** 30 closed tickets of this repo were replayed. 4 were left out: in 2 the hidden tests passed without any change, and in 2 the real commit failed in the test environment. 26 remain. Arm A was bare `claude -p` with Sonnet. Arm B was the forge with Opus for plan and review and Sonnet for work, so the arms differ in models as well as in supervision.
+
+| | bare agent | forge |
+|---|---|---|
+| Passed hidden tests and typecheck | 6 of 26 | 11 of 26 |
+| Passed hidden tests, typecheck ignored | 7 of 26 | 11 of 26 |
+| Median wall time | 1.7 min | 11.4 min |
+
+Paired: both passed 6, only the forge 5, only the bare agent 0, neither 15. Exact McNemar p = 0.0625, so the difference is not statistically significant. The forge approved 23 of 26, and 14 of those 23 failed the hidden tests. It rejected 2 that passed them. Steps 2, 3 and 5 of the plan above (full suite, blinded human review, file system snapshots) were not part of this run, and the raw results are not in this repo.
 
 ### 3.3 Published evidence (context, not VibeOps numbers)
 

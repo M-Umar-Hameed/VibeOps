@@ -6,7 +6,8 @@ import { NotFoundError } from "./errors.js";
 import { emitEvent } from "../api/events.js";
 
 // Comment bodies have no size cap, and PGlite breaks on a result of ~16 MiB (see page-all.ts). Small pages
-// cost about five times one plain query, so only a ticket near the limit is read in pages.
+// cost about five times one plain query, so only a ticket near the limit is read in pages. Half
+// the limit leaves room for comments that arrive between the two reads.
 const ONE_READ_MAX = 8 * 1024 * 1024;
 const COMMENT_PAGE = 4;
 

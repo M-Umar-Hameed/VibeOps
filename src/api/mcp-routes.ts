@@ -3,6 +3,7 @@ import { RESPONSE_ALREADY_SENT } from "@hono/node-server/utils/response";
 import type { Actor } from "../db/schema.js";
 import { buildServer } from "../mcp/server.js";
 import { buildMcpConfig, installClientConfig, INSTALLABLE_CLIENTS, type InstallableClient } from "../mcp/clients.js";
+import { getLaneKey } from "../mcp/autowire.js";
 import { requireAdmin } from "./auth.js";
 
 type AppEnv = { Variables: { actor: Actor } };
@@ -12,11 +13,14 @@ function bearer(authHeader: string | undefined): string {
 }
 
 export function registerMcpRoutes(app: Hono<AppEnv>): void {
-  // Order matters: /mcp/config and /mcp/install BEFORE the catch-all /mcp.
-  app.get("/mcp/config", (c) => {
+  // Order matters: /mcp/config, /mcp/install and /mcp/extension-key BEFORE the catch-all /mcp.
+  // Configs carry the shared member lane key, never the caller's own key.
+  app.get("/mcp/config", async (c) => {
     const url = `http://127.0.0.1:${process.env.PORT ?? 8787}/mcp`;
-    return c.json(buildMcpConfig(url, bearer(c.req.header("authorization"))));
+    return c.json(buildMcpConfig(url, await getLaneKey()));
   });
+
+  app.get("/mcp/extension-key", requireAdmin, async (c) => c.json({ apiKey: await getLaneKey() }));
 
   app.post("/mcp/install", requireAdmin, async (c) => {
     const { client } = await c.req.json().catch(() => ({}));
@@ -27,7 +31,7 @@ export function registerMcpRoutes(app: Hono<AppEnv>): void {
     }
     const url = `http://127.0.0.1:${process.env.PORT ?? 8787}/mcp`;
     try {
-      return c.json(installClientConfig(client as InstallableClient, url, bearer(c.req.header("authorization"))));
+      return c.json(installClientConfig(client as InstallableClient, url, await getLaneKey()));
     } catch (e) {
       return c.json({ error: (e as Error).message }, 409);
     }

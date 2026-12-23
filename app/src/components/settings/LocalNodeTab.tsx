@@ -1,6 +1,7 @@
 import { useState, useEffect } from "react";
 import { getSettings, saveSettings, detectLocalNode } from "../../settings.js";
 import { projects } from "../../api/projects.js";
+import { apiFetch } from "../../api/client.js";
 import { BrowserGrantsCard } from "./BrowserGrantsCard.js";
 import { ActorsCard } from "./ActorsCard.js";
 
@@ -10,6 +11,7 @@ export function LocalNodeTab({ rejected }: { rejected: boolean }) {
   const [status, setStatus] = useState<string | null>(null);
   const [testing, setTesting] = useState(false);
   const [keyCopied, setKeyCopied] = useState(false);
+  const [keyError, setKeyError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
   const [saved, setSaved] = useState(false);
 
@@ -37,6 +39,18 @@ export function LocalNodeTab({ rejected }: { rejected: boolean }) {
     setTesting(false);
   }
   
+  async function copyExtensionKey() {
+    setKeyError(null);
+    try {
+      const { apiKey: memberKey } = await apiFetch("/mcp/extension-key", {});
+      await navigator.clipboard.writeText(memberKey);
+      setKeyCopied(true);
+      setTimeout(() => setKeyCopied(false), 2000);
+    } catch (e) {
+      setKeyError(e instanceof Error ? e.message : "Could not copy the key");
+    }
+  }
+
   async function save() {
     setSaving(true);
     try {
@@ -182,18 +196,18 @@ export function LocalNodeTab({ rejected }: { rejected: boolean }) {
             Browser extension
           </h4>
           <p className="text-xs text-on-surface-variant leading-relaxed mb-4">
-            The browser agent extension links to this node with the same key configured above.
-            Load it in Chrome (chrome://extensions, Developer mode, Load unpacked), click its
+            The browser agent extension links to this node with a member key, not the key configured
+            above. Load it in Chrome (chrome://extensions, Developer mode, Load unpacked), click its
             toolbar button, and paste the key.
           </p>
           <button
             className="py-2 px-4 rounded-lg border border-white/10 font-medium text-sm text-on-surface hover:bg-surface-container-highest hover:border-white/20 transition-all flex items-center gap-2 disabled:opacity-50"
-            disabled={!apiKey}
-            onClick={() => { navigator.clipboard.writeText(apiKey); setKeyCopied(true); setTimeout(() => setKeyCopied(false), 2000); }}
+            onClick={copyExtensionKey}
           >
             <span className="material-symbols-outlined text-[16px]">{keyCopied ? "check" : "content_copy"}</span>
             {keyCopied ? "Copied" : "Copy key for the extension"}
           </button>
+          {keyError && <div className="text-xs text-error font-code-sm mt-2">{keyError}</div>}
         </div>
 
         <BrowserGrantsCard />

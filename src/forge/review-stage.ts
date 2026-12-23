@@ -241,7 +241,7 @@ export async function reviewStage(
     projectId: ticket.projectId,
     ...(existsSync(attachmentsDir()) ? { addDirs: [attachmentsDir()] } : {}),
   };
-  const memory = await getMemorySafe(ticket.title, ticket.projectId);
+  const memory = await getMemorySafe(ticket.title, ticket.projectId, run.id);
   const { result: reviewResults, strayPaths: reviewStray } = await withReadOnlyView(workdir, ticket.id, "review", branchName(ticket.id), async (view) => {
     const evidence = copyEvidence(sandbox, view);
     if (evidence.paths.length || evidence.skipped) {

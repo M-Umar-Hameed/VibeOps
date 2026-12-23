@@ -17,11 +17,11 @@ export function rankForgeKnowledge<T extends { sourceKind: string }>(hits: T[], 
   return [...hits.filter((h) => h.sourceKind !== "session"), ...hits.filter((h) => h.sourceKind === "session")].slice(0, limit);
 }
 
-export async function getKnowledgeSafe(q: string, projectId?: string): Promise<{ content: string; citation: string }[]> {
-  try { return rankForgeKnowledge(await searchKnowledge(q, { limit: KNOWLEDGE_POOL, projectId, caller: "forge:run" })); } catch { return []; }
+export async function getKnowledgeSafe(q: string, projectId?: string, runId?: string): Promise<{ content: string; citation: string }[]> {
+  try { return rankForgeKnowledge(await searchKnowledge(q, { limit: KNOWLEDGE_POOL, projectId, caller: "forge:run", runId })); } catch { return []; }
 }
 
-export async function getMemorySafe(q: string, projectId?: string | null): Promise<string> {
-  try { return await recallBlock(q, { projectId: projectId ?? undefined }); }
+export async function getMemorySafe(q: string, projectId?: string | null, runId?: string): Promise<string> {
+  try { return await recallBlock(q, { projectId: projectId ?? undefined, runId }); }
   catch (e) { console.warn(`forge: recall failed: ${(e as Error).message}`); return ""; }
 }

@@ -346,8 +346,8 @@ export async function pipeline(
   if (planRegenerated) {
     enterStage(run, "plan");
     append(run, `=== FORGE plan (${run.agents.plan}) ===\n`);
-    const knowledge = await getKnowledgeSafe(knowledgeQuery(ticket), ticket.projectId);
-    const memory = await getMemorySafe(ticket.title, ticket.projectId);
+    const knowledge = await getKnowledgeSafe(knowledgeQuery(ticket), ticket.projectId, run.id);
+    const memory = await getMemorySafe(ticket.title, ticket.projectId, run.id);
     const isSlm = isSlmWorker(run.agents.work, modelOf(run.agents.work), config.agents);
     let sizingClause = "";
     let sizingTooBig = false;
@@ -528,8 +528,8 @@ export async function pipeline(
   const sync = existed ? await syncSandboxWithBase(workdir, ticket.id, true) : undefined;
   if (sync) append(run, baseSyncLine(sync));
   const workEv = operatorEvidence ? mirrorOperatorEvidence(operatorEvidence.dir, sandbox, operatorEvidence.files) : [];
-  const knowledge = await getKnowledgeSafe(knowledgeQuery(ticket), ticket.projectId);
-  const memory = await getMemorySafe(ticket.title, ticket.projectId);
+  const knowledge = await getKnowledgeSafe(knowledgeQuery(ticket), ticket.projectId, run.id);
+  const memory = await getMemorySafe(ticket.title, ticket.projectId, run.id);
   // Rework passes must see why the last review failed, or the worker repeats
   // the same mistakes (live-hit on the first dogfood ticket).
   const lastReview = [...(await listComments(ticket.id))].reverse().find((c) => c.kind === "review" && admins.has(c.authorId));

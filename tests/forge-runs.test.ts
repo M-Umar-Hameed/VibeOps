@@ -5,7 +5,7 @@ import { tmpdir, homedir } from "node:os";
 import { dirname, join, basename } from "node:path";
 import { fileURLToPath } from "node:url";
 import { execFileSync, spawn, type ChildProcess } from "node:child_process";
-import { eq } from "drizzle-orm";
+import { and, eq, inArray } from "drizzle-orm";
 import {
   startPipeline,
   stopRun,
@@ -120,6 +120,12 @@ let counterDir: string;
 let counterFile: string;
 
 const realDiskRead = diskSpaceReader.read;
+
+// Every test shares the lane name "fake"; age its failures so they never pause the lane for the next one.
+const unpauseFakeLane = () => db.update(forgeRuns).set({ finishedAt: new Date(0) })
+  .where(and(eq(forgeRuns.workAgent, "fake"), inArray(forgeRuns.cause, ["planner", "crash", "usage_limit"])));
+beforeEach(async () => { await unpauseFakeLane(); });
+afterEach(async () => { await unpauseFakeLane(); });
 
 beforeEach(() => {
   workdir = initRepo();
@@ -3408,10 +3414,9 @@ describe("protected paths named in the plan", () => {
       expect(persisted.cause).toBe("environment");
       expect(modes()).toEqual(["work"]);
       expect((await getTicket(ticket.id)).status).toBe("planned");
-      const reviewComments = (await listComments(ticket.id)).filter((c) => c.kind === "review");
-      expect(reviewComments).toHaveLength(1);
-      expect(reviewComments[0].body).toContain("environment failure - not a code failure; fix the sandbox, then Resume");
-      expect(reviewComments[0].body).not.toContain("VERDICT");
+      const comments = await listComments(ticket.id);
+      expect(comments.filter((c) => c.kind === "review")).toHaveLength(0);
+      expect(comments.at(-1)?.body).toContain("environment failure - not a code failure; fix the sandbox, then Resume");
       const [item] = await listInterruptedRuns(relayConfig(), ticket.id);
       expect(item).toMatchObject({ runId, resumable: true, resumeMode: "review", hasCommits: true });
     } finally {
@@ -3466,7 +3471,9 @@ describe("protected paths named in the plan", () => {
       const { runId } = await startPipeline(actorId, relayConfig(), { ticketId: ticket.id, ...picks, resumeStage: "review" });
       await awaitRun(runId);
       const chunk = getRunOutput(runId, 0)?.chunk ?? "";
-      expect(chunk.slice(chunk.indexOf("PROMPT:"))).toContain("ACCEPTANCE-TEST: tests/a.test.ts::does the thing\nbase: exit 1 (red expected)\nbranch: exit 0");
+      const prompt = chunk.slice(chunk.indexOf("PROMPT:"));
+      expect(prompt).toContain("ACCEPTANCE-TEST: tests/a.test.ts::does the thing\nbase: exit 1 (red expected)\nbranch: exit 0");
+      expect(prompt).not.toContain("forge: environment failure");
     } finally {
       spy.mockRestore();
     }
@@ -3486,7 +3493,75 @@ describe("protected paths named in the plan", () => {
       ({ runId } = await startPipeline(actorId, relayConfig(), { ticketId: ticket.id, ...picks, resumeStage: "review" }));
       expect((await waitForPersistedRun(runId)).status).toBe("stopped");
       expect(modes()).toHaveLength(agentCalls);
+      expect(getRunOutput(runId, 0)?.chunk).not.toContain("=== FORGE review");
     } finally {
+      spy.mockRestore();
+    }
+  });
+
+  it("resume repairs a cut-off base run and tests on the current base, then sets review", async () => {
+    const { actorId, ticket, spy } = await endedInEnvironment("Acceptance resume sandbox");
+    const sbx = join(sandboxRoot, ticket.id);
+    rmSync(join(sbx, "forge-made.txt"));
+    mkdirSync(join(sbx, ".forge", "tmp"), { recursive: true });
+    writeFileSync(join(sbx, ".forge", "tmp", "base-source.json"), JSON.stringify(["forge-made.txt"]));
+    writeFileSync(join(workdir, "base-fix.txt"), "fix\n");
+    execFileSync("git", ["add", "base-fix.txt"], { cwd: workdir });
+    execFileSync("git", ["commit", "-m", "base fix"], { cwd: workdir });
+    const seen: boolean[] = [];
+    spy.mockImplementation(async (cwd) => {
+      seen.push(existsSync(join(cwd, "base-fix.txt")));
+      return seen.length === 1 ? red : green;
+    });
+    setScript("review-pass", false);
+
+    try {
+      const { runId } = await startPipeline(actorId, relayConfig(), { ticketId: ticket.id, ...picks, resumeStage: "review" });
+      await awaitRun(runId);
+      expect(seen).toEqual([true, true]);
+      expect((await getTicket(ticket.id)).status).toBe("review");
+      expect(existsSync(join(sbx, "forge-made.txt"))).toBe(true);
+    } finally {
+      spy.mockRestore();
+    }
+  });
+
+  it("the base run does not lose an uncommitted edit", async () => {
+    const { actorId, ticket, spy } = await endedInEnvironment("Acceptance uncommitted edit");
+    const file = join(sandboxRoot, ticket.id, "forge-made.txt");
+    writeFileSync(file, "uncommitted edit\n");
+    spy.mockResolvedValueOnce(red).mockResolvedValueOnce(green);
+    setScript("review-pass", false);
+
+    try {
+      const { runId } = await startPipeline(actorId, relayConfig(), { ticketId: ticket.id, ...picks, resumeStage: "review" });
+      await awaitRun(runId);
+      expect(readFileSync(file, "utf-8")).toContain("uncommitted edit");
+    } finally {
+      spy.mockRestore();
+    }
+  });
+
+  it("an error while reporting a failed acceptance test does not go on to review", async () => {
+    const { actorId, ticket } = await seedTicket("Acceptance report error");
+    await addComment(actorId, ticket.id, "1. do the thing\nTouches: forge-made.txt\nACCEPTANCE-TEST: tests/a.test.ts::does the thing", "plan");
+    await updateTicket(actorId, ticket.id, ticket.version, { status: "planned" });
+    const spy = vi.spyOn(acceptanceMod, "runAcceptanceTest").mockResolvedValue(red);
+    const original = commentsSvc.addComment;
+    const comment = vi.spyOn(commentsSvc, "addComment").mockImplementation(async (...args) => {
+      if (args[3] === "review") throw new Error("comment store down");
+      return original(...args);
+    });
+    setScript("work,review-pass", true);
+
+    try {
+      const { runId } = await startPipeline(actorId, relayConfig(), { ticketId: ticket.id, ...picks });
+      const persisted = await waitForPersistedRun(runId);
+      expect(persisted.status).toBe("failed");
+      expect(persisted.cause).toBe("pipeline_error");
+      expect(modes()).toEqual(["work"]);
+    } finally {
+      comment.mockRestore();
       spy.mockRestore();
     }
   });
@@ -3507,6 +3582,7 @@ describe("protected paths named in the plan", () => {
 
       const chunk = getRunOutput(runId, 0)?.chunk ?? "";
       expect(chunk).toContain("[forge: acceptance gate skipped (runner exited with code 2)]");
+      expect(chunk).toContain("ACCEPTANCE-TEST: not run (runner exited with code 2)");
       expect(chunk).toContain("PROMPT:");
       const persisted = await waitForPersistedRun(runId);
       expect(persisted.cause).not.toBe("acceptance_test");

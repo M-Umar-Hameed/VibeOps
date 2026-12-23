@@ -342,6 +342,14 @@ describe("environment failure detection and required tools", () => {
     })).toBe(true);
   });
 
+  it("a database crash counts only as an error line, colour codes or not", () => {
+    const r = (tail: string) => ({ command: "npx vitest run", code: 1, timedOut: false, tail });
+    expect(isEnvironmentFailure(r("\u001b[31m\u001b[1mCaused by: RuntimeError\u001b[22m: Aborted(). x\u001b[39m"))).toBe(true);
+    expect(isEnvironmentFailure(r("  Serialized Error: RuntimeError: Aborted()."))).toBe(true);
+    expect(isEnvironmentFailure(r("AssertionError: expected 'RuntimeError: Aborted(). q' to be 'x'"))).toBe(false);
+    expect(isEnvironmentFailure(r('Received: "RuntimeError: Aborted(). q"'))).toBe(false);
+  });
+
   it("isEnvironmentFailure returns false for TS2307 and worker relative imports", () => {
     expect(isEnvironmentFailure({
       command: "npm run typecheck",

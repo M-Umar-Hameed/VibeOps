@@ -2,6 +2,7 @@ import { spawn, type ChildProcess } from "node:child_process";
 import { existsSync, readFileSync, mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { isAbsolute, join, normalize } from "node:path";
+import { stripVTControlCharacters } from "node:util";
 import { killTree, dropTestHome } from "../relay/invoke.js";
 import { matchAny } from "./policy.js";
 import { SECRET_ENV_NAME } from "./redact.js";
@@ -180,11 +181,18 @@ const ENV_PATTERNS = [
   /is not recognized as an internal or external command/i,
   /(^|[\s:])command not found\b/im,
   /Cannot find package '[^']+' imported from/,
-  /RuntimeError: Aborted\(/,
 ];
+
+// Only as an error line: a failing assertion can quote the same text.
+const DB_CRASH = /^\s*(?:(?:Caused by|Serialized Error|Error): )?RuntimeError: Aborted\(/m;
+
+export function isDatabaseCrash(r: CheckResult): boolean {
+  return r.code !== 0 && !r.timedOut && DB_CRASH.test(stripVTControlCharacters(r.tail));
+}
 
 export function isEnvironmentFailure(r: CheckResult): boolean {
   if (r.code === 0 || r.timedOut) return false;
+  if (isDatabaseCrash(r)) return true;
   if (ENV_PATTERNS.some((re) => re.test(r.tail))) return true;
   return r.tail.split(/\r?\n/).some((line) => {
     if (/\bTS\d{3,5}\b/.test(line)) return false;

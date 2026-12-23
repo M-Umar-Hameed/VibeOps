@@ -1,7 +1,7 @@
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   AcceptanceReportMissing,
   acceptanceCommand,
@@ -9,6 +9,7 @@ import {
   checkAcceptance,
   failureDetailFromReport,
   failureDetailFromTap,
+  healBaseSource,
   parseAcceptanceTest,
   passedFromReport,
   passedFromTap,
@@ -246,6 +247,19 @@ describe("checkAcceptance", () => {
     expect(res).toMatchObject({ ok: false, cause: "environment" });
     expect(res.text).toContain(crash);
   });
+
+  it("a missing package or command on base is the expected red", async () => {
+    for (const base of [run(1, "Cannot find package 'x' imported from /a.ts"), run(127, "sh: tool: command not found")]) {
+      const { res, calls } = await play([base], [run(0)]);
+      expect(calls).toEqual(["base", "branch"]);
+      expect(res.ok).toBe(true);
+    }
+  });
+
+  it("a missing package on the branch run is an environment failure", async () => {
+    const { res } = await play([run(1, "fail")], [run(1, "Cannot find package 'x' imported from /a.ts")]);
+    expect(res).toMatchObject({ ok: false, cause: "environment" });
+  });
 });
 
 describe("runAcceptanceTest", () => {
@@ -268,6 +282,37 @@ describe("runAcceptanceTest", () => {
       rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
     }
   });
+
+  it("returns an environment failure with another exit code instead of throwing", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "forge-acc-"));
+    try {
+      vi.spyOn(checks, "runChecks").mockResolvedValueOnce([
+        { command: "vitest", code: 127, tail: "sh: vitest: command not found", timedOut: false },
+      ]);
+      expect((await runAcceptanceTest(dir, spec)).code).toBe(127);
+    } finally {
+      vi.restoreAllMocks();
+      rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
+    }
+  });
+
+  it("keeps the cause of a wrapped database crash from a real vitest run", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "forge-acc-vitest-"));
+    try {
+      symlinkSync(join(process.cwd(), "node_modules"), join(dir, "node_modules"), "junction");
+      writeFileSync(join(dir, "vitest.config.mjs"), "export default {};\n");
+      writeFileSync(join(dir, "a.test.mjs"), [
+        'import { it } from "vitest";',
+        'it("wrapped", () => { throw new Error("Failed query", { cause: new WebAssembly.RuntimeError("Aborted(). x") }); });',
+        "",
+      ].join("\n"));
+      const r = await runAcceptanceTest(dir, { path: "a.test.mjs", name: "wrapped" });
+      expect(r.code).toBe(1);
+      expect(checks.isDatabaseCrash(r)).toBe(true);
+    } finally {
+      rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
+    }
+  }, 60_000);
 
   it("returns a timed-out run without reading the report", async () => {
     const dir = mkdtempSync(join(tmpdir(), "forge-acc-"));
@@ -378,7 +423,7 @@ describe("acceptanceCommandNode", () => {
 
   it("leaves the vitest command unchanged", () => {
     expect(acceptanceCommand({ path: "tests/a.test.ts", name: "handles foo (bar)" })).toBe(
-      'npx vitest run "tests/a.test.ts" -t "handles foo \\(bar\\)" --reporter=json --outputFile=.forge/tmp/acceptance.json',
+      'npx vitest run "tests/a.test.ts" -t "handles foo \\(bar\\)" --reporter=default --reporter=json --outputFile=.forge/tmp/acceptance.json',
     );
   });
 });
@@ -474,6 +519,48 @@ describe("runAcceptanceTest with node runner", () => {
 });
 
 describe("withBaseSource", () => {
+  const TID = "11111111-2222-3333-4444-555555555555";
+  let root: string;
+  const list = () => join(root, TID, ".forge", "tmp", "base-source.json");
+  beforeEach(() => {
+    root = mkdtempSync(join(tmpdir(), "forge-acc-base-"));
+    process.env.VIBEOPS_SANDBOX_ROOT = root;
+  });
+  afterEach(() => {
+    vi.restoreAllMocks();
+    delete process.env.VIBEOPS_SANDBOX_ROOT;
+    rmSync(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
+  });
+
+  function mockDiff() {
+    vi.spyOn(sandbox, "sandboxDiffNameStatus").mockResolvedValue([{ status: "M", path: "src/a.ts" }]);
+    vi.spyOn(sandbox, "sandboxBaseCommit").mockResolvedValue("base-sha");
+    return vi.spyOn(sandbox, "sandboxCheckout").mockResolvedValue(undefined);
+  }
+
+  it("lists the paths to restore only while the base source is checked out", async () => {
+    mockDiff();
+    expect(await withBaseSource("/tmp/w", TID, async () => existsSync(list()))).toBe(true);
+    expect(existsSync(list())).toBe(false);
+  });
+
+  it("a failed restore keeps the list and healBaseSource finishes it", async () => {
+    const checkout = mockDiff().mockResolvedValueOnce(undefined).mockRejectedValueOnce(new Error("checkout failed"));
+    await expect(withBaseSource("/tmp/w", TID, async () => "ok")).rejects.toThrow("checkout failed");
+    await healBaseSource(TID);
+    expect(checkout).toHaveBeenLastCalledWith(TID, "HEAD", ["src/a.ts"]);
+    expect(existsSync(list())).toBe(false);
+  });
+
+  it("healBaseSource ignores a missing or unreadable list", async () => {
+    const checkout = mockDiff();
+    await healBaseSource(TID);
+    mkdirSync(join(root, TID, ".forge", "tmp"), { recursive: true });
+    writeFileSync(list(), "not json");
+    await healBaseSource(TID);
+    expect(checkout).not.toHaveBeenCalled();
+  });
+
   it("restores HEAD when sandboxDeletePaths throws", async () => {
     vi.spyOn(sandbox, "sandboxDiffNameStatus").mockResolvedValue([
       { status: "M", path: "src/a.ts" },
@@ -483,8 +570,8 @@ describe("withBaseSource", () => {
     const checkoutSpy = vi.spyOn(sandbox, "sandboxCheckout").mockResolvedValue(undefined);
     vi.spyOn(sandbox, "sandboxDeletePaths").mockRejectedValueOnce(new Error("delete failed"));
 
-    await expect(withBaseSource("/tmp/w", "t-1", async () => "ok")).rejects.toThrow("delete failed");
-    expect(checkoutSpy).toHaveBeenCalledWith("t-1", "HEAD", ["src/a.ts", "src/b.ts"]);
+    await expect(withBaseSource("/tmp/w", TID, async () => "ok")).rejects.toThrow("delete failed");
+    expect(checkoutSpy).toHaveBeenCalledWith(TID, "HEAD", ["src/a.ts", "src/b.ts"]);
     vi.restoreAllMocks();
   });
 
@@ -496,12 +583,12 @@ describe("withBaseSource", () => {
     const checkoutSpy = vi.spyOn(sandbox, "sandboxCheckout").mockResolvedValue(undefined);
 
     await expect(
-      withBaseSource("/tmp/w", "t-1", async () => {
+      withBaseSource("/tmp/w", TID, async () => {
         throw new Error("fn failed");
       }),
     ).rejects.toThrow("fn failed");
-    expect(checkoutSpy).toHaveBeenNthCalledWith(1, "t-1", "base-sha", ["src/a.ts"]);
-    expect(checkoutSpy).toHaveBeenNthCalledWith(2, "t-1", "HEAD", ["src/a.ts"]);
+    expect(checkoutSpy).toHaveBeenNthCalledWith(1, TID, "base-sha", ["src/a.ts"]);
+    expect(checkoutSpy).toHaveBeenNthCalledWith(2, TID, "HEAD", ["src/a.ts"]);
     vi.restoreAllMocks();
   });
 
@@ -516,7 +603,7 @@ describe("withBaseSource", () => {
     });
     const deleteSpy = vi.spyOn(sandbox, "sandboxDeletePaths").mockResolvedValue(undefined);
 
-    await withBaseSource("/tmp/w", "t-1", async () => {
+    await withBaseSource("/tmp/w", TID, async () => {
       order.push("fn");
       return "ok";
     });

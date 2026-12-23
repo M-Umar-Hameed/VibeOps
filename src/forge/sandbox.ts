@@ -817,7 +817,7 @@ export async function sandboxDiffNameStatus(workdir: string, ticketId: string): 
 
 // Inside-sandbox checkout for the mutation probe. ref="<base>" reverts; ref="HEAD" restores.
 export async function sandboxCheckout(ticketId: string, ref: string, paths: string[]): Promise<void> {
-  if (paths.length) await git(sandboxPath(ticketId), "checkout", ref, "--", ...paths);
+  if (paths.length) await must(sandboxPath(ticketId), "checkout", ref, "--", ...paths);
 }
 
 export async function sandboxDeletePaths(ticketId: string, paths: string[]): Promise<void> {

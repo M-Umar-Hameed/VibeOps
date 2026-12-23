@@ -1,9 +1,9 @@
 import type { ChildProcess } from "node:child_process";
-import { mkdirSync, readFileSync, rmSync } from "node:fs";
+import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { CHECK_TIMEOUT_MS, isEnvironmentFailure, runChecks, type CheckResult } from "./checks.js";
+import { CHECK_TIMEOUT_MS, isDatabaseCrash, isEnvironmentFailure, runChecks, type CheckResult } from "./checks.js";
 import { isTestPath } from "./gate.js";
-import { sandboxBaseCommit, sandboxCheckout, sandboxDeletePaths, sandboxDiffNameStatus } from "./sandbox.js";
+import { sandboxBaseCommit, sandboxCheckout, sandboxDeletePaths, sandboxDiffNameStatus, sandboxPath } from "./sandbox.js";
 
 export type AcceptanceSpec =
   | { kind: "test"; path: string; name: string }
@@ -74,7 +74,7 @@ function escapeName(name: string): string {
 }
 
 export function acceptanceCommand(s: { path: string; name: string }): string {
-  return `npx vitest run "${s.path}" -t "${escapeName(s.name)}" --reporter=json --outputFile=${REPORT_REL}`;
+  return `npx vitest run "${s.path}" -t "${escapeName(s.name)}" --reporter=default --reporter=json --outputFile=${REPORT_REL}`;
 }
 
 export function acceptanceCommandNode(s: { path: string; name: string }): string {
@@ -194,6 +194,7 @@ export async function runAcceptanceTest(
     onSpawn,
   );
   if (r.timedOut) return r;
+  if (isEnvironmentFailure(r) && r.code !== 1) return r;
   if (r.code !== 0 && r.code !== 1) {
     throw new Error(`runner exited with code ${r.code}`);
   }
@@ -224,17 +225,19 @@ export type AcceptanceOutcome =
 
 type Attempt = CheckResult | AcceptanceReportMissing;
 
-function crashedEnvironment(a: Attempt): boolean {
-  return isEnvironmentFailure(a instanceof AcceptanceReportMissing ? { command: "", code: 1, tail: a.tail, timedOut: false } : a);
+type EnvironmentCheck = (r: CheckResult) => boolean;
+
+function matches(a: Attempt, check: EnvironmentCheck): boolean {
+  return check(a instanceof AcceptanceReportMissing ? { command: "", code: 1, tail: a.tail, timedOut: false } : a);
 }
 
-async function attemptTwice(run: () => Promise<CheckResult>): Promise<Attempt> {
+async function attemptTwice(run: () => Promise<CheckResult>, check: EnvironmentCheck): Promise<Attempt> {
   const attempt = (): Promise<Attempt> => run().catch((e: unknown) => {
     if (e instanceof AcceptanceReportMissing) return e;
     throw e;
   });
   const first = await attempt();
-  return crashedEnvironment(first) ? attempt() : first;
+  return matches(first, check) ? attempt() : first;
 }
 
 export async function checkAcceptance(
@@ -247,17 +250,18 @@ export async function checkAcceptance(
     reason: `environment failure: the acceptance test could not run on ${where}`,
     text: `ACCEPTANCE-TEST: ${spec.path}::${spec.name}\n${tail}`,
   });
-  const first = await attemptTwice(() => runTest("base"));
-  if (crashedEnvironment(first)) return environment("the base source", first.tail);
+  // On base a missing module or command is the expected red; only a crash is not.
+  const first = await attemptTwice(() => runTest("base"), isDatabaseCrash);
+  if (matches(first, isDatabaseCrash)) return environment("the base source", first.tail);
   const base: CheckResult = first instanceof AcceptanceReportMissing
     ? { command: "", code: 1, tail: "[forge: no report on base run; treated as red]", timedOut: false }
     : first;
   if (base.timedOut) throw new Error("base acceptance run timed out");
-  if (base.code !== 0 && base.code !== 1) {
+  if (base.code !== 0 && base.code !== 1 && !isEnvironmentFailure(base)) {
     throw new Error(`base runner exited with code ${base.code}`);
   }
-  const branch = await attemptTwice(() => runTest("branch"));
-  if (crashedEnvironment(branch)) return environment("the work branch", branch.tail);
+  const branch = await attemptTwice(() => runTest("branch"), isEnvironmentFailure);
+  if (matches(branch, isEnvironmentFailure)) return environment("the work branch", branch.tail);
   if (branch instanceof AcceptanceReportMissing) throw branch;
   if (!branch.timedOut && branch.code !== 0 && branch.code !== 1) {
     throw new Error(`branch runner exited with code ${branch.code}`);
@@ -297,11 +301,34 @@ export async function checkAcceptance(
   return { ok: true, text };
 }
 
+const RESTORE_LIST_REL = ".forge/tmp/base-source.json";
+
+// A server that died during the base run leaves base source in the sandbox.
+export async function healBaseSource(ticketId: string): Promise<void> {
+  let paths: string[];
+  let list: string;
+  try {
+    list = join(sandboxPath(ticketId), RESTORE_LIST_REL);
+    paths = JSON.parse(readFileSync(list, "utf8")) as string[];
+    if (!Array.isArray(paths)) return;
+  } catch {
+    return;
+  }
+  await sandboxCheckout(ticketId, "HEAD", paths);
+  rmSync(list, { force: true });
+}
+
 export async function withBaseSource<T>(workdir: string, ticketId: string, fn: () => Promise<T>): Promise<T> {
   const diff = await sandboxDiffNameStatus(workdir, ticketId);
   const modified = diff.filter((d) => d.status === "M" && !isTestPath(d.path)).map((d) => d.path);
   const added = diff.filter((d) => d.status === "A" && !isTestPath(d.path)).map((d) => d.path);
   // ponytail: D (deleted) source files are not reverted; upgrade path: restore them from base too.
+
+  const toRestore = [...modified, ...added];
+  if (toRestore.length > 0) {
+    mkdirSync(join(sandboxPath(ticketId), ".forge", "tmp"), { recursive: true });
+    writeFileSync(join(sandboxPath(ticketId), RESTORE_LIST_REL), JSON.stringify(toRestore));
+  }
 
   try {
     if (modified.length > 0) {
@@ -313,9 +340,6 @@ export async function withBaseSource<T>(workdir: string, ticketId: string, fn: (
     }
     return await fn();
   } finally {
-    const toRestore = [...modified, ...added];
-    if (toRestore.length > 0) {
-      await sandboxCheckout(ticketId, "HEAD", toRestore);
-    }
+    if (toRestore.length > 0) await healBaseSource(ticketId);
   }
 }

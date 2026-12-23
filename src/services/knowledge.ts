@@ -9,7 +9,7 @@ import { embeddings, notes, projects, tickets } from "../db/schema.js";
 import { ConflictError, NotFoundError } from "./errors.js";
 
 type Executor = typeof db | Parameters<Parameters<typeof db.transaction>[0]>[0];
-import { chunkMarkdown } from "../knowledge/chunker.js";
+import { CHUNKER_VERSION, chunkMarkdown } from "../knowledge/chunker.js";
 import { getEmbedder, type Embedder } from "../knowledge/embedder.js";
 import type { JobCtx } from "./jobs.js";
 import { redactSecrets } from "../forge/redact.js";
@@ -78,12 +78,13 @@ export async function backfillEmbeddingProjectIds(exec: Executor = db): Promise<
       AND e.project_id IS NULL`);
 }
 
+// The chunker version is part of the hash, so a chunker change re-indexes unchanged files.
 export function fileHash(text: string): string {
-  return createHash("sha256").update(text).digest("hex");
+  return createHash("sha256").update(`chunker:${CHUNKER_VERSION}\0`).update(text).digest("hex");
 }
 
 export function fileHashBytes(buf: Buffer): string {
-  return createHash("sha256").update(buf).digest("hex");
+  return createHash("sha256").update(`chunker:${CHUNKER_VERSION}\0`).update(buf).digest("hex");
 }
 
 function vecLiteral(v: number[]): string {

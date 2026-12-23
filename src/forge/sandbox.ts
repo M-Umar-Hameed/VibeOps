@@ -396,6 +396,12 @@ export async function syncSandboxWithBase(workdir: string, ticketId: string, kee
   return { state: "conflict", files, base };
 }
 
+// Read-only pre-check: true when the workdir HEAD is not an ancestor of the sandbox branch,
+// i.e. the base moved since the sandbox was cut. syncSandboxWithBase stays the merge authority.
+export async function sandboxBaseMoved(workdir: string, ticketId: string): Promise<boolean> {
+  return (await git(workdir, "merge-base", "--is-ancestor", "HEAD", branchName(ticketId))).code !== 0;
+}
+
 const TEST_FILE = /(^|\/)(tests?|__tests__)\/|\.(test|spec)\.[cm]?[jt]sx?$/;
 
 // Files whose ADDED lines open and then close a conflict block (<<<<<<< then >>>>>>>) in the same hunk; ======= is optional so half-resolved blocks still count.

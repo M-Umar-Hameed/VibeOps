@@ -322,7 +322,7 @@ export function KnowledgeScreen() {
                       type="button"
                       aria-label={hitTitle(h)}
                       title={h.citation}
-                      className="glass-card group relative block w-full text-left p-6 hover:shadow-[0_0_20px_rgba(0,219,233,0.1)] transition-all duration-300 overflow-hidden cursor-pointer rounded-lg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary-fixed-dim"
+                      className="glass-card group relative flex flex-col w-full text-left p-6 hover:shadow-[0_0_20px_rgba(0,219,233,0.1)] transition-all duration-300 overflow-hidden cursor-pointer rounded-lg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary-fixed-dim"
                       onClick={() => openHit(h)}
                       onKeyDown={(e) => {
                         if (e.key === "Enter") { e.preventDefault(); openHit(h); }
@@ -335,7 +335,7 @@ export function KnowledgeScreen() {
                       <span className="block text-on-surface-variant text-sm line-clamp-4 mb-4 leading-relaxed font-body-md whitespace-pre-wrap">
                         {h.content}
                       </span>
-                      <span className="pt-4 border-t border-white/5 flex justify-between items-center gap-3 text-outline">
+                      <span className="mt-auto pt-4 border-t border-white/5 flex justify-between items-center gap-3 text-outline">
                         <span className="font-code-label text-[10px] uppercase tracking-widest text-primary-fixed-dim/70">{h.sourceKind}</span>
                         <span className="font-code-sm text-[10px] text-on-surface-variant/70">
                           {age && <>{age} · </>}{scorePct(h.score)}

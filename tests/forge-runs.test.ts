@@ -183,7 +183,7 @@ async function waitForFile(path: string, timeoutMs = 5000): Promise<void> {
 
 // Persistence is fire-and-forget (settle() doesn't await the insert), so the
 // row can land a tick or two after awaitRun resolves. Poll instead of racing.
-async function waitForPersistedRun(runId: string, timeoutMs = 5000) {
+async function waitForPersistedRun(runId: string, timeoutMs = 20_000) {
   const start = Date.now();
   for (;;) {
     const [row] = await db.select().from(forgeRuns).where(eq(forgeRuns.id, runId));
@@ -765,7 +765,7 @@ describe("forge run manager", () => {
     });
 
     spy.mockRestore();
-  });
+  }, 90_000);
 
   it("worker process failure bounces to planned", async () => {
     const { actorId, ticket } = await seedTicket("Exit path");

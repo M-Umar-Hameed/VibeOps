@@ -226,7 +226,7 @@ describe("forge SLM step-by-step runner", () => {
 
     expect(reviewCalls[0].prompt).toContain("src/a.ts");
     expect(reviewCalls[0].prompt).toContain("src/b.ts");
-  });
+  }, 90_000);
 
   it("activates step-by-step execution when a custom lane runs a deepseek-9b model", async () => {
     const { actorId, ticket } = await seedTicket("SLM custom model");

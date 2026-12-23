@@ -9,7 +9,8 @@ import { ensureSandbox, forgeCommit } from "../src/forge/sandbox.js";
 import { markExhausted } from "../src/relay/account-state.js";
 import { createActor } from "../src/services/actors.js";
 import { createProject } from "../src/services/projects.js";
-import { createTicket } from "../src/services/tickets.js";
+import { createTicket, updateTicket } from "../src/services/tickets.js";
+import { addComment } from "../src/services/comments.js";
 import { ConflictError } from "../src/services/errors.js";
 import { db } from "../src/db/client.js";
 import { forgeRuns } from "../src/db/schema.js";
@@ -68,7 +69,7 @@ async function seed(ticketId: string, lane: string, role: Role, rows: Seed[]) {
   }
 }
 
-async function start(s: ReturnType<typeof setup>, actorId: string, ticketId: string, role: Role, extra: { force?: boolean; resumeStage?: "review" } = {}) {
+async function start(s: ReturnType<typeof setup>, actorId: string, ticketId: string, role: Role, extra: { force?: boolean; resumeStage?: "plan" | "review" } = {}) {
   const names = { planAgent: s.spare, workAgent: s.spare, reviewAgent: s.spare, [`${role}Agent`]: s.lane };
   const { runId } = await startPipeline(actorId, s.config, { ticketId, ...names, ...extra });
   await awaitRun(runId);
@@ -104,12 +105,32 @@ describe("lane pause after two identical infrastructure failures", () => {
     expect(msg).toContain(PLANNER);
   });
 
+  it("a planned ticket starts although its plan lane is paused", async () => {
+    const s = setup();
+    const { actorId, ticket } = await seedTicket();
+    await addComment(actorId, ticket.id, "1. do the thing", "plan");
+    await updateTicket(actorId, ticket.id, ticket.version, { status: "planned" });
+    await seed(ticket.id, s.lane, "plan", TWO);
+    await expect(start(s, actorId, ticket.id, "plan")).resolves.toEqual(expect.any(String));
+  });
+
+  it.each<Role>(["plan", "work"])("a resume from plan checks the %s lane", async (role) => {
+    const s = setup();
+    const { actorId, ticket } = await seedTicket();
+    await seed(ticket.id, s.lane, role, TWO);
+    const msg = await refusal(start(s, actorId, ticket.id, role, { resumeStage: "plan" }));
+    expect(msg).toContain(`lane "${s.lane}" is paused for ${role}`);
+  });
+
   it.each<[string, Role, Seed[]]>([
     ["a different error line", "work", [{ minutesAgo: 5, detail: "worker failed: Error: 500 server error" }, { minutesAgo: 10 }]],
     ["the same line but 61 minutes old", "work", [{ minutesAgo: 61 }, { minutesAgo: 62 }]],
     ["only the newest within the hour", "work", [{ minutesAgo: 5 }, { minutesAgo: 61 }]],
     ["newest run rejected by the reviewer", "work", [{ minutesAgo: 1, status: "rejected", stage: "review", cause: "reviewer", detail: "bad" }, ...TWO]],
     ["only one failure", "work", [{ minutesAgo: 5 }]],
+    ["two agent timeouts", "work", [5, 10].map((minutesAgo) => ({ minutesAgo, detail: "worker failed: [forge: agent timed out after 1800s; killed]" }))],
+    ["a worker that failed without output", "work", [5, 10].map((minutesAgo) => ({ minutesAgo, detail: "worker failed" }))],
+    ["a planner that failed without output", "plan", [5, 10].map((minutesAgo) => ({ minutesAgo, detail: "planner failed (exit 1)" }))],
     ["the other failure never reached the role", "work", [{ minutesAgo: 5 }, { minutesAgo: 10, stage: "plan" }]],
     ["a planner rule break, not a failed planner", "plan", [{ minutesAgo: 5, detail: "planner returned an empty plan" }, { minutesAgo: 10, detail: "planner returned an empty plan" }]],
   ])("does not block: %s", async (_name, role, rows) => {

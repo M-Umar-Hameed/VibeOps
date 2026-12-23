@@ -1168,7 +1168,7 @@ async function openContext() {
 
 test("Run History lists the documents a run was given, once each, only when opened", async () => {
   apiFetch.mockImplementation(runContextMock(async () => [
-    { id: "q1", hits: [{ kind: "vault", ref: "sop.md", score: 0.4 }, { kind: "note", ref: "n1", score: 0.6, title: "Deploy rule" }] },
+    { id: "q1", hits: [{ kind: "vault", ref: "sop.md", score: 0.4 }, { kind: "note", ref: "n1", score: 0.6, exact: true, title: "Deploy rule" }] },
     { id: "q2", hits: [{ kind: "vault", ref: "sop.md", score: 0.9 }] },
     { id: "q3", hits: null },
   ]));
@@ -1176,7 +1176,7 @@ test("Run History lists the documents a run was given, once each, only when open
   await waitFor(() => expect(toggle).toHaveTextContent("Context given (2)"));
   expect(apiFetch).toHaveBeenCalledWith("/knowledge/searches?run=run456");
   const items = screen.getAllByRole("listitem").filter((li) => /sop\.md|Deploy rule/.test(li.textContent ?? ""));
-  expect(items.map((li) => li.textContent)).toEqual(["vaultsop.md90%", "noteDeploy rule60%"]);
+  expect(items.map((li) => li.textContent)).toEqual(["vaultsop.md90%", "noteDeploy ruleexact words"]);
 });
 
 test("Run History context says when nothing was recorded", async () => {
@@ -1189,4 +1189,26 @@ test("Run History context shows the error inline", async () => {
   apiFetch.mockImplementation(runContextMock(async () => { throw new Error("context failed"); }));
   await openContext();
   expect(await screen.findByText("context failed")).toBeInTheDocument();
+});
+
+test("a paused lane refusal offers Run anyway, which posts force", async () => {
+  apiFetch.mockImplementation(async (path: string, init?: any) => {
+    if (path === "/tickets") return [{ id: "t1", title: "My Ticket", status: "open" }];
+    if (path === "/forge/agents" || path === "/forge/skills") return [];
+    if (path.includes("/sandbox")) return { exists: false };
+    if (path === "/forge/pipeline") {
+      if (!init.body.force) throw new Error('lane "x" is paused for work: its last two runs failed');
+      return { runId: "run123" };
+    }
+    return {};
+  });
+  render(wrap(<ForgeScreen />));
+  fireEvent.click(await screen.findByText("My Ticket"));
+  await waitFor(() => expect(screen.getByRole("button", { name: /Run pipeline/i })).not.toBeDisabled());
+  fireEvent.click(screen.getByRole("button", { name: /Run pipeline/i }));
+
+  fireEvent.click(await screen.findByRole("button", { name: /Run anyway \(force\)/i }));
+  await waitFor(() => expect(apiFetch).toHaveBeenCalledWith("/forge/pipeline", expect.objectContaining({
+    body: expect.objectContaining({ ticketId: "t1", force: true }),
+  })));
 });

@@ -175,7 +175,7 @@ export function PipelineSettingsPane({
         >
           Run pipeline
         </button>
-        {runStatus === "error" && runError.includes("token cap exceeded") && (
+        {runStatus === "error" && (runError.includes("token cap exceeded") || runError.includes("is paused for")) && (
           <button
             onClick={() => onRun(true)}
             disabled={isSubmitting}

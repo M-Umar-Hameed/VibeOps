@@ -783,6 +783,24 @@ describe("range helpers", () => {
     expect(ns.find(e => e.path === "a.txt")?.status).toBe("M");
   });
 
+  it("a non-ASCII file name is read as is and withBaseSource reverts and restores it", async () => {
+    const name = "src/caf\u00e9.ts";
+    mkdirSync(join(workdir, "src"));
+    writeFileSync(join(workdir, name), "base\n");
+    git(workdir, "add", "-A");
+    git(workdir, "commit", "-m", "non-ascii");
+    const sp = await ensureSandbox(workdir, TID);
+    writeFileSync(join(sp, name), "changed\n");
+    await forgeCommit(TID, "modify");
+
+    const { sandboxDiffNameStatus } = await import("../src/forge/sandbox.js");
+    expect(await sandboxDiffNameStatus(workdir, TID)).toEqual([{ status: "M", path: name }]);
+    const { withBaseSource } = await import("../src/forge/acceptance.js");
+    expect(await withBaseSource(workdir, TID, async () => readFileSync(join(sp, name), "utf-8"))).toBe("base\n");
+    expect(readFileSync(join(sp, name), "utf-8")).toBe("changed\n");
+    expect(existsSync(join(sp, ".forge", "tmp", "base-source.json"))).toBe(false);
+  });
+
   it("sandboxCheckout reverts and restores MODIFIED files", async () => {
     const sp = await ensureSandbox(workdir, TID);
     // Modify existing file (not add new one)

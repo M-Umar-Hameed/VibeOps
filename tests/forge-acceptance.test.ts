@@ -296,6 +296,39 @@ describe("runAcceptanceTest", () => {
     }
   });
 
+  it("a failed test that prints an environment message is not an environment failure", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "forge-acc-"));
+    const outcome = (numFailedTests: number) => {
+      vi.spyOn(checks, "runChecks").mockImplementation(async () => {
+        writeFileSync(join(dir, ".forge", "tmp", "acceptance.json"), JSON.stringify({ numPassedTests: 0, numFailedTests }));
+        return [{ command: "vitest", code: 1, tail: "sh: tool: command not found", timedOut: false }];
+      });
+      return checkAcceptance(spec, () => runAcceptanceTest(dir, spec));
+    };
+    try {
+      expect(await outcome(1)).toMatchObject({ ok: false, reason: expect.stringContaining("fails on the work branch") });
+      expect(await outcome(0)).toMatchObject({ ok: false, cause: "environment" });
+    } finally {
+      vi.restoreAllMocks();
+      rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
+    }
+  });
+
+  it("sees a database crash in the TAP output of the node runner", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "forge-acc-node-"));
+    try {
+      writeFileSync(join(dir, "a.test.mjs"), [
+        'import { test } from "node:test";',
+        'test("boots the db", () => { throw new WebAssembly.RuntimeError("Aborted(). Build with -sASSERTIONS for more info."); });',
+        "",
+      ].join("\n"));
+      const r = await runAcceptanceTest(dir, { path: "a.test.mjs", name: "boots the db" }, undefined, "node");
+      expect(checks.isDatabaseCrash(r)).toBe(true);
+    } finally {
+      rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
+    }
+  }, 60_000);
+
   it("keeps the cause of a wrapped database crash from a real vitest run", async () => {
     const dir = mkdtempSync(join(tmpdir(), "forge-acc-vitest-"));
     try {

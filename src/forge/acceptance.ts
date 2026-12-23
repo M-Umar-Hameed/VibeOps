@@ -176,12 +176,22 @@ export function failureDetailFromTap(tap: string, cap = FAILURE_DETAIL_CAP): str
   return formatDetail(pieces, cap);
 }
 
+// True when the report shows a test that ran and failed, not a file that never loaded.
+function testFailedIn(report: string, name: string, node: boolean): boolean {
+  if (node) return report.split(/\r?\n/).some((l) => /^\s*not ok \d+ - /.test(l) && l.includes(name));
+  try {
+    return Number((JSON.parse(report) as { numFailedTests?: unknown }).numFailedTests) >= 1;
+  } catch {
+    return false;
+  }
+}
+
 export async function runAcceptanceTest(
   cwd: string,
   spec: { path: string; name: string },
   onSpawn?: (child: ChildProcess) => void,
   runner: AcceptanceRunner = "vitest",
-): Promise<CheckResult> {
+): Promise<CheckResult & { testFailed?: boolean }> {
   const node = runner === "node";
   mkdirSync(join(cwd, ".forge", "tmp"), { recursive: true });
   const reportPath = join(cwd, node ? NODE_REPORT_REL : REPORT_REL);
@@ -208,7 +218,8 @@ export async function runAcceptanceTest(
 
   if (r.code !== 0) {
     const detail = node ? failureDetailFromTap(report) : failureDetailFromReport(report);
-    return detail ? { ...r, tail: `${r.tail}\n${detail}`.trimStart() } : r;
+    const testFailed = testFailedIn(report, spec.name, node);
+    return { ...r, testFailed, tail: detail ? `${r.tail}\n${detail}`.trimStart() : r.tail };
   }
   if (node ? passedFromTap(report, spec.name) : passedFromReport(report)) return r;
 
@@ -260,8 +271,10 @@ export async function checkAcceptance(
   if (base.code !== 0 && base.code !== 1 && !isEnvironmentFailure(base)) {
     throw new Error(`base runner exited with code ${base.code}`);
   }
-  const branch = await attemptTwice(() => runTest("branch"), isEnvironmentFailure);
-  if (matches(branch, isEnvironmentFailure)) return environment("the work branch", branch.tail);
+  // A failed test may print "command not found" itself; only a database crash excuses it.
+  const broken = (r: CheckResult & { testFailed?: boolean }) => r.testFailed ? isDatabaseCrash(r) : isEnvironmentFailure(r);
+  const branch = await attemptTwice(() => runTest("branch"), broken);
+  if (matches(branch, broken)) return environment("the work branch", branch.tail);
   if (branch instanceof AcceptanceReportMissing) throw branch;
   if (!branch.timedOut && branch.code !== 0 && branch.code !== 1) {
     throw new Error(`branch runner exited with code ${branch.code}`);

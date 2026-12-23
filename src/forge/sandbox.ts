@@ -199,9 +199,12 @@ export function deleteOrphanIfLinkFree(ticketId: string): number | null {
 // Arg-vector git, never shell. Returns code+combined output; callers decide what's fatal.
 function git(cwd: string, ...args: string[]): Promise<{ code: number; out: string }> {
   return new Promise((resolve) => {
-    const child = spawn("git", args, { cwd, stdio: ["ignore", "pipe", "pipe"], windowsHide: true });
+    // quotepath off: a quoted non-ASCII name matches no planned file and no checkout.
+    const child = spawn("git", ["-c", "core.quotepath=false", ...args], { cwd, stdio: ["ignore", "pipe", "pipe"], windowsHide: true });
     let out = "";
-    const cap = (d: Buffer) => { if (out.length < DIFF_CAP) out += d.toString("utf-8"); };
+    const cap = (d: string) => { if (out.length < DIFF_CAP) out += d; };
+    child.stdout?.setEncoding("utf-8");
+    child.stderr?.setEncoding("utf-8");
     child.stdout?.on("data", cap);
     child.stderr?.on("data", cap);
     child.on("close", (code) => resolve({ code: code ?? 1, out: out.slice(0, DIFF_CAP) }));
@@ -401,6 +404,11 @@ export async function forgeCommit(ticketId: string, title: string): Promise<bool
   if (!out.trim()) return false;
   await must(path, ...hooksDisabledArgs(ticketId), ...(await forgeIdentity()), "commit", "-m", `forge: ${title}`);
   return true;
+}
+
+export async function sandboxHeadFiles(ticketId: string): Promise<string[]> {
+  const out = await must(sandboxPath(ticketId), "diff", "--name-only", "--no-renames", "HEAD~1", "HEAD");
+  return out.split("\n").map((l) => l.replace(/\r$/, "")).filter(Boolean);
 }
 
 export type BaseSync = { state: "merged" | "current" | "conflict" | "unknown"; files?: string[]; base: string };

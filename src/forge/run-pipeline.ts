@@ -10,7 +10,7 @@ import { listSkills, formatSkillIndex, formatSkillBodies, parseOperatorSkills, p
 import { agentTimeoutMs, killTree, type AgentResult } from "../relay/invoke.js";
 import { runAgent } from "../relay/dispatch.js";
 import { redactSecrets } from "./redact.js";
-import { ensureSandbox, forgeCommit, sandboxDiffNamesNoRenames, sandboxExists, snapshotDeps, emptyDepsDirs, detectDepsLeak, withReadOnlyView, resolveDepsDirs, resolveFrontendDeps, listExportOutputs, attachmentsDir, EVIDENCE_MAX_BYTES, stageOperatorEvidence, mirrorOperatorEvidence, OPERATOR_EVIDENCE_MAX_FILES, OPERATOR_EVIDENCE_MAX_TOTAL, sandboxHeadHash, sandboxHeadCommitTime, hasCommitsToPromote, syncSandboxWithBase, sandboxDiffNames } from "./sandbox.js";
+import { ensureSandbox, forgeCommit, sandboxDiffNamesNoRenames, sandboxExists, snapshotDeps, emptyDepsDirs, detectDepsLeak, withReadOnlyView, resolveDepsDirs, resolveFrontendDeps, listExportOutputs, attachmentsDir, EVIDENCE_MAX_BYTES, stageOperatorEvidence, mirrorOperatorEvidence, OPERATOR_EVIDENCE_MAX_FILES, OPERATOR_EVIDENCE_MAX_TOTAL, sandboxHeadHash, sandboxHeadCommitTime, hasCommitsToPromote, syncSandboxWithBase, sandboxDiffNames, sandboxHeadFiles } from "./sandbox.js";
 import { resolveSensitivePaths, snapshotSensitive, detectAndRestore, snapshotGitControl, detectGitControlChange, rememberHooksUse, type GitControl, type Snapshot } from "./sentinel.js";
 import { stripGateDirectives, parseExportTo, parseEvidence, parseAllowCommand, resolveProtectedPaths, parseAllowProtected, evaluateProtectedPaths } from "./policy.js";
 import { RISK_IDS } from "../relay/risk.js";
@@ -267,9 +267,10 @@ export async function pipeline(
     run.stage = "review";
     const comments = await listComments(ticket.id);
     const plan = run.fastPath ? (ticket.body ?? "") : ([...comments].reverse().find(isAdminPlan)?.body ?? "");
-    // bounce() prefixes its own reports with "forge: "; the reviewer needs the worker's.
+    // bounce() prefixes its reports with "forge: "; only these carry the output of the newest work.
+    const workerBounce = /^forge: (worker failed|sandbox escape|deps leak|step \d+\/\d+ exceeded)/;
     const reports = comments.filter((c) => c.kind === "report").reverse();
-    const report = (reports.find((c) => !c.body.startsWith("forge: ")) ?? reports[0])?.body ?? "";
+    const report = (reports.find((c) => !c.body.startsWith("forge: ") || workerBounce.test(c.body)) ?? reports[0])?.body ?? "";
     // ponytail: resume-to-review reuses the stale plan without passing
     // change-request comments as amendments (see reviewStage caller below).
     // Upgrade path: thread amendments here too if resume-to-review reworks
@@ -858,7 +859,10 @@ async function acceptanceGate(
   if (accSpec.kind === "none") return { ended: false, text: `ACCEPTANCE-TEST: none (${accSpec.reason})` };
   if (accSpec.kind !== "test") return { ended: false };
   // The base run overwrites files from HEAD, so nothing may be left uncommitted.
-  await forgeCommit(ticket.id, `WIP (before the acceptance test) ${ticket.title}`);
+  if (await forgeCommit(ticket.id, `WIP (before the acceptance test) ${ticket.title}`)) {
+    const files = await sandboxHeadFiles(ticket.id);
+    append(run, `\nforge: committed before the acceptance test: ${files.slice(0, 20).join(", ")}${files.length > 20 ? ` and ${files.length - 20} more` : ""}\n`);
+  }
   const sync = await syncSandboxWithBase(workdir, ticket.id);
   append(run, baseSyncLine(sync));
   if (sync.state === "conflict") return { ended: false }; // reviewStage reports it

@@ -3,7 +3,7 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { api } from "../../lib/api.js";
 import { ContextMenu, type MenuItemSpec } from "../../components/ContextMenu.js";
 import { formatStageDurations } from "../../lib/run-summary.js";
-import { hitTitle, scorePct, type SearchHit, type SearchRow } from "../knowledge.js";
+import { hitTitle, matchText, type SearchHit, type SearchRow } from "../knowledge.js";
 
 function RunContext({ runId }: { runId: string }) {
   const [open, setOpen] = useState(false);
@@ -40,7 +40,7 @@ function RunContext({ runId }: { runId: string }) {
               <li key={`${h.kind}:${h.ref}`} title={h.ref} className="flex items-center gap-3 text-xs">
                 <span className="w-16 font-code-label text-[11px] uppercase text-on-surface-variant">{h.kind}</span>
                 <span className="flex-1 min-w-0 truncate text-on-surface">{hitTitle({ sourceKind: h.kind, sourceRef: h.ref, content: h.title ?? "", createdAt: "" })}</span>
-                <span className="font-code-sm text-on-surface-variant/70">{scorePct(h.score)}</span>
+                <span className="font-code-sm text-on-surface-variant/70">{matchText(h)}</span>
               </li>
             ))}
           </ul>

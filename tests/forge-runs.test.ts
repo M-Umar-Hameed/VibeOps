@@ -31,7 +31,7 @@ import * as checksMod from "../src/forge/checks.js";
 import * as acceptanceMod from "../src/forge/acceptance.js";
 import * as reviewChunksMod from "../src/forge/review-chunks.js";
 import { lastVerdict } from "../src/api/forge-routes.js";
-import { sandboxExists, branchName, promoteSandbox, sandboxDiff, hasCommitsToPromote, ensureSandbox, forgeCommit, diskSpaceReader } from "../src/forge/sandbox.js";
+import { sandboxPath, sandboxExists, branchName, promoteSandbox, sandboxDiff, hasCommitsToPromote, ensureSandbox, forgeCommit, diskSpaceReader } from "../src/forge/sandbox.js";
 import { vibeopsHome } from "../src/runtime/home.js";
 import { treeCpuReader } from "../src/runtime/proc-tree-cpu.js";
 import { app } from "../src/api/app.js";
@@ -3449,7 +3449,7 @@ describe("protected paths named in the plan", () => {
 
     try {
       const [item] = await listInterruptedRuns(relayConfig(), ticket.id);
-      expect(item.reason).toContain("the work is committed");
+      expect(item.reason).toContain("the sandbox branch has commits");
       expect(item.reason).toContain("runs the acceptance test and the review again");
       const { runId } = await startPipeline(actorId, relayConfig(), { ticketId: ticket.id, ...picks, resumeStage: "review" });
       const persisted = await waitForPersistedRun(runId);
@@ -3466,6 +3466,7 @@ describe("protected paths named in the plan", () => {
     const { actorId, ticket, spy } = await endedInEnvironment("Acceptance resume passes");
     spy.mockResolvedValueOnce(red).mockResolvedValueOnce(green);
     setScript("echo-prompt", true);
+    writeFileSync(join(sandboxPath(ticket.id), "left-over.txt"), "x\n");
 
     try {
       const { runId } = await startPipeline(actorId, relayConfig(), { ticketId: ticket.id, ...picks, resumeStage: "review" });
@@ -3474,6 +3475,26 @@ describe("protected paths named in the plan", () => {
       const prompt = chunk.slice(chunk.indexOf("PROMPT:"));
       expect(prompt).toContain("ACCEPTANCE-TEST: tests/a.test.ts::does the thing\nbase: exit 1 (red expected)\nbranch: exit 0");
       expect(prompt).not.toContain("forge: environment failure");
+      expect(chunk).toContain("forge: committed before the acceptance test: left-over.txt\n");
+    } finally {
+      spy.mockRestore();
+    }
+  });
+
+  it("resume to review hands the reviewer the newest worker failure, not an older report", async () => {
+    const { actorId, ticket, spy } = await endedInEnvironment("Acceptance resume worker failure");
+    await addComment(actorId, ticket.id, "forge: worker failed\n\nnewest-worker-output", "report");
+    await addComment(actorId, ticket.id, "forge: environment failure: later\n\nenvironment-bounce-output", "report");
+    spy.mockResolvedValueOnce(red).mockResolvedValueOnce(green);
+    setScript("echo-prompt", true);
+
+    try {
+      const { runId } = await startPipeline(actorId, relayConfig(), { ticketId: ticket.id, ...picks, resumeStage: "review" });
+      await awaitRun(runId);
+      const chunk = getRunOutput(runId, 0)?.chunk ?? "";
+      const prompt = chunk.slice(chunk.indexOf("PROMPT:"));
+      expect(prompt).toContain("newest-worker-output");
+      expect(prompt).not.toContain("environment-bounce-output");
     } finally {
       spy.mockRestore();
     }

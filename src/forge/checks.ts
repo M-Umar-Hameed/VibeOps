@@ -184,7 +184,8 @@ const ENV_PATTERNS = [
 ];
 
 // Only as an error line: a failing assertion can quote the same text.
-const DB_CRASH = /^\s*(?:(?:Caused by|Serialized Error|Error): )?RuntimeError: Aborted\(/m;
+// The second form is node's TAP, which splits the error into error and name keys.
+const DB_CRASH = /^\s*(?:(?:Caused by|Serialized Error|Error): )?RuntimeError: Aborted\(|^\s*error: 'Aborted\(.*\r?\n\s*code: .*\r?\n\s*name: 'RuntimeError'/m;
 
 export function isDatabaseCrash(r: CheckResult): boolean {
   return r.code !== 0 && !r.timedOut && DB_CRASH.test(stripVTControlCharacters(r.tail));

@@ -265,13 +265,16 @@ async function lanePauseReason(
     .orderBy(desc(forgeRuns.finishedAt)).limit(20);
   // ponytail: stage_times is never written, so the stage a run ended in is the only record of
   // what ran. A run that skipped the role (kept plan, review-only resume) on a lane without
-  // accounts can break the pair, which only means no pause.
+  // accounts can break the pair, which only means no pause. Auto picks do not route around a
+  // paused lane; upgrade path: add paused lanes to the down set in resolvePicks.
   const [a, b] = rows.filter((r) => (role === "plan" || r.stage !== "plan") && r.accounts?.[role] === account);
   const errorLine = (r: typeof rows[number]) => {
     const infra = role === "plan"
       ? r.cause === "planner" && r.causeDetail?.startsWith("planner failed")
       : r.cause === "crash" || r.cause === "usage_limit";
     if (!infra || Date.now() - r.finishedAt!.getTime() >= LANE_PAUSE_MS) return undefined;
+    // A timeout or a failure without a failure line reads the same for any cause.
+    if (r.causeDetail?.includes("agent timed out") || /^(worker failed|planner failed( \([^)]*\))?)$/.test(r.causeDetail ?? "")) return undefined;
     return r.causeDetail?.replace(/\S*\d\S*/g, (t) => (t.length >= 8 ? "#" : t));
   };
   if (!a || !b) return null;
@@ -323,12 +326,6 @@ export async function startPipeline(
   agents.work.cmd = resolveIfCli(agents.work, workPick.model);
   agents.review.cmd = resolveIfCli(agents.review, reviewPick.model);
 
-  if (!opts.force) {
-    const paused = (!opts.resumeStage ? await lanePauseReason(config, "plan", agents.plan, planPick) : null)
-      ?? (!opts.resumeStage || opts.resumeStage === "work" ? await lanePauseReason(config, "work", agents.work, workPick) : null);
-    if (paused) throw new ConflictError(paused);
-  }
-
   const cap = resolveMaxActive(await getSetting("forge.maxActiveRuns"));
   const laneCap = resolveLaneMaxActive(await getSetting("forge.maxActivePerLane"), workPick.agent, config.agents);
   const assertRoom = () => {
@@ -360,6 +357,17 @@ export async function startPipeline(
   const fastPath = parseFastPath(ticket.body ?? "");
   if (fastPath && !parseAllowFiles(ticket.body ?? "").length) {
     throw new Error("FAST-PATH needs an ALLOW-FILES line in the ticket body listing the files the change may touch; add one (admin only) or remove FAST-PATH");
+  }
+  if (!opts.force) {
+    const fresh = !opts.resumeStage || opts.resumeStage === "plan";
+    const hasAdminPlan = async () => {
+      const admins = new Set((await listActors()).filter((a) => a.role === "admin").map((a) => a.id));
+      return (await listComments(ticket.id)).some((c) => c.kind === "plan" && admins.has(c.authorId));
+    };
+    const planner = fresh && !fastPath && (ticket.status === "open" || !(await hasAdminPlan()));
+    const paused = (planner ? await lanePauseReason(config, "plan", agents.plan, planPick) : null)
+      ?? (fresh || opts.resumeStage === "work" ? await lanePauseReason(config, "work", agents.work, workPick) : null);
+    if (paused) throw new ConflictError(paused);
   }
   const workdir = await resolveWorkdir(ticket.projectId, config);
   if (opts.resumeStage === "review") {
@@ -585,7 +593,7 @@ export async function listInterruptedRuns(config: RelayConfig, ticketId?: string
     }
     if (r.cause === "environment") {
       reason = commits
-        ? "environment failure (not a code failure): the work is committed; fix the sandbox (for example its dependencies), then resume, which runs the acceptance test and the review again"
+        ? "environment failure (not a code failure): the sandbox branch has commits; fix the sandbox (for example its dependencies), then resume, which runs the acceptance test and the review again on them"
         : `environment failure (not a code failure): fix the sandbox dependencies, then resume. ${reason}`;
     }
     items.push({

@@ -5,6 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { app } from "../src/api/app.js";
 import { createActor } from "../src/services/actors.js";
+import { saveNote } from "../src/services/notes.js";
 import { createProject } from "../src/services/projects.js";
 import { harvestLessons, getLessons, getCandidates } from "../src/forge/lessons.js";
 
@@ -24,7 +25,7 @@ const uniq = (p: string) => `${p}-${Date.now()}-${randomUUID().slice(0, 8)}`;
 describe("forge lessons API", () => {
   it("GET lists candidates, POST promote moves line, POST reject deletes it, and validates inputs", async () => {
     const { actor: admin, apiKey: adminKey } = await createActor({ name: uniq("fl-admin"), kind: "human", role: "admin" });
-    const { apiKey: memberKey } = await createActor({ name: uniq("fl-member"), kind: "human", role: "member" });
+    const { actor: member, apiKey: memberKey } = await createActor({ name: uniq("fl-member"), kind: "human", role: "member" });
     const project = await createProject({ key: uniq("fl-proj"), name: "FL" });
 
     const adminH = { Authorization: `Bearer ${adminKey}`, "Content-Type": "application/json" };
@@ -94,6 +95,10 @@ describe("forge lessons API", () => {
     expect(promoteRes.status).toBe(200);
     expect(await getLessons(project.id)).toBe("- Rule A");
     expect(await getCandidates(project.id)).toEqual(["- Rule B"]);
+
+    // A member's prompt-lessons note, written after the admin's, is not the live lessons
+    await saveNote(member.id, { body: "- member rule", scope: "project", refId: project.id, title: "prompt-lessons" });
+    expect(await getLessons(project.id)).toBe("- Rule A");
 
     // Reject deletes remaining line
     const rejectRes = await app.request("/forge/lessons/reject", {

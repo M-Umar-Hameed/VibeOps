@@ -149,7 +149,7 @@ export function WorkOrderComposer({ createTicket, launchPipeline, onCreated, sub
       <input
         ref={fileInputRef}
         type="file"
-        accept="image/png,image/jpeg,image/gif,image/webp"
+        aria-label="Attach images" accept="image/png,image/jpeg,image/gif,image/webp"
         multiple
         className="hidden"
         onChange={e => { uploadFiles(Array.from(e.target.files ?? [])); e.target.value = ""; }}

@@ -132,7 +132,7 @@ export function DetailScreen({ id }: { id: string }) {
               </span>
               <select 
                 className="bg-transparent text-primary-fixed-dim text-xs font-code-label uppercase outline-none focus-visible:ring-1 focus-visible:ring-primary-fixed-dim cursor-pointer hover:bg-white/5 rounded px-2 py-1 disabled:opacity-50 disabled:cursor-not-allowed"
-                value={status ?? t.status} 
+                aria-label="Status" value={status ?? t.status} 
                 // A second change before the first save lands would send the old version and 409 against itself.
                 disabled={save.isPending}
                 title={save.isPending ? "Saving status" : undefined}
@@ -206,7 +206,7 @@ export function DetailScreen({ id }: { id: string }) {
         <div className="sticky bottom-0 z-10 bg-background pb-2">
           <div className="relative">
             <textarea 
-              rows={1}
+              aria-label="Comment" rows={1}
               className={`w-full bg-surface-container-lowest border border-white/10 rounded-xl px-4 py-2.5 pr-36 text-sm text-on-surface focus:border-primary-fixed-dim focus:ring-1 focus:ring-primary-fixed-dim/30 outline-none transition-all resize-y ${comment ? "min-h-[100px]" : "min-h-[44px] focus:min-h-[100px]"}`}
               placeholder="Comment — reaches the next run's planner and worker"
               value={comment}

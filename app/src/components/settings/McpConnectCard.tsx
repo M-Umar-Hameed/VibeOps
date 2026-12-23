@@ -94,7 +94,7 @@ export function McpConnectCard() {
                   type="text"
                   readOnly
                   className="flex-1 bg-surface-container-lowest/50 border border-white/10 rounded px-3 py-2 text-xs text-on-surface font-code-sm outline-none focus-visible:ring-1 focus-visible:ring-primary-fixed-dim"
-                  value={configQ.data.claudeCode.command}
+                  aria-label="Claude Code command" value={configQ.data.claudeCode.command}
                 />
                 <button
                   className="px-4 py-2 rounded bg-white/5 hover:bg-primary hover:text-on-primary text-on-surface text-sm font-medium transition-all flex items-center gap-2"

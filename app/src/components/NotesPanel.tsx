@@ -99,10 +99,10 @@ export function NotesPanel() {
                     {actionError}
                   </div>
                 )}
-                <input className={inputClass} value={draftTitle} onChange={(e) => setDraftTitle(e.target.value)} placeholder="Title (optional)" />
+                <input className={inputClass} value={draftTitle} onChange={(e) => setDraftTitle(e.target.value)} aria-label="Note title" placeholder="Title (optional)" />
                 <textarea
                   className={`${inputClass} min-h-[100px] resize-y`}
-                  value={draftBody}
+                  aria-label="Note text" value={draftBody}
                   onChange={(e) => setDraftBody(e.target.value)}
                 />
                 <div className="flex gap-2 justify-end">
@@ -133,10 +133,10 @@ export function NotesPanel() {
             {createError}
           </div>
         )}
-        <input className={inputClass} value={newTitle} onChange={(e) => setNewTitle(e.target.value)} placeholder="Title (optional)" />
+        <input className={inputClass} value={newTitle} onChange={(e) => setNewTitle(e.target.value)} aria-label="Note title" placeholder="Title (optional)" />
         <textarea
           className={`${inputClass} min-h-[80px] resize-y`}
-          value={newBody}
+          aria-label="Note text" value={newBody}
           onChange={(e) => setNewBody(e.target.value)}
           placeholder="Note body..."
         />

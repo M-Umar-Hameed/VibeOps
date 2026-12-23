@@ -291,7 +291,7 @@ export function KnowledgeScreen() {
                   <span className="material-symbols-outlined text-primary-fixed-dim text-2xl md:text-3xl mr-2 md:mr-4">manage_search</span>
                   <input 
                     className="bg-transparent border-none text-headline-sm md:text-headline-md font-headline-sm md:font-headline-md w-full focus:ring-0 placeholder:text-outline/40 text-on-surface outline-none focus-visible:ring-1 focus-visible:ring-primary-fixed-dim" 
-                    placeholder="Search knowledge"
+                    aria-label="Search knowledge" placeholder="Search knowledge"
                     type="text"
                     value={q}
                     onChange={(e) => setQ(e.target.value)}
@@ -365,7 +365,7 @@ export function KnowledgeScreen() {
                 <span className="material-symbols-outlined text-outline text-xl mr-3">filter_list</span>
                 <input
                   className="bg-transparent border-none text-body-lg w-full focus:ring-0 placeholder:text-outline/40 text-on-surface outline-none focus-visible:ring-1 focus-visible:ring-primary-fixed-dim"
-                  placeholder="Filter by session ref..."
+                  aria-label="Filter sessions" placeholder="Filter by session ref..."
                   value={sessionFilter}
                   onChange={(e) => setSessionFilter(e.target.value)}
                 />
@@ -422,7 +422,7 @@ export function KnowledgeScreen() {
             <span className="w-2 h-2 rounded-full bg-secondary"></span>
             <span className="font-code-label text-code-label text-on-surface uppercase tracking-widest">Save Knowledge Node</span>
           </div>
-          <button className="text-outline hover:text-on-surface cursor-pointer" onClick={() => setTerminalOpen(false)}>
+          <button className="text-outline hover:text-on-surface cursor-pointer" aria-label="Close" onClick={() => setTerminalOpen(false)}>
             <span className="material-symbols-outlined">close</span>
           </button>
         </div>
@@ -439,7 +439,7 @@ export function KnowledgeScreen() {
             <div className="relative">
               <select 
                 className="w-full bg-surface-container-lowest border border-white/5 px-3 py-2 pr-8 rounded text-on-surface appearance-none outline-none focus-visible:ring-1 focus-visible:ring-primary-fixed-dim cursor-pointer"
-                value={scope} 
+                aria-label="Scope" value={scope} 
                 onChange={(e) => setScope(e.target.value)}
               >
                 <option className="bg-surface" value="global">Global Space</option>
@@ -468,7 +468,7 @@ export function KnowledgeScreen() {
               className="w-full bg-surface-container-lowest border border-white/5 px-3 py-2 rounded text-on-surface outline-none focus-visible:ring-1 focus-visible:ring-primary-fixed-dim min-h-[100px] resize-y"
               value={body} 
               onChange={(e) => setBody(e.target.value)} 
-              placeholder="Enter markdown note..." 
+              aria-label="Note text" placeholder="Enter markdown note..." 
             />
           </div>
           
@@ -505,7 +505,7 @@ export function KnowledgeScreen() {
                 {activeSource ? (SOURCE_LABEL[activeSource.kind] ?? 'DATABASE_NOTE') : ''}
               </p>
             </div>
-            <button className="p-2 text-on-surface-variant hover:text-on-surface hover:bg-white/5 rounded-full transition-colors cursor-pointer" onClick={() => setActiveSource(null)}>
+            <button className="p-2 text-on-surface-variant hover:text-on-surface hover:bg-white/5 rounded-full transition-colors cursor-pointer" aria-label="Close" onClick={() => setActiveSource(null)}>
               <span className="material-symbols-outlined">close</span>
             </button>
           </div>

@@ -72,7 +72,7 @@ export function TopBar() {
           <input 
             ref={searchInputRef}
             className="bg-transparent border-none focus:ring-0 text-code-label font-code-label w-64 placeholder:text-on-surface-variant/40 outline-none focus-visible:ring-1 focus-visible:ring-primary-fixed-dim text-on-surface" 
-            placeholder="Search commands or tickets..." 
+            aria-label="Search commands or tickets" placeholder="Search commands or tickets..." 
             type="text"
             value={q}
             onChange={(e) => {

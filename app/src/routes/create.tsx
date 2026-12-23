@@ -489,7 +489,7 @@ function CouncilPanel({ projects, activeProjectId, nav }: { projects: Project[];
             <label className="font-code-sm text-on-surface-variant uppercase tracking-widest">Idea</label>
             <textarea
               className="w-full bg-surface-container-lowest border border-white/5 p-6 font-code-label text-on-surface rounded-sm outline-none focus-visible:ring-1 focus-visible:ring-primary-fixed-dim resize-y"
-              placeholder="Describe the idea for the council to evaluate..."
+              aria-label="Idea" placeholder="Describe the idea for the council to evaluate..."
               rows={6}
               value={ideaPrompt}
               onChange={(e) => setIdeaPrompt(e.target.value)}
@@ -499,7 +499,7 @@ function CouncilPanel({ projects, activeProjectId, nav }: { projects: Project[];
             <label className="font-code-sm text-on-surface-variant uppercase tracking-widest">Project</label>
             <select
               className="w-full bg-surface-container-lowest border border-white/5 px-4 py-4 font-code-label text-on-surface rounded-sm outline-none focus-visible:ring-1 focus-visible:ring-primary-fixed-dim cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
-              value={councilProjectId}
+              aria-label="Council project" value={councilProjectId}
               onChange={(e) => setCouncilProjectId(e.target.value)}
               disabled={!!activeProjectId}
             >

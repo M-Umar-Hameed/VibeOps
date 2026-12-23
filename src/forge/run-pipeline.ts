@@ -12,7 +12,7 @@ import { agentTimeoutMs, type AgentResult } from "../relay/invoke.js";
 import { runAgent } from "../relay/dispatch.js";
 import { redactSecrets } from "./redact.js";
 import { ensureSandbox, forgeCommit, sandboxDiffNamesNoRenames, sandboxExists, snapshotDeps, emptyDepsDirs, detectDepsLeak, withReadOnlyView, resolveDepsDirs, resolveFrontendDeps, listExportOutputs, attachmentsDir, EVIDENCE_MAX_BYTES, stageOperatorEvidence, mirrorOperatorEvidence, OPERATOR_EVIDENCE_MAX_FILES, OPERATOR_EVIDENCE_MAX_TOTAL, sandboxHeadHash, sandboxHeadCommitTime, hasCommitsToPromote, syncSandboxWithBase, sandboxDiffNames } from "./sandbox.js";
-import { resolveSensitivePaths, snapshotSensitive, detectAndRestore } from "./sentinel.js";
+import { resolveSensitivePaths, snapshotSensitive, detectAndRestore, snapshotGitControl, detectGitControlChange, rememberHooksUse, type GitControl, type Snapshot } from "./sentinel.js";
 import { stripGateDirectives, parseExportTo, parseEvidence, parseAllowCommand, resolveProtectedPaths, parseAllowProtected, evaluateProtectedPaths } from "./policy.js";
 import { RISK_IDS } from "../relay/risk.js";
 import { updateTicket } from "../services/tickets.js";
@@ -160,6 +160,12 @@ async function depsConfig(projectId: string): Promise<{ frontendDeps: string[]; 
   };
 }
 
+// Re-checks the sentinel: restores what changed in the sensitive files or in the
+// base repo's git hooks/config since the snapshots, and returns the restored entries.
+function sentinelGuard(snaps: Snapshot[], ctl: GitControl): () => string[] {
+  return () => [...detectAndRestore(snaps), ...detectGitControlChange(ctl)];
+}
+
 export async function pipeline(
   run: Run, actorId: string,
   agents: { plan: RelayAgent; work: RelayAgent; review: RelayAgent }, workdir: string, styleSetting: string,
@@ -167,6 +173,7 @@ export async function pipeline(
 ): Promise<void> {
   let extra = extraPrompt ? `\n\nOperator instructions:\n${extraPrompt}` : "";
   const onData = (c: string) => append(run, c);
+  if (rememberHooksUse(workdir, run.ticketId)) append(run, "\n[forge: project uses git hooks; forge commit/merge run them]\n");
   let ticket = await getTicket(run.ticketId);
 
   // EVIDENCE: lines (admin-only directive) -> run attachments dir, before any stage reads them.
@@ -226,7 +233,9 @@ export async function pipeline(
     append(run, `\n=== FORGE resume: straight to review (existing sandbox) ===\n`);
     const resumeSkills = selectSkills(plan, agents.review.skillAllowlist);
     if (resumeSkills.names.length) append(run, `\nforge: skills attached: ${resumeSkills.names.join(", ")}\n`);
-    return reviewStage(run, actorId, agents.review, workdir, sandbox, ticket, plan, report, styleSetting, config, undefined, resumeSkills.bodies, operatorEvidence, undefined, run.fastPath);
+    // No work stage ran here, so the baseline is taken fresh, just before review.
+    const resumeGuard = sentinelGuard(snapshotSensitive(resolveSensitivePaths(await getSetting("forge.sensitivePaths"))), snapshotGitControl(workdir));
+    return reviewStage(run, actorId, agents.review, workdir, sandbox, ticket, plan, report, styleSetting, config, undefined, resumeSkills.bodies, operatorEvidence, undefined, run.fastPath, resumeGuard);
   }
 
   const allComments = await listComments(ticket.id);
@@ -460,6 +469,8 @@ export async function pipeline(
   // into a reverted, visible, run-failing one. See docs/AGENT_CLIS.md.
   const depsBaseline = snapshotDeps(workdir, depsDirs);
   const sentinelSnaps = snapshotSensitive(resolveSensitivePaths(await getSetting("forge.sensitivePaths")));
+  const gitCtl = snapshotGitControl(workdir);
+  const sentinelGuardFn = sentinelGuard(sentinelSnaps, gitCtl);
   const headBefore = await sandboxHeadHash(workdir, ticket.id);
   const allowCmd = parseAllowCommand(ticket.body ?? "");
   const unknownRules = allowCmd.filter((id) => !RISK_IDS.includes(id));
@@ -517,7 +528,7 @@ export async function pipeline(
       () => append(run, "\nforge: agy firewall hook installed (.agents/hooks.json, removed before commit)\n"));
     run.child = undefined;
     run.abort = undefined;
-    const tampered = detectAndRestore(sentinelSnaps);
+    const tampered = sentinelGuardFn();
     if (tampered.length) {
       const report =
         `\n[forge: SANDBOX-ESCAPE — the work stage wrote outside its sandbox to protected ` +
@@ -770,7 +781,7 @@ export async function pipeline(
   const report = crashed
     ? `WORKER CRASHED before finishing (${crashed}). The diff may be incomplete: check every plan step and acceptance criterion against the diff, not against the report; FAIL if any step is missing.\n\n${workReport}`
     : workReport;
-  return reviewStage(run, actorId, agents.review, workdir, sandbox, ticket, plan, report, styleSetting, config, amendments, selectSkills(plan, agents.review.skillAllowlist).bodies, operatorEvidence, acceptanceText, fastPath);
+  return reviewStage(run, actorId, agents.review, workdir, sandbox, ticket, plan, report, styleSetting, config, amendments, selectSkills(plan, agents.review.skillAllowlist).bodies, operatorEvidence, acceptanceText, fastPath, sentinelGuardFn);
 }
 
 // Known-benign SDK worker errors: matched only on the supervisor marker lines from invoke-sdk.ts, never worker text.

@@ -8,6 +8,7 @@ import { getSetting } from "../services/settings.js";
 import { redactSecrets } from "./redact.js";
 import { vibeopsHome } from "../runtime/home.js";
 import { restoreAgyHook } from "./agy-hook.js";
+import { hooksDisabledArgs, rememberHooksUse } from "./sentinel.js";
 
 export function attachmentsDir(): string {
   return process.env.VIBEOPS_ATTACHMENTS_DIR ?? join(homedir(), ".vibeops", "attachments");
@@ -366,7 +367,7 @@ export async function forgeCommit(ticketId: string, title: string): Promise<bool
   const { out } = await git(path, "status", "--porcelain", "--", ".",
     ...DEPS.map((d) => `:(exclude)${d}`));
   if (!out.trim()) return false;
-  await must(path, ...(await forgeIdentity()), "commit", "-m", `forge: ${title}`);
+  await must(path, ...hooksDisabledArgs(ticketId), ...(await forgeIdentity()), "commit", "-m", `forge: ${title}`);
   return true;
 }
 
@@ -386,12 +387,12 @@ export async function syncSandboxWithBase(workdir: string, ticketId: string, kee
     console.warn(`syncSandboxWithBase: merge-tree failed for ${ticketId}: ${tree.out.trim()}`);
     return { state: "unknown", base };
   } else {
-    const merge = await git(path, ...id, "merge", "--no-ff", "--no-edit", base);
+    const merge = await git(path, ...hooksDisabledArgs(ticketId), ...id, "merge", "--no-ff", "--no-edit", base);
     if (merge.code === 0) return { state: "merged", base };
     files = lines((await git(path, "diff", "--name-only", "--diff-filter=U")).out);
     await git(path, "merge", "--abort");
   }
-  if (keepConflict) await git(path, ...id, "merge", "--no-commit", base);
+  if (keepConflict) await git(path, ...hooksDisabledArgs(ticketId), ...id, "merge", "--no-commit", base);
   return { state: "conflict", files, base };
 }
 
@@ -600,11 +601,14 @@ export async function promoteSandbox(workdir: string, ticketId: string, title: s
   }
   const { subject, body } = promoteMessages(ticketId, title);
   const mergeHead = async () => (await git(workdir, "rev-parse", "-q", "--verify", "MERGE_HEAD")).code === 0;
-  let merge = await git(workdir, "merge", "--no-ff", branchName(ticketId), "-m", subject, "-m", body);
+  // Outside a run there is no remembered answer yet: read it now, before the merge.
+  rememberHooksUse(workdir, ticketId);
+  const mergeArgs = [...hooksDisabledArgs(ticketId), "merge", "--no-ff", branchName(ticketId), "-m", subject, "-m", body];
+  let merge = await git(workdir, ...mergeArgs);
   for (let attempt = 1; merge.code !== 0 && /index\.lock/.test(merge.out) && !(await mergeHead()); attempt++) {
     if (attempt >= 5) throw new Error("repository busy: .git/index.lock held");
     await new Promise((r) => setTimeout(r, retryDelayMs));
-    merge = await git(workdir, "merge", "--no-ff", branchName(ticketId), "-m", subject, "-m", body);
+    merge = await git(workdir, ...mergeArgs);
   }
   if (merge.code !== 0) {
     const conflicts = await git(workdir, "diff", "--name-only", "--diff-filter=U");

@@ -101,12 +101,24 @@ export async function reviewStage(
   sandbox: string, ticket: Ticket, plan: string, reportOutput: string,
   styleSetting: string, config: RelayConfig, amendments?: string, skills?: string,
   operatorEvidence?: OperatorEvidence, acceptance?: string, fastPath?: boolean,
+  settleGuard?: () => string[],
 ): Promise<void> {
   enterStage(run, "review");
   append(run, `\n=== FORGE review (${run.agents.review}) ===\n`);
   const onData = (c: string) => append(run, c);
 
   if (run.stopped) return settleStopped(run, actorId);
+
+  // Sentinel re-check: a change made while checks, acceptance or review ran is
+  // reverted and fails the run, like a work-stage escape. True when it fired.
+  const sentinelEscape = (): boolean => {
+    const tampered = settleGuard?.() ?? [];
+    if (!tampered.length) return false;
+    append(run, `\n[forge: SANDBOX-ESCAPE — changed while checks/review ran; reverted, run failed]\n${tampered.map((p) => `  - ${p}`).join("\n")}\n`);
+    setCause(run, "sandbox_escape", "sandbox escape: changed while checks/review ran");
+    return true;
+  };
+  const settleChecked = (status: "passed" | "rejected" | "failed"): void => settle(run, sentinelEscape() ? "failed" : status);
 
   const sync = await syncSandboxWithBase(workdir, ticket.id);
   append(run, baseSyncLine(sync));
@@ -118,7 +130,7 @@ export async function reviewStage(
       `Resolve the merge conflicts in ${files.join(", ")}; keep both sides' intent.\nVERDICT: FAIL`, "review");
     await setStatus(actorId, ticket.id, "planned");
     setCause(run, "base_conflict", "base conflict");
-    return settle(run, "rejected");
+    return settleChecked("rejected");
   }
   const guardDiff = await sandboxDiff(workdir, ticket.id);
   const markers = conflictMarkerFiles(guardDiff);
@@ -129,7 +141,7 @@ export async function reviewStage(
       `Remove every <<<<<<< / ======= / >>>>>>> block in ${markers.join(", ")}; keep both sides' intent.\nVERDICT: FAIL`, "review");
     await setStatus(actorId, ticket.id, "planned");
     setCause(run, "conflict_markers", "conflict markers");
-    return settle(run, "rejected");
+    return settleChecked("rejected");
   }
   const dupes = duplicateAddedTestTitles(guardDiff);
   if (dupes.length) {
@@ -139,7 +151,7 @@ export async function reviewStage(
       `Keep one copy of each test and delete the repeated block.\nVERDICT: FAIL`, "review");
     await setStatus(actorId, ticket.id, "planned");
     setCause(run, "duplicate_tests", "duplicate tests");
-    return settle(run, "rejected");
+    return settleChecked("rejected");
   }
 
   // Checks: project static gates run in the SANDBOX (T17 shipped a tsc break —
@@ -229,7 +241,8 @@ export async function reviewStage(
   }
   if (run.checksStartedAt !== undefined) run.checksDurationMs = Date.now() - run.checksStartedAt;
   if (run.stopped) return settleStopped(run, actorId);
-  if (run.stallReason) { await bounce(run, actorId, run.stallReason, ""); setCause(run, "stall", run.stallReason); return settle(run, "failed"); }
+  if (run.stallReason) { await bounce(run, actorId, run.stallReason, ""); setCause(run, "stall", run.stallReason); return settleChecked("failed"); }
+  if (sentinelEscape()) return settle(run, "failed");
 
   let checksText: string | undefined;
   let checksFailed = false;
@@ -282,7 +295,7 @@ export async function reviewStage(
   });
   run.child = undefined;
   if (run.stopped) return settleStopped(run, actorId);
-  if (run.stallReason) { await bounce(run, actorId, run.stallReason, ""); setCause(run, "stall", run.stallReason); return settle(run, "failed"); }
+  if (run.stallReason) { await bounce(run, actorId, run.stallReason, ""); setCause(run, "stall", run.stallReason); return settleChecked("failed"); }
 
   // A reviewer that never produced a verdict (non-zero exit, thrown error, an
   // API/transport error surfaced in output, or empty output) is "could not be reached", NOT
@@ -294,13 +307,13 @@ export async function reviewStage(
   if (reviewFailure) {
     await bounce(run, actorId, "reviewer failed", reviewFailure.output);
     setCause(run, "reviewer_failed", "reviewer failed");
-    return settle(run, "failed");
+    return settleChecked("failed");
   }
 
   if (reviewStray.length) {
     await bounce(run, actorId, "reviewer changed files in its read-only copy", reviewStray.join("\n"));
     setCause(run, "reviewer_stray", "reviewer changed files in its read-only copy");
-    return settle(run, "failed");
+    return settleChecked("failed");
   }
 
   for (const res of reviewResults) applyVerification(res, run.agents.review, run, config);
@@ -312,7 +325,7 @@ export async function reviewStage(
     await addComment(actorId, ticket.id, redactSecrets(`${verdict.raw}\n\n[forge: environment failure - not a code failure; fix the sandbox, then Resume. No rework started]\n${checksText}\nVERDICT: FAIL`), "review");
     await bounce(run, actorId, `environment failure: ${envWhy}`, checksText ?? "");
     setCause(run, "environment", envWhy);
-    return settle(run, "failed");
+    return settleChecked("failed");
   }
 
   const failedChecks = checkResults.filter((r) => r.code !== 0);
@@ -322,7 +335,7 @@ export async function reviewStage(
     await addComment(actorId, ticket.id, redactSecrets(`${verdict.raw}\n\n[forge: check(s) timed out (infra) - verdict forced to FAIL]\n${checksText}\nVERDICT: FAIL`), "review");
     await bounce(run, actorId, `checks timed out: ${timedOutCmds}`, checksText ?? "");
     setCause(run, "check_timeout", `checks timed out: ${timedOutCmds}`);
-    return settle(run, "failed");
+    return settleChecked("failed");
   }
 
   // Gate block or a failing check forces FAIL regardless of the model's verdict.
@@ -356,8 +369,8 @@ export async function reviewStage(
       setCause(run, "reviewer", parseReason(verdict.raw));
     }
     await setStatus(actorId, ticket.id, "planned");
-    return settle(run, "rejected");
+    return settleChecked("rejected");
   }
   // PASS: ticket STAYS in review — promotion is a human action.
-  settle(run, "passed");
+  settleChecked("passed");
 }

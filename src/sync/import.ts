@@ -1,6 +1,6 @@
 import { and, desc, eq } from "drizzle-orm";
 import { db } from "../db/client.js";
-import { syncLinks, syncCommentLinks } from "../db/schema.js";
+import { syncLinks, syncCommentLinks, tickets } from "../db/schema.js";
 import { createTicket, updateTicket } from "../services/tickets.js";
 import { addComment } from "../services/comments.js";
 import { getTicket } from "../services/history.js";
@@ -25,16 +25,21 @@ async function updateOnceWithRetry(
   }
 }
 
-export async function runSync(connector: SourceConnector, opts: { projectId: string }): Promise<SyncResult> {
+export async function runSync(connector: SourceConnector, opts: { projectId: string; signal?: AbortSignal }): Promise<SyncResult> {
   const actor = await resolveSyncActor(connector.source);
   const res: SyncResult = { created: 0, updated: 0, skipped: 0, commentsAdded: 0, failed: 0 };
+  if (opts.signal?.aborted) return res;
 
+  // cursor per binding: newest external update already linked to this project
   const [latest] = await db.select({ at: syncLinks.externalUpdatedAt }).from(syncLinks)
-    .where(eq(syncLinks.source, connector.source)).orderBy(desc(syncLinks.externalUpdatedAt)).limit(1);
+    .innerJoin(tickets, eq(tickets.id, syncLinks.ticketId))
+    .where(and(eq(syncLinks.source, connector.source), eq(tickets.projectId, opts.projectId)))
+    .orderBy(desc(syncLinks.externalUpdatedAt)).limit(1);
   const since = latest?.at ?? undefined;
 
   const externals = await connector.listExternalTickets(since);
   for (const ext of externals) {
+    if (opts.signal?.aborted) break;
     try {
       const [link] = await db.select().from(syncLinks)
         .where(and(eq(syncLinks.source, connector.source), eq(syncLinks.externalId, ext.externalId))).limit(1);

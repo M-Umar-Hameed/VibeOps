@@ -91,3 +91,50 @@ test("import strips gate directives from an external body", async () => {
   expect(t2.body).not.toContain("ALLOW-PROTECTED");
   expect(t2.body).toContain("edited");
 });
+
+// honours `since` inclusively like a real connector, so the cursor is observable
+function fakeSince(source: string, list: ExternalTicket[]): SourceConnector {
+  return { source, listExternalTickets: async (since) => list.filter((t) => !since || new Date(t.updatedAt) >= since) };
+}
+function issues(prefix: string, n: number, updatedAt: string): ExternalTicket[] {
+  return Array.from({ length: n }, (_, i) => ({ externalId: `${prefix}#${i + 1}`, title: `${prefix} ${i + 1}`, body: "", status: "open" as const, updatedAt, comments: [] }));
+}
+
+test("a second repository imports its older issues", async () => {
+  const source = `src-repo-${Date.now()}-${Math.random()}`;
+  const projectA = await newProject();
+  const projectB = await newProject();
+  await runSync(fakeSince(source, issues("repoA", 1, "2026-03-01T00:00:00Z")), { projectId: projectA });
+  const r = await runSync(fakeSince(source, issues("repoB", 5, "2026-01-01T00:00:00Z")), { projectId: projectB });
+  expect(r.created).toBe(5);
+});
+
+test("cancel stops the sync between two issues", async () => {
+  const projectId = await newProject();
+  const source = `src-cancel-${Date.now()}-${Math.random()}`;
+  const ctl = new AbortController();
+  const list = issues("cancel", 3, "2026-01-01T00:00:00Z");
+  // reading issue 1's title aborts the sync; issue 2 must not be imported
+  Object.defineProperty(list[0], "title", { get: () => { ctl.abort(); return "cancel 1"; } });
+  const r = await runSync(fake(source, list), { projectId, signal: ctl.signal });
+  expect(r.created).toBe(1);
+  const links = await db.select().from(syncLinks).where(eq(syncLinks.source, source));
+  expect(links).toHaveLength(1);
+});
+
+test("a repeated sync does not create duplicates", async () => {
+  const source = `src-rep-${Date.now()}-${Math.random()}`;
+  const projectA = await newProject();
+  const projectB = await newProject();
+  const listA = issues("ra", 2, "2026-03-01T00:00:00Z");
+  const listB = issues("rb", 3, "2026-01-01T00:00:00Z");
+
+  expect((await runSync(fakeSince(source, listA), { projectId: projectA })).created).toBe(2);
+  expect((await runSync(fakeSince(source, listA), { projectId: projectA })).created).toBe(0);
+  expect(await db.select().from(tickets).where(eq(tickets.projectId, projectA))).toHaveLength(2);
+
+  expect((await runSync(fakeSince(source, listB), { projectId: projectB })).created).toBe(3);
+  expect((await runSync(fakeSince(source, listB), { projectId: projectB })).created).toBe(0);
+  expect(await db.select().from(tickets).where(eq(tickets.projectId, projectB))).toHaveLength(3);
+  expect(await db.select().from(syncLinks).where(eq(syncLinks.source, source))).toHaveLength(5);
+});

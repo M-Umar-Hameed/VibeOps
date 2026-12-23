@@ -21,6 +21,8 @@ export const JOB_MAX_RUNTIME_MS = 2 * 60 * 60 * 1000;
 const jobs = new Map<string, Job>();
 const aborts = new Map<string, AbortController>();
 const settlers = new Map<string, (state: JobState, error?: string | null) => void>();
+// jobs that settle only once `run` returns, so the key stays busy until the work has stopped
+const settlesOnStop = new Set<string>();
 const running = new Map<string, { job: Job; promise: Promise<unknown> }>();
 
 function prune() {
@@ -31,7 +33,7 @@ function prune() {
 export function startJob<T>(
   kind: string, key: string, label: string,
   run: (ctx: JobCtx) => Promise<T>,
-  opts: { trigger?: "manual" | "auto"; cancellable?: boolean } = {},
+  opts: { trigger?: "manual" | "auto"; cancellable?: boolean; settleOnStop?: boolean } = {},
 ): Started<T> {
   const live = running.get(key);
   if (live) return { job: live.job, promise: live.promise as Promise<T>, existing: true };
@@ -54,6 +56,7 @@ export function startJob<T>(
     prune();
   };
   settlers.set(job.id, settle);
+  if (opts.settleOnStop) settlesOnStop.add(job.id);
   const timer = setTimeout(() => { abort.abort(); settle("failed", "timed out"); }, JOB_MAX_RUNTIME_MS);
   timer.unref?.();
   const ctx: JobCtx = {
@@ -78,6 +81,7 @@ export function startJob<T>(
       throw e;
     } finally {
       settlers.delete(job.id);
+      settlesOnStop.delete(job.id);
     }
   })();
   promise.catch(() => {}); // async (?async=1) callers never await; avoid unhandledRejection
@@ -96,6 +100,6 @@ export function cancelJob(id: string): boolean {
   if (!j || !j.cancellable || j.finishedAt) return false;
   j.cancelRequested = true;
   aborts.get(id)?.abort();
-  settlers.get(id)?.("cancelled");
+  if (!settlesOnStop.has(id)) settlers.get(id)?.("cancelled");
   return true;
 }

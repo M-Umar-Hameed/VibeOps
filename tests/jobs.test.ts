@@ -182,3 +182,17 @@ test("max runtime: a hung job is failed as timed out and its key freed", async (
     vi.useRealTimers();
   }
 });
+
+test("settleOnStop: cancel keeps the key busy until the run has stopped", async () => {
+  const key = `settle:${Math.random()}`;
+  let release!: () => void;
+  const hung = startJob("tracker-sync", key, "t", async () => { await new Promise<void>((r) => { release = r; }); return "stopped"; }, { settleOnStop: true });
+  await Promise.resolve();
+  expect(cancelJob(hung.job.id)).toBe(true);
+  expect(getJob(hung.job.id)).toMatchObject({ state: "running", cancelRequested: true });
+  expect(startJob("tracker-sync", key, "t", async () => "second").existing).toBe(true);
+  release();
+  await hung.promise;
+  expect(getJob(hung.job.id)).toMatchObject({ state: "cancelled" });
+  expect(startJob("tracker-sync", key, "t", async () => "fresh").existing).toBe(false);
+});

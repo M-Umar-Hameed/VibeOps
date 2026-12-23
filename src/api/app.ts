@@ -363,8 +363,8 @@ app.post("/sync/:projectId", requireAdmin, async (c) => {
     const pid = c.req.param("projectId");
     return await respondWithJob(c, startJob("tracker-sync", `tracker-sync:${pid}`, "Tracker sync", async (ctx) => {
       ctx.progress({ phase: "syncing tickets" });
-      return syncProject(pid);
-    }));
+      return syncProject(pid, ctx.signal);
+    }, { settleOnStop: true }));
   } catch (e) {
     return c.json({ error: publicMessage(e) }, 400);
   }

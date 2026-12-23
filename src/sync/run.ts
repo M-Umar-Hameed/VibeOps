@@ -27,19 +27,21 @@ export type SyncProjectResult = SyncResult & { bindings: number; pushed: number;
 // Re-throws a connector-level failure (e.g. GitHub 404 on a bad repo) so the
 // caller can surface it. Missing global credential -> connector returns [] (no
 // throw); reflected as bindings>0 with zero created (UI hints via hasGlobalCredential).
-export async function syncProject(projectId: string): Promise<SyncProjectResult> {
+export async function syncProject(projectId: string, signal?: AbortSignal): Promise<SyncProjectResult> {
   const settings = await getProjectSettings(projectId);
   const total: SyncProjectResult = { created: 0, updated: 0, skipped: 0, commentsAdded: 0, failed: 0, bindings: 0, pushed: 0, closed: 0 };
   for (const [key, factory] of Object.entries(CONNECTOR_FACTORIES)) {
+    if (signal?.aborted) break;
     const binding = settings[key];
     if (!binding) continue;
-    const r = await runSync(factory(binding), { projectId });
+    const r = await runSync(factory(binding), { projectId, signal });
     total.created += r.created;
     total.updated += r.updated;
     total.skipped += r.skipped;
     total.commentsAdded += r.commentsAdded;
     total.failed += r.failed;
     total.bindings += 1;
+    if (signal?.aborted) break;
     const push = PUSH_FACTORIES[key];
     if (push) {
       const p = await push(binding, projectId);

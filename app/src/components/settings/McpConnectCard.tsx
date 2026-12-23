@@ -80,6 +80,8 @@ export function McpConnectCard() {
 
         {configQ.data && (
           <>
+            <p className="text-xs text-on-surface-variant">The agent gets a member key. It cannot approve or promote.</p>
+
             <div>
               <label className="text-xs font-code-sm text-on-surface-variant/70 mb-1 block">MCP URL</label>
               <div className="w-full bg-surface-container-lowest/50 border border-white/10 rounded px-3 py-2 text-sm text-on-surface font-code-sm">

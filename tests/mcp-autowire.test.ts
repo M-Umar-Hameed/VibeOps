@@ -4,9 +4,10 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createServer, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
-import { ensureMcpWiring } from "../src/mcp/autowire.js";
+import { ensureMcpWiring, getLaneKey } from "../src/mcp/autowire.js";
 import { installClientConfig } from "../src/mcp/clients.js";
 import { getSetting, setSetting, deleteSetting } from "../src/services/settings.js";
+import { resolveActor } from "../src/services/actors.js";
 
 // The real `claude` CLI is on PATH in dev/CI images that have Claude Code
 // installed, so a genuine `claude mcp list` spawn (MCP_CHECKS.claude) would be
@@ -263,6 +264,17 @@ test("the claude lane installs into ~/.claude.json without spawning", async () =
   expect(written.mcpServers.vibeops.type).toBe("http");
   expect(written.mcpServers.vibeops.url).toBe(`http://127.0.0.1:${process.env.PORT ?? 8787}/mcp`);
   expect(written.mcpServers.vibeops.headers.Authorization).toMatch(/^Bearer /);
+});
+
+test("getLaneKey returns the stored key, or mints a member key when none is stored", async () => {
+  await setSetting("mcp.laneKey", "stored-key");
+  expect(await getLaneKey()).toBe("stored-key");
+
+  await deleteSetting("mcp.laneKey");
+  const minted = await getLaneKey();
+  expect(minted).toMatch(/^[0-9a-f]{48}$/);
+  expect(await getSetting("mcp.laneKey")).toBe(minted);
+  expect((await resolveActor(minted)).role).toBe("member");
 });
 
 function listen(): Promise<Server> {

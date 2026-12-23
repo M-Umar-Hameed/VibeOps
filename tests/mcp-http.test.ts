@@ -38,12 +38,12 @@ test("MCP over HTTP: 401 keyless, tools listed with key, config + install endpoi
     const noAuth = await fetch(`http://127.0.0.1:${port}/mcp/config`);
     expect(noAuth.status).toBe(401);
 
-    // config endpoint echoes caller key material
+    // config endpoint carries the member lane key, never the caller's (owner admin) key
     const cfgRes = await fetch(`http://127.0.0.1:${port}/mcp/config`, { headers: { Authorization: `Bearer ${key}` } });
     expect(cfgRes.status).toBe(200);
     const cfg = await cfgRes.json();
     expect(cfg.url).toBe(`http://127.0.0.1:${port}/mcp`);
-    expect(cfg.claudeCode.command).toContain(key);
+    expect(cfg.claudeCode.command).not.toContain(key);
 
     // real MCP handshake via SDK client
     const { Client } = await import("@modelcontextprotocol/sdk/client/index.js");

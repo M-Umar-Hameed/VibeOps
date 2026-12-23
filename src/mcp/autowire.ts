@@ -28,6 +28,19 @@ async function serverIsLive(mcpUrl: string): Promise<string | undefined> {
   }
 }
 
+// ponytail: one shared bearer key for every CLI lane, stored in plaintext in
+// the settings table. The actors table only keeps a hash, and the key ends up
+// written in plaintext into each CLI's own config file anyway, so a shared
+// setting costs nothing extra. Per-lane actors (individually revocable) are
+// the upgrade path if that's ever wanted.
+export async function getLaneKey(): Promise<string> {
+  const saved = await getSetting("mcp.laneKey");
+  if (saved) return saved;
+  const { apiKey } = await createActor({ name: "mcp-lanes", kind: "agent", role: "member" });
+  await setSetting("mcp.laneKey", apiKey);
+  return apiKey;
+}
+
 // Registers the vibeops MCP server into every detected CLI lane's own config,
 // so a CLI lane gets browser/knowledge tools without the user running
 // anything. Never throws -- one broken CLI (or a missing/unparseable
@@ -57,24 +70,8 @@ export async function ensureMcpWiring(opts: { homeDir?: string } = {}): Promise<
   const failed: { name: string; error: string }[] = [];
   const needsFlag = new Set<string>();
 
-  // ponytail: one shared bearer key for every CLI lane, stored in plaintext in
-  // the settings table. The actors table only keeps a hash, and the key ends up
-  // written in plaintext into each CLI's own config file anyway, so a shared
-  // setting costs nothing extra. Per-lane actors (individually revocable) are
-  // the upgrade path if that's ever wanted.
   let key: Promise<string> | undefined;
-  const laneKey = (): Promise<string> => {
-    if (!key) {
-      key = (async () => {
-        const saved = await getSetting("mcp.laneKey");
-        if (saved) return saved;
-        const { apiKey } = await createActor({ name: "mcp-lanes", kind: "agent" });
-        await setSetting("mcp.laneKey", apiKey);
-        return apiKey;
-      })();
-    }
-    return key;
-  };
+  const laneKey = (): Promise<string> => (key ??= getLaneKey());
 
   for (const [name, agent] of Object.entries(config.agents)) {
     if (agent.mcp === false) continue; // explicit opt-out -- never wire, never flag

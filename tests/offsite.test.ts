@@ -71,6 +71,56 @@ test("value inside .vibeops or relative is rejected; empty is off", async () => 
   });
 });
 
+// Writes n valid old export names (all 2020, distinct minutes) into dir.
+function oldExports(dir: string, n: number): string[] {
+  mkdirSync(dir, { recursive: true });
+  const names: string[] = [];
+  for (let i = 0; i < n; i++) {
+    const name = `export-2020-01-01T00-${String(i).padStart(2, "0")}-00-000Z.json`;
+    writeFileSync(join(dir, name), "{}");
+    names.push(name);
+  }
+  return names;
+}
+
+test("a suspicious export does not prune the offsite folder", async () => {
+  const local = tmp("loc"), off = tmp("off");
+  // Good earlier local export, so the empty new export counts as suspicious.
+  writeFileSync(join(local, "export-2020-06-01T00-00-00-000Z.json"),
+    JSON.stringify({ tickets: [{}], notes: [{}], comments: [{}] }));
+  const dest = join(off, "exports");
+  const old = oldExports(dest, 30);
+  await withSetting("backup.offsiteDir", off, async () => {
+    const r = await writeBackup(stamp(), undefined, local);
+    expect(r.counts.tickets + r.counts.notes + r.counts.comments).toBe(0);
+    expect(r.offsite.ok).toBe(true);
+    const files = readdirSync(dest);
+    expect(files).toHaveLength(31);
+    for (const n of old) expect(existsSync(join(dest, n))).toBe(true);
+    expect(existsSync(join(dest, basename(r.path)))).toBe(true);
+  });
+});
+
+test("afterLocalExport(path, false) copies and deletes nothing; default prunes", async () => {
+  const local = tmp("loc"), off = tmp("off");
+  const dest = join(off, "exports");
+  await withSetting("backup.offsiteDir", off, async () => {
+    const a = join(local, `export-${stamp()}.json`);
+    writeFileSync(a, "{}");
+    oldExports(dest, 30);
+    const kept = await afterLocalExport(a, false);
+    expect(kept.ok).toBe(true);
+    expect(readdirSync(dest)).toHaveLength(31);
+
+    const b = join(local, "export-2026-12-23T10-00-00-000Z.json");
+    writeFileSync(b, "{}");
+    const pruned = await afterLocalExport(b);
+    expect(pruned.ok).toBe(true);
+    expect(existsSync(join(dest, basename(b)))).toBe(true);
+    expect(readdirSync(dest).length).toBeLessThan(31);
+  });
+});
+
 test("sameVolume compares drive letters", () => {
   expect(sameVolume("C:\\a", "c:\\b")).toBe(true);
   expect(sameVolume("C:\\a", "H:\\b")).toBe(false);

@@ -36,6 +36,8 @@ const OUTPUTS = {
   "plan-protected": "1. do the thing\nACCEPTANCE-TEST: none (fixture)\nFiles: package.json",
   "plan-protected-step": "1. step one\nFiles: tsconfig.json\n2. step two\nACCEPTANCE-TEST: none (fixture)\nFiles: forge-made.txt",
   "plan-no-acceptance": "1. do the thing\nFiles: forge-made.txt",
+  // ACCEPTANCE-TEST name with an apostrophe: not an allowed character.
+  "plan-bad-acceptance": "1. do the thing\nFiles: forge-made.txt\nACCEPTANCE-TEST: tests/a.test.ts::it's broken",
   work: "did it\nREPORT: changed x",
   "review-pass": "looks good\nVERDICT: PASS",
   "review-fail": "broken\nVERDICT: FAIL\n- fix y",

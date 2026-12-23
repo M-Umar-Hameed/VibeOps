@@ -21,7 +21,7 @@ import { engine } from "../local-llm/engine.js";
 import { projectWorkdir } from "../services/projects.js";
 import { ConflictError } from "../services/errors.js";
 import { listActors } from "../services/actors.js";
-import { desc, eq, inArray } from "drizzle-orm";
+import { and, desc, eq, inArray, isNotNull } from "drizzle-orm";
 import { db } from "../db/client.js";
 import { forgeRuns, tickets } from "../db/schema.js";
 import { type Run, type Stage, type Status, type Effort, runs, append, activeRuns, setCause, settle, bounce, persistRun, trim } from "./run-state.js";
@@ -68,6 +68,7 @@ export function resolveLaneMaxActive(
 
 const MAX_EXTRA_PROMPT = 10_000;
 const MAX_OPERATOR_NOTES = 2000;
+const LANE_PAUSE_MS = 60 * 60_000;
 
 async function countFailedReviews(ticketId: string): Promise<number> {
   const comments = await listComments(ticketId);
@@ -252,6 +253,36 @@ export async function resolvePicks(
   return { planPick, workPick, reviewPick, escalated };
 }
 
+// A lane is paused for a role when its last two runs of that role (same account) failed
+// less than LANE_PAUSE_MS ago with the same infrastructure error.
+async function lanePauseReason(
+  config: RelayConfig, role: "plan" | "work", agent: RelayAgent, pick: Pick,
+): Promise<string | null> {
+  const lane = composite(pick);
+  const account = (await availableAccount(agent)).account?.id;
+  const rows = await db.select().from(forgeRuns)
+    .where(and(eq(role === "plan" ? forgeRuns.planAgent : forgeRuns.workAgent, lane), isNotNull(forgeRuns.finishedAt)))
+    .orderBy(desc(forgeRuns.finishedAt)).limit(20);
+  // ponytail: stage_times is never written, so the stage a run ended in is the only record of
+  // what ran. A run that skipped the role (kept plan, review-only resume) on a lane without
+  // accounts can break the pair, which only means no pause.
+  const [a, b] = rows.filter((r) => (role === "plan" || r.stage !== "plan") && r.accounts?.[role] === account);
+  const errorLine = (r: typeof rows[number]) => {
+    const infra = role === "plan"
+      ? r.cause === "planner" && r.causeDetail?.startsWith("planner failed")
+      : r.cause === "crash" || r.cause === "usage_limit";
+    if (!infra || Date.now() - r.finishedAt!.getTime() >= LANE_PAUSE_MS) return undefined;
+    return r.causeDetail?.replace(/\S*\d\S*/g, (t) => (t.length >= 8 ? "#" : t));
+  };
+  if (!a || !b) return null;
+  const line = errorLine(a);
+  if (!line || line !== errorLine(b)) return null;
+  const others = Object.entries(config.agents).filter(([name, x]) => name !== pick.agent && x.roles.includes(role)).map(([name]) => name);
+  return `lane "${lane}"${account ? ` (account ${account})` : ""} is paused for ${role}: its last two runs failed with the same error at ` +
+    `${a.finishedAt!.toISOString()}: ${a.causeDetail}. Choose another lane (${others.join(", ") || "none configured"}), ` +
+    `fix the cause, or start a new run with force. The pause ends one hour after the last failure.`;
+}
+
 export async function startPipeline(
   actorId: string, config: RelayConfig,
   opts: {
@@ -291,6 +322,12 @@ export async function startPipeline(
   agents.plan.cmd = resolveIfCli(agents.plan, planPick.model);
   agents.work.cmd = resolveIfCli(agents.work, workPick.model);
   agents.review.cmd = resolveIfCli(agents.review, reviewPick.model);
+
+  if (!opts.force) {
+    const paused = (!opts.resumeStage ? await lanePauseReason(config, "plan", agents.plan, planPick) : null)
+      ?? (!opts.resumeStage || opts.resumeStage === "work" ? await lanePauseReason(config, "work", agents.work, workPick) : null);
+    if (paused) throw new ConflictError(paused);
+  }
 
   const cap = resolveMaxActive(await getSetting("forge.maxActiveRuns"));
   const laneCap = resolveLaneMaxActive(await getSetting("forge.maxActivePerLane"), workPick.agent, config.agents);

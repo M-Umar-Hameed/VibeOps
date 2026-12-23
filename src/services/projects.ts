@@ -131,7 +131,7 @@ export async function getProjectSettings(projectId: string): Promise<Record<stri
   return result;
 }
 
-const ALLOWED_SETTINGS = new Set(["github.repo", "gitlab.project", "jira.project", "asana.projectGid", "vault.path", "forge.skillAllowlist"]);
+const ALLOWED_SETTINGS = new Set(["github.repo", "gitlab.project", "jira.project", "asana.projectGid", "vault.path", "forge.skillAllowlist", "forge.impactList"]);
 
 export async function setProjectSetting(projectId: string, key: string, value: string): Promise<void> {
   if (!ALLOWED_SETTINGS.has(key)) throw new Error(`invalid project setting key: ${key}`);

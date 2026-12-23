@@ -101,6 +101,13 @@ test("forge.skillAllowlist project setting is stored raw, not binding-normalized
   expect(s["forge.skillAllowlist"]).toBe('["digistoq-seo", "digistoq-social-posts"]');
 });
 
+test("forge.impactList project setting round-trips", async () => {
+  const p = await createProject({ key: `fil-${Date.now()}`, name: "ForgeImpactList" });
+  await setProjectSetting(p.id, "forge.impactList", "on");
+  const s = await getProjectSettings(p.id);
+  expect(s["forge.impactList"]).toBe("on");
+});
+
 test("default vault dir is created, watched, and searchable for project with no override", async () => {
   await stopProjectVaults();
   // Redirect homedir() to a temp dir so we don't pollute real ~/.vibeops.

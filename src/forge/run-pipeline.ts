@@ -26,6 +26,7 @@ import { captureMemory, reportTail } from "../services/memory-capture.js";
 import { type Ticket } from "../db/schema.js";
 import { resolveChecks, runChecks, formatChecks, selectChecks, filterCheckOutputToChanged, environmentFailure, resolveRequiredTools, missingRequiredTools } from "./checks.js";
 import { declaredFullPaths, overlappingDeclared, plannedFiles, missingPlannedFiles } from "./gate.js";
+import { isImpactOn, buildImpactBlock } from "./impact-list.js";
 import { parseAcceptanceTest, checkAcceptance, runAcceptanceTest, withBaseSource, type AcceptanceSpec } from "./acceptance.js";
 import { type Run, type Stage, append, enterStage, recordSpawn, setCause, settle, bounce, setStatus, activeRuns } from "./run-state.js";
 import { track, noteAccount, modelOf, applyVerification, plannerFailure } from "./run-agents.js";
@@ -284,13 +285,30 @@ export async function pipeline(
       }
     }
     const slmDirective = slmStepDirective(isSlm);
+    let impactOn = false;
+    try {
+      const projectRaw = ticket.projectId ? (await getProjectSettings(ticket.projectId))["forge.impactList"] : undefined;
+      impactOn = isImpactOn(projectRaw, await getSetting("forge.impactList"));
+    } catch { impactOn = false; }
+    let impactBlock = "";
+    let impactLog = "\nforge: impact list: absent (off)\n";
+    if (impactOn) {
+      const impact = await buildImpactBlock(workdir, ticket.title, ticket.body ?? "");
+      if (impact.block) {
+        impactBlock = "\n\n" + impact.block;
+        impactLog = `\nforge: impact list: present (${impact.names} names, ${impact.files} files)\n`;
+      } else {
+        impactLog = `\nforge: impact list: absent (${impact.reason})\n`;
+      }
+    }
+    append(run, impactLog);
     const runPlanAttempt = (correction = "") => withReadOnlyView(workdir, ticket.id, "plan", "HEAD", (view) => {
       const opEv = operatorEvidence ? mirrorOperatorEvidence(operatorEvidence.dir, view, operatorEvidence.files) : [];
       const planPrompt = composePlanPrompt({
         ticket, knowledge, memory,
         skillIndex: formatSkillIndex(skillsForAgent(catalogue, agents.plan.skillAllowlist)),
         operatorEvidence: opEv.length ? opEv : undefined,
-      }) + PLAN_ONLY + slmDirective + lessons + sizingClause + roleStyle("plan", styleSetting) + extra + correction;
+      }) + impactBlock + PLAN_ONLY + slmDirective + lessons + sizingClause + roleStyle("plan", styleSetting) + extra + correction;
       return withAgyHook(agents.plan.cmd, view, agyFirewallHookCommand, () => track(actorId, ticket.id, "plan", run.agents.plan, planPrompt.length, () => runAgent(
         { ...agents.plan, projectId: ticket.projectId, ...evidenceDirs }, planPrompt, view, onData,
         (child) => recordSpawn(run, child),

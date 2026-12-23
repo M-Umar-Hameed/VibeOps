@@ -31,7 +31,7 @@ export async function setSetting(key: string, value: string): Promise<void> {
   await db.insert(settings)
     .values({ key, value })
     .onConflictDoUpdate({ target: settings.key, set: { value } });
-  
+
   if (key === "cors.origins") invalidateCorsOrigins();
   if (key === "openai.api_key") process.env.OPENAI_API_KEY = value;
   if (key === "anthropic.api_key") process.env.ANTHROPIC_API_KEY = value;

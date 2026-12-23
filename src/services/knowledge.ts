@@ -148,7 +148,7 @@ export async function prepareSourceDoc(
 // Rows per write statement. Each row written costs an HNSW insert, and embedded
 // PGlite holds the event loop until the statement returns, so this caps one stall
 // (it also keeps a statement inside PGlite's WASM memory).
-const WRITE_BATCH = 10;
+export const WRITE_BATCH = 10;
 
 export async function writeSourceDoc(
   prep: {
@@ -314,8 +314,8 @@ export async function upsertSourceDocsBatched(
   return results.filter(Boolean);
 }
 
-export async function upsertVaultFile(path: string, text: string, embedder: Embedder, contentHash?: string): Promise<number> {
-  return upsertSourceDoc("vault", path, text, embedder, contentHash);
+export async function upsertVaultFile(path: string, text: string, embedder: Embedder, contentHash?: string, projectId?: string | null): Promise<number> {
+  return upsertSourceDoc("vault", path, text, embedder, contentHash, projectId);
 }
 
 export async function deleteVaultFile(path: string): Promise<void> {

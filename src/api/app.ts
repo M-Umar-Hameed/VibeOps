@@ -24,7 +24,7 @@ import { getBackupStatus } from "../services/offsite.js";
 import { getSystemMetrics, getSystemLogs, getSystemTopology, getAiUsage, getSystemStatus, getKnowledgeUsage, recordError } from "../services/system.js";
 import { getSetting, setSetting } from "../services/settings.js";
 import { getCorsOrigins } from "../services/settings-cache.js";
-import { getVaultStatus, startWatcher, stopWatcher, rescanProjectVaults, getProjectVaultStatus } from "../ingest/watch.js";
+import { applyVaultProjectMap, getVaultStatus, startWatcher, stopWatcher, rescanProjectVaults, getProjectVaultStatus } from "../ingest/watch.js";
 import { fetchDocs } from "../knowledge/docs.js";
 import { getEmbedder } from "../knowledge/embedder.js";
 import { execFileSync } from "node:child_process";
@@ -568,6 +568,7 @@ app.patch("/settings/:key", requireAdmin, async (c) => {
   if (typeof value !== "string") return c.json({ error: "value must be a string" }, 400);
   if (value.length > SETTING_VALUE_MAX) return c.json({ error: `value exceeds ${SETTING_VALUE_MAX} characters` }, 400);
   await setSetting(c.req.param("key"), value);
+  if (c.req.param("key") === "obsidian.vault_projects") return c.json({ ok: true, moved: await applyVaultProjectMap() });
   return c.json({ ok: true });
 });
 

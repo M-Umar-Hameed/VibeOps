@@ -1,7 +1,7 @@
 # VibeOps User Guide
 
 ## What is VibeOps
-VibeOps is a self-hosted operations console. It runs your coding agents through a supervised work-order queue. Agents share one memory and one audit trail, so several of them can work on the same tasks. The loop is: plan, sandboxed work, review, then promote.
+VibeOps is a self-hosted operations console. It runs your coding agents through a supervised ticket queue. Agents share one memory and one audit trail, so several of them can work on the same tasks. The loop is: plan, sandboxed work, review, then promote.
 
 ## Install
 Grab the Windows installer (or build from source per [README.md#install-one-file](../README.md#install-one-file)). On your first boot, VibeOps self-creates everything it needs: an embedded PGlite database, your vault, and your owner credentials at `~/.vibeops/credentials.json`. The application spawns a local server on `127.0.0.1:8787`. If you ever uninstall the app, the `~/.vibeops` directory is intentionally left untouched so your data remains safe.
@@ -20,11 +20,11 @@ Once logged in, open **Settings > AI Models**. The agent doctor card has a **Run
 
 Optional: **Settings > AI Models** also has provider API-key fields under *Optional provider API keys*. These are a fallback that VibeOps passes through to a CLI that is not signed in above. The normal path needs none of them, and they can stay empty. The Voyage key is the one key VibeOps itself uses, for embeddings. It is optional. Without it, embeddings run on the local model. Saving a Voyage key in the **Embeddings (used by VibeOps)** section makes Voyage the embedder, and indexed text and search queries then go to Voyage.
 
-## Your first work order
-1. Click **New Work Order** in the sidebar, then choose **Quick create**. The Forge screen has the same composer.
+## Your first ticket
+1. Click **New ticket** in the sidebar, then choose **Quick create**. The Forge screen has the same composer.
 2. Type the task. The first line becomes the title.
 3. To attach an image, click **Attach**.
-4. Click **Run it** to start the pipeline. Click **Save as draft** to keep the work order without starting it.
+4. Click **Run it** to start the pipeline. Click **Save as draft** to keep the ticket without starting it.
 
 The pipeline runs plan, work and review. When the run settles, open the Forge screen and review the proposed diff. **Promote** merges it, and it unlocks after a passing review. If the base branch moved since the review, promote first merges it into the sandbox and runs the project checks there. Failed checks leave your branch untouched, and the ticket stays in review with the check output as a comment. If the review rejected the run, click **Continue** to rework the same sandbox against the review findings. To send feedback without a rework, type it in the comment box and click **Request changes**. That posts your text as a `CHANGE REQUEST:` comment and moves a review ticket back to planned.
 
@@ -41,14 +41,15 @@ Click **Chat** in the sidebar. Each chat is a session.
 Completed chat turns go into the knowledge index, so you can find them later under **Knowledge**.
 
 ## Council
-Council turns an idea into a ticket or a work order. Click **New Work Order** in the sidebar, then choose **Council**. The other option is **Quick create**. Describe the idea, pick a project, and click **Convene council**. Three personas (believer, investor and skeptic) debate it. A chairman rates the idea and may ask questions. Answer them and click **Submit answers**. When the decision is GO, click **Create work order**. Otherwise click **Create ticket**.
+Council turns an idea into a ticket. Click **New ticket** in the sidebar, then choose **Council**. The other option is **Quick create**. Describe the idea, pick a project, and click **Convene council**. Three personas (believer, investor and skeptic) debate it. A chairman rates the idea and may ask questions. Answer them and click **Submit answers**. When the decision is GO, click **Create ticket**. For any other decision, tick **Create anyway** first.
 
 Right-click a session in the council list to stop it, resume it, retry it or dismiss it. **Resume session**, **Retry (new session)**, **Stop session** and **Dismiss session** are the options. **Dismiss session** applies when the council is waiting for answers.
 
 ## Knowledge
-Click **Knowledge** in the sidebar. It has three tabs: **Search**, **Sessions** and **Graph**.
-- **Search** runs a search over your indexed knowledge. Type a query and click **Scan**. If a search returns nothing, **Write a note** opens the note editor.
+Click **Knowledge** in the sidebar. It has four tabs: **Search**, **Sessions**, **Graph** and **Index**.
+- **Search** runs a search over your indexed knowledge. Type a query and click **Search**. If a search returns nothing, **Write a note** opens the note editor.
 - **Sessions** lists indexed agent sessions. Click **Sync sessions** to index new ones.
+- **Index** shows what is indexed per kind, who searches, and how many searches found nothing.
 - The note editor, titled **Save Knowledge Node**, saves a note to the index. Pick a scope: **Global Space**, **Project Local** or **Ticket Context**.
 
 To index a project's repo docs, right-click the project in the sidebar and choose **Index docs**.
@@ -64,7 +65,7 @@ The sync also pushes. It creates GitHub issues for tickets that have no link yet
 ## Knowledge & vault
 Each project has its own vault, so knowledge stays separate per repo. Drop markdown or PDF files into a project's vault folder (default `~/.vibeops/vaults/<projectId>`). They are indexed automatically and scoped to that project. A search run for project A never returns project B's vault content. To change a project's vault path, open **Settings > Integrations** while that project is active.
 
-The original shared vault at `~/.vibeops/vault` still works and is indexed as a legacy shared source visible to every project. New content should go to per-project vaults. Search uses the local embedder unless a Voyage key is set. If Voyage fails, search falls back to the local embedder for a cooldown, so knowledge search keeps working without a key.
+The original shared vault at `~/.vibeops/vault` still works and is indexed as a legacy shared source visible to every project. New content should go to per-project vaults. To limit a top-level folder of that shared vault to one project, set `obsidian.vault_projects` to a JSON map from folder to project key: `PATCH /settings/obsidian.vault_projects` with the body `{"value":"{\"Handbook\":\"vibeops\"}"}`. Files of a mapped folder are found only in that project and in a search without a project. Other folders stay visible everywhere. Saving the map moves the indexed files at once, without new embeddings, and answers with the number of moved files. A project key that does not exist is ignored. Search uses the local embedder unless a Voyage key is set. If Voyage fails, search falls back to the local embedder for a cooldown, so knowledge search keeps working without a key.
 
 ## Troubleshooting
 - **Too Many Requests (429):** The same key failed 20 times within one minute, so the server blocks it for up to a minute. If the key is stale, restart the app to reload its key.

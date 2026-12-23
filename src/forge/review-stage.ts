@@ -4,7 +4,7 @@ import { roleStyle } from "../relay/style.js";
 import { composeReviewPrompt, parseReason } from "../relay/prompts.js";
 import { agyFirewallHookCommand } from "../relay/wall.js";
 import { withAgyHook } from "./agy-hook.js";
-import { chunkReviewDiff, mergeReviewVerdicts } from "./review-chunks.js";
+import { mergeReviewVerdicts, notReviewedNote, planReviewChunks } from "./review-chunks.js";
 import { killTree, type AgentResult } from "../relay/invoke.js";
 import { runAgent } from "../relay/dispatch.js";
 import { redactSecrets } from "./redact.js";
@@ -204,9 +204,11 @@ export async function reviewStage(
     sandboxDiffSummary(workdir, ticket.id),
   ]);
   // S6: under the cap this is one chunk (the elided diff verbatim -- single-
-  // invocation path unchanged). Over the cap, one chunk per directory group,
-  // each carrying the whole-diff stat so the reviewer knows what it cannot see.
-  const chunks = chunkReviewDiff(elideGeneratedDiffs(diff), stat, DIFF_PROMPT_CAP);
+  // invocation path unchanged). Over the cap, directory groups are packed into
+  // chunks at file borders, each carrying the whole-diff stat; a file alone over
+  // the cap is cut with a marker, and files beyond the chunk limit are not reviewed.
+  const { chunks, notReviewed } = planReviewChunks(elideGeneratedDiffs(diff), stat, DIFF_PROMPT_CAP);
+  if (notReviewed.length) append(run, `\n${notReviewedNote(notReviewed)}\n`);
 
   if (run.stopped) return settleStopped(run, actorId);
 
@@ -304,7 +306,7 @@ export async function reviewStage(
   }
 
   for (const res of reviewResults) applyVerification(res, run.agents.review, run, config);
-  const verdict = mergeReviewVerdicts(chunks, reviewResults.map((r) => r.output));
+  const verdict = mergeReviewVerdicts(chunks, reviewResults.map((r) => r.output), notReviewed);
 
   const envCheck = checksFailed ? environmentFailure(checkResults) : undefined;
   const envWhy = envCheck ? `check could not run: ${envCheck.command}` : (checksFailed ? reviewerSaysEnvironment(verdict.raw) : undefined);

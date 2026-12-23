@@ -227,7 +227,7 @@ export function pipelineStartWarnings(config: RelayConfig, agentNames: string[])
     if (seen.has(name)) continue;
     seen.add(name);
     const cmd0 = config.agents[name]?.cmd?.[0];
-    if (cmd0 && binBasename(cmd0).toLowerCase() === "agy") warnings.push(`agent "${name}" (agy): the forge firewall runs as a .agents/hooks.json hook in forge plan, work and review stages (not chat, council, relay runner or diff-explain calls), but agy runs the command anyway if the hook exits without printing a decision (a missing hook script blocks)`);
+    if (cmd0 && binBasename(cmd0).toLowerCase() === "agy") warnings.push(`agent "${name}" (agy): the forge firewall runs as a .agents/hooks.json hook on every agy run (installed in runAgent), but agy runs the command anyway if the hook exits without printing a decision (a missing hook script blocks)`);
     if (cmd0 && binBasename(cmd0).toLowerCase() === "codex") warnings.push(`agent "${name}" (codex): the forge firewall is not wired for codex; work runs under codex's own --sandbox workspace-write, so commands such as git push are not checked by the firewall`);
     const s = cachedStatus(config, name);
     if (s && !s.probe.ok) warnings.push(`agent "${name}" (${s.binary}): ${s.probe.error ?? "probe failed"}`);

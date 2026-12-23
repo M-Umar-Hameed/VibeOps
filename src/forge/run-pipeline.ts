@@ -5,8 +5,7 @@ import { execFileSync } from "node:child_process";
 import { type RelayConfig, type RelayAgent } from "../relay/config.js";
 import { roleStyle } from "../relay/style.js";
 import { composePlanPrompt, composeWorkPrompt, fenceUntrusted, parseVerdict, type ReworkContext } from "../relay/prompts.js";
-import { loadWall, agyFirewallHookCommand } from "../relay/wall.js";
-import { withAgyHook } from "./agy-hook.js";
+import { loadWall } from "../relay/wall.js";
 import { listSkills, formatSkillIndex, formatSkillBodies, parseOperatorSkills, parsePlanSkills, parseSkillAllowlist, skillsForAgent, type SkillMeta } from "./skills.js";
 import { agentTimeoutMs, type AgentResult } from "../relay/invoke.js";
 import { runAgent } from "../relay/dispatch.js";
@@ -291,12 +290,11 @@ export async function pipeline(
         skillIndex: formatSkillIndex(skillsForAgent(catalogue, agents.plan.skillAllowlist)),
         operatorEvidence: opEv.length ? opEv : undefined,
       }) + PLAN_ONLY + slmDirective + lessons + sizingClause + roleStyle("plan", styleSetting) + extra + correction;
-      return withAgyHook(agents.plan.cmd, view, agyFirewallHookCommand, () => track(actorId, ticket.id, "plan", run.agents.plan, planPrompt.length, () => runAgent(
+      return track(actorId, ticket.id, "plan", run.agents.plan, planPrompt.length, () => runAgent(
         { ...agents.plan, projectId: ticket.projectId, ...evidenceDirs }, planPrompt, view, onData,
         (child) => recordSpawn(run, child),
         undefined, modelOf(run.agents.plan), run.logPath,
-      ).then((r) => noteAccount(run, "plan", r))),
-      () => append(run, "\nforge: agy firewall hook installed for plan (.agents/hooks.json, removed before the view is checked)\n"));
+      ).then((r) => noteAccount(run, "plan", r)));
     });
     let { result: res, strayPaths: planStray } = await runPlanAttempt();
     if (planStray.length) append(run, `\n[forge: planner changed files in its read-only copy; discarded: ${planStray.join(", ")}]\n`);
@@ -472,10 +470,10 @@ export async function pipeline(
   const retryWork = async (label: string, prompt: string, commitTitle: string): Promise<void> => {
     const retryPrompt = prompt + NARRATION + "\n\nDo NOT run git commit; the supervisor commits for you.";
     try {
-      const retryRes = await withAgyHook(agents.work.cmd, sandbox, agyFirewallHookCommand, () => track(actorId, ticket.id, "work", run.agents.work, retryPrompt.length, () =>
+      const retryRes = await track(actorId, ticket.id, "work", run.agents.work, retryPrompt.length, () =>
         runAgent({ ...agents.work, write: true, projectId: ticket.projectId, liftedRules, ...evidenceDirs }, retryPrompt, sandbox, onData,
           (child) => recordSpawn(run, child), (abort) => { run.abort = abort; },
-          modelOf(run.agents.work), run.logPath).then((r) => noteAccount(run, "work", r))));
+          modelOf(run.agents.work), run.logPath).then((r) => noteAccount(run, "work", r)));
       if (retryRes.ok) await forgeCommit(ticket.id, commitTitle);
     } catch (e) { append(run, `\nforge: ${label} retry skipped: ${(e as Error).message}\n`); }
   };
@@ -509,12 +507,10 @@ export async function pipeline(
   };
 
   const runSingleWorkSession = async (promptText: string, wipPrefix: string, timeoutMs?: number): Promise<AgentResult | null> => {
-    const res: AgentResult = await withAgyHook(agents.work.cmd, sandbox, agyFirewallHookCommand, () =>
-      track(actorId, ticket.id, "work", run.agents.work, promptText.length, () =>
-        runAgent({ ...agents.work, ...(timeoutMs !== undefined && { timeoutMs }), write: true, projectId: ticket.projectId, liftedRules, ...evidenceDirs }, promptText, sandbox, onData,
-          (child) => recordSpawn(run, child), (abort) => { run.abort = abort; },
-          modelOf(run.agents.work), run.logPath).then((r) => noteAccount(run, "work", r))),
-      () => append(run, "\nforge: agy firewall hook installed (.agents/hooks.json, removed before commit)\n"));
+    const res: AgentResult = await track(actorId, ticket.id, "work", run.agents.work, promptText.length, () =>
+      runAgent({ ...agents.work, ...(timeoutMs !== undefined && { timeoutMs }), write: true, projectId: ticket.projectId, liftedRules, ...evidenceDirs }, promptText, sandbox, onData,
+        (child) => recordSpawn(run, child), (abort) => { run.abort = abort; },
+        modelOf(run.agents.work), run.logPath).then((r) => noteAccount(run, "work", r)));
     run.child = undefined;
     run.abort = undefined;
     const tampered = detectAndRestore(sentinelSnaps);

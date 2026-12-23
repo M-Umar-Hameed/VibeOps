@@ -8,7 +8,8 @@ import type { RelayAgent, PromptDelivery } from "./config.js";
 import { pidAlive } from "../db/lifecycle.js";
 import { winCommand } from "./win-bin.js";
 import { workRoleRefusal } from "./doctor.js";
-import { loadWall, wallCmd, denyOnlyCmd, agyDenyCmd, ALLOW_COMMAND_ENV } from "./wall.js";
+import { loadWall, wallCmd, denyOnlyCmd, agyDenyCmd, agyFirewallHookCommand, ALLOW_COMMAND_ENV } from "./wall.js";
+import { withAgyHook, needsAgyHook } from "../forge/agy-hook.js";
 import { registerEnvSecrets } from "../forge/redact.js";
 import { chooseAccount, allExhaustedResult, settleAccountResult, laneKind } from "./accounts.js";
 import { parseUsageJson } from "./usage-json.js";
@@ -140,7 +141,18 @@ export function buildLocalBaseEnv(base: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
   return out;
 }
 
+// Every agy run gets the firewall hook here, so no caller can skip it. The existsSync guard keeps the install from creating a missing workdir; runAgentInner still reports that case.
 export async function runAgent(
+  agent: RelayAgent, prompt: string, workdir: string,
+  onData?: (chunk: string) => void,
+  onSpawn?: (child: ChildProcess) => void,
+  logPath?: string,
+): Promise<AgentResult> {
+  if (!needsAgyHook(agent.cmd) || !existsSync(workdir)) return runAgentInner(agent, prompt, workdir, onData, onSpawn, logPath);
+  return withAgyHook(agent.cmd, workdir, agyFirewallHookCommand, () => runAgentInner(agent, prompt, workdir, onData, onSpawn, logPath));
+}
+
+async function runAgentInner(
   agent: RelayAgent, prompt: string, workdir: string,
   onData?: (chunk: string) => void,
   onSpawn?: (child: ChildProcess) => void,

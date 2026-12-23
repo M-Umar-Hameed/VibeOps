@@ -2,8 +2,6 @@ import { existsSync } from "node:fs";
 import { type RelayConfig, type RelayAgent } from "../relay/config.js";
 import { roleStyle } from "../relay/style.js";
 import { composeReviewPrompt, parseReason } from "../relay/prompts.js";
-import { agyFirewallHookCommand } from "../relay/wall.js";
-import { withAgyHook } from "./agy-hook.js";
 import { chunkReviewDiff, mergeReviewVerdicts } from "./review-chunks.js";
 import { killTree, type AgentResult } from "../relay/invoke.js";
 import { runAgent } from "../relay/dispatch.js";
@@ -270,13 +268,13 @@ export async function reviewStage(
         memory: memory || undefined,
         operatorEvidence: opEv.length ? opEv : undefined,
       }) + roleStyle("review", styleSetting);
-      results.push(await withAgyHook(reviewer.cmd ?? [], view, agyFirewallHookCommand, () => track(actorId, ticket.id, "review", run.agents.review, reviewPrompt.length, () => runAgent(
+      results.push(await track(actorId, ticket.id, "review", run.agents.review, reviewPrompt.length, () => runAgent(
         reviewer,
         reviewPrompt,
         view, onData,
         (child) => recordSpawn(run, child),
         undefined, modelOf(run.agents.review), run.logPath,
-      ).then((r) => noteAccount(run, "review", r)))));
+      ).then((r) => noteAccount(run, "review", r))));
     }
     return results;
   });

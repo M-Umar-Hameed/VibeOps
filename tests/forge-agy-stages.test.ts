@@ -7,25 +7,30 @@ import { execFileSync } from "node:child_process";
 
 const h = vi.hoisted(() => ({ calls: [] as { write: boolean; hooked: boolean }[], failHook: false, workCount: 0 }));
 
-vi.mock("../src/relay/dispatch.js", async () => {
+vi.mock("../src/relay/invoke.js", async (orig) => {
+  const real = await orig<typeof import("../src/relay/invoke.js")>();
   const fs = await import("node:fs");
   const path = await import("node:path");
+  const { withAgyHook } = await import("../src/forge/agy-hook.js");
+  const { agyFirewallHookCommand } = await import("../src/relay/wall.js");
   return {
-    runAgent: async (agent: { cmd?: string[]; write?: boolean }, prompt: string, workdir: string) => {
-      const cmd = agent.cmd ?? [];
-      if (cmd.includes("--dangerously-skip-permissions")) {
-        const f = path.join(workdir, ".agents", "hooks.json");
-        let hooked = false;
-        if (fs.existsSync(f)) hooked = "vibeops-firewall" in (JSON.parse(fs.readFileSync(f, "utf-8")) as object);
-        h.calls.push({ write: !!agent.write, hooked });
-      }
-      if (agent.write) {
-        h.workCount++;
-        fs.writeFileSync(path.join(workdir, "forge-made.txt"), `v${h.workCount}\n`);
-        return { ok: true, output: "done" };
-      }
-      return { ok: true, output: "1. do the thing\nFiles: forge-made.txt\nACCEPTANCE-TEST: none (fixture)\nlooks good\nVERDICT: PASS" };
-    },
+    ...real,
+    runAgent: (agent: { cmd?: string[]; write?: boolean }, prompt: string, workdir: string) =>
+      withAgyHook(agent.cmd ?? [], workdir, agyFirewallHookCommand, async () => {
+        const cmd = agent.cmd ?? [];
+        if (cmd.includes("--dangerously-skip-permissions")) {
+          const f = path.join(workdir, ".agents", "hooks.json");
+          let hooked = false;
+          if (fs.existsSync(f)) hooked = "vibeops-firewall" in (JSON.parse(fs.readFileSync(f, "utf-8")) as object);
+          h.calls.push({ write: !!agent.write, hooked });
+        }
+        if (agent.write) {
+          h.workCount++;
+          fs.writeFileSync(path.join(workdir, "forge-made.txt"), `v${h.workCount}\n`);
+          return { ok: true, output: "done" };
+        }
+        return { ok: true, output: "1. do the thing\nFiles: forge-made.txt\nACCEPTANCE-TEST: none (fixture)\nlooks good\nVERDICT: PASS" };
+      }),
   };
 });
 vi.mock("../src/relay/wall.js", async (orig) => {

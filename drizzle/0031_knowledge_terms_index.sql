@@ -1,2 +1,2 @@
-CREATE FUNCTION "is_document_kind"(source_kind) RETURNS boolean LANGUAGE sql IMMUTABLE AS $$ SELECT $1::text <> 'session' $$;--> statement-breakpoint
+CREATE OR REPLACE FUNCTION "is_document_kind"(anyenum) RETURNS boolean LANGUAGE sql IMMUTABLE AS $$ SELECT $1::text <> 'session' $$;--> statement-breakpoint
 CREATE INDEX "embeddings_terms_idx" ON "embeddings" USING gin (to_tsvector('simple', left("content", 20000) || ' ' || regexp_replace(regexp_replace(left("content", 20000), '([a-z0-9])([A-Z])', '\1 \2', 'g'), '[^A-Za-z0-9]+', ' ', 'g'))) WHERE is_document_kind("source_kind");

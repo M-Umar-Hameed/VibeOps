@@ -101,9 +101,62 @@ export function parseOperatorSkills(extra: string, known: string[]): string[] {
   return dedupeCap(tokens.filter((t) => knownLower.has(t)));
 }
 
-export function formatSkillIndex(skills: SkillMeta[]): string {
+export const SKILL_INDEX_CAP = 12000;
+const SKILL_DESC_CAP = 140;
+const SKILL_INDEX_HEAD = "Available skills:\n";
+const NAMES_ONLY = "Other skills (names only): ";
+const INDEX_TAIL_RESERVE = 60; // room for the "... and N more skills not listed" line
+
+// First sentence of a description, whitespace collapsed, at most 140 chars.
+function firstSentence(desc: string): string {
+  const flat = desc.replace(/\s+/g, " ").trim();
+  const s = flat.match(/^.*?[.!?](?=\s|$)/)?.[0] ?? flat;
+  return s.length > SKILL_DESC_CAP ? s.slice(0, SKILL_DESC_CAP - 3) + "..." : s;
+}
+
+function wordsOf(text: string): string[] {
+  return text.toLowerCase().split(/[^a-z0-9]+/);
+}
+
+// Plan-prompt skill index. Under SKILL_INDEX_CAP: one line per skill. Over it: skills
+// sharing a 4+ letter word with the ticket keep full lines; the rest are names only,
+// comma-separated; names past the budget are counted in a trailing "... and N more" line.
+export function formatSkillIndex(skills: SkillMeta[], ticketText = ""): string {
   if (!skills.length) return "";
-  return "Available skills:\n" + skills.map((s) => `- ${s.name}: ${s.description}`).join("\n");
+  const line = (s: SkillMeta) => `- ${s.name}: ${firstSentence(s.description)}`;
+  const full = SKILL_INDEX_HEAD + skills.map(line).join("\n");
+  if (full.length <= SKILL_INDEX_CAP) return full;
+
+  const ticketWords = new Set(wordsOf(ticketText).filter((w) => w.length >= 4));
+  const matched = (s: SkillMeta) =>
+    wordsOf(`${s.name} ${firstSentence(s.description)}`).some((w) => ticketWords.has(w));
+  const matchedSkills = skills.filter(matched);
+  const budget = SKILL_INDEX_CAP - INDEX_TAIL_RESERVE;
+
+  const lines: string[] = [];
+  let used = SKILL_INDEX_HEAD.length;
+  let i = 0;
+  for (; i < matchedSkills.length; i++) {
+    const l = line(matchedSkills[i]);
+    if (used + l.length + 1 > budget) break;
+    lines.push(l);
+    used += l.length + 1;
+  }
+
+  const names = [...matchedSkills.slice(i), ...skills.filter((s) => !matched(s))].map((s) => s.name);
+  let namesText = "";
+  let count = 0;
+  for (const n of names) {
+    const candidate = count ? `${namesText}, ${n}` : `${NAMES_ONLY}${n}`;
+    if (used + candidate.length + 1 > budget) break;
+    namesText = candidate;
+    count++;
+  }
+
+  const omitted = names.length - count;
+  const body = [...lines, namesText, omitted ? `... and ${omitted} more skills not listed` : ""]
+    .filter(Boolean).join("\n");
+  return SKILL_INDEX_HEAD + body;
 }
 
 export function formatSkillBodies(skills: SkillMeta[]): string {

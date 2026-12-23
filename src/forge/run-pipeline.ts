@@ -288,7 +288,7 @@ export async function pipeline(
       const opEv = operatorEvidence ? mirrorOperatorEvidence(operatorEvidence.dir, view, operatorEvidence.files) : [];
       const planPrompt = composePlanPrompt({
         ticket, knowledge, memory,
-        skillIndex: formatSkillIndex(skillsForAgent(catalogue, agents.plan.skillAllowlist)),
+        skillIndex: formatSkillIndex(skillsForAgent(catalogue, agents.plan.skillAllowlist), `${ticket.title}\n${ticket.body ?? ""}`),
         operatorEvidence: opEv.length ? opEv : undefined,
       }) + PLAN_ONLY + slmDirective + lessons + sizingClause + roleStyle("plan", styleSetting) + extra + correction;
       return withAgyHook(agents.plan.cmd, view, agyFirewallHookCommand, () => track(actorId, ticket.id, "plan", run.agents.plan, planPrompt.length, () => runAgent(

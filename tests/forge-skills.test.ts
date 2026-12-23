@@ -112,6 +112,42 @@ test("formatSkillIndex is empty for no skills, else 'name: description' lines", 
   expect(s).toContain("- demo: d");
 });
 
+const mk = (name: string, description: string) => ({ name, description, path: "/x" });
+
+test("the skill index stays under the cap with 200 skills", () => {
+  const list = Array.from({ length: 200 }, (_, i) => mk(`skill-${i}`, "D".repeat(399) + "."));
+  const out = formatSkillIndex(list, "unrelated title");
+  expect(out.length).toBeLessThanOrEqual(12000);
+  for (const s of list) expect(out).toContain(s.name);
+});
+
+test("a skill that matches the ticket keeps its description", () => {
+  const list = [
+    ...Array.from({ length: 200 }, (_, i) => mk(`filler-${i}`, `Generic helper ${i} ${"w".repeat(120)}. Extra.`)),
+    mk("pdf-tools", "Merge pdf files. Extra detail."),
+  ];
+  const out = formatSkillIndex(list, "merge pdf report");
+  expect(out).toContain("- pdf-tools: Merge pdf files.");
+  expect(out).not.toContain("Extra detail");
+  expect(out).toContain("filler-0, ");
+  expect(out).not.toContain("- filler-0:");
+});
+
+test("a short list is unchanged except for long descriptions", () => {
+  const long = "L".repeat(300);
+  const out = formatSkillIndex([
+    mk("short", "Short one."),
+    mk("two", "First sentence here. Second sentence here."),
+    mk("long", long),
+  ]);
+  expect(out).toContain("- short: Short one.\n");
+  expect(out).toContain("- two: First sentence here.\n");
+  expect(out).not.toContain("Second sentence");
+  const longLine = out.split("\n").find((l) => l.startsWith("- long: "))!;
+  expect(longLine.length - "- long: ".length).toBeLessThanOrEqual(140);
+  expect(out).not.toContain("names only");
+});
+
 test("skillsForAgent narrows the catalogue to the agent's own allowlist", () => {
   const all = [{ name: "Debug", description: "d", path: "/a" }, { name: "seo", description: "s", path: "/b" }];
   expect(skillsForAgent(all)).toBe(all);

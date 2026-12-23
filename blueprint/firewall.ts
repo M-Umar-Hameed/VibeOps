@@ -575,10 +575,27 @@ function guarded(abs: string, c: Ctx): boolean {
   return under(abs, g.dirs) || under(real, g.dirs);
 }
 
+// Commands that run the search command behind them, with their options that take a value.
+const WRAPPERS = new Map([
+  ["timeout", ["-s", "-k", "--signal", "--kill-after"]],
+  ["xargs", ["-I", "-n", "-P", "-d", "-L", "-s", "-E", "-a"]],
+  ["nice", ["-n"]],
+  ["env", ["-u", "-C"]],
+  ["time", []],
+  ["nohup", []],
+]);
+
 // The words of a grep command that are search patterns, not paths.
 function patterns(words: Word[]): Word[] {
-  let i = words.findIndex((w) => !/^[A-Za-z_]\w*=/.test(w.text) && !CONTROL.has(w.text) && w.text !== "xargs");
-  if (i < 0) return [];
+  let i = 0;
+  while (i < words.length) {
+    const t = words[i].text;
+    const vals = WRAPPERS.get(t);
+    if (vals) i += 1 + skipOpts(words.slice(i + 1), vals) + (t === "timeout" ? 1 : 0);
+    else if (/^[A-Za-z_]\w*=/.test(t) || CONTROL.has(t)) i++;
+    else break;
+  }
+  if (i >= words.length) return [];
   const name = nname(words[i].text);
   if (name === "git") {
     for (i++; words[i]?.text[0] === "-"; i++) if (/^-[Cc]$/.test(words[i].text)) i++;
@@ -606,7 +623,7 @@ function patterns(words: Word[]): Word[] {
       if (!glued) j++;
     } else if (name === "rg" && /^--(files|type-list)$/.test(t)) given = true;
     else if (t.length > 1 && t[0] === "-") {
-      if (valued.test(t) || /^--(after-context|before-context|context|max-count|max-depth|include|exclude|exclude-dir|glob|iglob|type|type-not|threads|replace|sort)$/.test(t)) j++;
+      if (valued.test(t) || (name === "rg" && /^--(colors?|max-columns)$/.test(t)) || /^--(after-context|before-context|context|max-count|max-depth|include|exclude|exclude-dir|glob|iglob|type|type-not|threads|replace|sort)$/.test(t)) j++;
     } else first ??= rest[j];
   }
   // An unquoted glob expands to file names before the search tool sees it.
@@ -647,8 +664,11 @@ function guardedText(command: string, c: Ctx): boolean {
 
 const EXEC_KEY = /^(core\.(sshCommand|fsmonitor|hooksPath|pager|editor|askPass|alternateRefsCommand)|filter\..+\.(clean|smudge|process)|diff\.external|diff\..+\.(command|textconv)|merge\..+\.driver|(diff|merge)tool\..+\.cmd|credential\.(.+\.)?helper|sequence\.editor|gpg\.(.+\.)?program|pager\..+|interactive\.diffFilter|uploadpack\.packObjectsHook|include\.path|includeIf\..+\.path)$/i;
 const HARMLESS = /^(|cat|less|more|true|false|:|\/dev\/null|nul)$/i;
+// hooksPath is a folder, so a command name such as "true" is a folder of that name.
+const NO_HOOKS = /^(|\/dev\/null|nul)$/i;
 const execKey = (key: string, value: string) =>
-  /^alias\./i.test(key) ? value.startsWith("!") : EXEC_KEY.test(key) && (/^include/i.test(key) || !HARMLESS.test(value));
+  /^alias\./i.test(key) ? value.startsWith("!")
+    : EXEC_KEY.test(key) && (/^include/i.test(key) || !(/^core\.hooksPath$/i.test(key) ? NO_HOOKS : HARMLESS).test(value));
 const execSetting = (kv: string) => {
   const [key, ...value] = kv.split("=");
   return value.length > 0 && execKey(key, value.join("="));
@@ -891,6 +911,14 @@ function addrHost(x: string): string | undefined {
   return /^(\[[0-9a-f:.]+\]|[a-z0-9._-]+)(:\d*)?$/i.exec(auth.slice(auth.lastIndexOf("@") + 1))?.[1].toLowerCase();
 }
 
+// -Body and -Headers, also shortened: a URL in their value is not an address.
+const PS_DATA = /^-(bo(dy?)?|he(a(d(e(rs?)?)?)?)?)(?=:|$)/i;
+const psAddressWords = (args: Word[]) =>
+  args.filter((x, i) => {
+    const prev = args[i - 1]?.raw ?? "";
+    return !PS_DATA.test(x.raw) && !(PS_DATA.test(prev) && /^-[a-z]+:?$/i.test(prev));
+  });
+
 // PowerShell clients: hosts named by positional words and glued values of non-value parameters.
 function psHosts(args: Word[]): string[] {
   const out: string[] = [];
@@ -1023,7 +1051,9 @@ const VPORT = /^((?:-[\w-]+[:=])?(?:[a-z]+:\/\/)?(?:localhost|127\.0\.0\.1|0\.0\
 function egressRule(k: K): Verdict | undefined {
   const { name } = k;
   if (!NET.has(name)) return;
-  const local = (x: string) => x.replace(VPORT, (_, host: string, port?: string) => (port ? `${host}:${port}` : host));
+  const httpie = VALS[name] === HTTP_VALS;
+  const local = (x: string) =>
+    (httpie && x.startsWith(":$") ? "localhost" + x : x).replace(VPORT, (_, host: string, port?: string) => (port ? `${host}:${port}` : host));
   const a = k.a.map(local);
   const args = k.args.map((x) => ({ ...x, text: local(x.text) }));
   if (k.c.guard && apiCall({ ...k, a })) {
@@ -1031,7 +1061,7 @@ function egressRule(k: K): Verdict | undefined {
     if (v) return v;
   }
   // For the clients in VALS a URL in data is not an address; their PowerShell aliases also take -Uri:<url>.
-  const hosts = urlHosts(!(name in VALS) ? a : k.c.dialect === "powershell" ? a.filter((x) => /^-[A-Za-z]+:/.test(x)) : []);
+  const hosts = urlHosts(PSC.has(name) ? psAddressWords(args).map((x) => x.text) : !(name in VALS) ? a : k.c.dialect === "powershell" ? a.filter((x) => /^-[A-Za-z]+:/.test(x)) : []);
   if (PSC.has(name)) hosts.push(...psHosts(args));
   if (name in VALS) {
     const r = clientHosts(name, args);
@@ -1067,6 +1097,11 @@ function remoteRule(k: K): Verdict | undefined {
 }
 
 const INL = ["system(", "exec(", "execSync", "spawn", "popen", "subprocess", "child_process", "os.remove", "os.unlink", "unlink(", "rmtree", "rmSync", "rmdirSync", "unlinkSync", "fetch(", "urlopen", "requests.", "http.request", "https.request", "socket", "XMLHttpRequest", "Net::HTTP", "LWP::"];
+const NET_WORD = /fetch|urlopen|urllib|requests|httpx|aiohttp|\bhttps?\.|["'](?:node:)?(?:https?|net|undici)["']|HTTP(S?Connection|::)|HTTParty|Faraday|open-uri|URI\.|file_get_contents|fopen|XMLHttpRequest|WebSocket|EventSource|axios|got\(|socket|connect|LWP|curl|Invoke-|import\(|subprocess|child_process|exec|system|spawn/i;
+
+// Code that only rewrites the address in a file does not call it. Anything else naming the port counts as a call.
+const rewritesText = (x: string) => /\.replace\(|\bre\.subn?\(/.test(x) && /write/i.test(x) && !NET_WORD.test(x);
+
 const INTERP = /^(python[\d.]*|py|node|deno|bun|perl|ruby|php)$/;
 const inlineFlag = (x: string) => /^--(eval|print)(=|$)/.test(x) || /^-[A-Za-z]*[ceEpr]$/.test(x);
 
@@ -1078,7 +1113,7 @@ const codeArgs = (a: string[]) =>
 
 function inlineRule(k: K): Verdict | undefined {
   if (!INTERP.test(k.name)) return;
-  if (k.c.guard && [...codeArgs(k.a), ...k.docs].some((x) => codeCallsApi(x, k.c))) {
+  if (k.c.guard && [...codeArgs(k.a), ...k.docs].some((x) => !rewritesText(x) && codeCallsApi(x, k.c))) {
     const v = d(k, "vibeops-api", "calls the VibeOps API; only /mcp is open");
     if (v) return v;
   }
@@ -1221,6 +1256,12 @@ const isParam = (t: string, full: string) => {
 function cmd(words0: Word[], pipe: number, c: Ctx, stdin: boolean, sql?: string, call = false, docs: string[] = []): Verdict {
   let words = words0;
   const sub = (s: string, dialect: Dialect) => run(s, { ...c, dialect, depth: c.depth + 1 });
+  const fed = (dialect: Dialect): Verdict | undefined => {
+    for (const doc of docs) {
+      const v = sub(doc, dialect);
+      if (!v.allow) return v;
+    }
+  };
   if (c.dialect === "posix") {
     while (words.length && CONTROL.has(words[0].text)) words = words.slice(1);
     if (words.length && HEADER.has(words[0].text)) return ALLOW;
@@ -1231,6 +1272,18 @@ function cmd(words0: Word[], pipe: number, c: Ctx, stdin: boolean, sql?: string,
     if (c.dialect === "posix") while (words.length && /^[A-Za-z_]\w*=/.test(words[0].text)) words = words.slice(1);
     if (!words.length) return ALLOW;
     const w0 = words[0];
+    if (top && c.dialect === "powershell" && /^\$[\w:]+$/.test(w0.raw) && /^([+\-*\/%]|\?\?)?=./.test(words[1]?.raw ?? "")) {
+      words = [{ ...w0, raw: w0.raw + words[1].raw, text: w0.text + words[1].text }, ...words.slice(2)];
+      continue;
+    }
+    // `$x=value` is one word: an unquoted value is judged as in `$x = value`.
+    const glued = top && c.dialect === "powershell" ? /^\$[\w:]+(?:[+\-*\/%]|\?\?)?=/.exec(w0.raw)?.[0].length : undefined;
+    if (glued) {
+      const raw = w0.raw.slice(glued);
+      words = words.slice(1);
+      if (raw && !/^["']/.test(raw)) words = [{ ...mk(w0.text.slice(glued)), raw }, ...words];
+      continue;
+    }
     if (top && c.dialect === "powershell" && w0.dynamic && !w0.quoted && w0.raw[0] === "$") {
       if (!/^([+\-*\/%]|\?\?)?=$/.test(words[1]?.text ?? "")) return ALLOW;
       words = words.slice(2);
@@ -1315,11 +1368,13 @@ function cmd(words0: Word[], pipe: number, c: Ctx, stdin: boolean, sql?: string,
       while (n < a.length && /^[-+]/.test(a[n])) n += /^([-+][A-Za-z]*[oO]|--rcfile|--init-file)$/.test(a[n]) ? 2 : 1;
       // Without a script file the shell runs what it reads.
       if (n >= a.length || a.some((x) => /^-[A-Za-z]*s/.test(x))) {
-        for (const doc of docs) {
-          const v = sub(doc, "posix");
-          if (!v.allow) return v;
-        }
+        const v = fed("posix");
+        if (v) return v;
       }
+    }
+    if ((name === "source" || name === ".") && a[0] === "/dev/stdin") {
+      const v = fed("posix");
+      if (v) return v;
     }
     if (name === "eval") {
       if (!args.length) return ALLOW;
@@ -1334,15 +1389,20 @@ function cmd(words0: Word[], pipe: number, c: Ctx, stdin: boolean, sql?: string,
         if (!/^[A-Za-z0-9+/]+=*$/.test(b)) return deny("encoded-command", "cannot decode -EncodedCommand", seg(words));
         return sub(Buffer.from(b, "base64").toString("utf16le"), "powershell");
       }
-      if (ci >= 0 && args.length > ci + 1) {
-        const body = args.slice(ci + 1).map((x) => x.text).join(" ");
-        if (body === "-" && pipe > 0) return deny("pipe-to-shell", "script piped into a shell", seg(words));
-        return sub(body, "powershell");
+      const body = ci >= 0 ? args.slice(ci + 1).map((x) => x.text).join(" ") : "";
+      if (body === "-" && pipe > 0) return deny("pipe-to-shell", "script piped into a shell", seg(words));
+      if (body && body !== "-") return sub(body, "powershell");
+      // Without a command or a script file PowerShell runs what it reads.
+      if (body === "-" || !a.some((x) => /\.ps1$/i.test(x))) {
+        const v = fed("powershell");
+        if (v) return v;
       }
     }
     if (name === "cmd") {
       const i = args.findIndex((x) => /^\/[ck]$/i.test(x.text));
       if (i >= 0) return sub(args.slice(i + 1).map((x) => (x.quoted ? x.text : x.raw)).join(" "), "powershell");
+      const v = fed("powershell");
+      if (v) return v;
     }
     if (name === "iex" || name === "invoke-expression") {
       if (pipe > 0 || !args.length || args.some((x) => x.dynamic)) return deny("dynamic-command", "Invoke-Expression of computed or piped text", seg(words));

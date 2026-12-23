@@ -61,7 +61,7 @@ export async function ingestSessions(
       try {
         const [existing] = await db.select({ h: embeddings.contentHash })
           .from(embeddings)
-          .where(and(eq(embeddings.sourceKind, "session"), eq(embeddings.sourceRef, doc.ref)))
+          .where(and(eq(embeddings.sourceKind, "session"), eq(embeddings.sourceRef, doc.ref), eq(embeddings.chunkIndex, 0)))
           .limit(1);
         if (existing && existing.h === doc.hash) {
           r.skipped++;

@@ -173,24 +173,34 @@ export async function writeSourceDoc(
     contentHash: prep.hash,
     projectId: prep.scopeId,
   }));
-  // One transaction so a mid-batch failure rolls everything back. Delete dead rows
-  // first, then insert new ones (freed indices reuse safely); rewrite reused rows'
-  // contentHash to the current doc hash so every row for the ref shares one hash —
-  // reindexFile's limit(1) gate and the one-distinct-hash invariant depend on it.
-  // Reused rows that already carry this hash and scope are skipped: rewriting an
-  // unchanged row re-inserts its vector into the HNSW index.
-  await db.transaction(async (tx) => {
-    if (prep.deadIds.length) await tx.delete(embeddings).where(inArray(embeddings.id, prep.deadIds));
-    for (let i = 0; i < prep.reuseIds.length; i += WRITE_BATCH) {
-      await tx.update(embeddings).set({ contentHash: prep.hash, projectId: prep.scopeId }).where(and(
-        inArray(embeddings.id, prep.reuseIds.slice(i, i + WRITE_BATCH)),
-        or(ne(embeddings.contentHash, prep.hash), dsql`${embeddings.projectId} is distinct from ${prep.scopeId}`),
-      ));
-    }
-    for (let i = 0; i < rows.length; i += WRITE_BATCH) {
-      await tx.insert(embeddings).values(rows.slice(i, i + WRITE_BATCH));
-    }
-  });
+  // Not one transaction: embedded PGlite blocks every other query until it ends, so a
+  // whole document would stall reads. Each statement is at most WRITE_BATCH rows. Chunk 0
+  // is written last, and the "already indexed" checks read chunk 0, so a write cut off
+  // halfway is indexed again by the next run.
+  // Delete dead rows first; reused rows get this hash and scope. Reused rows that already
+  // carry both are skipped by the update guard: rewriting an unchanged row re-inserts its
+  // vector into the HNSW index.
+  const slices = <T>(xs: T[]) => {
+    const out: T[][] = [];
+    for (let i = 0; i < xs.length; i += WRITE_BATCH) out.push(xs.slice(i, i + WRITE_BATCH));
+    return out;
+  };
+  const runUpdate = (ids: string[]) => db.update(embeddings).set({ contentHash: prep.hash, projectId: prep.scopeId }).where(and(
+    inArray(embeddings.id, ids),
+    or(ne(embeddings.contentHash, prep.hash), dsql`${embeddings.projectId} is distinct from ${prep.scopeId}`),
+  ));
+  // newChunks and reuseIds are in chunk order, so chunk 0 is the first entry of whichever
+  // list holds it. It goes into the last statement: reversed slices, first slice last.
+  for (const ids of slices(prep.deadIds)) await db.delete(embeddings).where(inArray(embeddings.id, ids));
+  const updates = slices(prep.reuseIds);
+  const inserts = slices(rows);
+  if (prep.newChunks[0]?.index === 0) {
+    for (const ids of updates) await runUpdate(ids);
+    for (const slice of inserts.reverse()) await db.insert(embeddings).values(slice);
+  } else {
+    for (const slice of inserts) await db.insert(embeddings).values(slice);
+    for (const ids of updates.reverse()) await runUpdate(ids);
+  }
   bump("embed.chunks", vecs.length);
   return vecs.length;
 }

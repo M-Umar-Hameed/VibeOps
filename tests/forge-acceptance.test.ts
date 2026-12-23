@@ -295,16 +295,13 @@ describe("runAcceptanceTest", () => {
 });
 
 describe("resolveAcceptanceRunner", () => {
-  it("defaults to vitest for null, empty, unknown values", () => {
+  it("defaults to vitest and accepts node", () => {
     expect(resolveAcceptanceRunner(null)).toBe("vitest");
     expect(resolveAcceptanceRunner(undefined)).toBe("vitest");
     expect(resolveAcceptanceRunner("")).toBe("vitest");
     expect(resolveAcceptanceRunner("vitest")).toBe("vitest");
     expect(resolveAcceptanceRunner("bogus")).toBe("vitest");
     expect(resolveAcceptanceRunner(" Vitest ")).toBe("vitest");
-  });
-
-  it("accepts node case-insensitively with surrounding whitespace", () => {
     expect(resolveAcceptanceRunner("node")).toBe("node");
     expect(resolveAcceptanceRunner(" NODE ")).toBe("node");
   });

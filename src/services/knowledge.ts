@@ -328,9 +328,11 @@ export async function deleteChatDoc(ref: string): Promise<void> {
 }
 
 export async function insertNoteEmbedding(noteId: string, body: string, embedder: Embedder): Promise<boolean> {
-  const chunks = chunkMarkdown(body);
+  // Redact before chunking so a PEM block is never split across chunks; the embedder only sees this.
+  const safe = redactSecrets(body);
+  const chunks = chunkMarkdown(safe);
   const hash = fileHash(body);
-  const parts = chunks.length ? chunks : [{ index: 0, content: body }];
+  const parts = chunks.length ? chunks : [{ index: 0, content: safe }];
   const vecs = await embedder.embed(parts.map((c) => c.content));
   // All writers (save, update, sweep) route through here with a body they read
   // earlier. Verify it is STILL the note's body inside the write transaction —
@@ -355,7 +357,7 @@ export async function insertNoteEmbedding(noteId: string, body: string, embedder
     }
     await tx.insert(embeddings).values(parts.map((c, i) => ({
       sourceKind: "note" as const, sourceRef: noteId, chunkIndex: c.index,
-      content: redactSecrets(c.content), embedding: vecs[i], model: embedder.model, dim: embedder.dim,
+      content: c.content, embedding: vecs[i], model: embedder.model, dim: embedder.dim,
       contentHash: hash, projectId: noteProjectId,
     })));
     return true;

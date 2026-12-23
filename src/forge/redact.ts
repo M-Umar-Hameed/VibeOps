@@ -2,6 +2,26 @@ const PATTERNS: RegExp[] = [
   /\bsk-[A-Za-z0-9_-]{16,}/g,
   /\bpa-[A-Za-z0-9_-]{16,}/g,
   /\bBearer\s+[A-Za-z0-9._~+/-]{20,}=*/g,
+  // ponytail: an unterminated PEM block is masked to chunk end, since its END line may be in the next chunk.
+  /-----BEGIN [A-Z ]*PRIVATE KEY-----(?:[\s\S]*?-----END [A-Z ]*PRIVATE KEY-----|[\s\S]*)/g,
+  /\bgh[pousr]_[A-Za-z0-9]{36,}/g,
+  /\bgithub_pat_[A-Za-z0-9_]{22,}/g,
+  /\bglpat-[A-Za-z0-9_-]{20,}/g,
+  /\b(?:AKIA|ASIA)[A-Z0-9]{16}\b/g,
+  /\bAIza[A-Za-z0-9_-]{35}/g,
+  /\bxox[bp]-[A-Za-z0-9-]{10,}/g,
+  /\bxapp-[A-Za-z0-9-]{10,}/g,
+  /\b(?:sk|rk)_live_[A-Za-z0-9]{16,}/g,
+  /\bwhsec_[A-Za-z0-9]{16,}/g,
+  /\bnpm_[A-Za-z0-9]{36}/g,
+  /\bhf_[A-Za-z0-9]{30,}/g,
+  // JWT: must stay after the Bearer pattern so "Bearer <jwt>" still becomes "[redacted]" whole.
+  /\beyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}/g,
+  // URL password only: lookbehind keeps scheme://user: and the host after @.
+  /(?<=\b[a-z][a-z0-9+.-]*:\/\/[^\s:/@]+:)(?![$<])(?!password@|\[redacted\])[^\s@/]{3,}(?=@)/g,
+  // NAME_KEY|TOKEN|SECRET|PASSWORD = value (8+ chars). Excluded: env refs, placeholders,
+  // dotted identifiers (keys like "app.key"), letters-only words (variable names), code punctuation.
+  /(?<=\b[A-Z][A-Z0-9_]*_(?:KEY|TOKEN|SECRET|PASSWORD)\s*=\s*["']?)(?![<$])(?!your[-_]|changeme|example|xxx|process\.env)(?![^\s"'<>$;),]*\.)(?=[^\s"'<>$;),]*[^A-Za-z\s"'<>$;),])[^\s"'<>$;),]{8,}/g,
 ];
 const KEY_FIELD = /("(?:apiKey|api_key|token|secret)"\s*:\s*")[^"]+(")/gi;
 

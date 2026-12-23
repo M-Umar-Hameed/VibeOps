@@ -79,70 +79,80 @@ export async function countTables(d: Db = db): Promise<Counts> {
 // Restore with id remapping. Projects remap by `key`, actors by `name`; a
 // pre-existing row (e.g. bootstrap owner, or an Inbox project) is reused and its
 // dumped id is rewritten across all FKs — dumped ids are never assumed to survive.
+// PGlite rejects one statement above 32,767 bind parameters; 500 rows keeps the widest table well under it.
+const BATCH = 500;
+
+async function insertBatched(tx: Db, table: any, rows: any[]): Promise<void> {
+  for (let i = 0; i < rows.length; i += BATCH) await tx.insert(table).values(rows.slice(i, i + BATCH));
+}
+
+// One transaction: a failure rolls the whole restore back, leaving the target unchanged.
 export async function restoreDurable(target: Db, dump: Dump): Promise<Counts> {
-  const projectIdMap = new Map<string, string>();
-  const actorIdMap = new Map<string, string>();
+  return target.transaction(async (tx) => {
+    const projectIdMap = new Map<string, string>();
+    const actorIdMap = new Map<string, string>();
 
-  const liveActors = await target.select({ id: actors.id, name: actors.name }).from(actors);
-  const liveActorByName = new Map(liveActors.map((a) => [a.name, a.id]));
-  const actorRows = [];
-  for (const a of dump.actors) {
-    const live = liveActorByName.get(a.name);
-    if (live) { actorIdMap.set(a.id, live); continue; }
-    actorIdMap.set(a.id, a.id);
-    actorRows.push({ ...a, createdAt: new Date(a.createdAt) });
-  }
-  if (actorRows.length) await target.insert(actors).values(actorRows);
+    const liveActors = await tx.select({ id: actors.id, name: actors.name }).from(actors);
+    const liveActorByName = new Map(liveActors.map((a) => [a.name, a.id]));
+    const actorRows = [];
+    for (const a of dump.actors) {
+      const live = liveActorByName.get(a.name);
+      if (live) { actorIdMap.set(a.id, live); continue; }
+      actorIdMap.set(a.id, a.id);
+      actorRows.push({ ...a, createdAt: new Date(a.createdAt) });
+    }
+    await insertBatched(tx as unknown as Db, actors, actorRows);
 
-  const liveProjects = await target.select({ id: projects.id, key: projects.key }).from(projects);
-  const liveProjectByKey = new Map(liveProjects.map((p) => [p.key, p.id]));
-  const projectRows = [];
-  for (const p of dump.projects) {
-    const live = liveProjectByKey.get(p.key);
-    if (live) { projectIdMap.set(p.id, live); continue; }
-    projectIdMap.set(p.id, p.id);
-    projectRows.push({ ...p, createdAt: new Date(p.createdAt) });
-  }
-  if (projectRows.length) await target.insert(projects).values(projectRows);
+    const liveProjects = await tx.select({ id: projects.id, key: projects.key }).from(projects);
+    const liveProjectByKey = new Map(liveProjects.map((p) => [p.key, p.id]));
+    const projectRows = [];
+    for (const p of dump.projects) {
+      const live = liveProjectByKey.get(p.key);
+      if (live) { projectIdMap.set(p.id, live); continue; }
+      projectIdMap.set(p.id, p.id);
+      projectRows.push({ ...p, createdAt: new Date(p.createdAt) });
+    }
+    await insertBatched(tx as unknown as Db, projects, projectRows);
 
-  const mapActor = (id: string) => actorIdMap.get(id) ?? id;
-  const mapProject = (id: string) => projectIdMap.get(id) ?? id;
+    const mapActor = (id: string) => actorIdMap.get(id) ?? id;
+    const mapProject = (id: string) => projectIdMap.get(id) ?? id;
 
-  // Tickets/notes/comments/events keep their dumped ids (no natural key), so
-  // their child FKs stay valid; only project/actor FKs are remapped.
-  const ticketRows = dump.tickets.map((t) => ({
-    ...t,
-    projectId: mapProject(t.projectId),
-    assigneeId: t.assigneeId ? mapActor(t.assigneeId) : null,
-    createdAt: new Date(t.createdAt),
-    updatedAt: new Date(t.updatedAt),
-  }));
-  if (ticketRows.length) await target.insert(tickets).values(ticketRows);
+    // Tickets/notes/comments/events keep their dumped ids (no natural key), so
+    // their child FKs stay valid; only project/actor FKs are remapped.
+    const ticketRows = dump.tickets.map((t) => ({
+      ...t,
+      projectId: mapProject(t.projectId),
+      assigneeId: t.assigneeId ? mapActor(t.assigneeId) : null,
+      createdAt: new Date(t.createdAt),
+      updatedAt: new Date(t.updatedAt),
+    }));
+    await insertBatched(tx as unknown as Db, tickets, ticketRows);
 
-  const noteRows = dump.notes.map((n) => ({
-    ...n,
-    actorId: mapActor(n.actorId),
-    refId: n.scope === "project" && n.refId ? mapProject(n.refId) : n.refId,
-    createdAt: new Date(n.createdAt),
-    deletedAt: n.deletedAt ? new Date(n.deletedAt) : null,
-  }));
-  if (noteRows.length) await target.insert(notes).values(noteRows);
+    const noteRows = dump.notes.map((n) => ({
+      ...n,
+      actorId: mapActor(n.actorId),
+      refId: n.scope === "project" && n.refId ? mapProject(n.refId) : n.refId,
+      createdAt: new Date(n.createdAt),
+      deletedAt: n.deletedAt ? new Date(n.deletedAt) : null,
+    }));
+    await insertBatched(tx as unknown as Db, notes, noteRows);
 
-  const commentRows = dump.comments.map((c) => ({
-    ...c, authorId: mapActor(c.authorId), createdAt: new Date(c.createdAt),
-  }));
-  if (commentRows.length) await target.insert(comments).values(commentRows);
+    const commentRows = dump.comments.map((c) => ({
+      ...c, authorId: mapActor(c.authorId), createdAt: new Date(c.createdAt),
+    }));
+    await insertBatched(tx as unknown as Db, comments, commentRows);
 
-  const eventRows = dump.events.map((e) => ({
-    ...e, actorId: mapActor(e.actorId), at: new Date(e.at),
-  }));
-  if (eventRows.length) await target.insert(events).values(eventRows);
+    const eventRows = dump.events.map((e) => ({
+      ...e, actorId: mapActor(e.actorId), at: new Date(e.at),
+    }));
+    await insertBatched(tx as unknown as Db, events, eventRows);
 
-  for (const s of dump.settings) {
-    await target.insert(settings).values(s).onConflictDoNothing();
-  }
+    for (const s of dump.settings) {
+      await tx.insert(settings).values(s).onConflictDoNothing();
+    }
 
-  return countTables(target);
+    return countTables(tx as unknown as Db);
+  });
 }
 
 export type Tiers = { recent: number; days: number; weeks: number };

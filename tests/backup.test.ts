@@ -108,6 +108,41 @@ test("dump of a table larger than one PGlite result buffer leaves the db readabl
   await src.client.close();
 }, 120_000);
 
+test("restore handles tables larger than one insert statement", async () => {
+  const src = await freshDb();
+  await seed(src.d);
+  const dump = await dumpDurable(src.d);
+  const clone = <T extends { id: string }>(row: T) => ({ ...row, id: randomUUID() });
+  for (let i = 0; i < 6000; i++) {
+    dump.notes.push(clone(dump.notes[0]));
+    dump.comments.push(clone(dump.comments[0]));
+    dump.events.push(clone(dump.events[0]));
+  }
+
+  const tgt = await freshDb();
+  const want = countDump(dump);
+  expect(await restoreDurable(tgt.d, dump)).toEqual(want);
+  expect(await countTables(tgt.d)).toEqual(want);
+
+  await src.client.close(); await tgt.client.close();
+}, 120_000);
+
+test("a failed restore leaves the target database empty", async () => {
+  const src = await freshDb();
+  await seed(src.d);
+  const dump = await dumpDurable(src.d);
+  const ev = dump.events[0];
+  dump.events.push({ ...ev, id: randomUUID(), ticketId: randomUUID() });
+
+  const tgt = await freshDb();
+  await expect(restoreDurable(tgt.d, dump)).rejects.toThrow();
+  expect(await countTables(tgt.d)).toEqual({
+    projects: 0, actors: 0, tickets: 0, notes: 0, comments: 0, events: 0, settings: 0,
+  });
+
+  await src.client.close(); await tgt.client.close();
+});
+
 test("pruneBackups applies tiers and deletes only export-*.json", () => {
   const dir = mkdtempSync(join(tmpdir(), "vibeops-bkp-"));
   const n = (iso: string) => `export-${iso.replace(/[:.]/g, "-")}.json`;

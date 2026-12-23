@@ -24,13 +24,13 @@ import { StaleVersionError } from "../services/errors.js";
 import { listActors } from "../services/actors.js";
 import { captureMemory, reportTail } from "../services/memory-capture.js";
 import { type Ticket } from "../db/schema.js";
-import { resolveChecks, runChecks, formatChecks, selectChecks, filterCheckOutputToChanged, environmentFailure, resolveRequiredTools, missingRequiredTools } from "./checks.js";
+import { resolveChecks, runChecks, formatChecks, selectChecks, filterCheckOutputToChanged, environmentFailure, resolveRequiredTools, missingRequiredTools, resolveCheckTimeoutMs, type CheckResult } from "./checks.js";
 import { declaredFullPaths, overlappingDeclared, plannedFiles, missingPlannedFiles } from "./gate.js";
 import { parseAcceptanceTest, checkAcceptance, runAcceptanceTest, withBaseSource, type AcceptanceSpec } from "./acceptance.js";
 import { type Run, type Stage, append, enterStage, recordSpawn, setCause, settle, bounce, setStatus, activeRuns } from "./run-state.js";
 import { track, noteAccount, modelOf, applyVerification, plannerFailure } from "./run-agents.js";
 import { knowledgeQuery, getKnowledgeSafe, getMemorySafe } from "./run-knowledge.js";
-import { reviewStage, baseSyncLine, type OperatorEvidence } from "./review-stage.js";
+import { reviewStage, baseSyncLine, acquireCheckSlot, releaseCheckSlot, type OperatorEvidence } from "./review-stage.js";
 
 const DEFAULT_MIN_FREE_MB = 2048;
 export function resolveMinFreeBytes(setting: string | null): number {
@@ -708,21 +708,32 @@ export async function pipeline(
     const { run: preChecks } = selectChecks(preEntries, changedBeforePre);
     if (preChecks.length > 0) {
       append(run, `\n=== FORGE pre-review check ===\n`);
-      const results = await runChecks(preChecks, sandbox);
+      const preTimeoutMs = resolveCheckTimeoutMs(await getSetting(`forge.checkTimeoutMs.${ticket.projectId}`), await getSetting("forge.checkTimeoutMs"));
+      let results: CheckResult[] = [];
+      if (await acquireCheckSlot(run)) {
+        try { results = await runChecks(preChecks, sandbox, preTimeoutMs); } finally { releaseCheckSlot(); }
+      }
       const failed = results.filter((r) => r.code !== 0);
       if (failed.length > 0) {
+        const timedOut = failed.filter((r) => r.timedOut);
+        const real = failed.filter((r) => !r.timedOut);
         if (environmentFailure(failed)) {
           append(run, `\nforge: pre-review check could not run (environment); skipping worker retry\n`);
+        } else if (real.length === 0) {
+          append(run, `\nforge: pre-review check timed out after ${preTimeoutMs / 1000}s (${timedOut.map((r) => r.command).join("; ")}); not a code failure, skipping worker retry\n`);
         } else {
           append(run, `\nforge: pre-review check failed (${failed.length} check(s)); running local rework retry before review\n`);
           const preCheckOutput = filterCheckOutputToChanged(formatChecks(results), changedBeforePre);
+          const timeoutNote = timedOut.length
+            ? ` Timed out, not failed: ${timedOut.map((r) => r.command).join("; ")}. Do not repair these checks; the time limit was reached, not a test failure. Fix only the other failing checks.`
+            : "";
           await retryWork("pre-review", composeWorkPrompt({
             ticket, plan, knowledge, workdir: sandbox, memory,
             skills: selectedSkills.bodies,
             allowedCommands: (await loadWall(ticket.projectId, true, sandbox)).allowed,
             checks: preChecks,
             rework: {
-              findings: "Fix failing checks before supervisor review.",
+              findings: `Fix failing checks before supervisor review.${timeoutNote}`,
               failingCheckOutput: preCheckOutput,
             },
           }), `${ticket.title} (pre-review fix)`);

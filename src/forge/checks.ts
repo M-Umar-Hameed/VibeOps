@@ -10,6 +10,16 @@ export type ScopedCheck = { cmd: string; paths: string[] };
 export type CheckEntry = string | ScopedCheck;
 
 export const CHECK_TIMEOUT_MS = 5 * 60_000;
+const CHECK_TIMEOUT_MIN_MS = 60_000;
+const CHECK_TIMEOUT_MAX_MS = 3_600_000;
+// forge.checkTimeoutMs.<projectId>, then forge.checkTimeoutMs; first positive integer wins, clamped.
+export function resolveCheckTimeoutMs(...settings: (string | null)[]): number {
+  for (const s of settings) {
+    const n = s === null ? NaN : Number(s.trim());
+    if (Number.isInteger(n) && n > 0) return Math.min(CHECK_TIMEOUT_MAX_MS, Math.max(CHECK_TIMEOUT_MIN_MS, n));
+  }
+  return CHECK_TIMEOUT_MS;
+}
 const TAIL_LINES = 100;
 const MAX_CHECKS = 10;
 const OUTPUT_CAP = 200_000;

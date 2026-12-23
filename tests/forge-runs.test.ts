@@ -735,6 +735,60 @@ describe("forge run manager", () => {
     spy.mockRestore();
   });
 
+  it("a pre-review check that times out starts no repair round", async () => {
+    const spy = vi.spyOn(checksMod, "runChecks").mockImplementation(async (cmds) => cmds.map((command) => ({ command, code: 124, timedOut: true, tail: "[forge: check timed out after 300s]" })));
+    const { actorId, ticket } = await seedTicket("Pre-review timeout");
+    await withSettings({ "forge.preReviewCheck": "true", "forge.checks": JSON.stringify(["chk-a"]) }, async () => {
+      setScript("plan,work,review-pass", true);
+      const { runId } = await startPipeline(actorId, relayConfig(), {
+        ticketId: ticket.id, planAgent: "fake", workAgent: "fake", reviewAgent: "fake",
+      });
+      await awaitRun(runId);
+      await waitForPersistedRun(runId);
+
+      const out = getRunOutput(runId, 0)?.chunk ?? "";
+      expect(out).toContain("timed out after 300s");
+      expect(out).toContain("chk-a");
+      expect(out).toContain("skipping worker retry");
+      expect(out).not.toContain("(pre-review fix)");
+    });
+    spy.mockRestore();
+  });
+
+  it("the pre-review check uses the project's time limit", async () => {
+    const spy = vi.spyOn(checksMod, "runChecks").mockImplementation(async (cmds) => cmds.map((command) => ({ command, code: 0, timedOut: false, tail: "" })));
+    const { actorId, ticket } = await seedTicket("Pre-review time limit");
+    await withSettings({ "forge.preReviewCheck": "true", "forge.checks": JSON.stringify(["chk-a"]), [`forge.checkTimeoutMs.${ticket.projectId}`]: "120000" }, async () => {
+      setScript("plan,work,review-pass", true);
+      const { runId } = await startPipeline(actorId, relayConfig(), {
+        ticketId: ticket.id, planAgent: "fake", workAgent: "fake", reviewAgent: "fake",
+      });
+      await awaitRun(runId);
+      await waitForPersistedRun(runId);
+
+      expect(spy.mock.calls[0][2]).toBe(120000);
+    });
+    spy.mockRestore();
+  });
+
+  it("a pre-review check that fails still starts a repair round", async () => {
+    const spy = vi.spyOn(checksMod, "runChecks").mockImplementation(async (cmds) => cmds.map((command) => ({ command, code: 1, timedOut: false, tail: "generic exit 1" })));
+    const { actorId, ticket } = await seedTicket("Pre-review real failure");
+    await withSettings({ "forge.preReviewCheck": "true", "forge.checks": JSON.stringify(["chk-a"]) }, async () => {
+      setScript("plan,work,review-pass", true);
+      const { runId } = await startPipeline(actorId, relayConfig(), {
+        ticketId: ticket.id, planAgent: "fake", workAgent: "fake", reviewAgent: "fake",
+      });
+      await awaitRun(runId);
+      await waitForPersistedRun(runId);
+
+      const out = getRunOutput(runId, 0)?.chunk ?? "";
+      expect(out).toContain("running local rework retry before review");
+      expect(out).not.toContain("skipping worker retry");
+    });
+    spy.mockRestore();
+  });
+
   it("check timeout setting resolution", async () => {
     const spy = vi.spyOn(checksMod, "runChecks");
     const { actorId, ticket } = await seedTicket("Timeout setting");

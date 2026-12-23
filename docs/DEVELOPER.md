@@ -8,6 +8,9 @@ Drivers should wait on `GET /events` event `run.settled` (`{runId, ticketId, sta
 ## Acceptance test runner
 A plan names one acceptance test as `ACCEPTANCE-TEST: <path>::<test name>`. Forge runs that test on the base source, where it must fail, and on the work branch, where it must pass. The default runner is vitest. For a project that uses the Node test runner, set `forge.acceptanceRunner.<projectId>` to `node` with `PATCH /settings/forge.acceptanceRunner.<projectId>` and body `{"value":"node"}` (admin route). Any other value means vitest.
 
+## Environment of project checks
+Forge checks and acceptance tests run without the secrets of the server. `DATABASE_URL` and every variable whose name ends in `_PASSWORD`, `_TOKEN`, `_SECRET` or `_KEY` are removed (`src/forge/checks.ts`). If a check needs such a variable, set it in the check command.
+
 ## Backups and offsite copy
 **Covered:** the durable tables: projects, actors, tickets, notes, comments, events, settings.
 

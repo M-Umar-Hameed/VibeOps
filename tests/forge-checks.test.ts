@@ -127,7 +127,7 @@ describe("forge checks", () => {
   });
 
   it.each([
-    ["passes",`node -e "require('fs').writeFileSync(process.env.VIBEOPS_HOME + '/db', 'x')"`, 0, undefined],
+    ["passes", `node -e "require('fs').writeFileSync(process.env.VIBEOPS_HOME + '/db', 'x')"`, 0, undefined],
     ["fails", `node -e "require('fs').writeFileSync(process.env.VIBEOPS_HOME + '/db', 'x'); process.exit(3)"`, 3, undefined],
     ["times out", `node "${join(__dirname, "fixtures", "check-hang.mjs")}"`, 1, 500],
   ])("runChecks removes the throwaway home of a check that %s", async (_name, command, code, timeoutMs) => {

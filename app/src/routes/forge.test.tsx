@@ -1169,14 +1169,14 @@ async function openContext() {
 test("Run History lists the documents a run was given, once each, only when opened", async () => {
   apiFetch.mockImplementation(runContextMock(async () => [
     { id: "q1", hits: [{ kind: "vault", ref: "sop.md", score: 0.4 }, { kind: "note", ref: "n1", score: 0.6, exact: true, title: "Deploy rule" }] },
-    { id: "q2", hits: [{ kind: "vault", ref: "sop.md", score: 0.9 }] },
+    { id: "q2", hits: [{ kind: "vault", ref: "sop.md", score: 0.9 }, { kind: "session", ref: "0f5c1ab2-1111-4222-8333-444455556666", score: 0.3 }] },
     { id: "q3", hits: null },
   ]));
   const toggle = await openContext();
-  await waitFor(() => expect(toggle).toHaveTextContent("Context given (2)"));
+  await waitFor(() => expect(toggle).toHaveTextContent("Context given (3)"));
   expect(apiFetch).toHaveBeenCalledWith("/knowledge/searches?run=run456");
-  const items = screen.getAllByRole("listitem").filter((li) => /sop\.md|Deploy rule/.test(li.textContent ?? ""));
-  expect(items.map((li) => li.textContent)).toEqual(["vaultsop.md90%", "noteDeploy ruleexact words"]);
+  const items = screen.getAllByRole("listitem").filter((li) => /sop\.md|Deploy rule|0f5c1ab2/.test(li.textContent ?? ""));
+  expect(items.map((li) => li.textContent)).toEqual(["vaultsop.md90%", "noteDeploy ruleexact words", "sessionSession \u00b7 0f5c1ab230%"]);
 });
 
 test("Run History context says when nothing was recorded", async () => {

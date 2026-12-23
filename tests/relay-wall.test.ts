@@ -130,7 +130,7 @@ test("runAgent: declared file delivery on a walled claude cmd sends the prompt o
     delete process.env.FAKE_MODE;
     try { rmSync(dir, { recursive: true, force: true }); } catch { /* exe may still be locked on Windows */ }
   }
-}, 30_000);
+});
 
 test("runAgent: declared file delivery with the wall off still passes the prompt file", async () => {
   const { bin, dir } = fakeClaude();
@@ -148,7 +148,7 @@ test("runAgent: declared file delivery with the wall off still passes the prompt
     delete process.env.FAKE_MODE;
     try { rmSync(dir, { recursive: true, force: true }); } catch { /* exe may still be locked on Windows */ }
   }
-}, 30_000);
+});
 
 test("wallCmd: addDirs for claude and ignored by codex", () => {
   const walled = wallCmd(["claude"], ["npm test"], false, ["/att"]);
@@ -181,7 +181,7 @@ test("runAgent reaches the claude wall with per-project allowed commands", async
     delete process.env.FAKE_MODE;
     try { rmSync(dir, { recursive: true, force: true }); } catch { /* exe may still be locked on Windows */ }
   }
-}, 30_000);
+});
 
 test("loadWall write adds simple checks, skips compound ones", async () => {
   await withSettings({ "forge.checks.p1": '["npx tsc -p mobile --noEmit","cd mobile && npm run lint","node a.mjs | tee x","npm --prefix mobile run lint"]' }, async () => {

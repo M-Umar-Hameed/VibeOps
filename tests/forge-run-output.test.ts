@@ -137,7 +137,7 @@ describe("forge run output", () => {
     expect(res2.status).toBe(200);
     const body2 = await res2.json();
     expect(body2.chunk).toBe("");
-  }, 30000);
+  });
 
   it("path outside the runs dir", async () => {
     const h = await adminHeaders();
@@ -152,7 +152,7 @@ describe("forge run output", () => {
     expect(res.status).toBe(404);
 
     rmSync(outsideDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
-  }, 30000);
+  });
 
   it("missing file", async () => {
     const h = await adminHeaders();
@@ -163,7 +163,7 @@ describe("forge run output", () => {
 
     const res = await app.request(`/forge/runs/${row.id}/output?after=0`, { method: "GET", headers: h });
     expect(res.status).toBe(404);
-  }, 30000);
+  });
 
   it("live run", async () => {
     const h = await adminHeaders();
@@ -191,5 +191,5 @@ describe("forge run output", () => {
     expect(body).toBeDefined();
     expect(body.status).toBe("passed");
     expect(body.source).toBeUndefined();
-  }, 30000);
+  });
 });

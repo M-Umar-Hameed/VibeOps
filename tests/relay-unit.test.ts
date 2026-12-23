@@ -198,7 +198,7 @@ test("runAgent smoke: kills on timeout", async () => {
     "unused", process.cwd(),
   );
   expect(result.ok).toBe(false);
-}, 10_000);
+});
 
 test("runAgent sets timedOut when the agent exceeds timeoutMs", async () => {
   const res = await runAgent(
@@ -207,7 +207,7 @@ test("runAgent sets timedOut when the agent exceeds timeoutMs", async () => {
   );
   expect(res.ok).toBe(false);
   expect(res.timedOut).toBe(true);
-}, 10_000);
+});
 
 test("parseVerdict takes the last line-anchored verdict (fail-closed vs narration)", () => {
   expect(parseVerdict("I would mark this VERDICT: PASS if not for X.\nVERDICT: FAIL\n- fix X").pass).toBe(false);
@@ -525,7 +525,7 @@ test("runAgent leaves no prompt file behind on failure and timeout paths (net-ze
   expect(timedOut.output).toContain("[forge: agent timed out after 1s; killed]");
 
   expect(countTxt()).toBe(before);
-}, 10_000);
+});
 
 describe("killTree", () => {
   it("resolves promptly on an already-exited child, not after KILL_TIMEOUT_MS", async () => {
@@ -584,7 +584,7 @@ test("runAgent settles via exit-drain when a grandchild holds the stdout pipe op
     const m = result.output.match(/GCPID:(\d+)/);
     if (m) { try { process.kill(Number(m[1])); } catch { /* already gone */ } }
   }
-}, 15_000);
+});
 
 test("runAgent settles immediately via close in the normal case, not waiting for exit-drain", async () => {
   // Companion to the above: when close fires normally (no pipe held open), runAgent
@@ -652,7 +652,7 @@ test("runAgent: killTree still kills a detached (logPath) child (S2-A2)", async 
   // 60s timeout means only killTree can make this return quickly & non-ok.
   expect(res.ok).toBe(false);
   rmSync(dir, { recursive: true, force: true });
-}, 15_000);
+});
 
 test("runAgent (logPath) settles via liveness poll when exit/close events never fire", async () => {
   // Incident 6e3dcc32: the detached child completes but its exit/close events are
@@ -675,7 +675,7 @@ test("runAgent (logPath) settles via liveness poll when exit/close events never 
   expect(res.ok).toBe(true);                 // child.exitCode === 0 read by the poll
   expect(res.output).toContain("work-done"); // final bytes drained at settle
   rmSync(dir, { recursive: true, force: true });
-}, 15_000);
+});
 
 test("runAgent (logPath) settles passed when liveness is observed before exitCode is populated", async () => {
   // Concurrency race: pidAlive observes OS process gone before Node populates
@@ -712,7 +712,7 @@ test("runAgent (logPath) settles passed when liveness is observed before exitCod
     killSpy.mockRestore();
     rmSync(dir, { recursive: true, force: true });
   }
-}, 15_000);
+});
 
 test("loadRelayConfig accepts an agent with mcp: true", () => {
   const dir = mkdtempSync(join(tmpdir(), "relay-cfg-"));

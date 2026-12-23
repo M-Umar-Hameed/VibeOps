@@ -163,7 +163,7 @@ describe("startPipeline per-lane concurrency cap", () => {
       for (const id of started) await stopRun(id);
       for (const id of started) await awaitRun(id);
     }
-  }, 15_000);
+  });
 
   it("still enforces global forge.maxActiveRuns across different lanes", async () => {
     const { actorId: a1, ticket: t1 } = await seedTicket("Global cap deepseek");
@@ -182,7 +182,7 @@ describe("startPipeline per-lane concurrency cap", () => {
         await awaitRun(r1.runId);
       }
     });
-  }, 15_000);
+  });
 
   it("simultaneous starts cannot exceed the lane cap or the global cap", async () => {
     const seeds = await Promise.all([1, 2, 3].map((i) => seedTicket(`Race ${i}`)));
@@ -199,7 +199,7 @@ describe("startPipeline per-lane concurrency cap", () => {
       await stopAll(global);
       expect(global.filter((r) => r.status === "fulfilled")).toHaveLength(1);
     });
-  }, 30_000);
+  });
 
   it("respects forge.maxActivePerLane overrides", async () => {
     const { actorId: a1, ticket: t1 } = await seedTicket("Override 1");
@@ -226,5 +226,5 @@ describe("startPipeline per-lane concurrency cap", () => {
         for (const id of started) await awaitRun(id);
       }
     });
-  }, 15_000);
+  });
 });

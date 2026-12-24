@@ -4,7 +4,9 @@ import { Sidebar } from "../components/layout/Sidebar";
 import { TopBar } from "../components/layout/TopBar";
 import { ShortcutsPopup } from "../components/layout/ShortcutsPopup";
 import { Wizard } from "../components/Wizard";
+import { useQuery } from "@tanstack/react-query";
 import { api } from "../lib/api";
+import { AuthError } from "../api/errors";
 import { checkForUpdate } from "../lib/updater";
 import { startEventStream } from "../lib/events";
 import { ConnectionBanner } from "../components/layout/ConnectionBanner";
@@ -12,19 +14,22 @@ import { ActiveJobs } from "../components/JobProgress";
 import { ChatQueue } from "../components/chat/ChatQueue";
 
 export function Root() {
-  const [showWizard, setShowWizard] = useState(false);
+  const [wizardDone, setWizardDone] = useState(false);
+  // Asked until the server answers: at the first start it comes up some seconds after the window. Answered once, or the
+  // wizard would go when it has made the first project.
+  const firstRun = useQuery({
+    queryKey: ["first-run"], queryFn: () => api.get("/system/first-run") as Promise<{ firstRun: boolean }>,
+    staleTime: Infinity, retry: (_n, e) => !(e instanceof AuthError), retryDelay: 2000,
+  });
 
   useEffect(() => {
-    api.get("/system/first-run").then((res: any) => {
-      if (res.firstRun) setShowWizard(true);
-    }).catch(() => {});
     checkForUpdate();
     startEventStream();
   }, []);
 
   return (
     <div className="flex h-screen w-full relative overflow-hidden">
-      {showWizard && <Wizard onComplete={() => setShowWizard(false)} />}
+      {firstRun.data?.firstRun && !wizardDone && <Wizard onComplete={() => setWizardDone(true)} />}
       <Sidebar />
 
       <main className="ml-[240px] flex-1 flex flex-col h-screen overflow-hidden w-full transition-colors duration-300">

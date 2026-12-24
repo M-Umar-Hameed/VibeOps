@@ -43,6 +43,17 @@ test("wizard renders when firstRun is true", async () => {
   await waitFor(() => expect(screen.getByText("Welcome to VibeOps")).toBeInTheDocument());
 });
 
+test("the wizard also comes when the server answers later than the window", async () => {
+  let asked = 0;
+  (api.get as any).mockImplementation((path: string) => {
+    if (path !== "/system/first-run") return Promise.resolve({});
+    return ++asked === 1 ? Promise.reject(new Error("cannot reach server")) : Promise.resolve({ firstRun: true });
+  });
+  render(wrap(<Root />));
+  expect(await screen.findByText("Welcome to VibeOps", undefined, { timeout: 5000 })).toBeInTheDocument();
+  expect(asked).toBe(2);
+});
+
 test("wizard hidden when firstRun is false", async () => {
   (api.get as any).mockImplementation((path: string) => {
     if (path === "/system/first-run") return Promise.resolve({ firstRun: false });

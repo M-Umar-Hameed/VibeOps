@@ -51,7 +51,7 @@ export function ProjectProvider({ children }: { children: ReactNode }) {
   useEffect(() => {
     let cancelled = false;
     (async () => {
-      for (let attempt = 0; attempt < 15 && !cancelled; attempt++) {
+      while (!cancelled) {
         if (await fetchAndValidate()) return;
         await new Promise((r) => setTimeout(r, 2000));
       }

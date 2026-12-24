@@ -5,7 +5,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { db } from "../src/db/client.js";
 import { embeddings } from "../src/db/schema.js";
-import { appendSourceDoc, upsertSourceDoc, getKnowledgeSource } from "../src/services/knowledge.js";
+import { appendSourceDoc, upsertSourceDoc, getKnowledgeSource, prepareSourceDoc, writeSourceDoc } from "../src/services/knowledge.js";
+import { ConflictError } from "../src/services/errors.js";
 import { reindexFile } from "../src/ingest/watch.js";
 import { FakeEmbedder } from "../src/knowledge/embedder.js";
 import { snapshot } from "../src/services/metrics.js";
@@ -353,4 +354,21 @@ test("of two writers at the same time one gets a conflict and the document is wh
   await expect(upsertSourceDoc("repo", ref, doc(base.map((b, i) => (i === 0 ? "mine" : b))), slow)).rejects.toThrow("another write has changed this document");
   expect((await rows("repo", ref)).sort((a, b) => a.chunkIndex - b.chunkIndex).map((r) => r.content))
     .toEqual([...base, "theirs"].map((s, i) => `# H${i}\n${s}`));
+});
+
+test("two prepared writes that both append a new part at the same index: first wins, second gets ConflictError", async () => {
+  const ref = uniqRef("inc-two-append");
+  const base = ["alpha", "bravo"];
+  await upsertSourceDoc("repo", ref, doc(base), emb);
+
+  const p1 = await prepareSourceDoc("repo", ref, doc([...base, "first"]));
+  const p2 = await prepareSourceDoc("repo", ref, doc([...base, "second"]));
+  const v1 = await emb.embed(p1.newChunks.map((c) => c.content));
+  const v2 = await emb.embed(p2.newChunks.map((c) => c.content));
+
+  await expect(writeSourceDoc(p1, v1, emb)).resolves.toBe(1);
+  await expect(writeSourceDoc(p2, v2, emb)).rejects.toThrow(ConflictError);
+
+  const stored = (await rows("repo", ref)).sort((a, b) => a.chunkIndex - b.chunkIndex).map((r) => r.content);
+  expect(stored).toEqual([...base, "first"].map((s, i) => `# H${i}\n${s}`));
 });

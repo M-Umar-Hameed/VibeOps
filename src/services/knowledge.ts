@@ -223,17 +223,24 @@ export async function writeSourceDoc(
   const steps = prep.newChunks[0]?.index === 0 ? [...updates, ...inserts.reverse()] : [...inserts, ...updates.reverse()];
   const last = steps.pop();
   const ofDoc = and(eq(embeddings.sourceKind, prep.kind as any), eq(embeddings.sourceRef, prep.ref));
-  if (steps.length && rows.length) await db.update(embeddings).set({ contentHash: "" }).where(and(ofDoc, eq(embeddings.chunkIndex, 0)));
-  for (const step of steps) await db.transaction(step);
-  await db.transaction(async (tx) => {
-    await tx.delete(embeddings).where(inArray(embeddings.id, prep.deadIds));
-    await last?.(tx);
-    // Another write has added or replaced rows meanwhile, or chunk 0 carries another text's hash.
-    const stored = await tx.select({ id: embeddings.id, chunkIndex: embeddings.chunkIndex, hash: embeddings.contentHash }).from(embeddings).where(ofDoc);
-    const mine = new Set([...prep.reuseIds, ...rows.map((r) => r.id)]);
-    if (stored.length !== mine.size || stored.some((r) => !mine.has(r.id) || (r.chunkIndex === 0 && r.hash !== prep.hash)))
-      throw new ConflictError("another write has changed this document");
-  });
+  try {
+    if (steps.length && rows.length) await db.update(embeddings).set({ contentHash: "" }).where(and(ofDoc, eq(embeddings.chunkIndex, 0)));
+    for (const step of steps) await db.transaction(step);
+    await db.transaction(async (tx) => {
+      await tx.delete(embeddings).where(inArray(embeddings.id, prep.deadIds));
+      await last?.(tx);
+      // Another write has added or replaced rows meanwhile, or chunk 0 carries another text's hash.
+      const stored = await tx.select({ id: embeddings.id, chunkIndex: embeddings.chunkIndex, hash: embeddings.contentHash }).from(embeddings).where(ofDoc);
+      const mine = new Set([...prep.reuseIds, ...rows.map((r) => r.id)]);
+      if (stored.length !== mine.size || stored.some((r) => !mine.has(r.id) || (r.chunkIndex === 0 && r.hash !== prep.hash)))
+        throw new ConflictError("another write has changed this document");
+    });
+  } catch (e) {
+    // drizzle wraps the driver's error; the pg code is on the error or its cause.
+    const err = e as { code?: unknown; cause?: { code?: unknown } } | null;
+    if (err?.code === "23505" || err?.cause?.code === "23505") throw new ConflictError("another write has changed this document");
+    throw e;
+  }
   bump("embed.chunks", vecs.length);
   return vecs.length;
 }

@@ -16,6 +16,7 @@ import { timing } from "../services/metrics.js";
 import { installSdkTransportGuard } from "../relay/invoke-sdk.js";
 import { pruneKnowledgeQueryLogs } from "../services/usage.js";
 import { startReindexTimers } from "../services/reindex.js";
+import { errorReason } from "../services/errors.js";
 import { stopNano } from "../knowledge/nano.js";
 
 const port = Number(process.env.PORT ?? 8787);
@@ -92,6 +93,10 @@ async function bootNormally() {
       () => void checkpointEmbedded().catch((e) => console.warn(`periodic checkpoint failed: ${(e as Error).message}`)),
       checkpointMs,
     ).unref();
+    // PGlite has no autovacuum.
+    setInterval(() => void import("../db/cleanup.js")
+      .then((m) => m.cleanupIfDue())
+      .catch((e) => console.warn(`database clean-up failed: ${errorReason(e)}`)), 30 * 60_000).unref();
   }
 
   // Mark interrupted runs but do NOT auto-resume: resume is a human action.
@@ -144,6 +149,17 @@ async function bootNormally() {
     process.env.PORT = String(info.port);
     console.log(`api on :${info.port}${isEmbedded ? " (embedded db)" : ""}`);
   });
+  if (isEmbedded) {
+    // Not awaited: the server answers while the files are read into the OS cache.
+    const t0 = Date.now();
+    void import("../db/warm.js")
+      .then(async (m) => {
+        const { resolveEmbeddedDataDir } = await import("../runtime/home.js");
+        const bytes = await m.warmDatabaseFiles(resolveEmbeddedDataDir());
+        if (bytes) console.log(`database files read: ${Math.round(bytes / 1048576)} MB in ${((Date.now() - t0) / 1000).toFixed(1)} s`);
+      })
+      .catch((e) => console.warn(`reading the database files failed: ${errorReason(e)}`));
+  }
   const { installShutdown } = await import("./shutdown.js");
   // Laya's MCP stdio transport owns a spawned Python process. Windows will not
   // reap it when the sidecar exits, so it is closed before the DB is, chained

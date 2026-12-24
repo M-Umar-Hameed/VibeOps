@@ -138,8 +138,8 @@ test("Index docs shows a spinner while indexing runs", async () => {
   const menu = openMenuFor("Project A");
   fireEvent.click(within(menu).getByText("Index docs"));
   expect(await within(menu).findByTestId("menu-item-spinner")).toBeInTheDocument();
-  resolve({ indexed: 1, skipped: 0, removed: 0 });
-  await waitFor(() => expect(within(menu).getByRole("status")).toHaveTextContent("indexed 1"));
+  resolve({ indexed: 1, skipped: 0, removed: 0, failed: 2 });
+  await waitFor(() => expect(within(menu).getByRole("status")).toHaveTextContent("indexed 1, skipped 0, removed 0, failed 2"));
 });
 
 

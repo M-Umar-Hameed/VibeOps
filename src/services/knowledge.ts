@@ -466,7 +466,7 @@ export function walkRepoDocs(
 export async function indexRepoDocs(
   projectId: string,
   ctx?: JobCtx,
-): Promise<{ indexed: number; skipped: number; removed: number; cancelled?: boolean }> {
+): Promise<{ indexed: number; skipped: number; removed: number; failed?: number; cancelled?: boolean }> {
   const [p] = await db.select().from(projects).where(eq(projects.id, projectId));
   if (!p) throw new NotFoundError(`project not found: ${projectId}`);
   if (!p.repoPath) throw new ConflictError("project has no repoPath set");
@@ -512,6 +512,7 @@ export async function indexRepoDocs(
     isCancelled: () => !!ctx?.cancelled,
   }));
   const indexed = results.filter((r) => r.ok).length;
+  const failed = results.length - indexed + unlisted.length;
   // A document that could not be read or saved still exists: its rows are not stale.
   const kept = results.map((r) => r.ref);
   for (const r of results) if (!r.ok) console.warn(`doc ${r.ref} failed: ${r.error}`);
@@ -534,7 +535,7 @@ export async function indexRepoDocs(
   const removed = new Set(removedRows.map(r => r.ref)).size;
   // upsertSourceDoc diffs per chunk, so re-indexing only embeds changed/new chunks;
   // unchanged repo docs cost one content compare (no embeds). No per-file gate needed.
-  return { indexed, skipped, removed };
+  return { indexed, skipped, removed, ...(failed && { failed }) };
 }
 
 export async function repoIndexed(projectId: string): Promise<boolean> {

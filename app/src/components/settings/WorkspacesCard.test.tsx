@@ -199,3 +199,16 @@ test("running index-repo job shows progress and disables Index docs button", asy
   const indexBtns = screen.getAllByRole("button", { name: /Index docs/ });
   expect(indexBtns[0]).toBeDisabled();
 });
+
+test("Index docs says how many documents failed, on click and for a finished job", async () => {
+  const result = { indexed: 2, skipped: 0, removed: 0, failed: 1 };
+  const line = "indexed 2, skipped 0, removed 0, failed 1 (see the server log)";
+  const job = { id: "j", kind: "index-repo", key: "index-repo:2", label: "Index docs", state: "done", result };
+  apiFetch.mockImplementation(async (path: string) =>
+    path === "/projects" ? mockProjects : path === "/jobs" ? [job] : path === "/projects/1/index-repo" ? result : {});
+
+  render(wrap(<WorkspacesCard />));
+  expect(await screen.findAllByText(line)).toHaveLength(1);
+  fireEvent.click(screen.getAllByRole("button", { name: /Index docs/ })[0]);
+  await waitFor(() => expect(screen.getAllByText(line)).toHaveLength(2));
+});

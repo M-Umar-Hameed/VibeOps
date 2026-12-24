@@ -2,6 +2,7 @@ import { useQueryClient } from "@tanstack/react-query";
 import type { Project } from "../../api/types.js";
 import { api } from "../../lib/api.js";
 import { useProject } from "../../context/project.js";
+import { indexSummary } from "../../lib/index-summary.js";
 import { openRepoFolder } from "../../lib/native-dialog.js";
 import { ContextMenu, type MenuItemSpec } from "../ContextMenu.js";
 
@@ -26,7 +27,7 @@ export function ProjectContextMenu({ project, x, y, onClose }: {
       onSelect: async () => {
         const r: any = await api.post(`/projects/${project.id}/index-repo`);
         queryClient.invalidateQueries({ queryKey: ["knowledge", "sources"] });
-        return `indexed ${r.indexed}, skipped ${r.skipped}, removed ${r.removed}`;
+        return indexSummary(r);
       },
     },
     {

@@ -258,7 +258,7 @@ test.each([
 
     writeFileSync(join(root, "b.md"), "# B\nchanged");
     embed.mockImplementation(embedding);
-    expect(await indexRepoDocs(p.id)).toEqual({ indexed: 1, skipped: 0, removed: 0 });
+    expect(await indexRepoDocs(p.id)).toEqual({ indexed: 1, skipped: 0, removed: 0, failed: 1 });
     const rows = await db.select({ content: embeddings.content }).from(embeddings)
       .where(and(eq(embeddings.sourceKind, "repo"), eq(embeddings.sourceRef, `${p.id}:b.md`)));
     expect(rows).toEqual([{ content: "# B\nbravo" }]);
@@ -308,7 +308,7 @@ test("a document that cannot be read keeps its old rows, and the reason is logge
       rmSync(join(root, "b.md"));
       mkdirSync(join(root, "b.md"));
     };
-    expect(await indexRepoDocs(p.id, { cancelled: false, progress })).toEqual({ indexed: 1, skipped: 0, removed: 0 });
+    expect(await indexRepoDocs(p.id, { cancelled: false, progress })).toEqual({ indexed: 1, skipped: 0, removed: 0, failed: 1 });
     const rows = await db.select({ content: embeddings.content }).from(embeddings)
       .where(and(eq(embeddings.sourceKind, "repo"), eq(embeddings.sourceRef, `${p.id}:b.md`)));
     expect(rows).toEqual([{ content: "# B\nbravo" }]);
@@ -330,7 +330,7 @@ test("a repository folder that is gone or cannot be read keeps its rows", async 
 
     // The drive is unplugged after the walk.
     const progress = (u: { phase?: string }) => { if (u.phase === "reading docs") rmSync(root, { recursive: true, force: true }); };
-    expect(await indexRepoDocs(p.id, { cancelled: false, progress })).toEqual({ indexed: 0, skipped: 0, removed: 0 });
+    expect(await indexRepoDocs(p.id, { cancelled: false, progress })).toEqual({ indexed: 0, skipped: 0, removed: 0, failed: 1 });
     expect(warn.mock.calls).toEqual([[expect.stringMatching(`^doc ${p.id}:a.md failed: ENOENT`)]]);
 
     await expect(indexRepoDocs(p.id)).rejects.toThrow("repository folder cannot be read: ENOENT");
@@ -365,7 +365,7 @@ test("a folder that cannot be listed keeps the rows below it, and only those", a
       return real(dir, opts);
     }) as any;
     syncBuiltinESMExports();
-    expect(await indexRepoDocs(p.id)).toEqual({ indexed: 0, skipped: 0, removed: 2 });
+    expect(await indexRepoDocs(p.id)).toEqual({ indexed: 0, skipped: 0, removed: 2, failed: 1 });
     const rows = await db.select({ ref: embeddings.sourceRef }).from(embeddings)
       .where(and(eq(embeddings.sourceKind, "repo"), like(embeddings.sourceRef, `${p.id}:%`)));
     expect(rows).toEqual([{ ref: `${p.id}:docs/b.md` }]);

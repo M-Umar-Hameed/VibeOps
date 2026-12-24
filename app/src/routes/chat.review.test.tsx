@@ -19,6 +19,7 @@ import { ChatScreen } from "./chat.js";
 import { ChatQueue } from "../components/chat/ChatQueue.js";
 import { stepWords } from "../components/chat/Steps.js";
 import { resetChatStore } from "../components/chat/useTurn.js";
+import { modelOptions, resolveModel } from "../api/chat.js";
 
 const roster = [{ agent: "claude", toolCapable: true, models: [{ name: "sonnet" }, { name: "opus" }] }];
 const sess = { id: "s1", title: "Mine", model: "claude::sonnet", projectId: "p1", createdAt: "2026-01-01T00:00:00Z" };
@@ -200,6 +201,7 @@ test.each([
   [{ agent: "openrouter", toolCapable: true, files: "none", models: [{ name: "tooly" }] }, "openrouter / tooly sees tickets and knowledge. It cannot read files."],
   [{ agent: "claude-cli", toolCapable: false, files: "read", models: [{ name: "opus" }] }, "claude-cli / opus reads G:\\Github\\shop. It cannot change files."],
   [{ agent: "h", toolCapable: false, files: "none", models: [{ name: "m" }] }, "h / m has no tools."],
+  [{ agent: "codex", toolCapable: true, files: "read", secrets: true, models: [{ name: "c1" }] }, "codex / c1 reads G:\\Github\\shop, also files with secrets such as .env. It cannot change files."],
 ])("the New chat page says what the agent can do with files: %s", async (entry, line) => {
   const base = apiFetch.getMockImplementation()!;
   apiFetch.mockImplementation(async (path: string, o: any) => (path === "/chat/models" ? [entry] : base(path, o)));
@@ -215,4 +217,22 @@ test("browser and board steps are in words", () => {
   expect(words("browser_snapshot")).toBe("Looked at the page");
   expect(words("board_tickets")).toBe("Listed board tickets");
   expect(words("run_read", { ticketId: "abc" })).toBe("Read the last run of ticket abc");
+});
+
+test("an agent without tools and no project says it has no tools", async () => {
+  const base = apiFetch.getMockImplementation()!;
+  const entry = { agent: "openrouter", toolCapable: false, files: "none", models: [{ name: "plain" }] };
+  apiFetch.mockImplementation(async (path: string, o: any) => (path === "/chat/models" ? [entry] : base(path, o)));
+  show();
+  await screen.findByText("openrouter / plain has no tools.");
+  fireEvent.change(screen.getByLabelText("Project"), { target: { value: "" } });
+  expect(screen.getByText("openrouter / plain has no tools.")).toBeInTheDocument();
+});
+
+test("a chat stored with a model its agent no longer offers stays with that agent", () => {
+  const options = modelOptions([
+    { agent: "claude", toolCapable: true, models: [{ name: "sonnet" }] },
+    { agent: "gemini", toolCapable: false, models: [{ name: "" }] },
+  ]);
+  expect(resolveModel(options, "gemini::gemini-2.5-pro")?.value).toBe("gemini::");
 });

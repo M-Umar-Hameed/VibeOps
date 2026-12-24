@@ -1,6 +1,6 @@
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { createServer, type Server } from "node:http";
-import { existsSync, mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -25,6 +25,7 @@ import { guard } from "../src/relay/risk.js";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { app } from "../src/api/app.js";
+import { events } from "../src/api/events.js";
 
 process.env.EMBED_PROVIDER = "fake";
 const FAKE = join(dirname(fileURLToPath(import.meta.url)), "fixtures", "fake-agent.mjs");
@@ -41,6 +42,7 @@ const chatIdle = (id: string) => turns.chatIdle(id);
 const history = (m: Parameters<typeof roster.history>[0]) => roster.history(m);
 const fileToolRefusal = (...a: Parameters<typeof agent.fileToolRefusal>) => agent.fileToolRefusal(...a);
 let headers: Record<string, string>;
+let pidFile: string;
 const prevCfg = process.env.VIBEOPS_RELAY_CONFIG;
 const realFetch = globalThis.fetch;
 const BASE = "https://chat-server.invalid";
@@ -65,7 +67,11 @@ beforeAll(async () => {
   globalThis.fetch = ((u: any, o: any) => realFetch(String(u).replace(BASE, local), o)) as typeof fetch;
   const dir = mkdtempSync(join(tmpdir(), "chat-server-"));
   const cfg = join(dir, "relay.json");
+  pidFile = join(dir, "hang.pid");
+  const hang = "require('fs').writeFileSync(process.argv[1], String(process.pid)); setInterval(() => {}, 1000)";
   writeFileSync(cfg, JSON.stringify({ workdir: join(dir, "work"), agents: {
+    hang: { cmd: [process.execPath, "-e", hang, pidFile, "{prompt}"], roles: ["plan"], mcp: false },
+    fixed: { cmd: [process.execPath, FAKE, "{prompt}"], roles: ["plan"], mcp: false, models: [{ name: "m1", tier: "cheap", quality: 3 }] },
     h: { cmd: [], type: "http", roles: [], baseUrl: BASE, keySetting: "chat.serverKey" },
     slow: { cmd: [process.execPath, FAKE, "{prompt}"], roles: ["plan"], mcp: false, timeoutMs: 500 },
     c: { cmd: [process.execPath, FAKE, "{prompt}"], roles: ["plan"], mcp: false },
@@ -644,5 +650,65 @@ describe("review findings", () => {
     await deleteProject(p.id);
     const docs = await db.select().from(embeddings).where(and(eq(embeddings.sourceKind, "chat"), eq(embeddings.sourceRef, s.id)));
     expect(docs.length).toBeGreaterThan(0);
+  });
+});
+
+describe("smaller points", () => {
+  const post = (id: string, body = "go") => api(`/chat/sessions/${id}/messages`, "POST", { body });
+
+  it("answers 500, not 202, when the message could not be stored", async () => {
+    const s = await store.createSession("unstored", "sonnet");
+    const spy = vi.spyOn(store, "appendMessage").mockRejectedValueOnce(new Error("disk full"));
+    const res = await post(s.id);
+    spy.mockRestore();
+    expect(res).toEqual({ status: 500, body: { error: "the message could not be stored" } });
+  });
+
+  it("ends the running chat programs at the end of the server", async () => {
+    const s = await store.createSession("shutdown", "hang::");
+    const turn = runTurn(actor, s.id, "go");
+    await vi.waitFor(() => expect(existsSync(pidFile)).toBe(true), { timeout: 10_000 });
+    const pid = Number(readFileSync(pidFile, "utf-8"));
+    turns.stopAllTurns();
+    await turn;
+    await vi.waitFor(() => expect(() => process.kill(pid, 0)).toThrow(), { timeout: 5_000 });
+    expect((await last(s.id)).meta!.status).toBe("interrupted");
+  }, 20_000);
+
+  it.skipIf(process.platform !== "win32")("refuses second file names of NTFS", () => {
+    const folder = mkdtempSync(join(tmpdir(), "chat-ads-"));
+    for (const file_path of [".env::$DATA", "src/a.txt:x"]) {
+      expect(fileToolRefusal(folder, "Read", { file_path })).toBe("file names with a colon are not allowed");
+    }
+    expect(fileToolRefusal(folder, "Glob", { pattern: "*:x" })).toBe("file names with a colon are not allowed");
+    expect(fileToolRefusal(folder, "Read", { file_path: join(folder, "a.ts") })).toBeNull();
+  });
+
+  it("answers with an agent whose command takes no model, also with a stored model name", async () => {
+    process.env.FAKE_MODE = "plan";
+    for (const model of ["fixed::", "fixed::some-model"]) {
+      const s = await store.createSession("fixed", model);
+      await runTurn(actor, s.id, "go");
+      const m = await last(s.id);
+      expect(m.meta!.status).toBe("ok");
+      expect(m.body).toContain("do the thing");
+    }
+    delete process.env.FAKE_MODE;
+  }, 20_000);
+
+  it("tells other windows when a turn starts and ends, and when a chat changes", async () => {
+    setChatAgent(async () => ({ ok: true, text: "x" }));
+    const s = await store.createSession("live", "sonnet");
+    let changed = 0;
+    const on = (e: any) => { if (e.type === "chat.changed" && e.payload.id === s.id) changed++; };
+    events.on("event", on);
+    await post(s.id);
+    await vi.waitFor(() => expect(changed).toBe(2));
+    const m = await store.appendMessage({ sessionId: s.id, role: "assistant", body: "", meta: { status: "ok", proposals: [{ kind: "rule", text: uniq("r"), state: "open" }] } });
+    await api(`/chat/messages/${m.id}/proposals/0`, "POST", { accept: false });
+    await api(`/chat/sessions/${s.id}`, "PATCH", { title: "renamed" });
+    await api(`/chat/sessions/${s.id}`, "DELETE");
+    events.off("event", on);
+    expect(changed).toBe(5);
   });
 });

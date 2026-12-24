@@ -11,7 +11,7 @@ const SHIPPED = vi.hoisted(() => ({
   agy_local: ["C:/agy/bin/agy.exe", "--model", "{model}", "--dangerously-skip-permissions", "--print-timeout", "30m"],
   codex: ["codex", "exec", "-C", "{workdir}", "--model", "{model}", "{prompt}"],
   kimi: ["kimi", "--model", "{model}", "-p", "{promptFile}"],
-  gemini: ["gemini", "prompt", "--", "{prompt}"],
+  gemini: ["gemini", "--model", "{model}", "prompt", "--", "{prompt}"],
 }));
 
 const runAgentMock = vi.fn();
@@ -149,15 +149,19 @@ describe("chat turns CLI lane prompt capability composition", () => {
   });
 
   it("hands a codex lane the entry, the key in its environment", async () => {
-    mcpRegMock.mockResolvedValue(undefined);
-    const { agent, sinks } = await during("c2", "codex::m");
-    expect(sinks).toEqual([]);
-    mcpRegMock.mockResolvedValue({ registered: true, addCommand: "" });
-    const wired = await during("c3", "codex::m");
-    const [[turn]] = wired.sinks;
-    expect(wired.agent.cmd).toContain(`mcp_servers.vibeops.http_headers={'X-VibeOps-Turn'='${turn}'}`);
-    expect(wired.agent.cmd.join(" ")).not.toContain(wired.agent.env.VIBEOPS_CHAT_KEY);
-    expect(agent.cmd[0]).toBe("codex");
+    const { agent, sinks } = await during("c3", "codex::m");
+    const [[turn]] = sinks;
+    expect(agent.cmd).toContain(`mcp_servers.vibeops.http_headers={'X-VibeOps-Turn'='${turn}'}`);
+    expect(agent.cmd.join(" ")).not.toContain(agent.env.VIBEOPS_CHAT_KEY);
+  });
+
+  it("does not ask the CLI of a claude or codex lane whether it knows VibeOps", async () => {
+    mcpRegMock.mockResolvedValue({ registered: false, addCommand: "" });
+    for (const model of ["claude::m", "codex::m"]) {
+      expect((await during("c5", model)).sinks).toHaveLength(1);
+      expect(runAgentMock.mock.calls.at(-1)![1]).toContain(CLI_CAPABILITIES);
+    }
+    expect(mcpRegMock).not.toHaveBeenCalled();
   });
 
   it("gives a lane without the tools no sink", async () => {
@@ -182,8 +186,8 @@ describe("chat turns CLI lane prompt capability composition", () => {
 
   it("injects NO_TOOLS_CLAUSE (not CLI_CAPABILITIES) when mcp:true lane is unregistered", async () => {
     mcpRegMock.mockResolvedValue({ registered: false, addCommand: "agy mcp add --header \"Authorization: Bearer <key>\" vibeops http://127.0.0.1:8787/mcp" });
-    getSessionMock.mockResolvedValue({ id: "s6", model: "claude-cli::default", projectId: null });
-    await runTurn(fakeActor, "s6", "hello world", "claude-cli::default");
+    getSessionMock.mockResolvedValue({ id: "s6", model: "agy::m", projectId: null });
+    await runTurn(fakeActor, "s6", "hello world", "agy::m");
     const promptArg = runAgentMock.mock.calls[0][1];
     expect(promptArg).toContain(NO_TOOLS_CLAUSE);
     expect(promptArg).not.toContain(CLI_CAPABILITIES);
@@ -191,8 +195,8 @@ describe("chat turns CLI lane prompt capability composition", () => {
 
   it("shows a tools-unavailable notice with the add command as a failed step, not in the reply", async () => {
     mcpRegMock.mockResolvedValue({ registered: false, addCommand: "agy mcp add vibeops http://127.0.0.1:8787/mcp" });
-    getSessionMock.mockResolvedValue({ id: "s7", model: "claude-cli::default", projectId: null });
-    await runTurn(fakeActor, "s7", "hello world", "claude-cli::default");
+    getSessionMock.mockResolvedValue({ id: "s7", model: "agy::m", projectId: null });
+    await runTurn(fakeActor, "s7", "hello world", "agy::m");
     expect(saved().body).toBe("agent reply");
     expect(saved().meta.steps).toMatchObject([{ name: "mcp", state: "failed", result: "agy mcp add vibeops http://127.0.0.1:8787/mcp" }]);
     expect(saved().meta.steps[0].summary).toContain("no vibeops MCP server registered");
@@ -218,7 +222,7 @@ describe("chat turns CLI lane prompt capability composition", () => {
       expect(cwd).toBe(readsFolder ? repo : join(tmpdir(), "vibeops-chat-turns-cli-test"));
       for (const argv of [wallCmd(agent.cmd, DEFAULT_ALLOWED_COMMANDS, false), denyOnlyCmd(agent.cmd)]) {
         if (name === "codex") {
-          expect(argv.slice(0, 5)).toEqual(["codex", "exec", "--ephemeral", "--sandbox", "read-only"]);
+          expect(argv.slice(0, 6)).toEqual(["codex", "exec", "--ephemeral", "--skip-git-repo-check", "--sandbox", "read-only"]);
           expect(argv).not.toContain("workspace-write");
         } else if (name === "claude") {
           expect(argv).toContain("--restricted");
@@ -234,6 +238,15 @@ describe("chat turns CLI lane prompt capability composition", () => {
       }
     });
   }
+
+  it("a claude lane without a project cannot change files either", async () => {
+    getSessionMock.mockResolvedValue({ id: "np", model: "claude::m", projectId: null });
+    await runTurn(fakeActor, "np", "hello world", "claude::m");
+    const [agent, , cwd] = runAgentMock.mock.calls[0];
+    expect(cwd).toBe(join(tmpdir(), "vibeops-chat-turns-cli-test"));
+    expect(agent.cmd).toContain("--restricted");
+    expect(agent.cmd[agent.cmd.indexOf("--tools") + 1]).toBe("Read,Glob,Grep,Bash,PowerShell");
+  });
 
   it("a claude lane with its own permission flags stays out of the project folder", async () => {
     const { cwd } = await inRepo("loose", "loose::m");

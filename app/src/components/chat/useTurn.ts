@@ -3,7 +3,7 @@ import { api } from "../../lib/api.js";
 import type { QueryClient } from "@tanstack/react-query";
 import { MODEL_KEY, type Output, type Proposal, type Step } from "../../api/chat.js";
 
-export type Attached = { id: string; name: string; markdown: string; previewUrl?: string };
+export type Attached = { id: string; name: string; markdown: string; previewUrl?: string; loading?: boolean };
 export type Outgoing = { key: number; body: string; replaceFrom?: string; model?: string };
 export type Draft = {
   text: string;
@@ -45,12 +45,13 @@ function load() {
 load();
 
 const bare = ({ previewUrl: _, ...f }: Attached) => f;
+const stored = (files: Attached[]) => files.filter((f) => !f.loading).map(bare);
 
 function changed() {
   const kept = [...drafts]
     .filter(([, d]) => d.text || d.files.length || d.queue.length || d.notSent.length || d.kept)
     .map(([id, { text, files, queue, notSent, replaceFrom, kept }]) =>
-      [id, { text, files: files.map(bare), queue, notSent, replaceFrom, kept: kept && { text: kept.text, files: kept.files.map(bare) } }]);
+      [id, { text, files: stored(files), queue, notSent, replaceFrom, kept: kept && { text: kept.text, files: stored(kept.files) } }]);
   try { sessionStorage.setItem(STORE, JSON.stringify(Object.fromEntries(kept))); } catch { /* full: memory only */ }
   listeners.forEach((l) => l());
 }
@@ -64,6 +65,12 @@ export const getDraft = (id: string) => drafts.get(id) ?? EMPTY;
 export function patchDraft(id: string, change: Partial<Draft> | ((d: Draft) => Partial<Draft>)) {
   const d = getDraft(id);
   drafts.set(id, { ...d, ...(typeof change === "function" ? change(d) : change) });
+  changed();
+}
+// An upload ends where its entry is now: the draft of a new chat, or set aside for an edit. A removed entry stays removed.
+export function settleFile(fileId: string, done?: Attached) {
+  const settle = (files: Attached[]) => files.flatMap((f) => (f.id !== fileId ? [f] : done ? [done] : []));
+  for (const [id, d] of drafts) drafts.set(id, { ...d, files: settle(d.files), kept: d.kept && { ...d.kept, files: settle(d.kept.files) } });
   changed();
 }
 export function dropDraft(id: string) {
@@ -117,12 +124,13 @@ export function useTurn(sessionId: string | null, turn: string | null, onEnd: (s
     const acc: Live = { turn, text: "", steps: [], proposals: [] };
     let after = 0;
     let failures = 0;
+    const abort = new AbortController();
     setLive({ ...acc });
     void (async () => {
       while (alive) {
         try {
           const started = Date.now();
-          const res = (await api.get(`/chat/sessions/${sessionId}/output?turn=${turn}&after=${after}&wait=20`)) as Output;
+          const res = (await api.get(`/chat/sessions/${sessionId}/output?turn=${turn}&after=${after}&wait=20`, abort.signal)) as Output;
           if (!alive) return;
           failures = 0;
           setLost(false);
@@ -150,7 +158,7 @@ export function useTurn(sessionId: string | null, turn: string | null, onEnd: (s
         }
       }
     })();
-    return () => { alive = false; clearTimeout(timer); };
+    return () => { alive = false; clearTimeout(timer); abort.abort(); };
   }, [sessionId, turn]);
 
   return { live: live?.turn === turn ? live : null, lost };

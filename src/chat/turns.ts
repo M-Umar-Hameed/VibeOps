@@ -24,13 +24,14 @@ import { readOnlyCmd } from "../relay/wall.js";
 import { binBasename } from "../relay/doctor.js";
 import { redactSecrets } from "../forge/redact.js";
 import { mcpRegistration } from "../relay/doctor.js";
-import { parseModelRef, history, historyText } from "./roster.js";
+import { parseModelRef, history, historyText, takesEntry } from "./roster.js";
 import { recallBlock } from "../services/recall.js";
 import { fenceUntrusted, UNTRUSTED_CLAUSE } from "../relay/prompts.js";
 import { captureMemory } from "../services/memory-capture.js";
 import { HANDOFF_RE, saveHandoff } from "../services/handoff.js";
 import { drainBrowserCalls } from "../browser/pending-grants.js";
 import { errorReason } from "../services/errors.js";
+import { emitEvent } from "../api/events.js";
 
 // Composed onto the chat voice clause for the tool-capable SDK lane only. States
 // what the connected tools can do and the act-grant rule, so the agent stops
@@ -115,6 +116,11 @@ export function stopTurn(sessionId: string): boolean {
   if (!ac) return false;
   ac.abort();
   return true;
+}
+
+// At the end of the server: a program started through a .cmd file would go on without it.
+export function stopAllTurns(): void {
+  for (const ac of stops.values()) ac.abort("shutdown");
 }
 
 const wake = (l: Live) => {
@@ -440,26 +446,28 @@ export async function runTurn(
         });
       }
     } else {
-      // CLI lane: one-shot process. An mcp-wired lane reaches the shared MCP tools
-      // through its own CLI MCP client config (one-time `claude mcp add --transport
-      // http vibeops <url>`; see docs/AGENT_CLIS.md). But a lane whose CLI has
+      // CLI lane: one-shot process. claude and codex get the shared MCP tools from
+      // the turn itself (chatEntry), without asking the CLI: `claude mcp list` times
+      // out on a busy computer. Every other mcp-wired lane reaches them through its
+      // own MCP client config; see docs/AGENT_CLIS.md. But a lane whose CLI has
       // NO vibeops server registered has silently no tools (live incident
       // 2026-08-26: agy mcp:true, `agy mcp list` empty). Consult the doctor's
-      // registration check: for a checkable CLI basename (claude, kimi, agy,
-      // gemini) the live check is authoritative; an uncheckable CLI falls back
+      // registration check: for a checkable CLI basename (kimi, agy, gemini)
+      // the live check is authoritative; an uncheckable CLI falls back
       // to the `mcp` flag. Only a registered -- or flag-trusted-uncheckable --
       // lane gets CHAT_CAPABILITIES; an unregistered lane gets NO_TOOLS_CLAUSE
       // plus a failed step for the owner, so the model never claims tools it lacks.
       // An explicit mcp:false is an opt-out: no CHAT_CAPABILITIES, no notice,
       // ever -- the user has already told us not to wire or nag this lane.
-      const reg = await mcpRegistration(config!, agentName!);
+      const own = takesEntry(agentDef);
+      const reg = own ? undefined : await mcpRegistration(config!, agentName!);
       const optedOut = agentDef.mcp === false;
       const unregistered = !optedOut && reg?.registered === false;
-      const wired = optedOut ? false : reg ? reg.registered : agentDef.mcp === true;
+      const wired = !optedOut && (own || (reg ? reg.registered : agentDef.mcp === true));
       // Never write. The project's folder only for a program with a read-only mode of its own; every other lane stays in the relay workdir.
-      let cmd = resolveCmd(agentDef, modelName || undefined);
+      let cmd = resolveCmd(agentDef, agentDef.cmd.some((p) => p.includes("{model}")) ? modelName || undefined : undefined);
       const folder = await projectFolder(session.projectId);
-      const readOnly = folder ? readOnlyCmd(cmd) : null;
+      const readOnly = readOnlyCmd(cmd);
       // claude keeps transcripts on disk, which the session sync would take in.
       if (readOnly) cmd = readOnly;
       else if (binBasename(cmd[0]).toLowerCase() === "claude") cmd = [...cmd, "--no-session-persistence"];
@@ -479,7 +487,7 @@ export async function runTurn(
       if (entry || actorId) cliSinks.set(turnId, { sessionId, actorId, projectId, ...hooks });
       let out;
       try {
-        out = await runAgent(cliAgent, prompt, readOnly ? folder! : config!.workdir, onData, (child) => onStop(() => void killTree(child)));
+        out = await runAgent(cliAgent, prompt, readOnly && folder ? folder : config!.workdir, onData, (child) => onStop(() => void killTree(child)));
       } finally {
         cliSinks.delete(turnId);
         await entry?.done();
@@ -537,7 +545,7 @@ export async function runTurn(
     clearTimeout(timer);
     clearTimeout(limit);
     if (ac.signal.aborted) {
-      meta.status = ac.signal.reason === "timeout" ? "timeout" : "stopped";
+      meta.status = ac.signal.reason === "timeout" ? "timeout" : ac.signal.reason === "shutdown" ? "interrupted" : "stopped";
     }
     meta.ms = Date.now() - started;
     for (const step of steps) if (step.state === "running") Object.assign(step, { state: "failed", summary: "did not finish" });
@@ -549,6 +557,7 @@ export async function runTurn(
     running.delete(sessionId);
     stops.delete(sessionId);
     wake(state);
+    emitEvent("chat.changed", { id: sessionId });
     setTimeout(() => { if (live.get(sessionId) === state) live.delete(sessionId); }, KEEP_LIVE_MS).unref();
 
     // Background: never awaited, never affects the turn.

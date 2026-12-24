@@ -97,7 +97,8 @@ export function codexConfineCmd(cmd: string[]): string[] {
 }
 
 // Files with secrets: a chat sends what an agent reads to the provider and keeps it.
-export const SECRET_FILE_RULES = [".env", ".env.*", "*.pem", "*.key", "*.p12", "*.pfx", "id_rsa*", "id_ed25519*", ".npmrc", ".netrc", "*credentials*.json"]
+export const SECRET_FILE_RULES = [".env", ".env.*", "*.pem", "*.key", "*.p12", "*.pfx", "id_rsa*", "id_ed25519*", ".npmrc", ".netrc", "*credentials*.json",
+  "id_ecdsa*", ".git-credentials", ".pypirc", "*.ppk", "*.jks", "*.keystore", "secrets.json", "secrets.y*ml", "secrets.toml"]
   .map((f) => `Read(**/${f})`);
 const CHAT_COMMANDS = ["git status", "git diff", "git log", "git show"];
 // A template with its own permission or sandbox flags cannot be held to reading.
@@ -111,7 +112,7 @@ export function readOnlyCmd(cmd: string[]): string[] | null {
   if (cmd.some((p) => OWN_FLAGS.test(p))) return null;
   if (bin === "codex") {
     const i = cmd.indexOf("exec");
-    return i === -1 ? null : [...cmd.slice(0, i + 1), "--ephemeral", "--sandbox", "read-only", ...cmd.slice(i + 1)];
+    return i === -1 ? null : [...cmd.slice(0, i + 1), "--ephemeral", "--skip-git-repo-check", "--sandbox", "read-only", ...cmd.slice(i + 1)];
   }
   if (bin !== "claude") return null;
   const kept = cmd.filter((p) => p !== "{prompt}" && p !== "{promptFile}");

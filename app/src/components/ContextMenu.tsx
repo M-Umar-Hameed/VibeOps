@@ -93,7 +93,7 @@ export function ContextMenu({ items, x, y, label, onClose }: {
                 className={`${BTN} flex-1 ${confirming.danger ? "!text-error" : ""}`}>
                 {confirming.confirm.confirmLabel}
               </button>
-              <button type="button" onClick={() => { setConfirmKey(null); setError(""); }} disabled={pending}
+              <button type="button" autoFocus onClick={() => { setConfirmKey(null); setError(""); }} disabled={pending}
                 className={BTN}>Cancel</button>
             </div>
           </div>

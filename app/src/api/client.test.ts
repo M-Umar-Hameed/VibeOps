@@ -43,3 +43,12 @@ test("409 attaches parsed JSON body to StaleVersionError", async () => {
         JSON.stringify({ activeRuns: ["a", "b"] });
   });
 });
+
+test("hands an abort signal to fetch", async () => {
+  const spy = vi.fn(async () => mockRes(200, {}));
+  setFetchImpl(spy as any);
+  const { signal } = new AbortController();
+  const { api } = await import("../lib/api.js");
+  await api.get("/x", signal);
+  expect(spy).toHaveBeenCalledWith("http://x/x", expect.objectContaining({ signal }));
+});

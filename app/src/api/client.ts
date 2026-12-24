@@ -13,7 +13,7 @@ export function setSettingsImpl(f: () => Promise<Settings>) { settingsImpl = f; 
 
 export async function apiFetch(
   path: string,
-  init: { method?: string; body?: unknown; query?: Record<string, string | undefined> } = {},
+  init: { method?: string; body?: unknown; query?: Record<string, string | undefined>; signal?: AbortSignal } = {},
 ): Promise<any> {
   const { baseUrl, apiKey } = await settingsImpl();
   const qs = init.query
@@ -26,6 +26,7 @@ export async function apiFetch(
       method: init.method ?? "GET",
       headers: { Authorization: `Bearer ${apiKey}`, "Content-Type": "application/json" },
       body: init.body != null ? JSON.stringify(init.body) : undefined,
+      signal: init.signal,
     });
   } catch (e) {
     throw new ApiError(`cannot reach server: ${(e as Error).message}`, 0, true);

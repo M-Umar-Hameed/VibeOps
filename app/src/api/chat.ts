@@ -18,9 +18,9 @@ export type SessionList = { sessions: ListedSession[]; more: boolean };
 export type SessionDetail = { session: ChatSession; messages: ChatMessage[]; more?: boolean; running?: boolean; turn?: string | null };
 export type Output = { turn: string | null; status: "running" | "idle"; next: number; events: ChatEvent[] };
 export type Files = "read" | "write" | "none";
-export type RosterEntry = { agent: string; files?: Files; toolCapable: boolean; models: { name: string; toolCapable?: boolean }[] };
+export type RosterEntry = { agent: string; files?: Files; secrets?: boolean; toolCapable: boolean; models: { name: string; toolCapable?: boolean }[] };
 
-export type ModelOption = { value: string; label: string; tools: boolean; files?: Files };
+export type ModelOption = { value: string; label: string; tools: boolean; files?: Files; secrets?: boolean };
 
 export const MESSAGE_MAX = 200_000; // the server's limit per message
 export const MODEL_KEY = "vibeops.chat.model";
@@ -43,6 +43,7 @@ export function modelOptions(roster: RosterEntry[]): ModelOption[] {
       label: `${r.agent} / ${m.name || "default"}`,
       tools: m.toolCapable ?? r.toolCapable,
       files: r.files,
+      secrets: r.secrets,
     }));
   });
 }
@@ -51,7 +52,8 @@ export function modelOptions(roster: RosterEntry[]): ModelOption[] {
 export function resolveModel(options: ModelOption[], ...wanted: (string | null | undefined)[]): ModelOption | undefined {
   for (const w of wanted) {
     if (!w) continue;
-    const hit = options.find((o) => o.value === w) ?? (w.includes("::") ? undefined : options.find((o) => o.value.endsWith(`::${w}`)));
+    // "agent::" is an agent that takes no model: a chat stored with one stays with it.
+    const hit = options.find((o) => o.value === w) ?? (w.includes("::") ? options.find((o) => o.value === `${w.split("::")[0]}::`) : options.find((o) => o.value.endsWith(`::${w}`)));
     if (hit) return hit;
   }
   return options[0];

@@ -100,3 +100,17 @@ test("stream (re)open refreshes the local engine state", async () => {
   const keys = spy.mock.calls.map((c) => JSON.stringify((c[0] as any).queryKey));
   expect(keys).toContain(JSON.stringify(["local-engine"]));
 });
+
+test("chat.changed and stream (re)open refresh the chats", async () => {
+  setEventSourceImpl(FakeES as any);
+  const qc = new QueryClient();
+  const spy = vi.spyOn(qc, "invalidateQueries");
+  await startEventStream(qc);
+  const keys = () => spy.mock.calls.map((c) => JSON.stringify((c[0] as any).queryKey));
+  const chats = [JSON.stringify(["chat", "session"]), JSON.stringify(["chat", "sessions"])];
+  FakeES.last!.onopen?.();
+  expect(keys()).toEqual(expect.arrayContaining(chats));
+  spy.mockClear();
+  FakeES.last!.emit("chat.changed");
+  expect(keys()).toEqual(chats);
+});

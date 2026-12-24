@@ -1,6 +1,8 @@
 import { describe, it, expect } from "vitest";
-import { buildRoster, parseModelRef, history, historyText, CHAT_HISTORY_CAP } from "../src/chat/roster.js";
+import { buildRoster, laneReadsSecrets, parseModelRef, history, historyText, CHAT_HISTORY_CAP } from "../src/chat/roster.js";
 import type { RelayConfig } from "../src/relay/config.js";
+import { templates } from "../src/relay/bootstrap-config.js";
+import { SECRET_FILE_RULES } from "../src/relay/wall.js";
 
 const config: RelayConfig = {
   workdir: "/tmp",
@@ -20,6 +22,11 @@ describe("chat roster", () => {
     expect(roster.find((r) => r.agent === "claude-cli")!.toolCapable).toBe(true); // wired CLI lane
     expect(roster.find((r) => r.agent === "agy")!.toolCapable).toBe(false);       // not wired
     expect(roster.find((r) => r.agent === "agy")!.models).toEqual([{ name: "Gemini 3.7 Flash (High)" }]);
+  });
+
+  it("claude and codex have the tools in chat unless the owner turned them off", () => {
+    const tools = (cmd: string[], mcp?: boolean) => buildRoster({ workdir: "/tmp", agents: { a: { cmd, roles: ["work"], mcp } } })[0].toolCapable;
+    expect([tools(["claude", "-p"]), tools(["codex", "exec"]), tools(["kimi"]), tools(["claude", "-p"], false)]).toEqual([true, true, false, false]);
   });
 
   it("parseModelRef splits agent::model and maps legacy to the sdk lane", () => {
@@ -58,5 +65,28 @@ describe("http lanes in the roster", () => {
     expect(or).toBeDefined();
     expect(or!.toolCapable).toBe(false);
     expect(or!.models).toEqual([]); // filled by the /chat/models route from the provider catalog
+  });
+});
+
+describe("what a lane is offered with", () => {
+  it("no models for a command that takes none", () => {
+    const models = [{ name: "a", tier: "cheap" as const, quality: 3 }];
+    const roster = buildRoster({ workdir: "/tmp", agents: { g: { cmd: ["gemini", "prompt", "{prompt}"], roles: ["plan"], models } } });
+    expect(roster[0].models).toEqual([{ name: "" }]);
+  });
+
+  it("the shipped gemini lane takes a model", () => {
+    expect(templates().gemini.cmd).toEqual(["gemini", "--model", "{model}", "prompt", "--", "{prompt}"]);
+  });
+
+  it("only codex reads files with secrets", () => {
+    expect(laneReadsSecrets({ cmd: ["codex", "exec", "{prompt}"], roles: ["work"] })).toBe(true);
+    expect(laneReadsSecrets({ cmd: ["claude", "-p", "{promptFile}"], roles: ["work"] })).toBe(false);
+  });
+
+  it("names more secret files", () => {
+    for (const f of ["id_ecdsa*", ".git-credentials", ".pypirc", "*.ppk", "*.jks", "*.keystore", "secrets.json", "secrets.y*ml", "secrets.toml"]) {
+      expect(SECRET_FILE_RULES).toContain(`Read(**/${f})`);
+    }
   });
 });

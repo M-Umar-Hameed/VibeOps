@@ -171,6 +171,7 @@ async function bootNormally() {
   // reap it when the sidecar exits, so it is closed before the DB is, chained
   // ahead of the logical export rather than replacing it.
   const beforeClose = async () => {
+    (await import("../chat/turns.js")).stopAllTurns();
     oldServer?.close();
     (oldServer as import("node:http").Server | undefined)?.closeAllConnections();
     const { stopEngine } = await import("../local-llm/engine.js");

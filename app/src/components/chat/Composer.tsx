@@ -1,6 +1,6 @@
-import { useEffect, useLayoutEffect, useRef } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { api } from "../../lib/api.js";
-import { patchDraft, getDraft, useDraft, endEdit, type Attached } from "./useTurn.js";
+import { patchDraft, getDraft, useDraft, endEdit, settleFile, type Attached } from "./useTurn.js";
 import { button } from "./ProposalCard.js";
 
 const TEXT_LIMIT = 200 * 1024;
@@ -15,26 +15,29 @@ const read = (file: File, how: "readAsText" | "readAsDataURL") =>
   });
 
 async function attach(chat: string, files: File[]) {
-  patchDraft(chat, { fileError: undefined });
-  for (const file of files) {
+  // All entries at once, so a held message waits for the last of them.
+  const entries = files.map((file) => ({ file, id: `${file.name}:${Date.now()}:${Math.random()}` }));
+  patchDraft(chat, (d) => ({ fileError: undefined, files: [...d.files, ...entries.map(({ file, id }) => ({ id, name: file.name, markdown: "", loading: true }))] }));
+  for (const { file, id } of entries) {
     try {
       let added: Attached;
       if (file.type.startsWith("image/")) {
         const dataBase64 = (await read(file, "readAsDataURL")).split(",")[1] ?? "";
         const res = (await api.post("/forge/attachments", { dataBase64, name: file.name })) as { path: string; markdown: string };
-        added = { id: res.path, name: file.name, markdown: res.markdown, previewUrl: URL.createObjectURL(file) };
+        added = { id, name: file.name, markdown: res.markdown, previewUrl: URL.createObjectURL(file) };
       } else if (file.type.startsWith("text/") || TEXT_NAME.test(file.name)) {
         if (file.size > TEXT_LIMIT) throw new Error(`${file.name} is larger than 200 KB.`);
         const text = (await read(file, "readAsText")).replace(/\n$/, "");
         const longest = Math.max(2, ...Array.from(text.matchAll(/`{3,}/g), (m) => m[0].length));
         const fence = "`".repeat(longest + 1);
-        added = { id: `${file.name}:${Date.now()}:${Math.random()}`, name: file.name, markdown: `${file.name}\n${fence}\n${text}\n${fence}` };
+        added = { id, name: file.name, markdown: `${file.name}\n${fence}\n${text}\n${fence}` };
       } else {
         throw new Error(`${file.name}: only images, text and log files can be attached.`);
       }
-      patchDraft(chat, (d) => ({ files: [...d.files, added] }));
+      settleFile(id, added);
     } catch (e: any) {
       patchDraft(chat, { fileError: e.message || "Attachment upload failed" });
+      settleFile(id);
     }
   }
 }
@@ -54,6 +57,11 @@ export function Composer({ chat, later, pending, onSend, onStop, onEditLast, pla
   const root = useRef<HTMLDivElement>(null);
   const empty = !draft.text.trim() && !draft.files.length;
 
+  const uploading = draft.files.some((f) => f.loading);
+  // The chat whose message waits for its uploads.
+  const [heldFor, setHeldFor] = useState<string>();
+  const held = heldFor === chat;
+
   useEffect(() => { box.current?.focus(); }, [chat, draft.replaceFrom]);
   // An answer that starts or ends must not pull the owner out of another field or dialog.
   useEffect(() => {
@@ -61,12 +69,28 @@ export function Composer({ chat, later, pending, onSend, onStop, onEditLast, pla
     if (!at || at === document.body || root.current?.contains(at)) box.current?.focus();
   }, [pending]);
   useLayoutEffect(() => {
-    const el = box.current!;
+    const el = box.current!, area = root.current!;
+    // The input area keeps its height while measuring, so the pane above does not change.
+    area.style.minHeight = `${area.offsetHeight}px`;
     el.style.height = "auto";
     el.style.height = `${el.scrollHeight}px`;
+    area.style.minHeight = "";
   }, [chat, draft.text]);
 
-  const send = () => { if (!empty) { onSend(); box.current?.focus(); } };
+  const send = () => {
+    if (empty) return;
+    if (uploading) { patchDraft(chat, { fileError: undefined }); setHeldFor(chat); return; }
+    onSend();
+    box.current?.focus();
+  };
+
+  useEffect(() => { setHeldFor(undefined); }, [chat]);
+  // A failed upload drops the held message: it must not go out without the file.
+  useEffect(() => {
+    if (!held || (uploading && !draft.fileError)) return;
+    setHeldFor(undefined);
+    if (!draft.fileError) send();
+  }, [held, uploading, draft.fileError]);
 
   return (
     <div
@@ -98,7 +122,7 @@ export function Composer({ chat, later, pending, onSend, onStop, onEditLast, pla
           {draft.files.map((a) => (
             <div key={a.id} className="flex items-center gap-2 text-xs">
               {a.previewUrl && <img src={a.previewUrl} alt={a.name} className="w-12 h-12 object-cover rounded-lg border border-white/10" />}
-              <span className="text-on-surface-variant">{a.name}</span>
+              <span className="text-on-surface-variant">{a.loading ? `Uploading ${a.name}` : a.name}</span>
               <button type="button" aria-label={`Remove ${a.name}`} className="text-outline hover:text-on-surface"
                 onClick={() => patchDraft(chat, (d) => ({ files: d.files.filter((x) => x.id !== a.id) }))}>Remove</button>
             </div>
@@ -128,7 +152,7 @@ export function Composer({ chat, later, pending, onSend, onStop, onEditLast, pla
         <button type="button" className={`${button} flex items-center gap-2`} onClick={() => picker.current?.click()}>
           <span aria-hidden="true" className="material-symbols-outlined text-[18px] text-outline">attach_file</span>Attach
         </button>
-        <span className="flex-1 text-xs text-outline truncate">Enter sends, Shift+Enter new line</span>
+        <span className="flex-1 text-xs text-outline truncate">{held ? "Sends when the upload is done" : "Enter sends, Shift+Enter new line"}</span>
         {pending && onStop && (
           <button type="button" className={button} disabled={draft.stopping} onClick={onStop}
             title={draft.stopping ? "Stopping the reply" : "Stop the reply"}>Stop</button>

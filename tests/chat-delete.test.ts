@@ -1,11 +1,12 @@
-import { describe, it, expect, afterEach } from "vitest";
+import { describe, it, expect, afterEach, vi } from "vitest";
 import { and, eq } from "drizzle-orm";
 import { app } from "../src/api/app.js";
 import { createActor } from "../src/services/actors.js";
 import { createProject } from "../src/services/projects.js";
 import * as store from "../src/chat/store.js";
 import { setChatAgent, chatIdle, runTurn } from "../src/chat/turns.js";
-import { searchKnowledge } from "../src/services/knowledge.js";
+import { moveChatDoc, searchKnowledge } from "../src/services/knowledge.js";
+import { FakeEmbedder } from "../src/knowledge/embedder.js";
 import { db } from "../src/db/client.js";
 import { embeddings } from "../src/db/schema.js";
 
@@ -133,4 +134,52 @@ describe("DELETE /chat/sessions/:id", () => {
       if ((await out.json()).status === "idle") break;
     }
   });
+});
+
+describe("delete and move while the chat is still being indexed", () => {
+  async function indexing() {
+    const h = await adminHeaders();
+    const { actor } = await createActor({ name: uniq("chat-slow"), kind: "human" });
+    let release!: () => void;
+    const hold = new Promise<void>((r) => (release = r));
+    const real = FakeEmbedder.prototype.embed;
+    let waiting = false;
+    const spy = vi.spyOn(FakeEmbedder.prototype, "embed").mockImplementation(async function (this: FakeEmbedder, texts: string[]) {
+      if (texts.some((t) => t.includes("assistant:"))) { waiting = true; await hold; }
+      return real.call(this, texts);
+    });
+    setChatAgent(async () => ({ ok: true, text: "slow reply" }));
+    const s = await store.createSession(uniq("slow"));
+    await runTurn(actor, s.id, uniq("ask"));
+    await vi.waitFor(() => expect(waiting).toBe(true));
+    const done = async () => { release(); await chatIdle(s.id); spy.mockRestore(); };
+    return { h, id: s.id, done };
+  }
+
+  it("DELETE answers before the index is ready and leaves no document", async () => {
+    const { h, id, done } = await indexing();
+    const del = await app.request(`/chat/sessions/${id}`, { method: "DELETE", headers: h });
+    expect(del.status).toBe(200);
+    await done();
+    expect(await chunkCount(id)).toBe(0);
+  }, 10_000);
+
+  it("an index update that has moved the document already does not lose it", async () => {
+    const { id, done } = await indexing();
+    await done();
+    const proj = await createProject({ key: uniq("chattwice").toLowerCase(), name: "moved" });
+    await moveChatDoc(id, `${proj.id}:${id}`);
+    await moveChatDoc(id, `${proj.id}:${id}`);
+    expect(await chunkCount(`${proj.id}:${id}`)).toBeGreaterThan(0);
+  }, 10_000);
+
+  it("a move answers before the index is ready and the document ends under the new project", async () => {
+    const { h, id, done } = await indexing();
+    const proj = await createProject({ key: uniq("chatmove").toLowerCase(), name: "moved" });
+    const res = await app.request(`/chat/sessions/${id}`, { method: "PATCH", headers: h, body: JSON.stringify({ projectId: proj.id }) });
+    expect(res.status).toBe(200);
+    await done();
+    expect(await chunkCount(id)).toBe(0);
+    expect(await chunkCount(`${proj.id}:${id}`)).toBeGreaterThan(0);
+  }, 10_000);
 });

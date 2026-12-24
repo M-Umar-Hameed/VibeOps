@@ -35,6 +35,9 @@ export function fileToolRefusal(folder: string, tool: string, input: unknown): s
   if (!FILE_TOOLS.includes(tool)) return `${tool} is not available in chat`;
   const args = (input ?? {}) as { file_path?: string; path?: string; pattern?: string };
   const given = args.file_path ?? args.path ?? ".";
+  // NTFS: "name::$DATA" and "name:stream" open the same file past the rules for its name.
+  const colon = (p = "") => process.platform === "win32" && p.replace(/^[a-zA-Z]:/, "").includes(":");
+  if (colon(given) || (tool === "Glob" && colon(args.pattern))) return "file names with a colon are not allowed";
   if (given.startsWith("~") || (tool === "Glob" && (path.isAbsolute(args.pattern ?? "") || /(^|[\\/])\.\.([\\/]|$)|^~/.test(args.pattern ?? "")))) {
     return "only paths inside the project folder are allowed";
   }

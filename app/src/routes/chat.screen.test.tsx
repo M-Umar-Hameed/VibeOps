@@ -5,7 +5,7 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 const apiFetch = vi.fn();
 vi.mock("../lib/api.js", () => ({
   api: {
-    get: (p: string) => apiFetch(p, { method: "GET" }),
+    get: (p: string, signal?: AbortSignal) => apiFetch(p, { method: "GET", ...(signal ? { signal } : {}) }),
     post: (p: string, b?: unknown) => apiFetch(p, { method: "POST", body: b }),
     patch: (p: string, b?: unknown) => apiFetch(p, { method: "PATCH", body: b }),
     del: (p: string, b?: unknown) => apiFetch(p, { method: "DELETE", body: b }),
@@ -89,7 +89,7 @@ test("without a project the line says there are no files", async () => {
   show();
   await screen.findByText(/reads G:/);
   fireEvent.change(screen.getByLabelText("Project"), { target: { value: "" } });
-  expect(screen.getByText("No project: the agent sees tickets and knowledge, no files.")).toBeInTheDocument();
+  expect(screen.getByText("No project: claude / sonnet sees tickets and knowledge, no files of a project.")).toBeInTheDocument();
 });
 
 test("running turn: steps in words, live text, one poll at a time, stopped on leave", async () => {
@@ -105,8 +105,11 @@ test("running turn: steps in words, live text, one poll at a time, stopped on le
   expect(screen.getByText("Looking")).toBeInTheDocument();
   expect(screen.queryByText(/interrupted/i)).toBeNull();
   await waitFor(() => expect(n).toBe(2));
-  expect(apiFetch).toHaveBeenCalledWith("/chat/sessions/s1/output?turn=t1&after=2&wait=20", { method: "GET" });
+  expect(apiFetch).toHaveBeenCalledWith("/chat/sessions/s1/output?turn=t1&after=2&wait=20", { method: "GET", signal: expect.any(AbortSignal) });
+  const { signal } = apiFetch.mock.calls.filter(([path]) => String(path).includes("/output")).at(-1)![1];
+  expect(signal.aborted).toBe(false);
   view.unmount();
+  expect(signal.aborted).toBe(true);
   await act(async () => { second.resolve({ turn: "t1", status: "running", next: 2, events: [] }); });
   await new Promise((r) => setTimeout(r, 700));
   expect(n).toBe(2);

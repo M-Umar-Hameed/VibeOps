@@ -1,5 +1,6 @@
 import type { RelayAgent, RelayConfig } from "../relay/config.js";
 import { readOnlyCmd } from "../relay/wall.js";
+import { binBasename } from "../relay/doctor.js";
 
 export type RosterModel = { name: string; toolCapable?: boolean };
 export type RosterEntry = { agent: string; toolCapable: boolean; models: RosterModel[] };
@@ -15,10 +16,12 @@ export function buildRoster(config: RelayConfig): RosterEntry[] {
     // only the process lanes. Their models come from the provider catalog at
     // request time, not relay.json.
     if (agent.type !== "http" && !agent.roles?.length) continue;
+    // A command without {model} cannot be told which one: one entry under the agent's own name.
+    const fixed = agent.type !== "sdk" && agent.type !== "http" && !agent.cmd.some((p) => p.includes("{model}"));
     roster.push({
       agent: name,
-      toolCapable: agent.type === "sdk" || agent.mcp === true,
-      models: (agent.models ?? []).map((m) => ({ name: m.name })),
+      toolCapable: agent.type === "sdk" || agent.mcp === true || (agent.mcp !== false && takesEntry(agent)),
+      models: fixed ? [{ name: "" }] : (agent.models ?? []).map((m) => ({ name: m.name })),
     });
   }
   return roster;
@@ -30,6 +33,11 @@ export function laneFiles(agent: RelayAgent): "read" | "write" | "none" {
   if (agent.type === "http") return "none";
   return agent.type === "sdk" || readOnlyCmd(agent.cmd) ? "read" : "write";
 }
+
+// claude and codex get the VibeOps entry from the chat turn itself (cli-mcp.ts), whatever their own config holds.
+export const takesEntry = (agent: Pick<RelayAgent, "cmd">) => ["claude", "codex"].includes(binBasename(agent.cmd?.[0] ?? "").toLowerCase());
+
+export const laneReadsSecrets = (agent: RelayAgent) => laneFiles(agent) === "read" && !!agent.cmd && binBasename(agent.cmd[0] ?? "").toLowerCase() === "codex";
 
 // A session model is 'agent::model'. Legacy rows ('sonnet'/'opus') have no '::'
 // and map to the sdk lane, so agent is null and the bare string is the model.

@@ -18,16 +18,20 @@ export function NewChat({ projects, projectId, options, model, onProject, onMode
   const chosen = options.length ? resolveModel(options, model) : undefined;
   const folder = project?.repoPath;
   const who = chosen?.label;
+  const canRead = !!chosen && (chosen.files === "read" || (!chosen.files && chosen.tools));
+  const seer = who ?? "the agent";
   // An agent with write access never runs in the project folder.
   const line = chosen?.files === "write"
     ? `${who} runs in the agent work folder and can change files there. It does not see the files of a project.`
-    : !project
-      ? "No project: the agent sees tickets and knowledge, no files."
-      : !folder
-        ? `${project.name} has no folder: the agent sees tickets and knowledge, no files.`
-        : chosen && (chosen.files === "read" || (!chosen.files && chosen.tools))
-          ? `${who} reads ${folder}. It cannot change files.`
-          : chosen && (chosen.tools ? `${who} sees tickets and knowledge. It cannot read files.` : `${who} has no tools.`);
+    : project && folder && canRead
+      ? `${who} reads ${folder}${chosen.secrets ? ", also files with secrets such as .env" : ""}. It cannot change files.`
+      : chosen && !chosen.tools
+        ? `${who} has no tools.`
+        : !project
+          ? `No project: ${seer} sees tickets and knowledge, no files${who ? " of a project" : ""}.`
+          : !folder
+            ? `${project.name} has no folder: ${seer} sees tickets and knowledge, no files.`
+            : chosen && `${who} sees tickets and knowledge. It cannot read files.`;
   return (
     <div className="flex-1 overflow-y-auto">
       <div className="w-full max-w-[760px] mx-auto min-h-full flex flex-col justify-center gap-4 p-4">

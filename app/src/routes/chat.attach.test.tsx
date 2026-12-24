@@ -98,3 +98,57 @@ test("Send is enabled with only an attachment and no typed text", async () => {
 
   expect(sendButton).not.toBeDisabled();
 });
+
+async function uploading() {
+  let settle!: { ok: (v: unknown) => void; fail: (e: Error) => void };
+  const upload = new Promise((ok, fail) => { settle = { ok, fail }; });
+  apiFetch.mockImplementation(async (path: string) => {
+    if (path.replace("?projectId=p1", "") === "/chat/sessions") return { sessions: [sess], more: false };
+    if (path === "/chat/models") return [];
+    if (path === "/chat/sessions/s1") return { session: sess, messages: [] };
+    if (path.startsWith("/chat/sessions/s1/output")) return { turn: null, next: 0, events: [], status: "idle" };
+    if (path === "/forge/attachments") return upload;
+    if (path === "/chat/sessions/s1/messages") return { turn: "t1" };
+    return {};
+  });
+  render(wrap(<ChatScreen />));
+  await waitFor(() => expect(screen.getByText("Mine")).toBeInTheDocument());
+  fireEvent.click(screen.getByText("Mine"));
+  await screen.findByRole("heading", { name: "Mine" });
+  const textarea = screen.getByPlaceholderText(/Type a message/i);
+  fireEvent.paste(textarea, { clipboardData: { files: [new File(["x"], "shot.png", { type: "image/png" })] } });
+  expect(screen.getByText("Uploading shot.png")).toBeInTheDocument();
+  expect(sessionStorage.getItem("vibeops.chatDrafts")).not.toContain("shot.png");
+  fireEvent.change(textarea, { target: { value: "look" } });
+  fireEvent.keyDown(textarea, { key: "Enter" });
+  expect(screen.getByText("Sends when the upload is done")).toBeInTheDocument();
+  expect(sent()).toHaveLength(0);
+  return { settle, textarea };
+}
+const sent = () => apiFetch.mock.calls.filter((c) => c[0] === "/chat/sessions/s1/messages");
+
+test("Enter during an upload sends one message with text and picture when it ends", async () => {
+  const { settle } = await uploading();
+  settle.ok({ path: ABS, markdown: `![shot.png](${ABS})` });
+  await waitFor(() => expect(sent()).toHaveLength(1));
+  expect(sent()[0][1].body.body).toBe(`look\n\n![shot.png](${ABS})`);
+});
+
+test("a failed upload sends nothing and shows the error", async () => {
+  const { settle, textarea } = await uploading();
+  settle.fail(new Error("upload refused"));
+  expect(await screen.findByText("upload refused")).toBeInTheDocument();
+  await waitFor(() => expect(screen.queryByText("Uploading shot.png")).toBeNull());
+  expect(screen.queryByText("Sends when the upload is done")).toBeNull();
+  expect(sent()).toHaveLength(0);
+  expect(textarea).toHaveValue("look");
+});
+
+test("the field grows to its text and lets go of the input area afterwards", async () => {
+  const height = vi.spyOn(HTMLElement.prototype, "scrollHeight", "get").mockReturnValue(90);
+  const { textarea } = await uploading();
+  fireEvent.change(textarea, { target: { value: "one\ntwo\nthree" } });
+  expect(textarea.style.height).toBe("90px");
+  expect((textarea.parentElement as HTMLElement).style.minHeight).toBe("");
+  height.mockRestore();
+});

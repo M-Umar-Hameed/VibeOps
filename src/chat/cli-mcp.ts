@@ -6,6 +6,7 @@ import { clientEntryKey, clientEntryUrl, INSTALLABLE_CLIENTS, type InstallableCl
 import { getLaneKey } from "../mcp/autowire.js";
 import { resolveActor } from "../services/actors.js";
 import { binBasename } from "../relay/doctor.js";
+import { takesEntry } from "./roster.js";
 import { DEFAULT_PORT } from "../runtime/port.js";
 
 const serverUrl = () => `http://127.0.0.1:${process.env.PORT ?? DEFAULT_PORT}/mcp`;
@@ -13,8 +14,8 @@ const ownKey = (bin: string) => (INSTALLABLE_CLIENTS as string[]).includes(bin) 
 
 // The VibeOps entry a chat turn hands to its program, with the turn's id as a header; undefined for a program that cannot take one.
 export async function chatEntry(cmd: string[], turn: string): Promise<{ cmd: string[]; env: Record<string, string>; done: () => Promise<void> } | undefined> {
+  if (!takesEntry({ cmd })) return;
   const bin = binBasename(cmd[0]).toLowerCase();
-  if (bin !== "claude" && bin !== "codex") return;
   const url = serverUrl();
   const key = (bin === "claude" && clientEntryUrl("claude") === url ? clientEntryKey("claude") : undefined) ?? await getLaneKey();
   if (bin === "codex") {

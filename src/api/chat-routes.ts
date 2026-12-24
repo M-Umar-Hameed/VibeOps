@@ -2,16 +2,17 @@ import type { Hono } from "hono";
 import type { Actor } from "../db/schema.js";
 import { requireAdmin } from "./auth.js";
 import * as store from "../chat/store.js";
-import { isRunning, isWriting, runTurn, getChatOutput, stopTurn, liveTurn, chatIdle } from "../chat/turns.js";
+import { isRunning, isWriting, runTurn, getChatOutput, stopTurn, liveTurn } from "../chat/turns.js";
 import { randomUUID } from "node:crypto";
 import { answerProposal } from "../chat/proposals.js";
 import { linkedUploads, removeUnlinkedUploads } from "../chat/attachments.js";
 import { clientError } from "../services/errors.js";
 import { loadRelayConfig } from "../relay/config.js";
-import { buildRoster, laneFiles } from "../chat/roster.js";
+import { buildRoster, laneFiles, laneReadsSecrets } from "../chat/roster.js";
 import { fetchCatalog } from "../chat/catalog.js";
 import { getSetting } from "../services/settings.js";
 import { deleteChatDoc, deleteSessionDocs, moveChatDoc } from "../services/knowledge.js";
+import { emitEvent } from "./events.js";
 
 type AppEnv = { Variables: { actor: Actor } };
 
@@ -46,7 +47,7 @@ export function registerChatRoutes(app: Hono<AppEnv>): void {
             })
           : catalog.map((m) => ({ name: m.id, toolCapable: m.tools }));
       }
-      return c.json(roster.map((r) => ({ ...r, files: laneFiles(config.agents[r.agent]) })));
+      return c.json(roster.map((r) => ({ ...r, files: laneFiles(config.agents[r.agent]), secrets: laneReadsSecrets(config.agents[r.agent]) })));
     } catch (e) {
       return c.json({ error: (e as Error).message }, 500);
     }
@@ -107,9 +108,12 @@ export function registerChatRoutes(app: Hono<AppEnv>): void {
     }
     const turn = randomUUID();
     // Answered once the question is stored, so a reload shows it; the turn itself is polled via /output.
-    await new Promise<void>((ready) => {
-      runTurn(c.get("actor"), id, body.body, model, { turn, replaceFrom, ready }).catch(() => {}).finally(ready);
+    let stored = false;
+    await new Promise<void>((done) => {
+      runTurn(c.get("actor"), id, body.body, model, { turn, replaceFrom, ready: () => { stored = true; done(); } }).catch(() => {}).finally(done);
     });
+    if (!stored) return c.json({ error: "the message could not be stored" }, 500);
+    emitEvent("chat.changed", { id });
     return c.json({ turn }, 202);
   });
 
@@ -117,7 +121,9 @@ export function registerChatRoutes(app: Hono<AppEnv>): void {
     const body = await c.req.json().catch(() => ({}));
     if (typeof body.accept !== "boolean") return c.json({ error: "accept must be true or false" }, 400);
     try {
-      return c.json(await answerProposal(c.get("actor"), c.req.param("id"), Number(c.req.param("index")), body.accept, isWriting));
+      const proposal = await answerProposal(c.get("actor"), c.req.param("id"), Number(c.req.param("index")), body.accept, isWriting);
+      emitEvent("chat.changed", { id: (await store.getMessage(c.req.param("id")))?.sessionId });
+      return c.json(proposal);
     } catch (e) {
       const known = clientError(e);
       if (!known) throw e;
@@ -143,21 +149,23 @@ export function registerChatRoutes(app: Hono<AppEnv>): void {
 
   app.delete("/chat/sessions/:id", requireAdmin, async (c) => {
     const id = c.req.param("id");
-    if (!(await store.getSession(id))) {
+    const session = await store.getSession(id);
+    if (!session) {
       return c.json({ error: "session not found" }, 404);
     }
     // Chat is one-turn-at-a-time; never delete out from under a running agent.
     if (isRunning(id)) {
       return c.json({ error: "a turn is already running for this session" }, 409);
     }
-    await chatIdle(id);
-    const session = (await store.getSession(id))!;
     const uploads = linkedUploads((await store.getMessages(id)).map((m) => m.body));
     // Chunks first, then rows: a mid-failure leaves chunks already gone (deleteChatDoc is
     // idempotent), never an orphaned transcript still searchable after the session is gone.
     await deleteChatDoc(store.chatRef(session.projectId, id));
     await deleteSessionDocs(await store.sdkSessionIds(id));
     await store.deleteSession(id);
+    // An index update that ended between the two deletes above has written it again.
+    await deleteChatDoc(store.chatRef(session.projectId, id));
+    emitEvent("chat.changed", { id });
     await removeUnlinkedUploads(uploads);
     return c.json({ ok: true });
   });
@@ -178,11 +186,11 @@ export function registerChatRoutes(app: Hono<AppEnv>): void {
     if (title && title.length > TITLE_MAX) return c.json({ error: TITLE_TOO_LONG }, 400);
     if (projectId && !(await store.projectExists(projectId))) return c.json({ error: "project not found" }, 400);
     const moved = projectId !== undefined && projectId !== session.projectId;
-    if (moved) {
-      if (isRunning(id)) return c.json({ error: "a turn is already running for this session" }, 409);
-      await chatIdle(id);
-      await moveChatDoc(store.chatRef(session.projectId, id), store.chatRef(projectId, id));
-    }
-    return c.json(await store.updateSessionRuntime(id, { title, model, projectId }));
+    if (moved && isRunning(id)) return c.json({ error: "a turn is already running for this session" }, 409);
+    const updated = await store.updateSessionRuntime(id, { title, model, projectId });
+    // After the chat itself: an index update that ends meanwhile sees the new project and moves its text too.
+    if (moved) await moveChatDoc(store.chatRef(session.projectId, id), store.chatRef(projectId, id));
+    emitEvent("chat.changed", { id });
+    return c.json(updated);
   });
 }

@@ -371,12 +371,12 @@ export async function deleteChatDoc(ref: string, executor: Executor = db): Promi
     .where(and(eq(embeddings.sourceKind, "chat"), eq(embeddings.sourceRef, ref)));
 }
 
-// The chat changed project: its document goes with it.
+// The chat changed project: its document goes with it. Nothing under the old name: it is there already.
 export async function moveChatDoc(from: string, to: string, executor: Executor = db): Promise<void> {
-  if (from === to) return;
+  const old = and(eq(embeddings.sourceKind, "chat"), eq(embeddings.sourceRef, from));
+  if (from === to || !(await executor.select({ id: embeddings.id }).from(embeddings).where(old).limit(1)).length) return;
   await deleteChatDoc(to, executor);
-  await executor.update(embeddings).set({ sourceRef: to, projectId: refProjectId(to) })
-    .where(and(eq(embeddings.sourceKind, "chat"), eq(embeddings.sourceRef, from)));
+  await executor.update(embeddings).set({ sourceRef: to, projectId: refProjectId(to) }).where(old);
 }
 
 export async function insertNoteEmbedding(noteId: string, body: string, embedder: Embedder): Promise<boolean> {

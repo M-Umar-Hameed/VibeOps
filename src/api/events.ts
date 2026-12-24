@@ -1,6 +1,6 @@
 import { EventEmitter } from "node:events";
 
-export type EventType = "run.stage" | "run.settled" | "ticket.changed" | "engine.changed";
+export type EventType = "run.stage" | "run.settled" | "ticket.changed" | "engine.changed" | "chat.changed";
 
 // Module-global singleton event bus for the /events SSE route. One listener is
 // added per open EventSource; the forge screen opens exactly one, but reconnect

@@ -45,6 +45,17 @@ test("an answer without a vector of the question says so, one with a vector does
   expect(await all()).toEqual({ flag: true, caveat: true, mcp: true, prime: true, header: "1" });
 });
 
+test("an exact hit stands before a near hit with the same points", async () => {
+  vi.spyOn(console, "warn").mockImplementation(() => {});
+  const word = `zq${randomUUID().slice(0, 8)}`;
+  const { actor } = await agent();
+  await saveNote(actor.id, { body: "nothing about the name", scope: "global" });
+  await saveNote(actor.id, { body: `about ${word}`, scope: "global" }, refusing);
+  // minScore -1: the first near hit always counts and has the points of a first exact hit.
+  const [first] = await searchKnowledge(word, { minScore: -1 });
+  expect(first.content).toContain(word);
+});
+
 test("an empty answer without a vector is not counted as a search without a hit", async () => {
   vi.spyOn(console, "warn").mockImplementation(() => {});
   const missed = `zq${randomUUID().slice(0, 8)}`;

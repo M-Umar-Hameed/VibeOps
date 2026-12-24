@@ -838,7 +838,7 @@ export async function searchKnowledge(
     }
   }
   const best = [...merged.values()]
-    .sort((a, b) => b.points - a.points)
+    .sort((a, b) => b.points - a.points || Number(!!b.exact) - Number(!!a.exact))
     .slice(0, limit);
   // How many parts the documents of the hits have: a hit can be one of many.
   const counts = best.length ? await db.select({ kind: embeddings.sourceKind, ref: embeddings.sourceRef, n: dsql<number>`count(*)::int` })

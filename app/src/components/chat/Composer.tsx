@@ -73,7 +73,8 @@ export function Composer({ chat, later, pending, onSend, onStop, onEditLast, pla
     // The input area keeps its height while measuring, so the pane above does not change.
     area.style.minHeight = `${area.offsetHeight}px`;
     el.style.height = "auto";
-    el.style.height = `${el.scrollHeight}px`;
+    // With its border: two pixels less showed a scrollbar in a field of one line.
+    el.style.height = `${el.scrollHeight + el.offsetHeight - el.clientHeight}px`;
     area.style.minHeight = "";
   }, [chat, draft.text]);
 

@@ -104,6 +104,12 @@
 }
 
 @layer base {
+  /* Scrollbars, lists of a select and other parts that the window draws itself. */
+  :root {
+    color-scheme: dark;
+    scrollbar-width: thin;
+    scrollbar-color: var(--color-outline-variant) transparent;
+  }
   body {
     @apply bg-background text-on-surface font-body-md overflow-hidden;
   }

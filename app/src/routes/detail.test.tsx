@@ -76,7 +76,7 @@ test("A failed comment post shows the reason inline and keeps the text", async (
   render(wrap(<DetailScreen id="t1" />));
   await waitFor(() => screen.getByText("T"));
   fireEvent.change(screen.getByPlaceholderText(/Comment/), { target: { value: "hello" } });
-  fireEvent.click(screen.getByRole("button", { name: "Post Update" }));
+  fireEvent.click(screen.getByRole("button", { name: "Add comment" }));
   await waitFor(() => expect(screen.getByRole("alert")).toHaveTextContent("body must be a string"));
   expect((screen.getByPlaceholderText(/Comment/) as HTMLTextAreaElement).value).toBe("hello");
 });

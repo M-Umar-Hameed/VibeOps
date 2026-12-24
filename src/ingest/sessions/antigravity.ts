@@ -39,6 +39,8 @@ function parseTranscript(raw: string): string {
     if (!line) continue;
     try {
       const step = JSON.parse(line);
+      // A step that only calls tools has no text.
+      if (typeof step.content !== "string" || !step.content.trim()) continue;
       if (step.type === "USER_INPUT") {
         out += `\n### User\n${step.content}\n`;
       } else if (step.type === "PLANNER_RESPONSE") {

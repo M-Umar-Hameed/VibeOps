@@ -117,7 +117,7 @@ export function ImportFromFolder() {
   }
 
   return (
-    <div className="p-3 bg-white/5 rounded border border-white/10 flex flex-col gap-3">
+    <div className="p-3 bg-white/5 rounded-lg border border-white/10 flex flex-col gap-3">
       <form onSubmit={handleScanSubmit} className="flex gap-2">
         <input
           type="text"
@@ -125,7 +125,7 @@ export function ImportFromFolder() {
           value={folderPath}
           onChange={(e) => setFolderPath(e.target.value)}
           disabled={busy}
-          className="flex-1 min-w-0 bg-surface-container-lowest/50 border border-white/10 rounded px-2 py-1.5 text-sm text-on-surface focus:border-primary outline-none focus-visible:ring-1 focus-visible:ring-primary-fixed-dim"
+          className="flex-1 min-w-0 bg-surface-container-lowest/50 border border-white/10 rounded-lg px-2 py-1.5 text-sm text-on-surface focus:border-primary outline-none focus-visible:ring-1 focus-visible:ring-primary-fixed-dim"
         />
         {canBrowse ? (
           <button type="button" onClick={handleBrowse} disabled={busy} className={`${BTN} shrink-0`}>

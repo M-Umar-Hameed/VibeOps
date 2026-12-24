@@ -169,14 +169,14 @@ export function DetailScreen({ id }: { id: string }) {
             disabled={!comment.trim() || addComment.isPending}
             className={BTN}
           >
-            Post Update
+            Add comment
           </button>
         </section>
       </div>
 
       <aside className="col-span-1 lg:col-span-3 min-w-0">
         <dl className="divide-y divide-white/5">
-          {meta("Assignee", <><Avatar actorId={t.assigneeId} size="sm" /><span className="truncate">{t.assigneeId ? actorName(t.assigneeId) : "Unassigned"}</span></>)}
+          {meta("Assignee", <>{t.assigneeId && <Avatar actorId={t.assigneeId} size="sm" />}<span className="truncate">{t.assigneeId ? actorName(t.assigneeId) : "Unassigned"}</span></>)}
           {meta("Project", <span className="truncate">{pq.data?.find((p) => p.id === t.projectId)?.name ?? t.projectId}</span>)}
           {t.priority !== "normal" && meta("Priority", <Priority priority={t.priority} />)}
           {t.requiresVerification && meta("Close", <span>Needs verification</span>)}

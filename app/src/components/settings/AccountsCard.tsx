@@ -11,7 +11,7 @@ export type AccountsData = { runsActive: boolean; lanes: AccountLane[] };
 
 export const ACCOUNTS_KEY = ["relay", "accounts"];
 const RUNS_ACTIVE_TITLE = "Wait until runs finish";
-const btn = "px-2 py-1 text-xs rounded border border-white/10 hover:border-white/20 text-on-surface disabled:opacity-50 disabled:cursor-not-allowed";
+const btn = "px-2 py-1 text-xs rounded-lg border border-white/10 hover:border-white/20 text-on-surface disabled:opacity-50 disabled:cursor-not-allowed";
 const when = (iso?: string | null) => (iso ? new Date(iso).toLocaleString() : "");
 
 export async function fetchAccounts(): Promise<AccountsData> {
@@ -93,12 +93,12 @@ function LaneAccounts({ lane, runsActive }: { lane: AccountLane; runsActive: boo
           Last runs: {lane.recent.map((r) => `${r.role} on ${labelOf(r.account)} (${when(r.startedAt)})`).join(" · ")}
         </div>
       )}
-      <div className="p-3 rounded border border-white/5 space-y-2">
+      <div className="p-3 rounded-lg border border-white/5 space-y-2">
         <div className="flex gap-2 flex-wrap items-center">
           <input aria-label={`New account label for ${lane.agent}`} value={label} onChange={(e) => setLabel(e.target.value)} placeholder="Label"
-            className="bg-surface-container-highest border border-white/10 rounded px-2 py-1 text-sm text-on-surface focus:outline-none focus-visible:ring-1 focus-visible:ring-primary-fixed-dim focus:border-primary" />
+            className="bg-surface-container-highest border border-white/10 rounded-lg px-2 py-1 text-sm text-on-surface focus:outline-none focus-visible:ring-1 focus-visible:ring-primary-fixed-dim focus:border-primary" />
           <input aria-label={`Folder for ${lane.agent}`} value={folder} onChange={(e) => setFolder(e.target.value)} placeholder={`Default: ~/.vibeops/accounts/${lane.agent}/<id>`}
-            className="flex-1 bg-surface-container-highest border border-white/10 rounded px-2 py-1 text-sm text-on-surface font-code-sm focus:outline-none focus-visible:ring-1 focus-visible:ring-primary-fixed-dim focus:border-primary" />
+            className="flex-1 bg-surface-container-highest border border-white/10 rounded-lg px-2 py-1 text-sm text-on-surface font-code-sm focus:outline-none focus-visible:ring-1 focus-visible:ring-primary-fixed-dim focus:border-primary" />
           <button type="button" onClick={() => add.mutate()} disabled={runsActive || !label.trim() || add.isPending}
             title={runsActive ? RUNS_ACTIVE_TITLE : undefined} className={btn}>Add account</button>
         </div>
@@ -134,7 +134,7 @@ function AccountRow({ lane, account: a, index, runsActive, onUp, onDown }: {
   const lock = runsActive ? RUNS_ACTIVE_TITLE : undefined;
   const err = (toggle.error ?? check.error ?? remove.error) as Error | null;
   return (
-    <div className={`p-3 rounded border border-white/5 space-y-1 ${a.disabled ? "opacity-60" : ""}`}>
+    <div className={`p-3 rounded-lg border border-white/5 space-y-1 ${a.disabled ? "opacity-60" : ""}`}>
       <div className="flex items-center gap-2 flex-wrap">
         <span className="text-sm font-semibold text-on-surface">{a.label || a.id}</span>
         <span className="text-xs  text-primary">{index === 0 ? "Primary" : `Backup ${index}`}</span>

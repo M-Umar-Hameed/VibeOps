@@ -51,7 +51,7 @@ function VoyageModelSelect() {
         id="voyageModel"
         value={data && VOYAGE_MODELS.includes(data) ? data : VOYAGE_MODELS[0]}
         onChange={(e) => save.mutate(e.target.value)}
-        className="bg-surface-container-lowest/50 border border-white/10 rounded px-2 py-1 text-xs text-on-surface outline-none focus-visible:ring-1 focus-visible:ring-primary-fixed-dim"
+        className="bg-surface-container-lowest/50 border border-white/10 rounded-lg px-2 py-1 text-xs text-on-surface outline-none focus-visible:ring-1 focus-visible:ring-primary-fixed-dim"
       >
         {VOYAGE_MODELS.map((m) => <option key={m} value={m}>{m}</option>)}
       </select>
@@ -178,7 +178,7 @@ export function AIModelsTab() {
               onClick={() => setActiveTab("usage")}
               className={`px-4 py-1.5 text-sm font-medium rounded-md transition-colors ${activeTab === "usage" ? "bg-primary/20 text-primary" : "text-on-surface-variant hover:text-on-surface"}`}
             >
-              Token Usage
+              Token usage
             </button>
           </div>
         </div>
@@ -198,7 +198,7 @@ export function AIModelsTab() {
             <div>
               <h3 className="text-[15px] font-semibold text-on-surface flex items-center gap-2">
                 <span className="material-symbols-outlined text-primary text-xl">route</span>
-                Smart Routing Strategy
+                Routing
               </h3>
               <p className="text-xs text-on-surface-variant mt-1">Uses whichever provider is available and keeps cost down</p>
             </div>
@@ -247,7 +247,7 @@ export function AIModelsTab() {
             <div>
               <h3 className="text-[15px] font-semibold text-on-surface flex items-center gap-2">
                 <span className="material-symbols-outlined text-primary text-xl">account_balance_wallet</span>
-                Router Cost Caps
+                Cost caps for routing
               </h3>
               <p className="text-xs text-on-surface-variant mt-1">
                 Estimates from logged usage; pipelines refuse to start past a cap (force overrides via API). Empty means no cap.
@@ -310,12 +310,12 @@ export function AIModelsTab() {
             </div>
           </div>
 
-          {/* Communication Profile Card */}
+          {/* Communication profile Card */}
           <div className="card rounded-xl border border-white/10 p-6 flex flex-col gap-4 relative overflow-hidden">
             <div>
               <h3 className="text-[15px] font-semibold text-on-surface flex items-center gap-2">
                 <span className="material-symbols-outlined text-primary text-xl">forum</span>
-                Communication Profile
+                Communication profile
               </h3>
               <p className="text-xs text-on-surface-variant mt-1">Auto: terse internal agent traffic, natural prose for user-facing output, ponytail code discipline on work and review. Off disables all style clauses.</p>
             </div>

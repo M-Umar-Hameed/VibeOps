@@ -46,8 +46,8 @@ test("renders inputs from mocked GET settings, Save PUTs the right key/value, cl
   // It should show the bound value
   await waitFor(() => expect(screen.getByText("owner/testrepo")).toBeInTheDocument());
   
-  // Click Edit Binding
-  fireEvent.click(screen.getByRole("button", { name: "Edit Binding" }));
+  // Click Edit binding
+  fireEvent.click(screen.getByRole("button", { name: "Edit binding" }));
 
   // Value should be populated in input
   const input = await screen.findByRole("textbox");
@@ -65,7 +65,7 @@ test("renders inputs from mocked GET settings, Save PUTs the right key/value, cl
   });
 
   // Test clear - must re-enter edit mode first
-  fireEvent.click(screen.getByRole("button", { name: "Edit Binding" }));
+  fireEvent.click(screen.getByRole("button", { name: "Edit binding" }));
   fireEvent.click(screen.getByRole("button", { name: "Clear" }));
   
   await waitFor(() => {

@@ -49,7 +49,7 @@ export function JobProgress({ job, formatResult }: { job: Job; formatResult?: (r
     : 0;
 
   return (
-    <div className="space-y-1.5 p-2 rounded bg-surface-container border border-white/5 text-left">
+    <div className="space-y-1.5 p-2 rounded-lg bg-surface-container border border-white/5 text-left">
       <div className="flex items-center justify-between gap-2  text-xs text-on-surface-variant">
         <span>{job.label}</span>
         {job.phase && <span>{job.phase}</span>}

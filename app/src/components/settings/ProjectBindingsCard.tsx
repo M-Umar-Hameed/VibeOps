@@ -104,7 +104,7 @@ export function ProjectBindingsCard({
           <h3 className="text-[15px] font-semibold text-on-surface flex items-center gap-2">
             {title}
             {hasGlobalCredential && (
-              <span className="text-xs px-1.5 py-0.5 rounded bg-green-500/20 text-green-400 font-medium ">
+              <span className="text-xs text-green-400">
                 CONFIGURED
               </span>
             )}
@@ -123,15 +123,15 @@ export function ProjectBindingsCard({
             <button
               onClick={triggerSync}
               disabled={syncMutation.isPending}
-              className="w-full py-2.5 rounded bg-white/5 hover:bg-white/10 text-on-surface text-sm font-medium transition-colors disabled:opacity-50 cursor-pointer"
+              className="w-full py-2.5 rounded-lg bg-white/5 hover:bg-white/10 text-on-surface text-sm font-medium transition-colors disabled:opacity-50 cursor-pointer"
             >
               {syncMutation.isPending ? "Syncing..." : "Sync now"}
             </button>
             <button 
               onClick={() => setIsEditing(true)}
-              className="mt-auto w-full py-2.5 rounded bg-white/5 hover:bg-white/10 text-on-surface text-sm font-medium transition-colors cursor-pointer"
+              className="mt-auto w-full py-2.5 rounded-lg bg-white/5 hover:bg-white/10 text-on-surface text-sm font-medium transition-colors cursor-pointer"
             >
-              Edit Binding
+              Edit binding
             </button>
             {syncMsg && <p className="text-xs text-on-surface-variant">{syncMsg}</p>}
           </div>
@@ -143,7 +143,7 @@ export function ProjectBindingsCard({
               </label>
               <input 
                 type="text" 
-                className="w-full bg-surface-container-lowest/50 border border-white/10 rounded px-3 py-2 text-sm text-on-surface focus:border-primary outline-none focus-visible:ring-1 focus-visible:ring-primary-fixed-dim transition-colors"
+                className="w-full bg-surface-container-lowest/50 border border-white/10 rounded-lg px-3 py-2 text-sm text-on-surface focus:border-primary outline-none focus-visible:ring-1 focus-visible:ring-primary-fixed-dim transition-colors"
                 id={bindingKey}
                 placeholder={placeholder}
                 value={value}

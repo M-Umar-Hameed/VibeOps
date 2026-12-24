@@ -84,9 +84,9 @@ export function Wizard({ onComplete }: { onComplete: () => void }) {
         {step === 1 && (
           <form onSubmit={handleCreateProject} className="flex flex-col gap-4">
             <p className="text-on-surface-variant">Step 1: Let's set up your first project workspace.</p>
-            <input required placeholder="Project name" value={name} onChange={e => setName(e.target.value)} className="bg-surface-container border border-white/10 p-2 rounded text-on-surface" />
+            <input required placeholder="Project name" value={name} onChange={e => setName(e.target.value)} className="bg-surface-container border border-white/10 p-2 rounded-lg text-on-surface" />
             <div className="flex gap-2">
-              <input placeholder="Choose a folder... (optional)" value={path} onChange={e => setPath(e.target.value)} className="bg-surface-container border border-white/10 p-2 rounded text-on-surface flex-1" />
+              <input placeholder="Choose a folder... (optional)" value={path} onChange={e => setPath(e.target.value)} className="bg-surface-container border border-white/10 p-2 rounded-lg text-on-surface flex-1" />
               {canBrowse && <button type="button" onClick={async () => { const dir = await pickFolder(); if (dir) setPath(dir); }} className={BTN_MAIN}>Browse</button>}
             </div>
             {createErr && <p className="text-error">{createErr}</p>}
@@ -115,8 +115,8 @@ export function Wizard({ onComplete }: { onComplete: () => void }) {
         {step === 3 && (
           <form onSubmit={handleCreateTicket} className="flex flex-col gap-4">
             <p className="text-on-surface-variant">Step 3: Create your first ticket to trigger the Forge.</p>
-            <input required placeholder="Title" value={title} onChange={e => setTitle(e.target.value)} className="bg-surface-container border border-white/10 p-2 rounded text-on-surface" />
-            <textarea required placeholder="Description" value={body} onChange={e => setBody(e.target.value)} className="bg-surface-container border border-white/10 p-2 rounded text-on-surface min-h-[100px]" />
+            <input required placeholder="Title" value={title} onChange={e => setTitle(e.target.value)} className="bg-surface-container border border-white/10 p-2 rounded-lg text-on-surface" />
+            <textarea required placeholder="Description" value={body} onChange={e => setBody(e.target.value)} className="bg-surface-container border border-white/10 p-2 rounded-lg text-on-surface min-h-[100px]" />
             {ticketErr && <p className="text-error">{ticketErr}</p>}
             <button type="submit" disabled={!title || !body || isSubmitting} className={BTN_MAIN}>Start</button>
           </form>

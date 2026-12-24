@@ -21,7 +21,7 @@ export function SandboxViolationAlert({
       <button
         onClick={onWaivePolicy}
         disabled={runActiveForTicket}
-        className="px-4 py-2 rounded bg-amber-500/20 hover:bg-amber-500/40 text-amber-300 text-sm font-semibold transition-colors disabled:opacity-50 cursor-pointer"
+        className="px-4 py-2 rounded-lg bg-amber-500/20 hover:bg-amber-500/40 text-amber-300 text-sm font-semibold transition-colors disabled:opacity-50 cursor-pointer"
       >
         Allow for this run only
       </button>

@@ -7,7 +7,7 @@ import { StaleVersionError } from "../api/errors.js";
 import type { Note } from "../api/types.js";
 
 const badgeClass = "text-xs text-outline shrink-0";
-const inputClass = "w-full bg-surface-container-lowest border border-white/5 px-3 py-2 rounded text-on-surface outline-none focus-visible:ring-1 focus-visible:ring-primary-fixed-dim text-sm";
+const inputClass = "w-full bg-surface-container-lowest border border-white/5 px-3 py-2 rounded-lg text-on-surface outline-none focus-visible:ring-1 focus-visible:ring-primary-fixed-dim text-sm";
 
 export function NotesPanel() {
   const qc = useQueryClient();
@@ -97,12 +97,12 @@ export function NotesPanel() {
             {expandedId === n.id && (
               <div className="p-4 space-y-3 border-t border-white/5">
                 {conflict && (
-                  <div className="bg-error-container/20 border border-error p-3 rounded text-error text-xs font-code-sm">
+                  <div className="bg-error-container/20 border border-error p-3 rounded-lg text-error text-xs font-code-sm">
                     Note changed elsewhere — review and save again.
                   </div>
                 )}
                 {actionError && (
-                  <div className="bg-error-container/20 border border-error p-3 rounded text-error text-xs font-code-sm">
+                  <div className="bg-error-container/20 border border-error p-3 rounded-lg text-error text-xs font-code-sm">
                     {actionError}
                   </div>
                 )}
@@ -136,7 +136,7 @@ export function NotesPanel() {
       <div className="space-y-2 pt-4 border-t border-white/5">
         <p className="text-xs text-outline">New note</p>
         {createError && (
-          <div className="bg-error-container/20 border border-error p-3 rounded text-error text-xs font-code-sm">
+          <div className="bg-error-container/20 border border-error p-3 rounded-lg text-error text-xs font-code-sm">
             {createError}
           </div>
         )}

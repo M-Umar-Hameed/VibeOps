@@ -21,7 +21,7 @@ export function LocalNodeTab({ rejected }: { rejected: boolean }) {
       setBaseUrl(s.baseUrl);
       setApiKey(s.apiKey);
       // Probe on load so the uplink readout shows truth instead of WAITING
-      // until someone thinks to press Test Link.
+      // until someone thinks to press Test connection.
       projects.list().then(() => setStatus("ok")).catch(() => setStatus("bad"));
     });
   }, []);
@@ -80,7 +80,7 @@ export function LocalNodeTab({ rejected }: { rejected: boolean }) {
       <div className="mb-10">
         <h2 className="text-[15px] font-semibold text-on-surface mb-2 flex items-center gap-3">
           <span className="material-symbols-outlined text-primary text-3xl">dns</span>
-          Local Backend Node
+          Local server
         </h2>
         <p className="text-on-surface-variant font-code-sm text-sm">
           Connect to your locally running VibeOps instance.
@@ -96,7 +96,7 @@ export function LocalNodeTab({ rejected }: { rejected: boolean }) {
           <span className={`material-symbols-outlined text-[18px] ${testing ? 'animate-spin text-primary' : ''}`}>
             {testing ? 'refresh' : 'wifi_tethering'}
           </span>
-          Test Link
+          Test connection
         </button>
         <button
           className={`${BTN_MAIN} flex-1`}
@@ -122,7 +122,7 @@ export function LocalNodeTab({ rejected }: { rejected: boolean }) {
               <div>
                 <label htmlFor="local-node-token" className="text-xs font-code-sm text-on-surface-variant/70 mb-2 block flex items-center gap-2">
                   <span className="material-symbols-outlined text-base text-primary">key</span>
-                  Security Token
+                  API key
                 </label>
                 <input
                   id="local-node-token"

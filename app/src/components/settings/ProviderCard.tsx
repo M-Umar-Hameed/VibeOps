@@ -65,7 +65,7 @@ export function ProviderCard({ settingKey, name, subtitle, icon, placeholder, bo
           <label className="text-xs font-code-sm text-on-surface-variant/70 mb-1 block">API Key</label>
           
           {!isEditing && hasValue ? (
-            <div className="w-full bg-surface-container-lowest/30 border border-white/5 rounded px-3 py-2 flex justify-between items-center h-[38px]">
+            <div className="w-full bg-surface-container-lowest/30 border border-white/5 rounded-lg px-3 py-2 flex justify-between items-center h-[38px]">
               <span className="text-sm font-code-sm text-on-surface-variant flex items-center gap-2 min-w-0">
                 <span className="w-2 h-2 rounded-full bg-green-500/80 shrink-0"></span>
                 <span className="whitespace-nowrap truncate">Connected (•••• {setting?.slice(-4) || ""})</span>
@@ -81,7 +81,7 @@ export function ProviderCard({ settingKey, name, subtitle, icon, placeholder, bo
             <input
               aria-label={`${name} API key`}
               type="password"
-              className="w-full bg-surface-container-lowest/50 border border-white/10 rounded px-3 py-2 text-sm text-on-surface focus:border-primary outline-none focus-visible:ring-1 focus-visible:ring-primary-fixed-dim transition-colors h-[38px]"
+              className="w-full bg-surface-container-lowest/50 border border-white/10 rounded-lg px-3 py-2 text-sm text-on-surface focus:border-primary outline-none focus-visible:ring-1 focus-visible:ring-primary-fixed-dim transition-colors h-[38px]"
               placeholder={placeholder}
               value={value}
               onChange={(e) => setValue(e.target.value)}

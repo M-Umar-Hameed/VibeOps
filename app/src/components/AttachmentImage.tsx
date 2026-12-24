@@ -32,7 +32,7 @@ export function AttachmentImage({ file, alt }: { file: string; alt: string }) {
     <img
       src={url}
       alt={alt}
-      className="max-h-[240px] rounded border border-white/10 cursor-pointer"
+      className="max-h-[240px] rounded-lg border border-white/10 cursor-pointer"
       onClick={() => window.open(url, "_blank")}
     />
   );

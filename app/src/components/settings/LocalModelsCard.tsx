@@ -74,9 +74,9 @@ const STEP_LABELS: Record<string, string> = {
 };
 
 const btnClass =
-  "px-2 py-1 text-xs rounded border border-white/10 hover:border-white/20 text-on-surface disabled:opacity-50 disabled:cursor-not-allowed inline-flex items-center gap-1";
+  "px-2 py-1 text-xs rounded-lg border border-white/10 hover:border-white/20 text-on-surface disabled:opacity-50 disabled:cursor-not-allowed inline-flex items-center gap-1";
 const inputClass =
-  "bg-surface-container-highest border border-white/10 rounded px-2 py-1 text-sm text-on-surface focus:outline-none focus:border-primary focus-visible:ring-1 focus-visible:ring-primary-fixed-dim";
+  "bg-surface-container-highest border border-white/10 rounded-lg px-2 py-1 text-sm text-on-surface focus:outline-none focus:border-primary focus-visible:ring-1 focus-visible:ring-primary-fixed-dim";
 
 function parseCheckResult(raw: unknown): LocalCheckResult | null {
   if (typeof raw !== "string" || !raw.trim()) return null;
@@ -216,7 +216,7 @@ export function LocalModelsCard() {
         </p>
       </div>
 
-      <div role="group" aria-label="Add model file" className="p-3 rounded border border-white/5 space-y-3">
+      <div role="group" aria-label="Add model file" className="p-3 rounded-lg border border-white/5 space-y-3">
         <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
           <div className="flex flex-col gap-1 md:col-span-2">
             <label htmlFor="engine-lane-path" className="text-xs font-semibold text-on-surface-variant">
@@ -280,7 +280,7 @@ export function LocalModelsCard() {
         </div>
       </div>
 
-      <div role="group" aria-label="Add server" className="p-3 rounded border border-white/5 space-y-3">
+      <div role="group" aria-label="Add server" className="p-3 rounded-lg border border-white/5 space-y-3">
         <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
           <div className="flex flex-col gap-1">
             <label htmlFor="local-lane-name" className="text-xs font-semibold text-on-surface-variant">
@@ -480,7 +480,7 @@ function LaneRow({
       : null;
 
   return (
-    <div className="p-3 rounded border border-white/5 space-y-2">
+    <div className="p-3 rounded-lg border border-white/5 space-y-2">
       <div className="flex items-center gap-2 flex-wrap">
         <span className="font-code-sm text-sm font-semibold text-on-surface">{lane.name}</span>
         {modelName && <span className="text-xs text-on-surface-variant">{modelName}</span>}

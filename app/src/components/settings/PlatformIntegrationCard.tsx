@@ -78,7 +78,7 @@ export function PlatformIntegrationCard({ id, title, subtitle, icon, borderColor
             </div>
             <button 
               onClick={() => setIsEditing(true)}
-              className="mt-auto w-full py-2.5 rounded bg-white/5 hover:bg-white/10 text-on-surface text-sm font-medium transition-colors cursor-pointer"
+              className="mt-auto w-full py-2.5 rounded-lg bg-white/5 hover:bg-white/10 text-on-surface text-sm font-medium transition-colors cursor-pointer"
             >
               Configure
             </button>
@@ -98,7 +98,7 @@ export function PlatformIntegrationCard({ id, title, subtitle, icon, borderColor
                 <input
                   aria-label={field.label}
                   type={field.type || "text"}
-                  className="w-full bg-surface-container-lowest/50 border border-white/10 rounded px-3 py-2 text-sm text-on-surface focus:border-primary outline-none focus-visible:ring-1 focus-visible:ring-primary-fixed-dim transition-colors"
+                  className="w-full bg-surface-container-lowest/50 border border-white/10 rounded-lg px-3 py-2 text-sm text-on-surface focus:border-primary outline-none focus-visible:ring-1 focus-visible:ring-primary-fixed-dim transition-colors"
                   placeholder={field.placeholder}
                   value={values[field.key] || ""}
                   onChange={(e) => setValues(prev => ({ ...prev, [field.key]: e.target.value }))}

@@ -126,7 +126,7 @@ export function PluginsTab() {
       </div>
 
       {listError && (
-        <div className="bg-error-container/20 border border-error p-4 rounded text-error text-sm font-code-sm mb-6">
+        <div className="bg-error-container/20 border border-error p-4 rounded-lg text-error text-sm font-code-sm mb-6">
           {listError}
         </div>
       )}
@@ -161,7 +161,7 @@ export function PluginsTab() {
                     <div className="flex items-center gap-2">
                       <span className="text-sm font-medium text-on-surface">{skill.name}</span>
                       {!skill.present && (
-                        <span className="text-xs px-2 py-1 rounded bg-white/5 text-on-surface-variant">missing on disk</span>
+                        <span className="text-xs text-on-surface-variant">missing on disk</span>
                       )}
                     </div>
                     <div className="text-xs text-on-surface-variant font-code-sm truncate max-w-[16rem]">
@@ -196,7 +196,7 @@ export function PluginsTab() {
               <input
                 type="text"
                 required
-                className="flex-1 bg-surface-container-lowest/50 border border-white/10 rounded px-3 py-2 text-sm text-on-surface font-code-sm outline-none focus-visible:ring-1 focus-visible:ring-primary-fixed-dim"
+                className="flex-1 bg-surface-container-lowest/50 border border-white/10 rounded-lg px-3 py-2 text-sm text-on-surface font-code-sm outline-none focus-visible:ring-1 focus-visible:ring-primary-fixed-dim"
                 aria-label="Marketplace address" placeholder="https://github.com/owner/repo"
                 value={newUrl}
                 onChange={(e) => setNewUrl(e.target.value)}
@@ -223,7 +223,7 @@ export function PluginsTab() {
           <form onSubmit={handleSearch} className="flex gap-2 mb-4">
             <input
               type="text"
-              className="flex-1 bg-surface-container-lowest/50 border border-white/10 rounded px-3 py-2 text-sm text-on-surface font-code-sm outline-none focus-visible:ring-1 focus-visible:ring-primary-fixed-dim"
+              className="flex-1 bg-surface-container-lowest/50 border border-white/10 rounded-lg px-3 py-2 text-sm text-on-surface font-code-sm outline-none focus-visible:ring-1 focus-visible:ring-primary-fixed-dim"
               aria-label="Search skills" placeholder="Search skills (e.g. testing, deploy, react)"
               value={query}
               onChange={(e) => setQuery(e.target.value)}

@@ -55,7 +55,7 @@ export function PromptComposer({ extraPrompt, onExtraPromptChange, skills }: Pro
         }}
       />
       {autocompleteOpen && filteredSkills.length > 0 && (
-        <ul className="absolute bottom-full left-0 mb-1 w-64 max-h-48 overflow-y-auto bg-surface-container-highest border border-white/10 rounded shadow-lg z-10">
+        <ul className="absolute bottom-full left-0 mb-1 w-64 max-h-48 overflow-y-auto bg-surface-container-highest border border-white/10 rounded-lg shadow-lg z-10">
           {filteredSkills.map(s => (
             <li
               key={s.name}

@@ -55,3 +55,18 @@ test("antigravity reader sets projectId on brain docs from the conversation reso
   expect(seen.every((d) => d === conv)).toBe(true);
   expect(docs.find((d) => d.ref.endsWith("notes.txt"))!.projectId).toBeUndefined();
 });
+
+test("a step without text, which only calls tools, leaves nothing in the transcript", async () => {
+  const root = mkdtempSync(join(tmpdir(), "antigravity-steps-"));
+  const logs = join(root, "brain", "conv-9", ".system_generated", "logs");
+  mkdirSync(logs, { recursive: true });
+  writeFileSync(join(logs, "transcript.jsonl"), [
+    { type: "USER_INPUT", content: "hello" },
+    { type: "PLANNER_RESPONSE", tool_calls: [{ name: "view_file" }] },
+    { type: "PLANNER_RESPONSE", content: "  " },
+    { type: "PLANNER_RESPONSE", content: "done" },
+    { type: "USER_INPUT" },
+  ].map((s) => JSON.stringify(s)).join("\n"));
+  const [doc] = await makeAntigravitySource([root], { resolveProject: async () => null }).listSessionDocs(30);
+  expect(doc.text).toBe("### User\nhello\n\n### Antigravity\ndone");
+});

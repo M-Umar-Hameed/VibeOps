@@ -59,7 +59,7 @@ export function ProjectVaultCard({ projectId, projectName }: { projectId: string
                 <div className="flex gap-2">
                   <input
                     type="text"
-                    className="flex-1 bg-surface-container-lowest/50 border border-white/10 rounded px-3 py-2 text-sm text-on-surface focus:border-primary outline-none focus-visible:ring-1 focus-visible:ring-primary-fixed-dim transition-colors"
+                    className="flex-1 bg-surface-container-lowest/50 border border-white/10 rounded-lg px-3 py-2 text-sm text-on-surface focus:border-primary outline-none focus-visible:ring-1 focus-visible:ring-primary-fixed-dim transition-colors"
                     aria-label="Vault path"
                     placeholder="Leave blank for the default ~/.vibeops/vaults/<project>"
                     value={vaultPath}
@@ -75,7 +75,7 @@ export function ProjectVaultCard({ projectId, projectName }: { projectId: string
               )}
             </div>
 
-            <div className="flex flex-col gap-2 p-3 bg-surface-container-lowest/30 rounded border border-white/5">
+            <div className="flex flex-col gap-2 p-3 bg-surface-container-lowest/30 rounded-lg border border-white/5">
               <div className="flex justify-between items-center">
                 <span className="text-xs text-on-surface-variant">Status</span>
                 <span className={`text-xs font-semibold ${status?.isRunning ? "text-green-400" : "text-on-surface-variant"}`}>

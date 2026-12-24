@@ -28,27 +28,22 @@ test("human actor renders github avatar", async () => {
   });
 });
 
-test("agent actor renders dicebear", async () => {
+test("an agent gets its initials, and nothing is asked from the web", async () => {
+  list.mockResolvedValue([{ id: "a1", name: "review-bot 2", kind: "agent", role: "member" }]);
   render(wrap(<Avatar actorId="a1" />));
-  await waitFor(() => {
-    const img = screen.getByAltText("Bot") as HTMLImageElement;
-    expect(img.src).toContain("api.dicebear.com");
-  });
+  expect(await screen.findByText("RB")).toBeInTheDocument();
+  expect(screen.queryByRole("img")).toBeNull();
 });
 
-test("null identity keeps dicebear for human", async () => {
+test("a human without a git identity gets the initials", async () => {
   identity.mockResolvedValue({ name: null });
   render(wrap(<Avatar actorId="h1" />));
-  await waitFor(() => {
-    const img = screen.getByAltText("octocat") as HTMLImageElement;
-    expect(img.src).toContain("api.dicebear.com");
-  });
+  expect(await screen.findByText("O")).toBeInTheDocument();
+  expect(screen.queryByRole("img")).toBeNull();
 });
 
-test("github img error falls back to dicebear", async () => {
+test("a picture that cannot be loaded is replaced by the initials", async () => {
   render(wrap(<Avatar actorId="h1" />));
-  const img = await screen.findByAltText("octocat") as HTMLImageElement;
-  await waitFor(() => expect(img.src).toBe("https://github.com/octocat.png"));
-  fireEvent.error(img);
-  await waitFor(() => expect(img.src).toContain("api.dicebear.com"));
+  fireEvent.error(await screen.findByAltText("octocat"));
+  expect(await screen.findByText("O")).toBeInTheDocument();
 });

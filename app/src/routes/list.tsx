@@ -175,8 +175,8 @@ export function ListScreen() {
                   <td className="px-3 truncate">{projectName(t.projectId)}</td>
                   <td className="px-3 hidden lg:table-cell">
                     <div className="flex items-center gap-2 min-w-0">
-                      <Avatar actorId={t.assigneeId} size="sm" />
-                      <span className="text-xs truncate">{t.assigneeId ? actorName(t.assigneeId) : "Unassigned"}</span>
+                      {t.assigneeId && <Avatar actorId={t.assigneeId} size="sm" />}
+                      <span className={`text-xs truncate ${t.assigneeId ? "" : "text-outline"}`}>{t.assigneeId ? actorName(t.assigneeId) : "Unassigned"}</span>
                     </div>
                   </td>
                   <td className="px-3 font-code-sm text-code-sm text-outline">{t.id.substring(0, 8)}</td>

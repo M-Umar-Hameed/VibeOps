@@ -76,14 +76,14 @@ export function ActorsCard() {
 
       <div className="p-6 flex-1 flex flex-col gap-4">
         {listError && (
-          <div className="bg-error-container/20 border border-error p-4 rounded text-error text-sm font-code-sm">
+          <div className="bg-error-container/20 border border-error p-4 rounded-lg text-error text-sm font-code-sm">
             {listError}
           </div>
         )}
 
         <div className="flex flex-col">
           {revokeError && (
-            <div className="bg-error-container/20 border border-error p-3 rounded text-error text-xs font-code-sm mb-2">
+            <div className="bg-error-container/20 border border-error p-3 rounded-lg text-error text-xs font-code-sm mb-2">
               {revokeError}
             </div>
           )}
@@ -91,10 +91,10 @@ export function ActorsCard() {
             <div key={a.id} className="flex items-center justify-between gap-4 py-3 border-b border-white/5 last:border-0">
               <span className="text-sm text-on-surface font-medium">{a.name}</span>
               <div className="flex items-center gap-2">
-                <span className="text-xs px-2 py-1 rounded bg-white/5 text-on-surface-variant">{a.kind}</span>
-                <span className="text-xs px-2 py-1 rounded bg-white/5 text-on-surface-variant">{a.role}</span>
+                <span className="text-xs text-on-surface-variant">{a.kind}</span>
+                <span className="text-xs text-on-surface-variant">{a.role}</span>
                 {a.revoked ? (
-                  <span className="text-xs px-2 py-1 rounded bg-white/5 text-on-surface-variant/60">revoked</span>
+                  <span className="text-xs text-on-surface-variant/60">revoked</span>
                 ) : a.name !== "owner" ? (
                   <button
                     type="button"
@@ -115,7 +115,7 @@ export function ActorsCard() {
             <input
               type="text"
               required
-              className="flex-1 bg-surface-container-lowest/50 border border-white/10 rounded px-3 py-2 text-sm text-on-surface font-code-sm outline-none focus-visible:ring-1 focus-visible:ring-primary-fixed-dim"
+              className="flex-1 bg-surface-container-lowest/50 border border-white/10 rounded-lg px-3 py-2 text-sm text-on-surface font-code-sm outline-none focus-visible:ring-1 focus-visible:ring-primary-fixed-dim"
               aria-label="Agent name"
               placeholder="Agent name"
               value={name}
@@ -140,7 +140,7 @@ export function ActorsCard() {
                 readOnly
                 aria-label="Generated agent key"
                 value={newKey}
-                className="flex-1 bg-surface-container-lowest/50 border border-white/10 rounded px-3 py-2 text-xs text-on-surface font-code-sm outline-none focus-visible:ring-1 focus-visible:ring-primary-fixed-dim"
+                className="flex-1 bg-surface-container-lowest/50 border border-white/10 rounded-lg px-3 py-2 text-xs text-on-surface font-code-sm outline-none focus-visible:ring-1 focus-visible:ring-primary-fixed-dim"
               />
               <button
                 type="button"

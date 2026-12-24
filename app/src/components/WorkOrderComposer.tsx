@@ -88,7 +88,7 @@ export function WorkOrderComposer({ createTicket, launchPipeline, onCreated, sub
   return (
     <div className="space-y-2">
       <textarea
-        className="w-full bg-surface-container/50 border border-white/10 rounded px-3 py-2 text-sm text-on-surface outline-none focus-visible:ring-1 focus-visible:ring-primary-fixed-dim min-h-[96px] resize-y"
+        className="w-full bg-surface-container/50 border border-white/10 rounded-lg px-3 py-2 text-sm text-on-surface outline-none focus-visible:ring-1 focus-visible:ring-primary-fixed-dim min-h-[96px] resize-y"
         aria-label="Ticket description"
         placeholder="Describe the work. First line becomes the title."
         value={text}
@@ -118,7 +118,7 @@ export function WorkOrderComposer({ createTicket, launchPipeline, onCreated, sub
             value={model}
             onChange={e => setModel(e.target.value)}
             title="Model for the work role; plan and review use their defaults"
-            className="bg-surface-container-lowest border border-white/10 rounded px-2 py-1 text-xs text-on-surface outline-none focus-visible:ring-1 focus-visible:ring-primary-fixed-dim cursor-pointer"
+            className="bg-surface-container-lowest border border-white/10 rounded-lg px-2 py-1 text-xs text-on-surface outline-none focus-visible:ring-1 focus-visible:ring-primary-fixed-dim cursor-pointer"
           >
             <option value="">Auto</option>
             {modelOptions.map(o => <option key={o.value} value={o.value}>{o.label}</option>)}
@@ -162,7 +162,7 @@ export function WorkOrderComposer({ createTicket, launchPipeline, onCreated, sub
         <div className="flex flex-wrap gap-2">
           {attachments.map(a => (
             <div key={a.id} className="relative">
-              <img src={a.previewUrl} alt={a.name} className="w-12 h-12 object-cover rounded border border-white/10" />
+              <img src={a.previewUrl} alt={a.name} className="w-12 h-12 object-cover rounded-lg border border-white/10" />
               <button
                 onClick={() => removeAttachment(a.id)}
                 className="absolute -top-1 -right-1 w-4 h-4 rounded-full bg-error text-white text-xs leading-none flex items-center justify-center cursor-pointer"

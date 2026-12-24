@@ -365,7 +365,7 @@ export function KnowledgeScreen() {
                 <p className="text-xs text-on-surface-variant/70">Global notes and the shared vault appear in every project. Sessions belong to one project; sessions that are not tied to a project show only when no project is selected.</p>
                 <div className="flex gap-2">
                   <input
-                    className="flex-1 min-w-0 bg-surface-container-lowest border border-white/10 rounded px-3 py-2 text-sm text-on-surface placeholder:text-outline/40 outline-none focus-visible:ring-1 focus-visible:ring-primary-fixed-dim"
+                    className="flex-1 min-w-0 bg-surface-container-lowest border border-white/10 rounded-lg px-3 py-2 text-sm text-on-surface placeholder:text-outline/40 outline-none focus-visible:ring-1 focus-visible:ring-primary-fixed-dim"
                     aria-label="Filter sources" placeholder="Filter by title or ref"
                     value={sourceFilter}
                     onChange={(e) => setSourceFilter(e.target.value)}
@@ -374,7 +374,7 @@ export function KnowledgeScreen() {
                     aria-label="Kind"
                     value={kindFilter}
                     onChange={(e) => setKindFilter(e.target.value)}
-                    className="bg-surface-container-lowest border border-white/10 rounded px-2 py-2 text-sm text-on-surface-variant outline-none focus-visible:ring-1 focus-visible:ring-primary-fixed-dim cursor-pointer"
+                    className="bg-surface-container-lowest border border-white/10 rounded-lg px-2 py-2 text-sm text-on-surface-variant outline-none focus-visible:ring-1 focus-visible:ring-primary-fixed-dim cursor-pointer"
                   >
                     <option value="">All kinds</option>
                     {INDEX_KINDS.map((kind) => <option key={kind} value={kind}>{kind}</option>)}
@@ -498,7 +498,7 @@ export function KnowledgeScreen() {
             </div>
           ) : (
             <div className="w-full space-y-4">
-              <div className="relative flex items-center bg-surface-container-lowest border border-white/10 px-4 py-3 rounded">
+              <div className="relative flex items-center bg-surface-container-lowest border border-white/10 px-4 py-3 rounded-lg">
                 <span className="material-symbols-outlined text-outline text-xl mr-3">filter_list</span>
                 <input
                   className="bg-transparent border-none text-body-lg w-full focus:ring-0 placeholder:text-outline/40 text-on-surface outline-none focus-visible:ring-1 focus-visible:ring-primary-fixed-dim"
@@ -509,7 +509,7 @@ export function KnowledgeScreen() {
               </div>
               
               {sessionsQuery.isPending && <div className="text-center mt-8 text-primary-fixed-dim font-code-sm ">Loading sessions</div>}
-              {sessionsQuery.isError && <div className="text-error bg-error/10 p-4 rounded text-center">Error loading sessions</div>}
+              {sessionsQuery.isError && <div className="text-error bg-error/10 p-4 rounded-lg text-center">Error loading sessions</div>}
               
               {sessionsQuery.data && (
                 <div className="flex flex-col divide-y divide-white/5">
@@ -574,7 +574,7 @@ export function KnowledgeScreen() {
             <label className="text-on-surface-variant text-xs">Scope</label>
             <div className="relative">
               <select 
-                className="w-full bg-surface-container-lowest border border-white/5 px-3 py-2 pr-8 rounded text-on-surface appearance-none outline-none focus-visible:ring-1 focus-visible:ring-primary-fixed-dim cursor-pointer"
+                className="w-full bg-surface-container-lowest border border-white/5 px-3 py-2 pr-8 rounded-lg text-on-surface appearance-none outline-none focus-visible:ring-1 focus-visible:ring-primary-fixed-dim cursor-pointer"
                 aria-label="Scope" value={scope} 
                 onChange={(e) => setScope(e.target.value)}
               >
@@ -590,7 +590,7 @@ export function KnowledgeScreen() {
             <div className="space-y-1">
               <label className="text-on-surface-variant text-xs">Reference id</label>
               <input 
-                className="w-full bg-surface-container-lowest border border-white/5 px-3 py-2 rounded text-on-surface outline-none focus-visible:ring-1 focus-visible:ring-primary-fixed-dim"
+                className="w-full bg-surface-container-lowest border border-white/5 px-3 py-2 rounded-lg text-on-surface outline-none focus-visible:ring-1 focus-visible:ring-primary-fixed-dim"
                 value={refId} 
                 onChange={(e) => setRefId(e.target.value)} 
                 placeholder={`Enter ${scope} ID`} 
@@ -601,7 +601,7 @@ export function KnowledgeScreen() {
           <div className="space-y-1">
             <label className="text-on-surface-variant text-xs">Note</label>
             <textarea 
-              className="w-full bg-surface-container-lowest border border-white/5 px-3 py-2 rounded text-on-surface outline-none focus-visible:ring-1 focus-visible:ring-primary-fixed-dim min-h-[100px] resize-y"
+              className="w-full bg-surface-container-lowest border border-white/5 px-3 py-2 rounded-lg text-on-surface outline-none focus-visible:ring-1 focus-visible:ring-primary-fixed-dim min-h-[100px] resize-y"
               value={body} 
               onChange={(e) => setBody(e.target.value)} 
               aria-label="Note text" placeholder="Markdown" 
@@ -646,7 +646,7 @@ export function KnowledgeScreen() {
                 <p className="font-code-label text-code-label text-primary-fixed-dim">Loading source</p>
               </div>
             ) : sourceQuery.isError ? (
-              <div className="text-error bg-error/10 p-4 rounded font-code-sm border border-error/20 whitespace-pre-wrap">
+              <div className="text-error bg-error/10 p-4 rounded-lg font-code-sm border border-error/20 whitespace-pre-wrap">
                 Failed to load the source.
                 {sourceQuery.error && ` Error: ${(sourceQuery.error as Error).message}`}
               </div>
@@ -676,7 +676,7 @@ export function KnowledgeScreen() {
                     key={`${r.kind}:${r.ref}`}
                     type="button"
                     title={r.ref}
-                    className="flex w-full items-center gap-3 text-left p-3 rounded border border-white/5 hover:border-white/20 cursor-pointer focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-primary-fixed-dim"
+                    className="flex w-full items-center gap-3 text-left p-3 rounded-lg border border-white/5 hover:border-white/20 cursor-pointer focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-primary-fixed-dim"
                     onClick={() => setActiveSource({ kind: r.kind, ref: r.ref, citation: r.ref })}
                   >
                     <span className="flex-1 min-w-0 truncate text-sm text-primary">{sourceName(r.kind, r.ref, r.title, r.indexedAt)}</span>

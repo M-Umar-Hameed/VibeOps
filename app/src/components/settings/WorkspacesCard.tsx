@@ -126,13 +126,13 @@ export function ProjectWorkspaceRow({ project }: { project: Project }) {
     <div className="flex flex-col gap-2 pb-6 border-b border-white/5 last:border-0 last:pb-0">
       <div className="flex items-center gap-3">
         <span className="text-sm text-on-surface font-medium">{project.name}</span>
-        <span className="text-xs px-2 py-1 rounded bg-white/5 text-on-surface-variant">{project.key}</span>
+        <span className="text-xs text-on-surface-variant">{project.key}</span>
       </div>
 
       <form onSubmit={handleSave} className="flex gap-2">
         <input
           type="text"
-          className="flex-1 min-w-0 bg-surface-container-lowest/50 border border-white/10 rounded px-3 py-2 text-sm text-on-surface focus:border-primary outline-none focus-visible:ring-1 focus-visible:ring-primary-fixed-dim transition-colors"
+          className="flex-1 min-w-0 bg-surface-container-lowest/50 border border-white/10 rounded-lg px-3 py-2 text-sm text-on-surface focus:border-primary outline-none focus-visible:ring-1 focus-visible:ring-primary-fixed-dim transition-colors"
           aria-label="Workspace folder"
           placeholder="Choose a folder..."
           value={editValue}
@@ -161,10 +161,10 @@ export function ProjectWorkspaceRow({ project }: { project: Project }) {
 
       <div className="flex items-center gap-3 mt-1">
         {project.isGit ? (
-          <span className="text-xs px-2 py-1 rounded bg-green-500/20 text-green-400 font-medium">git</span>
+          <span className="text-xs text-green-400">git</span>
         ) : project.repoPath ? (
           <>
-            <span className="text-xs px-2 py-1 rounded bg-amber-500/20 text-amber-400 font-medium">not git</span>
+            <span className="text-xs text-amber-400">not git</span>
             <button
               type="button"
               onClick={handleInitGit}
@@ -175,7 +175,7 @@ export function ProjectWorkspaceRow({ project }: { project: Project }) {
             </button>
           </>
         ) : (
-          <span className="text-xs px-2 py-1 rounded bg-white/5 text-on-surface-variant font-medium">default workdir</span>
+          <span className="text-xs text-on-surface-variant">default workdir</span>
         )}
         {project.repoPath && (
           <>
@@ -261,7 +261,7 @@ export function WorkspacesCard() {
 
       <div className="p-6 flex-1 flex flex-col gap-4">
         {fetchError && (
-          <div className="bg-error-container/20 border border-error p-4 rounded text-error text-sm font-code-sm">
+          <div className="bg-error-container/20 border border-error p-4 rounded-lg text-error text-sm font-code-sm">
             {fetchError instanceof Error ? fetchError.message : "Failed to load projects"}
           </div>
         )}

@@ -42,7 +42,7 @@ export function BrowserGrantsCard() {
       <div className="flex gap-2 mb-4">
         <input
           type="text"
-          className="flex-1 bg-surface-container-lowest/50 border border-white/10 rounded px-3 py-2 text-sm text-on-surface focus:border-primary outline-none focus-visible:ring-1 focus-visible:ring-primary-fixed-dim"
+          className="flex-1 bg-surface-container-lowest/50 border border-white/10 rounded-lg px-3 py-2 text-sm text-on-surface focus:border-primary outline-none focus-visible:ring-1 focus-visible:ring-primary-fixed-dim"
           aria-label="Origin"
           placeholder="https://github.com"
           value={origin}
@@ -61,7 +61,7 @@ export function BrowserGrantsCard() {
       ) : (
         <ul className="flex flex-col gap-2">
           {grants.map((g) => (
-            <li key={g.origin} className="flex items-center justify-between text-sm text-on-surface bg-surface-container-highest/40 rounded px-3 py-2">
+            <li key={g.origin} className="flex items-center justify-between text-sm text-on-surface bg-surface-container-highest/40 rounded-lg px-3 py-2">
               <span className="font-code-sm truncate">{g.origin} · {g.mode}</span>
               <button onClick={() => remove(g.origin)} className="text-error text-xs hover:underline">Remove</button>
             </li>

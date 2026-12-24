@@ -253,6 +253,13 @@
       "when": 1798099334905,
       "tag": "0035_chat_meta",
       "breakpoints": true
+    },
+    {
+      "idx": 36,
+      "version": "7",
+      "when": 1798106910794,
+      "tag": "0036_drop_empty_antigravity_parts",
+      "breakpoints": true
     }
   ]
 }

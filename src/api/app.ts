@@ -13,7 +13,7 @@ import { recallBlock } from "../services/recall.js";
 import { listKnowledgeQueries } from "../services/usage.js";
 import { fenceUntrusted, UNTRUSTED_CLAUSE } from "../relay/prompts.js";
 import { latestHandoff } from "../services/handoff.js";
-import { ConflictError, ForbiddenError, NotFoundError, clientError, publicMessage } from "../services/errors.js";
+import { ConflictError, ForbiddenError, NotFoundError, clientError, publicMessage, errorReason } from "../services/errors.js";
 import { listProjects, createProject, updateProjectRepo, gitInitProject, getProjectSettings, setProjectSetting, scanFolder, importProjects, deleteProject, normalizePath } from "../services/projects.js";
 import { clearProjectKnowledge } from "../services/knowledge.js";
 import { activeRunForProject, activeRunForTicket } from "../forge/runs.js";
@@ -57,7 +57,9 @@ app.onError((err, c) => {
   const errorId = randomUUID().slice(0, 8);
   try {
     const e = err as Error & { cause?: unknown };
-    let line = errorId + " " + c.req.method + " " + c.req.path + " " + redactSecrets(String(e?.stack ?? e));
+    // The stack starts with the message, which for a failed query holds the parameters.
+    const stack = String(e?.stack ?? e).replace(e?.message, () => errorReason(e));
+    let line = errorId + " " + c.req.method + " " + c.req.path + " " + redactSecrets(stack);
     if (e?.cause) {
       const cause = e.cause as { stack?: unknown };
       line += " cause: " + redactSecrets(String(cause?.stack ?? cause));

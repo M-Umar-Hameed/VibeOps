@@ -1,10 +1,11 @@
-import { chmodSync, existsSync, mkdirSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { vibeopsHome } from "./runtime/home.js";
 import { db } from "./db/client.js";
 import { actors } from "./db/schema.js";
 import { createActor } from "./services/actors.js";
 import { deleteSetting } from "./services/settings.js";
+import { DEFAULT_PORT, OLD_PORT } from "./runtime/port.js";
 
 // First-run self-setup for the embedded database. Idempotent: any existing
 // actor means the system is already initialized.
@@ -38,13 +39,25 @@ export async function runBootstrap(
   // Clear it on every boot so no stale state lingers. Runs before the early return.
   await deleteSetting("prompts.selfImprove.state");
 
+  // The hooks and scripts read this file; older versions wrote the old port into it.
+  const credsPath = join(dir, "credentials.json");
+  if (port === DEFAULT_PORT && existsSync(credsPath)) {
+    try {
+      const creds = JSON.parse(readFileSync(credsPath, "utf-8"));
+      if (creds.baseUrl === `http://localhost:${OLD_PORT}`) {
+        writeFileSync(credsPath, JSON.stringify({ ...creds, baseUrl: `http://localhost:${DEFAULT_PORT}` }, null, 2));
+      }
+    } catch (e) {
+      console.warn(`could not update credentials file: ${(e as Error).message}`);
+    }
+  }
+
   const [existing] = await db.select({ id: actors.id }).from(actors).limit(1);
   if (existing) return { bootstrapped: false };
 
   // Never clobber an existing owner credential, even when the actors table is
   // empty (DB reset/restore, or a throwaway test DB). Overwriting destroys the
   // key the desktop app / extension / scripts already hold.
-  const credsPath = join(dir, "credentials.json");
   if (existsSync(credsPath)) return { bootstrapped: false };
 
   const { apiKey } = await createActor({ name: "owner", kind: "human", role: "admin" });

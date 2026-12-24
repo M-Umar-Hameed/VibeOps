@@ -1,6 +1,7 @@
 // Server copy of blueprint/firewall.ts plus the ALLOW-COMMAND lift hook (FirewallOptions.lift) and dialect-aware Windows drive exclusion in remoteRule. Keep rule logic in sync with blueprint/.
 import fs from "node:fs";
 import os from "node:os";
+import { DEFAULT_PORT, OLD_PORT } from "../runtime/port.js";
 
 export type Dialect = "posix" | "powershell";
 export type FirewallOptions = {
@@ -19,7 +20,7 @@ type Word = { t: "w"; text: string; raw: string; quoted: boolean; dynamic: boole
 type Tok = Word | { t: "op"; op: string } | { t: "re"; op: string; dup: boolean };
 type Lexed = { toks: Tok[]; subs: string[]; bodies: string[]; end: number };
 type Simple = { words: Word[]; redirs: Word[]; inputs: Word[]; docs: Word[]; pipe: number; pid: number; call: boolean };
-type Ctx = { dialect: Dialect; depth: number; cwd: string | null; ws: string; win: boolean; home: string; hosts: string[]; tmp: string[]; guard?: { dirs: string[]; ws: string[]; allow: string[]; port: string }; lift?: (hit: LiftHit) => boolean };
+type Ctx = { dialect: Dialect; depth: number; cwd: string | null; ws: string; win: boolean; home: string; hosts: string[]; tmp: string[]; guard?: { dirs: string[]; ws: string[]; allow: string[]; ports: string[] }; lift?: (hit: LiftHit) => boolean };
 type K = { name: string; args: Word[]; a: string[]; c: Ctx; pipe: number; stdin: boolean; seg: string; sql?: string; docs: string[] };
 
 class ParseError extends Error {}
@@ -1020,7 +1021,7 @@ function apiAddress(x: string, c: Ctx, open: boolean): boolean {
   const auth = cut < 0 ? s : s.slice(0, cut);
   const m = /^(\[[0-9a-f:.]+\]|[a-z0-9._-]*)(?::(\d*))?$/i.exec(auth.slice(auth.lastIndexOf("@") + 1));
   if (!m || !(m[1] ? LOCAL.has(m[1].toLowerCase()) : m[2] !== undefined)) return false;
-  if (Number(m[2] || (/^https:/i.test(x) ? 443 : 80)) !== Number(c.guard!.port)) return false;
+  if (!c.guard!.ports.includes(String(Number(m[2] || (/^https:/i.test(x) ? 443 : 80))))) return false;
   const rest = cut < 0 ? "/" : s.slice(cut).split(/[?#]/)[0];
   const p = new URL("http://h/" + rest.replace(/^\//, "")).pathname;
   return !open || /[{[$`]/.test(rest) || !/^\/mcp($|\/)/.test(p);
@@ -1032,19 +1033,19 @@ const CODE_URL = /(?<![\w.-])(localhost|127\.0\.0\.1|0\.0\.0\.0|\[::1\]):\d+[^\s
 function codeCallsApi(code: string, c: Ctx): boolean {
   if ((code.match(CODE_URL) ?? []).some((u) => apiAddress(u, c, true))) return true;
   const host = `["'](?:localhost|127\\.0\\.0\\.1|0\\.0\\.0\\.0|::1)["']`;
-  const port = `(?<![\\w.])["']?${c.guard!.port}(?![\\w.])["']?`;
+  const port = `(?<![\\w.])["']?(?:${c.guard!.ports.join("|")})(?![\\w.])["']?`;
   const next = `\\s*,\\s*(?:\\w+\\s*[:=]\\s*)?`;
   return new RegExp(`${host}${next}${port}|${port}${next}${host}`, "i").test(code);
 }
 
 function apiCall({ name, a, c }: K): boolean {
-  const { port } = c.guard!;
-  if (/^(nc|ncat|netcat|telnet)$/.test(name)) return a.includes(port) && a.some((x) => LOCAL.has(x.toLowerCase()));
+  const { ports } = c.guard!;
+  if (/^(nc|ncat|netcat|telnet)$/.test(name)) return a.some((x) => ports.includes(x)) && a.some((x) => LOCAL.has(x.toLowerCase()));
   const open = !a.some((x) => x.startsWith("--request-target"));
   return a.some((x, i) => {
     const to = a[i - 1] === "--connect-to" || x.startsWith("--connect-to=") ? /:(\[[^\]]*\]|[^:[\]=]*):(\d+)$/.exec(x)
       : name === "socat" ? /^(?:tcp|ssl|openssl)[a-z0-9-]*:(\[[^\]]*\]|[^:,]+):(\d+)/i.exec(x) : null;
-    if (to) return to[2] === port && (to[1] === "" || LOCAL.has(to[1].toLowerCase()));
+    if (to) return ports.includes(to[2]) && (to[1] === "" || LOCAL.has(to[1].toLowerCase()));
     // Through a proxy the server gets the other URL's path.
     const proxy = /^(-x|--(pre)?proxy)$/.test(a[i - 1] ?? "") || /^(-x|--(pre)?proxy=)/.test(x);
     return [x, x.replace(/^(-x|--?[\w-]+[=:])/, "")].some((v) => apiAddress(v, c, open && !proxy));
@@ -1500,7 +1501,8 @@ export function checkCommand(command: string, opts: FirewallOptions): Verdict {
       hosts: (opts.allowHosts ?? []).map((h) => h.toLowerCase()),
       tmp,
       guard: opts.guard && {
-        port: opts.guard.port,
+        // On the default port the server answers on the old one too.
+        ports: opts.guard.port === String(DEFAULT_PORT) ? [opts.guard.port, String(OLD_PORT)] : [opts.guard.port],
         dirs: names(opts.guard.dir),
         ws: names(opts.workspace),
         allow: (opts.guard.allow ?? []).flatMap(names),

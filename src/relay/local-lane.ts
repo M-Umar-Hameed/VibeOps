@@ -7,6 +7,7 @@ import { ConflictError } from "../services/errors.js";
 import { deleteSetting, setSetting } from "../services/settings.js";
 import { relayConfigPath, writeRelayConfig } from "./bootstrap-config.js";
 import type { RelayAgent } from "./config.js";
+import { localServerUrl } from "../runtime/port.js";
 
 export const LOCAL_LANE_NAME_RE = /^[A-Za-z0-9][A-Za-z0-9_-]{0,31}$/;
 export const DEFAULT_LOCAL_CONTEXT_TOKENS = 65536;
@@ -41,10 +42,6 @@ export function localLaneConfigDir(name: string): string {
 
 export function newLocalLaneKey(): string {
   return "vo-local-" + randomBytes(24).toString("hex");
-}
-
-export function localServerUrl(): string {
-  return `http://127.0.0.1:${process.env.PORT ?? 8787}`;
 }
 
 export function validateLocalLaneInput(

@@ -12,10 +12,18 @@ const arg = (name, dflt) => {
 const target = arg("--target", "win-x64");
 const outRoot = arg("--out", "app/src-tauri/resources/node");
 const outDir = join(outRoot, target);
-const binName = target.startsWith("win") ? "node.exe" : "node";
-const binPath = join(outDir, binName);
+const ext = target.startsWith("win") ? ".exe" : "";
+const unpacked = join(outDir, `node${ext}`);
+// Its own name: `taskkill /IM node.exe` of another project must not end the server.
+const binPath = join(outDir, `vibeops-server${ext}`);
 
-if (existsSync(binPath)) { console.log(`cached: ${binPath}`); process.exit(0); }
+function rename() {
+  if (existsSync(binPath)) rmSync(unpacked, { force: true });
+  else renameSync(unpacked, binPath);
+  console.log(`ready: ${binPath}`);
+}
+
+if (existsSync(binPath) || existsSync(unpacked)) { rename(); process.exit(0); }
 mkdirSync(outDir, { recursive: true });
 
 const base = `https://nodejs.org/dist/v${VERSION}`;
@@ -60,9 +68,9 @@ if (target.startsWith("win")) {
     console.log("tar -xJf failed, trying WSL fallback");
     execSync(`wsl -e tar -xJf node.tar.xz ${name}/bin/node`, { stdio: "inherit", cwd: outDir });
   }
-  renameSync(join(outDir, name, "bin", "node"), binPath);
-  try { chmodSync(binPath, 0o755); } catch {}
+  renameSync(join(outDir, name, "bin", "node"), unpacked);
+  try { chmodSync(unpacked, 0o755); } catch {}
 }
 rmSync(join(outDir, name), { recursive: true, force: true });
 rmSync(archive, { force: true });
-console.log(`ready: ${binPath}`);
+rename();

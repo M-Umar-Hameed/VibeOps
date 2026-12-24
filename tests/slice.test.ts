@@ -1,4 +1,5 @@
 import { afterEach, expect, test } from "vitest";
+import { DEFAULT_PORT } from "../src/runtime/port.js";
 import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 import { mkdtempSync, rmSync } from "node:fs";
@@ -17,15 +18,15 @@ afterEach(async () => {
   for (const h of homes.splice(0)) rmSync(h, { recursive: true, force: true });
 }, 60_000);
 
-test.skipIf(EMBEDDED)("two slices allocated concurrently never share a port, both differ from 8787", { timeout: 60_000 }, async () => {
+test.skipIf(EMBEDDED)("two slices allocated concurrently never share a port, both differ from the default", { timeout: 60_000 }, async () => {
   const [a, b] = await Promise.all([
     allocateSlice({ ticketId: randomUUID(), home: home() }),
     allocateSlice({ ticketId: randomUUID(), home: home() }),
   ]);
   slices.push(a, b);
   expect(a.port).not.toBe(b.port);
-  expect(a.port).not.toBe(8787);
-  expect(b.port).not.toBe(8787);
+  expect(a.port).not.toBe(DEFAULT_PORT);
+  expect(b.port).not.toBe(DEFAULT_PORT);
 });
 
 test.skipIf(EMBEDDED)("VIBEOPS_HOME unset: data dir resolves homedir-based, exactly as today", () => {

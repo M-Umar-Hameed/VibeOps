@@ -83,7 +83,7 @@ async function computeMcp(cmd0: string, homeDir: string): Promise<McpRegStatus |
   const check = MCP_CHECKS[bin];
   if (!check) return undefined; // uncheckable CLI -> never flag
   const registered = await check(homeDir, cmd0).catch(() => false);
-  const url = `http://127.0.0.1:${process.env.PORT ?? 8787}/mcp`;
+  const url = `http://127.0.0.1:${process.env.PORT ?? DEFAULT_PORT}/mcp`;
   return { registered, addCommand: MCP_ADD[bin](url) };
 }
 
@@ -130,6 +130,7 @@ export function binBasename(cmd0: string): string {
 }
 
 import { existsSync, readFileSync } from "node:fs";
+import { DEFAULT_PORT } from "../runtime/port.js";
 
 // Never touches agent.cmd's real template (which carries {prompt}/{promptFile}/
 // {model}) -- only cmd0 plus a static, per-basename --version-style arg vector.

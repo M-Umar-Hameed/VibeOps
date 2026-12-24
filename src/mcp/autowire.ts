@@ -4,9 +4,10 @@ import { loadRelayConfig } from "../relay/config.js";
 import { writeRelayConfig } from "../relay/bootstrap-config.js";
 import { mcpRegistration, binBasename, PROBE_TIMEOUT_MS } from "../relay/doctor.js";
 import { winCommand } from "../relay/win-bin.js";
-import { installClientConfig, clientEntryCurrent, clientEntryUrl } from "./clients.js";
+import { installClientConfig, clientEntryCurrent, clientEntryKey, clientEntryUrl } from "./clients.js";
 import { createActor, resolveActor } from "../services/actors.js";
 import { getSetting, setSetting } from "../services/settings.js";
+import { DEFAULT_PORT, OLD_PORT } from "../runtime/port.js";
 
 const execFileAsync = promisify(execFile);
 
@@ -26,6 +27,13 @@ async function serverIsLive(mcpUrl: string): Promise<string | undefined> {
   } catch {
     return undefined;
   }
+}
+
+// The address this server had before, with a key of this database: another server can hold that port.
+async function isOldOwnEntry(url: string, current: string, key: string | undefined): Promise<boolean> {
+  return current === `http://127.0.0.1:${DEFAULT_PORT}/mcp`
+    && [`http://127.0.0.1:${OLD_PORT}/mcp`, `http://localhost:${OLD_PORT}/mcp`].includes(url)
+    && !!key && resolveActor(key).then(() => true, () => false);
 }
 
 // ponytail: one shared bearer key for every CLI lane, stored in plaintext in
@@ -66,7 +74,7 @@ export async function ensureMcpWiring(opts: { homeDir?: string } = {}): Promise<
     return { wired: [], failed: [] };
   }
 
-  const url = `http://127.0.0.1:${process.env.PORT ?? 8787}/mcp`;
+  const url = `http://127.0.0.1:${process.env.PORT ?? DEFAULT_PORT}/mcp`;
   const wired: string[] = [];
   const failed: { name: string; error: string }[] = [];
   const needsFlag = new Set<string>();
@@ -98,7 +106,8 @@ export async function ensureMcpWiring(opts: { homeDir?: string } = {}): Promise<
       // points at a different server that is still answering.
       if (needsInstall && (bin === "agy" || bin === "gemini" || bin === "claude")) {
         const existing = clientEntryUrl(bin, opts.homeDir);
-        const liveOrigin = existing && existing !== url ? await serverIsLive(existing) : undefined;
+        const foreign = existing && existing !== url && !(await isOldOwnEntry(existing, url, clientEntryKey(bin, opts.homeDir)));
+        const liveOrigin = foreign ? await serverIsLive(existing) : undefined;
         if (liveOrigin) {
           failed.push({ name, error: `entry points at another running VibeOps server (${liveOrigin}); left unchanged` });
           continue;

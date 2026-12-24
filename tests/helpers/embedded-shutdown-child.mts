@@ -3,6 +3,7 @@
 // closes stdin (or sends SIGTERM) to trigger a clean close; a clean close removes
 // postmaster.pid, a hard kill leaves it.
 import { openEmbedded, closeEmbedded } from "../../src/db/lifecycle.js";
+import { installShutdown } from "../../src/api/shutdown.js";
 
 const dir = process.argv[2];
 const { PGlite } = await import("@electric-sql/pglite");
@@ -12,14 +13,5 @@ const { client } = await openEmbedded(dir, {
   now: () => "unused",
 });
 
-let closing = false;
-async function shutdown() {
-  if (closing) return;
-  closing = true;
-  await closeEmbedded(client, dir);
-  process.exit(0);
-}
-process.once("SIGTERM", () => void shutdown());
-process.stdin.on("end", () => void shutdown());
-process.stdin.resume();
+installShutdown({ close: (cb: () => void) => cb() } as never, () => closeEmbedded(client, dir), true);
 process.stdout.write("ready\n");

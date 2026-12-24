@@ -1095,6 +1095,23 @@ test("runAgent: a worker never inherits the server's VIBEOPS_HOME, DATABASE_URL 
   }
 });
 
+test("runAgent: a local lane saved with another port reaches this server", async () => {
+  const saved = process.env.PORT;
+  process.env.PORT = "45123";
+  try {
+    const cmd = [process.execPath, "-e", "console.log('url=' + process.env.ANTHROPIC_BASE_URL)"];
+    for (const [stored, used] of [
+      ["http://127.0.0.1:8787/local-llm/x", "http://127.0.0.1:45123/local-llm/x"],
+      ["http://192.168.0.9:8787/local-llm/x", "http://192.168.0.9:8787/local-llm/x"],
+    ]) {
+      const res = await runAgent({ cmd, roles: [], timeoutMs: 60_000, local: true, env: { ANTHROPIC_BASE_URL: stored } }, "unused", process.cwd());
+      expect(res.output).toContain(`url=${used}`);
+    }
+  } finally {
+    if (saved === undefined) delete process.env.PORT; else process.env.PORT = saved;
+  }
+});
+
 test("runAgent removes the throwaway home it made and never a lane's own", async () => {
   const own = mkdtempSync(join(tmpdir(), "vibeops-own-home-"));
   const write = "const p=process.env.VIBEOPS_HOME; require('fs').writeFileSync(p + '/db', 'x'); console.log('home=' + p)";

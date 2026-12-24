@@ -1,6 +1,6 @@
 import { expect, test, vi } from "vitest";
 import { randomUUID } from "node:crypto";
-import { and, eq } from "drizzle-orm";
+import { and, DrizzleQueryError, eq } from "drizzle-orm";
 import * as store from "../src/chat/store.js";
 import { setChatAgent, runTurn } from "../src/chat/turns.js";
 import { searchKnowledge } from "../src/services/knowledge.js";
@@ -71,4 +71,20 @@ test("a failed transcript write logs the database's reason, not the chat", async
     embed.mockRestore();
     warn.mockRestore();
   }
+});
+
+test("an answer with a zero byte is saved", async () => {
+  const { actor } = await createActor({ name: uniq("chat-zero"), kind: "human" });
+  const sess = await store.createSession("zero byte test");
+  setChatAgent(async () => ({ ok: true, text: "tool output a\0b", sessionId: "sdk-1" }));
+  await runTurn(actor, sess.id, "question");
+  expect((await store.getMessages(sess.id)).map((m) => m.body)).toEqual(["question", "tool output a b"]);
+});
+
+test("a turn that fails in the database shows the reason, not the query", async () => {
+  const { actor } = await createActor({ name: uniq("chat-query"), kind: "human" });
+  const sess = await store.createSession("failed query test");
+  setChatAgent(async () => { throw new DrizzleQueryError("select $1", ["private text"], new Error("disk full")); });
+  await runTurn(actor, sess.id, "question");
+  expect((await store.getMessages(sess.id)).map((m) => m.body)).toEqual(["question", "[chat: turn failed: disk full]"]);
 });

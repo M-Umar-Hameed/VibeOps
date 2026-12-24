@@ -49,7 +49,7 @@ export async function appendMessage(m: {
   const [row] = await db.insert(chatMessages).values({
     sessionId: m.sessionId,
     role: m.role,
-    body: m.body,
+    body: m.body.replaceAll("\0", " "), // Postgres text cannot hold a zero byte
     toolCalls: m.toolCalls ?? null,
   }).returning();
   return row;

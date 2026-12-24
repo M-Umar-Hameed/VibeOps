@@ -306,7 +306,7 @@ export async function runTurn(
     // The route calls runTurn fire-and-forget, so an exception here would
     // otherwise vanish: no assistant message, chat just sits there looking
     // ignored. Persist the failure where the user will actually see it.
-    const msg = ac.signal.aborted ? "[chat: stopped]" : `[chat: turn failed: ${(e as Error).message}]`;
+    const msg = ac.signal.aborted ? "[chat: stopped]" : `[chat: turn failed: ${errorReason(e)}]`;
     const b = live.get(sessionId);
     if (b) b.output += msg;
     await store.appendMessage({ sessionId, role: "assistant", body: msg }).catch(() => {});

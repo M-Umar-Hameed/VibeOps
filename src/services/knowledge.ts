@@ -6,7 +6,7 @@ import { resolveProjectVaultPath } from "../ingest/vault-path.js";
 import { and, eq, isNull, inArray, like, ne, notInArray, or, sql as dsql } from "drizzle-orm";
 import { db } from "../db/client.js";
 import { embeddings, embeddingTerms, notes, projects, tickets } from "../db/schema.js";
-import { ConflictError, NotFoundError } from "./errors.js";
+import { ConflictError, NotFoundError, errorReason } from "./errors.js";
 
 type Executor = typeof db | Parameters<Parameters<typeof db.transaction>[0]>[0];
 import { CHUNKER_VERSION, chunkMarkdown } from "../knowledge/chunker.js";
@@ -91,6 +91,11 @@ function vecLiteral(v: number[]): string {
   return `[${v.join(",")}]`;
 }
 
+// Postgres text cannot hold a zero byte, and UTF-16 text read as UTF-8 has one next to every
+// ASCII letter. Removed before chunking, so that redactSecrets sees whole words.
+// ponytail: other letters of UTF-16 text stay garbled; decode the file in tail.ts if they matter.
+const noZeroBytes = (text: string) => text.replaceAll("\0", "");
+
 export async function prepareSourceDoc(
   kind: "vault" | "note" | "session" | "repo" | "chat",
   ref: string,
@@ -106,7 +111,7 @@ export async function prepareSourceDoc(
   reuseIds: string[];
   deadIds: string[];
 }> {
-  const chunks = chunkMarkdown(text);
+  const chunks = chunkMarkdown(noZeroBytes(text));
   const hash = contentHash ?? fileHash(text);
   // Incremental diff: reuse a stored row when an incoming chunk at the SAME index has
   // identical redacted content — only new/changed chunks are embedded. Chat re-ingests
@@ -229,7 +234,7 @@ export async function appendSourceDoc(
   contentHash?: string,
   projectId?: string | null,
 ): Promise<number> {
-  const contents = chunkMarkdown(text).map((c) => redactSecrets(c.content)).filter((c) => c.trim());
+  const contents = chunkMarkdown(noZeroBytes(text)).map((c) => redactSecrets(c.content)).filter((c) => c.trim());
   if (!contents.length) return 0;
   const [{ max }] = await db.select({ max: dsql<number | null>`max(${embeddings.chunkIndex})` })
     .from(embeddings)
@@ -286,7 +291,7 @@ export async function upsertSourceDocsBatched(
           await writeSourceDoc(prep, vecs, embedder);
           settle(docIndex, { ref: prep.ref, ok: true });
         } catch (e) {
-          settle(docIndex, { ref: prep.ref, ok: false, error: (e as Error).message });
+          settle(docIndex, { ref: prep.ref, ok: false, error: errorReason(e) });
         }
       }
     } catch (e) {
@@ -297,7 +302,7 @@ export async function upsertSourceDocsBatched(
           await writeSourceDoc(prep, vecs, embedder);
           settle(docIndex, { ref: prep.ref, ok: true });
         } catch (err) {
-          settle(docIndex, { ref: prep.ref, ok: false, error: (err as Error).message });
+          settle(docIndex, { ref: prep.ref, ok: false, error: errorReason(err) });
         }
       }
     }
@@ -322,7 +327,7 @@ export async function upsertSourceDocsBatched(
         }
       }
     } catch (e) {
-      settle(i, { ref: doc.ref, ok: false, error: (e as Error).message });
+      settle(i, { ref: doc.ref, ok: false, error: errorReason(e) });
     }
   }
 
@@ -470,7 +475,13 @@ export async function indexRepoDocs(
         skipped++;
         continue;
       }
-      const text = await readFile(file, "utf-8");
+      const buf = await readFile(file);
+      // A zero byte means a binary file (readme.png), unless it is UTF-16 text as PowerShell writes it.
+      if (buf.includes(0) && buf.readUInt16BE(0) !== 0xfffe) {
+        skipped++;
+        continue;
+      }
+      const text = buf.toString("utf-8");
       const relPosix = relative(root, file).split(sep).join("/");
       const ref = `${projectId}:${relPosix}`;
       items.push({ ref, text });

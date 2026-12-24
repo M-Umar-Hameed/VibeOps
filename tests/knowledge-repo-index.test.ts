@@ -239,3 +239,20 @@ test("cancelled indexRepoDocs does not delete stale rows", async () => {
     rmSync(root, { recursive: true, force: true });
   }
 });
+
+test("a binary readme is skipped, a UTF-16 one is indexed", async () => {
+  const root = mkdtempSync(join(tmpdir(), "repo-index-bin-"));
+  try {
+    writeFileSync(join(root, "readme-banner.png"), Buffer.from("89504e470d0a1a0a0000000d49484452", "hex"));
+    writeFileSync(join(root, "README.md"), Buffer.from("\ufeff# Title\r\nwritten by PowerShell", "utf16le"));
+    const p = await createProject({ key: `ri-bin-${Date.now()}-${Math.random().toString(36).slice(2)}`, name: "RI Bin" });
+    await db.update(projects).set({ repoPath: root }).where(eq(projects.id, p.id));
+    expect(await indexRepoDocs(p.id)).toEqual({ indexed: 1, skipped: 1, removed: 0 });
+    const rows = await db.select({ ref: embeddings.sourceRef, content: embeddings.content }).from(embeddings)
+      .where(and(eq(embeddings.sourceKind, "repo"), like(embeddings.sourceRef, `${p.id}:%`)));
+    expect(rows.map((r) => r.ref)).toEqual([`${p.id}:README.md`]);
+    expect(rows[0].content).toContain("# Title\nwritten by PowerShell");
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});

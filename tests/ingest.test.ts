@@ -1,4 +1,4 @@
-import { expect, test } from "vitest";
+import { expect, test, vi } from "vitest";
 import { mkdtempSync, writeFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -47,4 +47,19 @@ test("reindexFile hash-gates a single path", async () => {
   expect(await reindexFile(file, emb)).toBe(true);           // changed -> re-embed
 
   rmSync(dir, { recursive: true, force: true });
+});
+
+test("a failed vault write logs the database's reason, not the file's text", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "vault-"));
+  const file = join(dir, "doc.md");
+  writeFileSync(file, "# Title\nprivate text");
+  const short = Object.assign(new FakeEmbedder(1024), { embed: async (texts: string[]) => texts.map(() => [1, 2, 3]) });
+  const error = vi.spyOn(console, "error").mockImplementation(() => {});
+  try {
+    expect(await indexVaultOnce(dir, short)).toEqual({ indexed: 0, skipped: 0 });
+    expect(error.mock.calls).toEqual([[`ingest failed for ${file}:`, "expected 1024 dimensions, not 3"]]);
+  } finally {
+    error.mockRestore();
+    rmSync(dir, { recursive: true, force: true });
+  }
 });

@@ -1,10 +1,11 @@
-import { expect, test } from "vitest";
+import { expect, test, vi } from "vitest";
 import { randomUUID } from "node:crypto";
 import { and, eq } from "drizzle-orm";
 import * as store from "../src/chat/store.js";
 import { setChatAgent, runTurn } from "../src/chat/turns.js";
 import { searchKnowledge } from "../src/services/knowledge.js";
 import { createActor } from "../src/services/actors.js";
+import { FakeEmbedder } from "../src/knowledge/embedder.js";
 import { db } from "../src/db/client.js";
 import { embeddings } from "../src/db/schema.js";
 
@@ -55,4 +56,19 @@ test("completed turn ingests transcript; second turn re-ingests without duplicat
   const distinctHashes = await db.selectDistinct({ h: embeddings.contentHash }).from(embeddings)
     .where(and(eq(embeddings.sourceKind, "chat"), eq(embeddings.sourceRef, sess.id)));
   expect(distinctHashes.length).toBe(1); // one hash => one live version, prior chunks deleted
+});
+
+test("a failed transcript write logs the database's reason, not the chat", async () => {
+  const { actor } = await createActor({ name: uniq("chat-ingest-fail"), kind: "human" });
+  const sess = await store.createSession("ingest failure test");
+  setChatAgent(async () => ({ ok: true, text: "private answer", sessionId: "sdk-1" }));
+  const embed = vi.spyOn(FakeEmbedder.prototype, "embed").mockImplementation(async (texts) => texts.map(() => [1, 2, 3]));
+  const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+  try {
+    await runTurn(actor, sess.id, "private question");
+    expect(warn.mock.calls).toContainEqual([`chat transcript ingest failed for ${sess.id}: expected 1024 dimensions, not 3`]);
+  } finally {
+    embed.mockRestore();
+    warn.mockRestore();
+  }
 });

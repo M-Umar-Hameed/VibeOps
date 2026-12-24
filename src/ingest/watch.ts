@@ -13,6 +13,7 @@ import { convertPdf } from "./pdf.js";
 import { getSetting } from "../services/settings.js";
 import { listProjects } from "../services/projects.js";
 import { defaultProjectVaultPath, resolveProjectVaultPath, vaultFolderProject, vaultProjectMap } from "./vault-path.js";
+import { errorReason } from "../services/errors.js";
 
 let pdfConverter: (path: string) => Promise<string> = convertPdf;
 export function setPdfConverter(fn: (path: string) => Promise<string>) { pdfConverter = fn; }
@@ -83,7 +84,7 @@ export async function indexVaultOnce(
     try {
       if (await reindexFile(path, embedder, refFor(path))) indexed++; else skipped++;
     }
-    catch (e) { console.error(`ingest failed for ${path}:`, (e as Error).message); }
+    catch (e) { console.error(`ingest failed for ${path}:`, errorReason(e)); }
   }
   return { indexed, skipped };
 }
@@ -137,7 +138,7 @@ export async function startWatcher(customPath?: string) {
       await indexVaultOnce(dir, embedder);
       lastSync = new Date();
     } catch (e) {
-      lastError = (e as Error).message;
+      lastError = errorReason(e);
     }
     await sweepUnindexedNotes(embedder);
 
@@ -148,7 +149,7 @@ export async function startWatcher(customPath?: string) {
       clearTimeout(debounce.get(path));
       debounce.set(path, setTimeout(async () => {
         try { await reindexFile(path, embedder); lastSync = new Date(); lastError = null; }
-        catch (e) { lastError = (e as Error).message; console.error(`ingest failed for ${path}:`, (e as Error).message); }
+        catch (e) { lastError = errorReason(e); console.error(`ingest failed for ${path}:`, errorReason(e)); }
       }, 300));
     };
     watcher.on("add", reindex).on("change", reindex).on("unlink", (p) => handleUnlink(p).catch(() => {}));
@@ -197,7 +198,7 @@ async function startProjectVault(projectId: string, dir: string, embedder: Embed
     await indexVaultOnce(dir, embedder, refOf);
     lastSyncByProject.set(projectId, new Date());
   } catch (e) {
-    lastErrorByProject.set(projectId, (e as Error).message);
+    lastErrorByProject.set(projectId, errorReason(e));
   }
   const { default: chokidar } = await import("chokidar");
   const w = chokidar.watch(dir, { ignoreInitial: true });
@@ -206,7 +207,7 @@ async function startProjectVault(projectId: string, dir: string, embedder: Embed
     clearTimeout(debounce.get(absPath));
     debounce.set(absPath, setTimeout(async () => {
       try { await reindexFile(absPath, embedder, refOf(absPath)); lastSyncByProject.set(projectId, new Date()); lastErrorByProject.set(projectId, null); }
-      catch (e) { lastErrorByProject.set(projectId, (e as Error).message); console.error(`ingest failed for ${absPath}:`, (e as Error).message); }
+      catch (e) { lastErrorByProject.set(projectId, errorReason(e)); console.error(`ingest failed for ${absPath}:`, errorReason(e)); }
     }, 300));
   };
   w.on("add", reindex).on("change", reindex).on("unlink", (p) => handleUnlink(refOf(p)).catch(() => {}));
@@ -221,7 +222,7 @@ let rescanChain: Promise<void> = Promise.resolve();
 export function rescanProjectVaults(embedder: Embedder = getEmbedder(), projectIds?: string[]): Promise<void> {
   rescanChain = rescanChain
     .then(() => doRescanProjectVaults(embedder, projectIds))
-    .catch((e) => { console.warn(`project vault rescan failed: ${(e as Error).message}`); });
+    .catch((e) => { console.warn(`project vault rescan failed: ${errorReason(e)}`); });
   return rescanChain;
 }
 

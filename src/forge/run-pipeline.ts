@@ -128,7 +128,10 @@ export function slmPlanViolation(
   }
   const steps = parsePlanSteps(output);
   const declared = declaredFullPaths(output);
-  if (steps.length === 0 && (isTooBig || (declared !== null && declared.length > 2))) {
+  // The sizing rule only guesses from the ticket text. One step is enough when the planner names at most two files.
+  const files = plannedFiles(output);
+  const oneSmallStep = /^\s*1\.\s/m.test(output) && files.length > 0 && files.length <= 2;
+  if (steps.length === 0 && !oneSmallStep && (isTooBig || (declared !== null && declared.length > 2))) {
     return "planner did not output numbered steps (1. ..., 2. ...) for a multi-file SLM task";
   }
   return null;

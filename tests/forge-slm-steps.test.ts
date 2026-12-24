@@ -315,6 +315,10 @@ describe("forge SLM step-by-step runner", () => {
     expect(slmPlanViolation(true, false, MULTI_STEP_PLAN, ["src/a.ts"])).toContain("modified files in its read-only view");
     expect(slmPlanViolation(true, true, "Summary without numbered steps\nFiles: src/a.ts, src/b.ts, src/c.ts", [])).toContain("did not output numbered steps");
     expect(slmPlanViolation(true, true, MULTI_STEP_PLAN, [])).toBeNull();
+    // One step is enough when the planner names at most two files, also when the sizing rule called the ticket too big.
+    expect(slmPlanViolation(true, true, "1. Change `src/a.ts` and its test.\n\nFiles: src/a.ts, tests/a.test.ts", [])).toBeNull();
+    expect(slmPlanViolation(true, true, "1. Change everything.\n\nFiles: src/a.ts, src/b.ts, src/c.ts", [])).toContain("did not output numbered steps");
+    expect(slmPlanViolation(true, true, "Change it.\n\nFiles: src/a.ts", [])).toContain("did not output numbered steps");
   });
 
   it("stops a step that exceeds forge.slmStepTimeoutMs and settles failed without running later steps", async () => {

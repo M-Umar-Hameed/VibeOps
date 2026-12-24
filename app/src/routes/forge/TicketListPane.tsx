@@ -73,7 +73,7 @@ export const TicketListPane = memo(function TicketListPane({
       <div className="p-4 border-b border-white/5 space-y-3">
         <div className="flex items-start justify-between gap-2">
           <div>
-            <h2 className="font-headline-sm text-on-surface font-bold">Forge tickets</h2>
+            <h2 className="font-headline-md text-on-surface font-semibold">Forge tickets</h2>
             <p className="text-xs text-on-surface-variant/70 mt-1">Plan, run, and promote agent work per ticket.</p>
           </div>
           <button
@@ -89,7 +89,7 @@ export const TicketListPane = memo(function TicketListPane({
             </span>
           </button>
         </div>
-        {cleanupNote && <p className="text-[11px] font-code-sm text-on-surface-variant/70">{cleanupNote}</p>}
+        {cleanupNote && <p className="text-xs font-code-sm text-on-surface-variant/70">{cleanupNote}</p>}
         {!activeProjectId && (
           <p className="text-xs text-on-surface-variant/70">Select a project to create a ticket.</p>
         )}
@@ -122,7 +122,7 @@ export const TicketListPane = memo(function TicketListPane({
       <div className="flex-1 p-4 space-y-6">
         {Object.entries(groups).map(([status, list]) => (
           <div key={status} className="space-y-2">
-            <h3 className="font-code-label text-code-label text-on-surface-variant uppercase tracking-widest">{status}</h3>
+            <h3 className="font-code-label text-code-label text-on-surface-variant ">{status}</h3>
             <div className="space-y-2">
               <PagedTickets list={list} selectedId={selectedTicketId} render={t => (
                 <div
@@ -135,16 +135,16 @@ export const TicketListPane = memo(function TicketListPane({
                 >
                   <div className="text-sm font-medium truncate">{t.title}</div>
                   {t.activeRun && (
-                    <div className="mt-2 text-[11px] font-code-label bg-secondary/20 text-secondary px-2 py-1 rounded inline-block max-w-full truncate align-bottom uppercase">
+                    <div className="mt-2 text-xs font-code-label bg-secondary/20 text-secondary px-2 py-1 rounded inline-block max-w-full truncate align-bottom ">
                       {`${t.activeRun.stage} running${t.activeRun.agent ? ` - ${t.activeRun.agent}` : ""}`}
                     </div>
                   )}
                   {status === "review" && t.sandbox?.lastVerdict === "pass" && (
-                    <div className="mt-2 text-[11px] font-code-label bg-green-500/20 text-green-400 px-2 py-1 rounded inline-block">PASS - awaiting promote</div>
+                    <div className="mt-2 text-xs font-code-label bg-green-500/20 text-green-400 px-2 py-1 rounded inline-block">PASS - awaiting promote</div>
                   )}
                 </div>
               )} />
-              {list.length === 0 && <div className="text-xs text-on-surface-variant/50 italic">None</div>}
+              {list.length === 0 && <div className="text-xs text-on-surface-variant/50 ">None</div>}
             </div>
           </div>
         ))}
@@ -154,7 +154,7 @@ export const TicketListPane = memo(function TicketListPane({
             onClick={() => setClosedExpanded(v => !v)}
             className="flex items-center gap-1 w-full"
           >
-            <h3 className="font-code-label text-code-label text-on-surface-variant uppercase tracking-widest">CLOSED ({closedTickets.length})</h3>
+            <h3 className="font-code-label text-code-label text-on-surface-variant ">CLOSED ({closedTickets.length})</h3>
             <span className="material-symbols-outlined text-base text-on-surface-variant">{closedExpanded ? "expand_less" : "expand_more"}</span>
           </button>
           {closedExpanded && (
@@ -179,7 +179,7 @@ export const TicketListPane = memo(function TicketListPane({
                 </div>
               )} />
               {closedTickets.filter(t => t.title.toLowerCase().includes(closedFilter.toLowerCase())).length === 0 && (
-                <div className="text-xs text-on-surface-variant/50 italic">None</div>
+                <div className="text-xs text-on-surface-variant/50 ">None</div>
               )}
             </div>
           )}

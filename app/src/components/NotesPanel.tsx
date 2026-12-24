@@ -4,7 +4,7 @@ import { notes } from "../api/notes.js";
 import { StaleVersionError } from "../api/errors.js";
 import type { Note } from "../api/types.js";
 
-const badgeClass = "px-2 py-0.5 rounded border font-code-sm text-[11px] uppercase tracking-wider border-secondary/30 bg-secondary/10 text-secondary shrink-0";
+const badgeClass = "px-2 py-0.5 rounded border font-code-sm text-xs border-secondary/30 bg-secondary/10 text-secondary shrink-0";
 const inputClass = "w-full bg-surface-container-lowest border border-white/5 px-3 py-2 rounded text-on-surface outline-none focus-visible:ring-1 focus-visible:ring-primary-fixed-dim text-sm";
 
 export function NotesPanel() {
@@ -74,15 +74,15 @@ export function NotesPanel() {
   }
 
   return (
-    <div className="glass-card rounded-xl p-6 space-y-6">
+    <div className="card rounded-xl p-6 space-y-6">
       <div className="flex items-center gap-2 text-primary-fixed-dim">
         <span className="material-symbols-outlined text-base">sticky_note_2</span>
         <h3 className="font-headline-md text-headline-md">Notes</h3>
       </div>
 
       <div className="space-y-2">
-        {listQ.isLoading && <div className="font-code-sm text-on-surface-variant/70 text-xs uppercase tracking-widest">Loading notes...</div>}
-        {listQ.data?.length === 0 && <div className="font-code-sm text-on-surface-variant/50 text-xs uppercase tracking-widest">No notes yet</div>}
+        {listQ.isLoading && <div className="font-code-sm text-on-surface-variant/70 text-xs ">Loading notes...</div>}
+        {listQ.data?.length === 0 && <div className="font-code-sm text-on-surface-variant/50 text-xs ">No notes yet</div>}
         {listQ.data?.map((n) => (
           <div key={n.id} className="border border-white/5 rounded-lg overflow-hidden">
             <button
@@ -113,13 +113,13 @@ export function NotesPanel() {
                 />
                 <div className="flex gap-2 justify-end">
                   <button
-                    className="px-3 py-1.5 bg-error/10 hover:bg-error/20 text-error border border-error/30 rounded font-code-label text-[11px] uppercase tracking-widest cursor-pointer"
+                    className="px-3 py-1.5 bg-error/10 hover:bg-error/20 text-error border border-error/30 rounded font-code-label text-xs cursor-pointer"
                     onClick={deleteNote}
                   >
                     Delete
                   </button>
                   <button
-                    className="px-3 py-1.5 bg-primary/10 hover:bg-primary/20 text-primary border border-primary/30 rounded font-code-label text-[11px] uppercase tracking-widest cursor-pointer disabled:opacity-50"
+                    className="px-3 py-1.5 bg-primary/10 hover:bg-primary/20 text-primary border border-primary/30 rounded font-code-label text-xs cursor-pointer disabled:opacity-50"
                     disabled={!draftBody.trim() || save.isPending}
                     onClick={saveDraft}
                   >
@@ -133,7 +133,7 @@ export function NotesPanel() {
       </div>
 
       <div className="space-y-2 pt-4 border-t border-white/5">
-        <p className="font-code-sm text-[11px] text-on-surface-variant uppercase opacity-50">New note</p>
+        <p className="font-code-sm text-xs text-on-surface-variant opacity-50">New note</p>
         {createError && (
           <div className="bg-error-container/20 border border-error p-3 rounded text-error text-xs font-code-sm">
             {createError}
@@ -147,7 +147,7 @@ export function NotesPanel() {
           placeholder="Note body..."
         />
         <button
-          className="w-full bg-secondary/20 hover:bg-secondary/40 text-secondary border border-secondary/50 py-2 rounded font-code-label uppercase tracking-widest transition-colors cursor-pointer disabled:opacity-50"
+          className="w-full bg-secondary/20 hover:bg-secondary/40 text-secondary border border-secondary/50 py-2 rounded font-code-label transition-colors cursor-pointer disabled:opacity-50"
           disabled={!newBody.trim() || create.isPending}
           onClick={() => create.mutate()}
         >

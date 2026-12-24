@@ -20,9 +20,9 @@ export function AgentsConfigCard() {
   });
 
   return (
-    <div className="glass-card rounded-xl border border-white/10 p-6 flex flex-col gap-4">
+    <div className="card rounded-xl border border-white/10 p-6 flex flex-col gap-4">
       <div>
-        <h3 className="font-headline-sm text-on-surface font-bold flex items-center gap-2">
+        <h3 className="font-headline-md text-on-surface font-semibold flex items-center gap-2">
           <span className="material-symbols-outlined text-primary text-xl">smart_toy</span>
           Agents
         </h3>
@@ -43,7 +43,7 @@ export function AgentsConfigCard() {
                 // ignore
               }
             }}
-            className="px-3 py-1 bg-error/20 hover:bg-error/30 text-error rounded text-xs font-bold shrink-0 cursor-pointer"
+            className="px-3 py-1 bg-error/20 hover:bg-error/30 text-error rounded text-xs font-semibold shrink-0 cursor-pointer"
           >
             Auto-Repair Config
           </button>
@@ -156,7 +156,7 @@ function AgentEditor({ agent, queryClient }: { agent: AgentConfig; queryClient: 
   return (
     <div className="flex flex-col border border-white/5 bg-surface-container-lowest/30 rounded-lg p-4">
       <div className="sticky top-0 z-10 bg-background flex items-center justify-between mb-4 -mt-4 pt-4 pb-2">
-        <h4 className="text-sm font-bold text-on-surface">{agent.name}</h4>
+        <h4 className="text-sm font-semibold text-on-surface">{agent.name}</h4>
         <button
           onClick={handleSave}
           disabled={!isDirty || patchMutation.isPending || (!chatOnly && roles.size === 0)}
@@ -181,7 +181,7 @@ function AgentEditor({ agent, queryClient }: { agent: AgentConfig; queryClient: 
             The SDK lane runs the work stage in-process. Plan and review stay on the CLI lanes.
           </div>
         )}
-        <label className="text-xs text-on-surface-variant font-bold mb-2 block">Roles</label>
+        <label className="text-xs text-on-surface-variant font-semibold mb-2 block">Roles</label>
         <div className="flex gap-4">
           {roleChoices.map(r => (
             <label
@@ -207,7 +207,7 @@ function AgentEditor({ agent, queryClient }: { agent: AgentConfig; queryClient: 
       </div>
 
       <div>
-        <label className="text-xs text-on-surface-variant font-bold mb-2 block">Models</label>
+        <label className="text-xs text-on-surface-variant font-semibold mb-2 block">Models</label>
         {models.length > 0 ? (
           <div className="space-y-2 mb-2">
             {models.map((m, idx) => (
@@ -286,7 +286,7 @@ function AgentEditor({ agent, queryClient }: { agent: AgentConfig; queryClient: 
               onClick={addRecommendedModels}
               className="text-xs text-primary/80 hover:text-primary flex items-center gap-1 cursor-pointer"
             >
-              <span className="material-symbols-outlined text-[14px]">playlist_add</span> Add recommended models
+              <span className="material-symbols-outlined text-sm">playlist_add</span> Add recommended models
             </button>
           )}
         </div>
@@ -301,7 +301,7 @@ function AgentEditor({ agent, queryClient }: { agent: AgentConfig; queryClient: 
 function RoleDefaults({ agents }: { agents: AgentConfig[] }) {
   return (
     <div className="border-t border-white/10 pt-4">
-      <label className="text-xs text-on-surface-variant font-bold mb-1 block">Default model per role</label>
+      <label className="text-xs text-on-surface-variant font-semibold mb-1 block">Default model per role</label>
       <p className="text-xs text-on-surface-variant mb-3">
         Applied to auto runs unless a run picks quick/max effort or an explicit model. Auto follows the routing strategy.
       </p>

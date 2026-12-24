@@ -32,15 +32,15 @@ export function ShortcutsPopup() {
   return (
     <div className="fixed inset-0 z-[100] flex items-center justify-center pointer-events-auto">
       <div 
-        className="absolute inset-0 bg-background/80 backdrop-blur-sm transition-opacity duration-300"
+        className="absolute inset-0 bg-background/80 transition-opacity duration-300"
         onClick={() => setIsOpen(false)}
       />
       
-      <div className="relative bg-surface-container border border-white/10 rounded-2xl shadow-2xl p-6 w-full max-w-md transform transition-all">
+      <div className="relative bg-surface-container border border-white/10 rounded-2xl shadow-2xl p-6 w-full max-w-md transform transition-colors">
         <div className="flex justify-between items-center mb-6">
           <div className="flex items-center gap-2">
             <span className="material-symbols-outlined text-primary-fixed-dim">keyboard</span>
-            <h2 className="font-headline-sm font-bold text-on-surface">Keyboard Shortcuts</h2>
+            <h2 className="font-headline-md font-semibold text-on-surface">Keyboard Shortcuts</h2>
           </div>
           <button 
             className="p-2 text-on-surface-variant hover:text-on-surface hover:bg-white/5 rounded-full transition-colors cursor-pointer"

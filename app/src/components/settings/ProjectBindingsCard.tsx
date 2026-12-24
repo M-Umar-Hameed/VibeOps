@@ -96,14 +96,14 @@ export function ProjectBindingsCard({
   const hasGlobalCredential = !!globalSetting?.value;
 
   return (
-    <div className={`glass-card rounded-xl overflow-hidden border border-white/10 flex flex-col group hover:border-${borderColorClass} transition-all duration-300`}>
+    <div className={`card rounded-xl overflow-hidden border border-white/10 flex flex-col group hover:border-${borderColorClass} transition-colors duration-300`}>
       <div className="p-6 border-b border-white/5 bg-surface-container/30 flex items-center gap-4">
         {icon}
         <div className="flex-1">
-          <h3 className="font-headline-sm text-on-surface font-bold flex items-center gap-2">
+          <h3 className="font-headline-md text-on-surface font-semibold flex items-center gap-2">
             {title}
             {hasGlobalCredential && (
-              <span className="text-[11px] px-1.5 py-0.5 rounded bg-green-500/20 text-green-400 font-medium tracking-wide">
+              <span className="text-xs px-1.5 py-0.5 rounded bg-green-500/20 text-green-400 font-medium ">
                 CONFIGURED
               </span>
             )}
@@ -122,13 +122,13 @@ export function ProjectBindingsCard({
             <button
               onClick={triggerSync}
               disabled={syncMutation.isPending}
-              className="w-full py-2.5 rounded bg-white/5 hover:bg-white/10 text-on-surface text-sm font-medium transition-all disabled:opacity-50 cursor-pointer"
+              className="w-full py-2.5 rounded bg-white/5 hover:bg-white/10 text-on-surface text-sm font-medium transition-colors disabled:opacity-50 cursor-pointer"
             >
               {syncMutation.isPending ? "Syncing..." : "Sync now"}
             </button>
             <button 
               onClick={() => setIsEditing(true)}
-              className="mt-auto w-full py-2.5 rounded bg-white/5 hover:bg-white/10 text-on-surface text-sm font-medium transition-all cursor-pointer"
+              className="mt-auto w-full py-2.5 rounded bg-white/5 hover:bg-white/10 text-on-surface text-sm font-medium transition-colors cursor-pointer"
             >
               Edit Binding
             </button>
@@ -150,7 +150,7 @@ export function ProjectBindingsCard({
               />
             </div>
             
-            <p className="text-[11px] text-on-surface-variant/60 italic mt-auto">
+            <p className="text-xs text-on-surface-variant/60 mt-auto">
               Credentials are global — set them in All projects
             </p>
             
@@ -158,7 +158,7 @@ export function ProjectBindingsCard({
               <button 
                 type="submit"
                 disabled={saveMutation.isPending || (!value && !projectSettings?.[bindingKey])}
-                className="flex-1 py-2.5 rounded bg-white/5 hover:bg-primary hover:text-on-primary text-on-surface text-sm font-medium transition-all disabled:opacity-50 disabled:cursor-not-allowed cursor-pointer"
+                className="flex-1 py-2.5 rounded bg-white/5 hover:bg-primary hover:text-on-primary text-on-surface text-sm font-medium transition-colors disabled:opacity-50 disabled:cursor-not-allowed cursor-pointer"
               >
                 {saveMutation.isPending ? 'Saving...' : 'Save'}
               </button>
@@ -167,7 +167,7 @@ export function ProjectBindingsCard({
                   type="button"
                   onClick={handleClear}
                   disabled={saveMutation.isPending}
-                  className="px-4 py-2.5 rounded bg-error/10 hover:bg-error/20 text-error text-sm font-medium transition-all disabled:opacity-50"
+                  className="px-4 py-2.5 rounded bg-error/10 hover:bg-error/20 text-error text-sm font-medium transition-colors disabled:opacity-50"
                 >
                   Clear
                 </button>

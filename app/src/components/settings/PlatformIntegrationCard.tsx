@@ -59,11 +59,11 @@ export function PlatformIntegrationCard({ id, title, subtitle, icon, borderColor
   const isConnected = fields.every(f => !!settingsData?.[f.key]) && !isEditing;
 
   return (
-    <div className={`glass-card rounded-xl overflow-hidden border border-white/10 flex flex-col group hover:border-${borderColorClass} transition-all duration-300`}>
+    <div className={`card rounded-xl overflow-hidden border border-white/10 flex flex-col group hover:border-${borderColorClass} transition-colors duration-300`}>
       <div className="p-6 border-b border-white/5 bg-surface-container/30 flex items-center gap-4">
         {icon}
         <div>
-          <h3 className="font-headline-sm text-on-surface font-bold">{title}</h3>
+          <h3 className="font-headline-md text-on-surface font-semibold">{title}</h3>
           <p className="text-xs text-on-surface-variant">{subtitle}</p>
         </div>
       </div>
@@ -77,7 +77,7 @@ export function PlatformIntegrationCard({ id, title, subtitle, icon, borderColor
             </div>
             <button 
               onClick={() => setIsEditing(true)}
-              className="mt-auto w-full py-2.5 rounded bg-white/5 hover:bg-white/10 text-on-surface text-sm font-medium transition-all cursor-pointer"
+              className="mt-auto w-full py-2.5 rounded bg-white/5 hover:bg-white/10 text-on-surface text-sm font-medium transition-colors cursor-pointer"
             >
               Configure
             </button>
@@ -89,7 +89,7 @@ export function PlatformIntegrationCard({ id, title, subtitle, icon, borderColor
                 <label className="text-xs font-code-sm text-on-surface-variant/70 mb-1 block flex justify-between">
                   <span>{field.label}</span>
                   {field.link && (
-                    <a href={field.link.url} target="_blank" rel="noreferrer" className="text-primary hover:underline text-[11px]">
+                    <a href={field.link.url} target="_blank" rel="noreferrer" className="text-primary hover:underline text-xs">
                       {field.link.text} &rarr;
                     </a>
                   )}
@@ -109,7 +109,7 @@ export function PlatformIntegrationCard({ id, title, subtitle, icon, borderColor
             <button 
               onClick={() => saveMutation.mutate()}
               disabled={saveMutation.isPending || !fields.every(f => !!values[f.key])}
-              className="mt-auto w-full py-2.5 rounded bg-white/5 hover:bg-primary hover:text-on-primary text-on-surface text-sm font-medium transition-all flex items-center justify-center gap-2 disabled:opacity-50 disabled:cursor-not-allowed cursor-pointer"
+              className="mt-auto w-full py-2.5 rounded bg-white/5 hover:bg-primary hover:text-on-primary text-on-surface text-sm font-medium transition-colors flex items-center justify-center gap-2 disabled:opacity-50 disabled:cursor-not-allowed cursor-pointer"
             >
               <span className="material-symbols-outlined text-sm">{saveMutation.isPending ? 'sync' : 'link'}</span>
               {saveMutation.isPending ? 'Connecting...' : `Connect ${title}`}

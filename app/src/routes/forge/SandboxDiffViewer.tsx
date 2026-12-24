@@ -57,19 +57,19 @@ export function SandboxDiffViewer({
   return (
     <div className="flex flex-col border border-white/10 rounded-lg overflow-hidden bg-background/50">
       <div className="flex items-center gap-1 border-b border-white/10 bg-surface-container-highest p-1">
-        <button onClick={() => setDiffMode("sbs")} className={`px-3 py-1.5 text-xs font-bold uppercase rounded ${diffMode === "sbs" ? "bg-primary text-on-primary" : "text-on-surface hover:bg-white/5"}`}>Side-by-side</button>
-        <button onClick={() => setDiffMode("unified")} className={`px-3 py-1.5 text-xs font-bold uppercase rounded ${diffMode === "unified" ? "bg-primary text-on-primary" : "text-on-surface hover:bg-white/5"}`}>Unified</button>
-        <button onClick={() => { setDiffMode("explain"); if (!diffExplain && !explaining) fetchExplain(); }} className={`px-3 py-1.5 text-xs font-bold uppercase rounded ${diffMode === "explain" ? "bg-primary text-on-primary" : "text-on-surface hover:bg-white/5"}`}>Explain</button>
+        <button onClick={() => setDiffMode("sbs")} className={`px-3 py-1.5 text-xs font-semibold rounded ${diffMode === "sbs" ? "bg-primary text-on-primary" : "text-on-surface hover:bg-white/5"}`}>Side-by-side</button>
+        <button onClick={() => setDiffMode("unified")} className={`px-3 py-1.5 text-xs font-semibold rounded ${diffMode === "unified" ? "bg-primary text-on-primary" : "text-on-surface hover:bg-white/5"}`}>Unified</button>
+        <button onClick={() => { setDiffMode("explain"); if (!diffExplain && !explaining) fetchExplain(); }} className={`px-3 py-1.5 text-xs font-semibold rounded ${diffMode === "explain" ? "bg-primary text-on-primary" : "text-on-surface hover:bg-white/5"}`}>Explain</button>
       </div>
 
       {diffMode === "explain" && (
         <div className="p-4 flex flex-col gap-4">
           <div className="flex items-center justify-between">
-            <h4 className="font-headline-sm font-bold text-on-surface">Plain-English Summary</h4>
-            <button onClick={() => fetchExplain(true)} disabled={explaining} className="px-3 py-1 rounded bg-surface-container hover:bg-white/10 text-xs font-bold uppercase disabled:opacity-50">Regenerate</button>
+            <h4 className="font-headline-md font-semibold text-on-surface">Plain-English Summary</h4>
+            <button onClick={() => fetchExplain(true)} disabled={explaining} className="px-3 py-1 rounded bg-surface-container hover:bg-white/10 text-xs font-semibold disabled:opacity-50">Regenerate</button>
           </div>
           {explaining && !diffExplain ? (
-            <div className="text-sm text-on-surface-variant italic animate-pulse">Generating summary...</div>
+            <div className="text-sm text-on-surface-variant animate-pulse">Generating summary...</div>
           ) : diffExplain ? (
             <div className="text-sm text-on-surface whitespace-pre-wrap">{diffExplain}</div>
           ) : (
@@ -106,9 +106,9 @@ export function SandboxDiffViewer({
               <div className="space-y-4">
                 <div className="text-xs text-on-surface-variant pb-2 border-b border-white/10">{selectedDiffFile.path}</div>
                 {selectedDiffFile.binary ? (
-                  <div className="text-on-surface-variant italic text-center p-8">Binary file differs</div>
+                  <div className="text-on-surface-variant text-center p-8">Binary file differs</div>
                 ) : selectedDiffFile.hunks.length === 0 ? (
-                  <div className="text-on-surface-variant italic text-center p-8">Empty file or no hunks</div>
+                  <div className="text-on-surface-variant text-center p-8">Empty file or no hunks</div>
                 ) : (
                   selectedDiffFile.hunks.map((h, i) => (
                     <div key={i} className="mb-4">
@@ -127,7 +127,7 @@ export function SandboxDiffViewer({
                 )}
               </div>
             ) : (
-              <div className="flex h-full items-center justify-center text-on-surface-variant italic">Select a file to view</div>
+              <div className="flex h-full items-center justify-center text-on-surface-variant ">Select a file to view</div>
             )}
           </div>
         </div>

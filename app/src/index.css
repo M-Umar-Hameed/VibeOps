@@ -1,53 +1,63 @@
 @import "tailwindcss";
 
 @theme {
-  --color-on-surface-variant: #b9cacb;
-  --color-on-background: #e5e2e3;
-  --color-on-primary-fixed: #002022;
-  --color-surface-container-low: #1c1b1c;
-  --color-surface-container-lowest: #0e0e0f;
-  --color-surface-dim: #131314;
-  --color-surface-tint: #00dbe9;
-  --color-secondary-container: #cf5cff;
-  --color-on-secondary: #520071;
-  --color-surface-container: #201f20;
-  --color-surface-container-highest: #353436;
-  --color-on-tertiary-fixed: #1c1b1b;
-  --color-tertiary: #f8f5f5;
-  --color-on-tertiary-container: #5f5e5e;
-  --color-on-primary-container: #006970;
-  --color-on-error: #690005;
-  --color-outline: #849495;
-  --color-primary-container: #00f0ff;
-  --color-error-container: #93000a;
-  --color-surface-bright: #3a393a;
-  --color-primary-fixed-dim: #00dbe9;
-  --color-on-secondary-container: #480063;
-  --color-on-secondary-fixed: #320047;
-  --color-tertiary-fixed-dim: #c8c6c5;
-  --color-background: #131314;
-  --color-error: #ffb4ab;
-  --color-on-primary-fixed-variant: #004f54;
-  --color-on-surface: #e5e2e3;
-  --color-inverse-surface: #e5e2e3;
-  --color-inverse-primary: #006970;
-  --color-on-tertiary: #313030;
-  --color-secondary-fixed-dim: #ecb2ff;
-  --color-on-tertiary-fixed-variant: #474746;
-  --color-on-primary: #00363a;
-  --color-primary-fixed: #7df4ff;
-  --color-tertiary-fixed: #e5e2e1;
-  --color-inverse-on-surface: #313031;
-  --color-tertiary-container: #dcd9d8;
-  --color-on-error-container: #ffdad6;
-  --color-surface: #131314;
-  --color-primary: #dbfcff;
-  --color-on-secondary-fixed-variant: #74009f;
-  --color-secondary: #ecb2ff;
-  --color-surface-container-high: #2a2a2b;
-  --color-secondary-fixed: #f8d8ff;
-  --color-outline-variant: #3b494b;
-  --color-surface-variant: #353436;
+  /* Graphite, and one accent: signal amber means "your turn" or the main action. Red and green only mean failed and passed. */
+  --color-green-400: #4cc38a;
+  --color-green-500: #3fae79;
+  --color-red-400: #ef7377;
+  --color-red-500: #e5484d;
+  --color-yellow-400: #e9a23b;
+  --color-yellow-500: #e9a23b;
+  --color-amber-400: #e9a23b;
+  --color-amber-500: #e9a23b;
+
+  --color-on-surface-variant: #a1a1a6;
+  --color-on-background: #ededed;
+  --color-on-primary-fixed: #241703;
+  --color-surface-container-low: #19191b;
+  --color-surface-container-lowest: #0f0f10;
+  --color-surface-dim: #141415;
+  --color-surface-tint: #e9a23b;
+  --color-secondary-container: #2c2c2f;
+  --color-on-secondary: #171717;
+  --color-surface-container: #1b1b1d;
+  --color-surface-container-highest: #2c2c2f;
+  --color-on-tertiary-fixed: #171717;
+  --color-tertiary: #ededed;
+  --color-on-tertiary-container: #ededed;
+  --color-on-primary-container: #241703;
+  --color-on-error: #2b0608;
+  --color-outline: #85858b;
+  --color-primary-container: #e9a23b;
+  --color-error-container: #3a1416;
+  --color-surface-bright: #2c2c2f;
+  --color-primary-fixed-dim: #e9a23b;
+  --color-on-secondary-container: #ededed;
+  --color-on-secondary-fixed: #171717;
+  --color-tertiary-fixed-dim: #a1a1a6;
+  --color-background: #141415;
+  --color-error: #ef7377;
+  --color-on-primary-fixed-variant: #241703;
+  --color-on-surface: #ededed;
+  --color-inverse-surface: #ededed;
+  --color-inverse-primary: #8a5a10;
+  --color-on-tertiary: #171717;
+  --color-secondary-fixed-dim: #a1a1a6;
+  --color-on-tertiary-fixed-variant: #232325;
+  --color-on-primary: #171717;
+  --color-primary-fixed: #f3c27a;
+  --color-tertiary-fixed: #ededed;
+  --color-inverse-on-surface: #171717;
+  --color-tertiary-container: #2c2c2f;
+  --color-on-error-container: #f6b5b7;
+  --color-surface: #141415;
+  --color-primary: #ededed;
+  --color-on-secondary-fixed-variant: #232325;
+  --color-secondary: #a1a1a6;
+  --color-surface-container-high: #232325;
+  --color-secondary-fixed: #ededed;
+  --color-outline-variant: #333336;
+  --color-surface-variant: #2c2c2f;
 
   --spacing-margin-mobile: 16px;
   --spacing-container-max: 1440px;
@@ -62,24 +72,24 @@
   --font-body-md: "Inter Variable", sans-serif;
   --font-body-sm: "Inter Variable", sans-serif;
 
-  --text-headline-lg: 32px;
-  --text-headline-lg--line-height: 40px;
+  --text-headline-lg: 28px;
+  --text-headline-lg--line-height: 32px;
   --text-headline-lg--letter-spacing: -0.02em;
-  --text-headline-lg--font-weight: 700;
+  --text-headline-lg--font-weight: 600;
 
   --text-headline-md: 20px;
   --text-headline-md--line-height: 28px;
-  --text-headline-md--letter-spacing: -0.01em;
+  --text-headline-md--letter-spacing: 0em;
   --text-headline-md--font-weight: 600;
 
-  --text-code-sm: 11px;
-  --text-code-sm--line-height: 14px;
-  --text-code-sm--letter-spacing: 0.02em;
+  --text-code-sm: 12px;
+  --text-code-sm--line-height: 16px;
+  --text-code-sm--letter-spacing: 0em;
   --text-code-sm--font-weight: 400;
 
-  --text-code-label: 13px;
+  --text-code-label: 12px;
   --text-code-label--line-height: 16px;
-  --text-code-label--letter-spacing: 0.05em;
+  --text-code-label--letter-spacing: 0em;
   --text-code-label--font-weight: 500;
 
   --text-body-md: 16px;
@@ -97,31 +107,26 @@
   body {
     @apply bg-background text-on-surface font-body-md overflow-hidden;
   }
+  :focus-visible {
+    outline: 2px solid var(--color-primary-fixed-dim);
+    outline-offset: 2px;
+  }
   ::selection {
     @apply bg-primary-fixed-dim/30;
   }
 }
 
 @layer utilities {
-    @keyframes pulse-neon {
-        0%, 100% { opacity: 1; }
-        50% { opacity: 0.5; }
-    }
-    .neon-glow { filter: drop-shadow(0 0 4px #00dbe9); }
-    .neon-pulse { animation: pulse-neon 2s cubic-bezier(0.4, 0, 0.6, 1) infinite; }
     @media (prefers-reduced-motion: reduce) {
-        .neon-pulse, .animate-pulse { animation: none; }
+        .animate-pulse { animation: none; }
     }
-    .glass-card {
-        background: rgba(26, 26, 26, 0.6);
-        backdrop-filter: blur(20px);
-        border: 0.5px solid rgba(255, 255, 255, 0.1);
+    .card {
+        background: var(--color-surface-container);
+        border: 1px solid rgb(255 255 255 / 0.08);
     }
     .terminal-scroll::-webkit-scrollbar { width: 4px; }
     .terminal-scroll::-webkit-scrollbar-track { background: transparent; }
-    .terminal-scroll::-webkit-scrollbar-thumb { background: #3b494b; border-radius: 10px; }
-    .glow-blue { box-shadow: 0 0 20px -5px rgba(0, 219, 233, 0.2); }
-    .glow-purple { box-shadow: 0 0 20px -5px rgba(207, 92, 255, 0.2); }
+    .terminal-scroll::-webkit-scrollbar-thumb { background: var(--color-outline-variant); border-radius: 10px; }
 }
 
 .hide-scrollbar {

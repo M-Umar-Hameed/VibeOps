@@ -62,13 +62,13 @@ export function ActorsCard() {
   }
 
   return (
-    <div className="glass-card rounded-xl overflow-clip border border-white/10 flex flex-col group hover:border-primary/30 transition-all duration-300">
+    <div className="card rounded-xl overflow-clip border border-white/10 flex flex-col group hover:border-primary/30 transition-colors duration-300">
       <div className="p-6 border-b border-white/5 bg-surface-container/30 flex items-center gap-4">
         <div className="w-10 h-10 bg-primary/20 rounded-full flex items-center justify-center">
           <span className="material-symbols-outlined text-primary">badge</span>
         </div>
         <div>
-          <h3 className="font-headline-sm text-on-surface font-bold">Actors</h3>
+          <h3 className="font-headline-md text-on-surface font-semibold">Actors</h3>
           <p className="text-xs text-on-surface-variant">Identities and API keys. Every human and AI agent acts under an actor: its key authenticates REST/MCP calls, every ticket change is attributed to it in the audit trail, and its role (admin/member) gates powerful actions. Mint one key per agent; revoke any key to cut that agent off. Applies to ALL projects. These are VibeOps API keys for agents/humans calling VibeOps itself — not AI provider accounts. To connect an AI CLI (Claude, Codex, Antigravity, etc.), see Settings &gt; AI Models &gt; AI Accounts.</p>
         </div>
       </div>
@@ -98,7 +98,7 @@ export function ActorsCard() {
                   <button
                     type="button"
                     onClick={() => onRevoke(a.id)}
-                    className="text-xs px-2 py-1 rounded bg-error-container/20 hover:bg-error-container/40 text-error font-medium transition-all"
+                    className="text-xs px-2 py-1 rounded bg-error-container/20 hover:bg-error-container/40 text-error font-medium transition-colors"
                   >
                     {confirmingId === a.id ? "Confirm revoke?" : "Revoke"}
                   </button>
@@ -122,7 +122,7 @@ export function ActorsCard() {
             />
             <button
               type="submit"
-              className="px-4 py-2 rounded bg-white/5 hover:bg-primary hover:text-on-primary text-on-surface text-sm font-medium transition-all disabled:opacity-50"
+              className="px-4 py-2 rounded bg-white/5 hover:bg-primary hover:text-on-primary text-on-surface text-sm font-medium transition-colors disabled:opacity-50"
               disabled={creating}
             >
               {creating ? "Creating..." : "Create"}
@@ -144,9 +144,9 @@ export function ActorsCard() {
               <button
                 type="button"
                 onClick={copyKey}
-                className="px-4 py-2 rounded bg-white/5 hover:bg-primary hover:text-on-primary text-on-surface text-sm font-medium transition-all flex items-center gap-2"
+                className="px-4 py-2 rounded bg-white/5 hover:bg-primary hover:text-on-primary text-on-surface text-sm font-medium transition-colors flex items-center gap-2"
               >
-                <span className="material-symbols-outlined text-[16px]">{copied ? "check" : "content_copy"}</span>
+                <span className="material-symbols-outlined text-base">{copied ? "check" : "content_copy"}</span>
                 {copied ? "Copied" : "Copy"}
               </button>
             </div>

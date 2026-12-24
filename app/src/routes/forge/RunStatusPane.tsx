@@ -53,9 +53,9 @@ export const RunStatusPane = memo(function RunStatusPane({
   return (
     <>
       {showRunStatus && (
-        <div className="glass-card rounded-xl border border-white/10 overflow-hidden flex flex-col">
+        <div className="card rounded-xl border border-white/10 overflow-hidden flex flex-col">
           <div className="p-3 bg-surface-container/50 border-b border-white/5 flex items-center justify-between">
-            <span className="font-code-sm text-xs text-on-surface-variant uppercase tracking-widest">Run status</span>
+            <span className="font-code-sm text-xs text-on-surface-variant ">Run status</span>
             {activeRunId && <span className="w-2 h-2 rounded-full bg-secondary animate-pulse" />}
           </div>
           <div className="p-4 space-y-3">
@@ -87,11 +87,11 @@ export const RunStatusPane = memo(function RunStatusPane({
               <div className="flex flex-wrap items-center gap-2" data-testid="run-checks">
                 <span className="text-on-surface-variant text-sm">Checks:</span>
                 {reviewChecksPending ? (
-                  <span className="text-on-surface-variant text-sm italic animate-pulse">running...</span>
+                  <span className="text-on-surface-variant text-sm animate-pulse">running...</span>
                 ) : checks.map((ck) => (
                   <span
                     key={ck.command}
-                    className={`px-2 py-0.5 rounded text-[11px] font-code-label uppercase ${ck.code === 0 ? "bg-green-500/20 text-green-400" : "bg-red-500/20 text-red-400"}`}
+                    className={`px-2 py-0.5 rounded text-xs font-code-label ${ck.code === 0 ? "bg-green-500/20 text-green-400" : "bg-red-500/20 text-red-400"}`}
                   >
                     {ck.command} {ck.code === 0 ? "pass" : "fail"}
                   </span>
@@ -101,12 +101,12 @@ export const RunStatusPane = memo(function RunStatusPane({
 
             {runStatus === "rejected" && rejectionReason && (
               <div className="text-sm text-on-surface font-medium" data-testid="run-reason">
-                <span className="font-bold text-error">Rejected: </span>{rejectionReason}
+                <span className="font-semibold text-error">Rejected: </span>{rejectionReason}
               </div>
             )}
             {runStatus === "failed" && failureReason && (
               <div className="text-sm text-on-surface font-medium" data-testid="run-reason">
-                <span className="font-bold text-error">Failed: </span>{failureReason}
+                <span className="font-semibold text-error">Failed: </span>{failureReason}
               </div>
             )}
             {fail && (
@@ -116,13 +116,13 @@ export const RunStatusPane = memo(function RunStatusPane({
             <button
               type="button"
               onClick={() => setShowDetails((s) => !s)}
-              className="text-xs uppercase tracking-widest text-on-surface-variant hover:text-on-surface cursor-pointer"
+              className="text-xs text-on-surface-variant hover:text-on-surface cursor-pointer"
             >
               {showDetails ? "Hide details" : "Show details"}
             </button>
             {showDetails && (
               outputUnavailable ? (
-                <div className="p-4 text-on-surface-variant italic text-sm">view previous run output unavailable after restart</div>
+                <div className="p-4 text-on-surface-variant text-sm">view previous run output unavailable after restart</div>
               ) : (
                 <OutputPane chunks={runChunks} />
               )
@@ -132,19 +132,19 @@ export const RunStatusPane = memo(function RunStatusPane({
       )}
 
       {showSandboxActivity && sandboxActivity && (
-        <div className="glass-card rounded-xl border border-white/10 p-6 flex flex-col gap-4">
+        <div className="card rounded-xl border border-white/10 p-6 flex flex-col gap-4">
           <div className="flex items-center justify-between border-b border-white/5 pb-2">
-            <h3 className="font-headline-sm text-on-surface font-bold">Sandbox activity</h3>
+            <h3 className="font-headline-md text-on-surface font-semibold">Sandbox activity</h3>
             <div className="flex items-center gap-2">
               <span className="text-xs font-code-sm">
                 <span className="text-green-400">+{sandboxActivity.totalAdditions ?? 0}</span>{" "}
                 <span className="text-red-400">-{sandboxActivity.totalDeletions ?? 0}</span>
               </span>
-              <span className="px-2 py-1 bg-surface-container border border-white/10 rounded text-[11px] font-code-label text-on-surface-variant uppercase">{sandboxActivity.stage}</span>
+              <span className="px-2 py-1 bg-surface-container border border-white/10 rounded text-xs font-code-label text-on-surface-variant ">{sandboxActivity.stage}</span>
             </div>
           </div>
           {(sandboxActivity.files ?? []).length === 0 ? (
-            <div className="text-sm text-on-surface-variant italic">
+            <div className="text-sm text-on-surface-variant ">
               {sandboxActivity.stage === "plan" ? "planning, no file changes expected" : "no file changes yet"}
             </div>
           ) : (

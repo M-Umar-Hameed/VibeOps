@@ -30,8 +30,8 @@ export function BrowserGrantsCard() {
   const remove = (o: string) => save.mutate(grants.filter((g) => g.origin !== o));
 
   return (
-    <div className="glass-card p-6 md:p-8 rounded-2xl border border-white/5">
-      <h4 className="text-sm font-bold text-on-surface mb-2 flex items-center gap-2">
+    <div className="card p-6 md:p-8 rounded-2xl border border-white/5">
+      <h4 className="text-sm font-semibold text-on-surface mb-2 flex items-center gap-2">
         <span className="material-symbols-outlined text-sm text-primary">lock_open</span>
         Browser act grants
       </h4>
@@ -56,7 +56,7 @@ export function BrowserGrantsCard() {
         </button>
       </div>
       {grants.length === 0 ? (
-        <p className="text-xs text-on-surface-variant/60 italic">No act grants yet.</p>
+        <p className="text-xs text-on-surface-variant/60 ">No act grants yet.</p>
       ) : (
         <ul className="flex flex-col gap-2">
           {grants.map((g) => (

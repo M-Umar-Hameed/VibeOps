@@ -88,7 +88,7 @@ export function LocalNodeTab({ rejected }: { rejected: boolean }) {
 
       <div className="sticky top-0 z-10 bg-background py-3 flex gap-3">
         <button
-          className="flex-1 py-3 rounded-lg border border-white/10 font-medium text-sm text-on-surface hover:bg-surface-container-highest hover:border-white/20 transition-all flex items-center justify-center gap-2 disabled:opacity-50"
+          className="flex-1 py-3 rounded-lg border border-white/10 font-medium text-sm text-on-surface hover:bg-surface-container-highest hover:border-white/20 transition-colors flex items-center justify-center gap-2 disabled:opacity-50"
           onClick={test}
           disabled={testing}
         >
@@ -98,7 +98,7 @@ export function LocalNodeTab({ rejected }: { rejected: boolean }) {
           Test Link
         </button>
         <button
-          className="flex-1 py-3 rounded-lg bg-primary text-on-primary font-bold text-sm hover:brightness-110 active:scale-[0.98] transition-all flex items-center justify-center gap-2 shadow-[0_0_20px_rgba(0,219,233,0.3)] hover:shadow-[0_0_25px_rgba(0,219,233,0.5)] disabled:opacity-50"
+          className="flex-1 py-3 rounded-lg bg-primary text-on-primary font-semibold text-sm hover:brightness-110 active:scale-[0.98] transition-colors flex items-center justify-center gap-2 disabled:opacity-50"
           onClick={save}
           disabled={saving}
         >
@@ -108,25 +108,25 @@ export function LocalNodeTab({ rejected }: { rejected: boolean }) {
       </div>
 
       {rejected && (
-        <div className="bg-error-container/20 border border-error p-4 rounded-xl text-error text-sm font-code-sm mb-8 flex items-center gap-3 shadow-[0_0_15px_rgba(255,84,73,0.2)]">
+        <div className="bg-error-container/20 border border-error p-4 rounded-xl text-error text-sm font-code-sm mb-8 flex items-center gap-3 ">
           <span className="material-symbols-outlined">warning</span>
           API Key rejected — access denied. Check your credentials.
         </div>
       )}
 
       <div className="space-y-6">
-        <div className="glass-card p-6 md:p-8 rounded-2xl border border-white/5 relative overflow-hidden group hover:border-primary/30 transition-all duration-300">
+        <div className="card p-6 md:p-8 rounded-2xl border border-white/5 relative overflow-hidden group hover:border-primary/30 transition-colors duration-300">
           <div className="relative z-10 grid grid-cols-1 @3xl:grid-cols-2 gap-8">
             <div className="space-y-6">
               <div>
                 <label htmlFor="local-node-token" className="text-xs font-code-sm text-on-surface-variant/70 mb-2 block flex items-center gap-2">
-                  <span className="material-symbols-outlined text-[16px] text-primary">key</span>
+                  <span className="material-symbols-outlined text-base text-primary">key</span>
                   Security Token
                 </label>
                 <input
                   id="local-node-token"
                   type="password"
-                  className="w-full bg-surface-container-lowest/80 border border-white/10 rounded-lg px-4 py-3 text-sm text-on-surface focus:border-primary focus:ring-1 focus:ring-primary/50 outline-none transition-all shadow-inner font-code-sm"
+                  className="w-full bg-surface-container-lowest/80 border border-white/10 rounded-lg px-4 py-3 text-sm text-on-surface focus:border-primary focus:ring-1 focus:ring-primary/50 outline-none transition-colors shadow-inner font-code-sm"
                   placeholder="Paste your API key here..."
                   value={apiKey}
                   onChange={(e) => setApiKey(e.target.value)}
@@ -135,13 +135,13 @@ export function LocalNodeTab({ rejected }: { rejected: boolean }) {
 
               <div>
                 <label htmlFor="local-node-url" className="text-xs font-code-sm text-on-surface-variant/70 mb-2 block flex items-center gap-2">
-                  <span className="material-symbols-outlined text-[16px] text-secondary">terminal</span>
+                  <span className="material-symbols-outlined text-base text-secondary">terminal</span>
                   Node URL
                 </label>
                 <input
                   id="local-node-url"
                   type="text"
-                  className="w-full bg-surface-container-lowest/80 border border-white/10 rounded-lg px-4 py-3 text-sm text-on-surface focus:border-secondary focus:ring-1 focus:ring-secondary/50 outline-none transition-all shadow-inner font-code-sm"
+                  className="w-full bg-surface-container-lowest/80 border border-white/10 rounded-lg px-4 py-3 text-sm text-on-surface focus:border-secondary focus:ring-1 focus:ring-secondary/50 outline-none transition-colors shadow-inner font-code-sm"
                   placeholder={DEFAULT_BASE_URL}
                   value={baseUrl}
                   onChange={(e) => setBaseUrl(e.target.value)}
@@ -151,7 +151,7 @@ export function LocalNodeTab({ rejected }: { rejected: boolean }) {
 
             <div className="flex flex-col justify-between">
               <div className="bg-surface-container-highest/50 rounded-xl p-5 border border-white/5">
-                <h4 className="text-sm font-bold text-on-surface mb-2 flex items-center gap-2">
+                <h4 className="text-sm font-semibold text-on-surface mb-2 flex items-center gap-2">
                   <span className="material-symbols-outlined text-sm text-primary">help</span>
                   Need a key?
                 </h4>
@@ -162,13 +162,13 @@ export function LocalNodeTab({ rejected }: { rejected: boolean }) {
                      onClick={() => navigator.clipboard.writeText("npm run key")}>
                   <div className="absolute inset-0 bg-primary/10 translate-y-full group-hover/code:translate-y-0 transition-transform duration-300" />
                   <code className="text-xs font-code-sm text-primary relative z-10">npm run key</code>
-                  <span className="material-symbols-outlined text-[14px] text-on-surface-variant group-hover/code:text-primary relative z-10 transition-colors">content_copy</span>
+                  <span className="material-symbols-outlined text-sm text-on-surface-variant group-hover/code:text-primary relative z-10 transition-colors">content_copy</span>
                 </div>
               </div>
 
               <div className="flex flex-col gap-3 mt-6">
                 <button
-                  className="w-full py-3 rounded-lg border border-white/10 font-medium text-sm text-on-surface hover:bg-surface-container-highest hover:border-white/20 transition-all flex items-center justify-center gap-2 disabled:opacity-50"
+                  className="w-full py-3 rounded-lg border border-white/10 font-medium text-sm text-on-surface hover:bg-surface-container-highest hover:border-white/20 transition-colors flex items-center justify-center gap-2 disabled:opacity-50"
                   onClick={detect}
                   disabled={testing}
                 >
@@ -193,8 +193,8 @@ export function LocalNodeTab({ rejected }: { rejected: boolean }) {
           </div>
         </div>
 
-        <div className="glass-card p-6 md:p-8 rounded-2xl border border-white/5">
-          <h4 className="text-sm font-bold text-on-surface mb-2 flex items-center gap-2">
+        <div className="card p-6 md:p-8 rounded-2xl border border-white/5">
+          <h4 className="text-sm font-semibold text-on-surface mb-2 flex items-center gap-2">
             <span className="material-symbols-outlined text-sm text-primary">extension</span>
             Browser extension
           </h4>
@@ -204,10 +204,10 @@ export function LocalNodeTab({ rejected }: { rejected: boolean }) {
             toolbar button, and paste the key.
           </p>
           <button
-            className="py-2 px-4 rounded-lg border border-white/10 font-medium text-sm text-on-surface hover:bg-surface-container-highest hover:border-white/20 transition-all flex items-center gap-2 disabled:opacity-50"
+            className="py-2 px-4 rounded-lg border border-white/10 font-medium text-sm text-on-surface hover:bg-surface-container-highest hover:border-white/20 transition-colors flex items-center gap-2 disabled:opacity-50"
             onClick={copyExtensionKey}
           >
-            <span className="material-symbols-outlined text-[16px]">{keyCopied ? "check" : "content_copy"}</span>
+            <span className="material-symbols-outlined text-base">{keyCopied ? "check" : "content_copy"}</span>
             {keyCopied ? "Copied" : "Copy key for the extension"}
           </button>
           {keyError && <div className="text-xs text-error font-code-sm mt-2">{keyError}</div>}

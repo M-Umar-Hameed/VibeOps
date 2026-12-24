@@ -16,18 +16,18 @@ export function AuditTimeline({ events, actorName }: { events: Event[] | undefin
                   <p key={k}>{k}: {String(v.from)} {"->"} {String(v.to)}</p>
                 ))}
               </div>
-              <p className="text-on-surface-variant text-[11px] mt-1 font-code-sm opacity-60">
+              <p className="text-on-surface-variant text-xs mt-1 font-code-sm opacity-60">
                 By {actorName(event.actorId)}
               </p>
             </div>
-            <span className="font-code-sm text-[11px] opacity-40 shrink-0">
+            <span className="font-code-sm text-xs opacity-40 shrink-0">
               {new Date(event.at).toLocaleString()}
             </span>
           </div>
         </div>
       ))}
       {(!events || events.length === 0) && (
-        <p className="pl-8 text-on-surface-variant text-xs opacity-50 italic">No history available</p>
+        <p className="pl-8 text-on-surface-variant text-xs opacity-50 ">No history available</p>
       )}
     </div>
   );

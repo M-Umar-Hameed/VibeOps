@@ -126,7 +126,7 @@ export function WorkOrderComposer({ createTicket, launchPipeline, onCreated, sub
         <button
           onClick={runIt}
           disabled={creating || submitDisabled || !text.trim()}
-          className="flex-1 px-3 py-2 rounded bg-primary hover:brightness-110 text-on-primary text-xs font-bold uppercase tracking-widest transition-all disabled:opacity-50 cursor-pointer"
+          className="flex-1 px-3 py-2 rounded bg-primary hover:brightness-110 text-on-primary text-xs font-semibold transition-colors disabled:opacity-50 cursor-pointer"
         >
           Run it
         </button>
@@ -161,7 +161,7 @@ export function WorkOrderComposer({ createTicket, launchPipeline, onCreated, sub
               <img src={a.previewUrl} alt={a.name} className="w-12 h-12 object-cover rounded border border-white/10" />
               <button
                 onClick={() => removeAttachment(a.id)}
-                className="absolute -top-1 -right-1 w-4 h-4 rounded-full bg-error text-white text-[10px] leading-none flex items-center justify-center cursor-pointer"
+                className="absolute -top-1 -right-1 w-4 h-4 rounded-full bg-error text-white text-xs leading-none flex items-center justify-center cursor-pointer"
                 aria-label={`Remove ${a.name}`}
               >×</button>
             </div>

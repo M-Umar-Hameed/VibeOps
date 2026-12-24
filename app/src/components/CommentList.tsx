@@ -7,10 +7,10 @@ export function CommentList({ items, actorName }: { items: Comment[] | undefined
       {items?.map(c => (
         <div key={c.id} className="flex gap-4">
           <Avatar actorId={c.authorId} size="lg" />
-          <div className="flex-1 min-w-0 glass-card p-4 rounded-xl space-y-2">
+          <div className="flex-1 min-w-0 card p-4 rounded-xl space-y-2">
             <div className="flex justify-between items-center gap-4">
-              <span className="font-body-sm font-bold text-primary">{actorName(c.authorId)}</span>
-              <span className="font-code-sm text-[11px] opacity-40 shrink-0">
+              <span className="font-body-sm font-semibold text-primary">{actorName(c.authorId)}</span>
+              <span className="font-code-sm text-xs opacity-40 shrink-0">
                 {new Date(c.createdAt).toLocaleString()}
               </span>
             </div>
@@ -19,7 +19,7 @@ export function CommentList({ items, actorName }: { items: Comment[] | undefined
         </div>
       ))}
       {(!items || items.length === 0) && (
-        <p className="text-on-surface-variant text-xs opacity-50 italic text-center py-4">No comments yet</p>
+        <p className="text-on-surface-variant text-xs opacity-50 text-center py-4">No comments yet</p>
       )}
     </div>
   );

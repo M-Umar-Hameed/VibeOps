@@ -59,15 +59,15 @@ export function TopBar() {
   };
 
   return (
-    <header className="h-16 flex justify-between items-center px-4 md:px-margin-desktop bg-background/80 backdrop-blur-md border-b border-outline-variant z-40 relative">
+    <header className="h-16 flex justify-between items-center px-4 md:px-margin-desktop bg-background/80 border-b border-outline-variant z-40 relative">
       <div className="flex items-center gap-2 md:gap-4 relative" ref={containerRef}>
         {activeProject && (
           <div className="hidden sm:flex items-center gap-1.5 px-3 py-1 bg-surface-container/50 border border-white/10 rounded-full text-on-surface-variant font-code-sm text-xs">
-            <span className="material-symbols-outlined text-[14px]">folder</span>
+            <span className="material-symbols-outlined text-sm">folder</span>
             <span className="truncate max-w-[150px]">{activeProject.name}</span>
           </div>
         )}
-        <div className="hidden sm:flex items-center gap-4 bg-surface-container-low px-4 py-1.5 rounded-lg border border-white/5 focus-within:ring-1 focus-within:ring-primary-container transition-all">
+        <div className="hidden sm:flex items-center gap-4 bg-surface-container-low px-4 py-1.5 rounded-lg border border-white/5 focus-within:ring-1 focus-within:ring-primary-container transition-colors">
           <span className="material-symbols-outlined text-on-surface-variant text-sm">search</span>
           <input 
             ref={searchInputRef}
@@ -83,18 +83,18 @@ export function TopBar() {
               if (q) setIsOpen(true);
             }}
           />
-          <span className="text-[11px] text-on-surface-variant/40 px-1.5 py-0.5 border border-white/10 rounded uppercase font-code-sm">Ctrl K</span>
+          <span className="text-xs text-on-surface-variant/40 px-1.5 py-0.5 border border-white/10 rounded font-code-sm">Ctrl K</span>
         </div>
 
         {isOpen && q && (
-          <div className="absolute top-full left-0 mt-2 w-[400px] glass-card bg-surface-container-high/95 backdrop-blur-xl border border-white/10 rounded-lg shadow-2xl overflow-hidden z-50 flex flex-col glow-blue">
-            <div className="px-4 py-2 text-xs font-code-label text-on-surface-variant/60 uppercase tracking-widest border-b border-white/5">
+          <div className="absolute top-full left-0 mt-2 w-[400px] card bg-surface-container-high/95 border border-white/10 rounded-lg shadow-2xl overflow-hidden z-50 flex flex-col ">
+            <div className="px-4 py-2 text-xs font-code-label text-on-surface-variant/60 border-b border-white/5">
               Search Results
             </div>
             
             <div className="max-h-[300px] overflow-y-auto">
               {searchQ.isLoading && (
-                <div className="p-4 text-center text-primary-fixed-dim neon-pulse font-code-sm text-xs">
+                <div className="p-4 text-center text-primary-fixed-dim font-code-sm text-xs">
                   Searching vectors...
                 </div>
               )}

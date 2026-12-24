@@ -378,7 +378,7 @@ export function ChatScreen() {
           <>
             {/* Header */}
             <div className="p-4 border-b border-white/10 flex items-center justify-between">
-              <h2 className="font-headline-sm text-on-surface">
+              <h2 className="font-headline-md text-on-surface">
                 {detail?.session?.title || "Chat"}
               </h2>
               <select
@@ -517,7 +517,7 @@ export function ChatScreen() {
                       <img src={a.previewUrl} alt={a.name} className="w-12 h-12 object-cover rounded border border-white/10" />
                       <button
                         onClick={() => removeAttachment(a.id)}
-                        className="absolute -top-1 -right-1 w-4 h-4 rounded-full bg-error text-white text-[10px] leading-none flex items-center justify-center cursor-pointer"
+                        className="absolute -top-1 -right-1 w-4 h-4 rounded-full bg-error text-white text-xs leading-none flex items-center justify-center cursor-pointer"
                         aria-label={`Remove ${a.name}`}
                       >×</button>
                     </div>

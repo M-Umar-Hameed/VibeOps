@@ -20,13 +20,13 @@ export function IntegrationsTab() {
         </div>
 
         <div className="grid grid-cols-1 @3xl:grid-cols-2 gap-6 max-w-5xl">
-          <div className="glass-card rounded-xl overflow-hidden border border-white/10 flex flex-col group hover:border-primary/30 transition-all duration-300">
+          <div className="card rounded-xl overflow-hidden border border-white/10 flex flex-col group hover:border-primary/30 transition-colors duration-300">
             <div className="p-6 border-b border-white/5 bg-surface-container/30 flex items-center gap-4">
               <div className="w-10 h-10 bg-primary/20 rounded-full flex items-center justify-center">
                 <span className="material-symbols-outlined text-primary">folder</span>
               </div>
               <div>
-                <h3 className="font-headline-sm text-on-surface font-bold">Workspace</h3>
+                <h3 className="font-headline-md text-on-surface font-semibold">Workspace</h3>
                 <p className="text-xs text-on-surface-variant">Local repository</p>
               </div>
             </div>

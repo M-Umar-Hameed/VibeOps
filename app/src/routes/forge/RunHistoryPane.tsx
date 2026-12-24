@@ -34,11 +34,11 @@ function RunContext({ runId }: { runId: string }) {
         <div className="pt-2 pl-5">
           {context.isPending && <p role="status" className="text-xs text-on-surface-variant/70">Loading...</p>}
           {context.isError && <p className="text-error text-xs">{context.error.message}</p>}
-          {context.data && docs.length === 0 && <p className="italic text-xs text-on-surface-variant/70">None recorded</p>}
+          {context.data && docs.length === 0 && <p className=" text-xs text-on-surface-variant/70">None recorded</p>}
           <ul className="space-y-1">
             {docs.map((h) => (
               <li key={`${h.kind}:${h.ref}`} title={h.ref} className="flex items-center gap-3 text-xs">
-                <span className="w-16 font-code-label text-[11px] uppercase text-on-surface-variant">{h.kind}</span>
+                <span className="w-16 font-code-label text-xs text-on-surface-variant">{h.kind}</span>
                 <span className="flex-1 min-w-0 truncate text-on-surface">{sourceName(h.kind, h.ref, h.title ?? null, "")}</span>
                 <span className="font-code-sm text-on-surface-variant/70">{matchText(h)}</span>
               </li>
@@ -117,8 +117,8 @@ export function RunHistoryPane({
 
   return (
     <>
-      <div className="glass-card rounded-xl border border-white/10 p-6 flex flex-col gap-4">
-        <h3 className="font-headline-sm text-on-surface font-bold border-b border-white/5 pb-2">Run History</h3>
+      <div className="card rounded-xl border border-white/10 p-6 flex flex-col gap-4">
+        <h3 className="font-headline-md text-on-surface font-semibold border-b border-white/5 pb-2">Run History</h3>
         <div className="space-y-2">
           {ticketRuns.map(run => (
             <div
@@ -137,11 +137,11 @@ export function RunHistoryPane({
               <div className="flex flex-col gap-1">
                 <div className="flex items-center gap-2">
                   <span className="font-code-sm text-sm text-on-surface">Run {run.id.substring(0, 8)}</span>
-                  <span className={`px-2 py-0.5 rounded text-[11px] font-code-label uppercase ${run.status === 'passed' ? 'bg-green-500/20 text-green-400' : run.status === 'failed' || run.status === 'rejected' ? 'bg-red-500/20 text-red-400' : 'bg-surface-container text-on-surface-variant'}`}>
+                  <span className={`px-2 py-0.5 rounded text-xs font-code-label ${run.status === 'passed' ? 'bg-green-500/20 text-green-400' : run.status === 'failed' || run.status === 'rejected' ? 'bg-red-500/20 text-red-400' : 'bg-surface-container text-on-surface-variant'}`}>
                     {run.status}
                   </span>
                   {run.effort && (
-                    <span data-testid={`run-effort-${run.id}`} className="px-2 py-0.5 rounded text-[11px] font-code-label uppercase border border-white/10 bg-surface-container text-on-surface-variant">
+                    <span data-testid={`run-effort-${run.id}`} className="px-2 py-0.5 rounded text-xs font-code-label border border-white/10 bg-surface-container text-on-surface-variant">
                       {run.effort}
                     </span>
                   )}
@@ -160,11 +160,11 @@ export function RunHistoryPane({
                   Plan: {run.agents?.plan || 'auto'} | Work: {run.agents?.work || 'auto'} | Review: {run.agents?.review || 'auto'}
                 </span>
                 {run.modelVerified === false ? (
-                  <span className="px-2 py-0.5 border border-amber-500/30 bg-amber-500/10 text-amber-500 text-[11px] rounded font-code-label uppercase" title="Executed model did not match requested tier">
+                  <span className="px-2 py-0.5 border border-amber-500/30 bg-amber-500/10 text-amber-500 text-xs rounded font-code-label " title="Executed model did not match requested tier">
                     Mismatch
                   </span>
                 ) : run.modelVerified === true ? (
-                  <span className="px-2 py-0.5 border border-green-500/30 bg-green-500/10 text-green-400 text-[11px] rounded font-code-label uppercase">
+                  <span className="px-2 py-0.5 border border-green-500/30 bg-green-500/10 text-green-400 text-xs rounded font-code-label ">
                     Verified
                   </span>
                 ) : null}

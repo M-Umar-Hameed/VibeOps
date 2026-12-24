@@ -91,7 +91,7 @@ function parseCheckResult(raw: unknown): LocalCheckResult | null {
 function StatusPill({ ok }: { ok: boolean }) {
   return (
     <span
-      className={`text-[11px] font-code-label uppercase px-1.5 rounded ${
+      className={`text-xs font-code-label  px-1.5 rounded ${
         ok ? "bg-green-500/20 text-green-400" : "bg-red-500/20 text-red-400"
       }`}
     >
@@ -204,9 +204,9 @@ export function LocalModelsCard() {
   const checking = checkMutation.isPending ? checkMutation.variables : null;
 
   return (
-    <div className="glass-card rounded-xl border border-white/10 p-6 flex flex-col gap-4">
+    <div className="card rounded-xl border border-white/10 p-6 flex flex-col gap-4">
       <div>
-        <h3 className="font-headline-sm text-on-surface font-bold flex items-center gap-2">
+        <h3 className="font-headline-md text-on-surface font-semibold flex items-center gap-2">
           <span className="material-symbols-outlined text-primary text-xl">memory</span>
           Local models
         </h3>
@@ -218,7 +218,7 @@ export function LocalModelsCard() {
       <div role="group" aria-label="Add model file" className="p-3 rounded border border-white/5 space-y-3">
         <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
           <div className="flex flex-col gap-1 md:col-span-2">
-            <label htmlFor="engine-lane-path" className="font-code-label text-code-label uppercase tracking-widest text-on-surface-variant">
+            <label htmlFor="engine-lane-path" className="font-code-label text-code-label text-on-surface-variant">
               Model file (.gguf path)
             </label>
             <input
@@ -234,7 +234,7 @@ export function LocalModelsCard() {
             />
           </div>
           <div className="flex flex-col gap-1">
-            <label htmlFor="engine-lane-name" className="font-code-label text-code-label uppercase tracking-widest text-on-surface-variant">
+            <label htmlFor="engine-lane-name" className="font-code-label text-code-label text-on-surface-variant">
               Lane name
             </label>
             <input
@@ -249,7 +249,7 @@ export function LocalModelsCard() {
             />
           </div>
           <div className="flex flex-col gap-1">
-            <label htmlFor="engine-lane-idle" className="font-code-label text-code-label uppercase tracking-widest text-on-surface-variant">
+            <label htmlFor="engine-lane-idle" className="font-code-label text-code-label text-on-surface-variant">
               Unload after idle (minutes)
             </label>
             <input
@@ -269,7 +269,7 @@ export function LocalModelsCard() {
             onClick={handleEngineSubmit}
             disabled={!canSubmitEngine}
             title={engineDisabledTitle}
-            className="px-3 py-1.5 text-xs rounded bg-primary-fixed-dim text-on-primary-fixed font-bold disabled:opacity-50 disabled:cursor-not-allowed"
+            className="px-3 py-1.5 text-xs rounded bg-primary-fixed-dim text-on-primary-fixed font-semibold disabled:opacity-50 disabled:cursor-not-allowed"
           >
             Add model file
           </button>
@@ -282,7 +282,7 @@ export function LocalModelsCard() {
       <div role="group" aria-label="Add server" className="p-3 rounded border border-white/5 space-y-3">
         <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
           <div className="flex flex-col gap-1">
-            <label htmlFor="local-lane-name" className="font-code-label text-code-label uppercase tracking-widest text-on-surface-variant">
+            <label htmlFor="local-lane-name" className="font-code-label text-code-label text-on-surface-variant">
               Lane name
             </label>
             <input
@@ -294,7 +294,7 @@ export function LocalModelsCard() {
             />
           </div>
           <div className="flex flex-col gap-1">
-            <label htmlFor="local-lane-url" className="font-code-label text-code-label uppercase tracking-widest text-on-surface-variant">
+            <label htmlFor="local-lane-url" className="font-code-label text-code-label text-on-surface-variant">
               Server URL
             </label>
             <input
@@ -306,7 +306,7 @@ export function LocalModelsCard() {
             />
           </div>
           <div className="flex flex-col gap-1">
-            <label htmlFor="local-lane-model" className="font-code-label text-code-label uppercase tracking-widest text-on-surface-variant">
+            <label htmlFor="local-lane-model" className="font-code-label text-code-label text-on-surface-variant">
               Model name
             </label>
             <input
@@ -318,7 +318,7 @@ export function LocalModelsCard() {
             />
           </div>
           <div className="flex flex-col gap-1">
-            <label htmlFor="local-lane-ctx" className="font-code-label text-code-label uppercase tracking-widest text-on-surface-variant">
+            <label htmlFor="local-lane-ctx" className="font-code-label text-code-label text-on-surface-variant">
               Context size (optional)
             </label>
             <input
@@ -338,7 +338,7 @@ export function LocalModelsCard() {
             onClick={handleSubmit}
             disabled={!canSubmit}
             title={submitDisabledTitle}
-            className="px-3 py-1.5 text-xs rounded bg-primary-fixed-dim text-on-primary-fixed font-bold disabled:opacity-50 disabled:cursor-not-allowed"
+            className="px-3 py-1.5 text-xs rounded bg-primary-fixed-dim text-on-primary-fixed font-semibold disabled:opacity-50 disabled:cursor-not-allowed"
           >
             Add and check
           </button>
@@ -352,7 +352,7 @@ export function LocalModelsCard() {
 
       <div className="space-y-2">
         {localLanes.length === 0 && !error && (
-          <div className="text-sm text-on-surface-variant italic">None</div>
+          <div className="text-sm text-on-surface-variant ">None</div>
         )}
         {localLanes.map((lane) => (
           <LaneRow
@@ -481,7 +481,7 @@ function LaneRow({
   return (
     <div className="p-3 rounded border border-white/5 space-y-2">
       <div className="flex items-center gap-2 flex-wrap">
-        <span className="font-code-sm text-sm font-bold text-on-surface">{lane.name}</span>
+        <span className="font-code-sm text-sm font-semibold text-on-surface">{lane.name}</span>
         {modelName && <span className="text-xs text-on-surface-variant">{modelName}</span>}
         {lane.baseUrl && (
           <span className="font-code-sm text-xs text-on-surface-variant">{lane.baseUrl}</span>
@@ -498,7 +498,7 @@ function LaneRow({
                 className={btnClass}
               >
                 {startMutation.isPending && (
-                  <span className="material-symbols-outlined text-[14px] animate-spin">
+                  <span className="material-symbols-outlined text-sm animate-spin">
                     progress_activity
                   </span>
                 )}
@@ -525,7 +525,7 @@ function LaneRow({
             className={btnClass}
           >
             {isChecking && (
-              <span className="material-symbols-outlined text-[14px] animate-spin">
+              <span className="material-symbols-outlined text-sm animate-spin">
                 progress_activity
               </span>
             )}
@@ -645,7 +645,7 @@ function LaneRow({
           ))}
         </div>
       ) : (
-        <div className="text-xs text-on-surface-variant italic">Not checked yet</div>
+        <div className="text-xs text-on-surface-variant ">Not checked yet</div>
       )}
     </div>
   );

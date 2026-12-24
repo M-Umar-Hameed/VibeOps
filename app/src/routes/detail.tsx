@@ -86,7 +86,7 @@ export function DetailScreen({ id }: { id: string }) {
     }
   };
 
-  if (tq.isLoading) return <div className="p-8 text-primary-fixed-dim neon-pulse font-code-sm">Loading ticket data...</div>;
+  if (tq.isLoading) return <div className="p-8 text-primary-fixed-dim font-code-sm">Loading ticket data...</div>;
   if (tq.isError && !tq.data) return <div className="p-8 text-error font-code-sm" role="alert">{tq.error instanceof NotFoundError ? "Ticket not found" : "Failed to load ticket"}</div>;
   const t = tq.data!;
 
@@ -100,20 +100,20 @@ export function DetailScreen({ id }: { id: string }) {
         {/* Header Section */}
         <section className="space-y-4">
           <div className="flex flex-wrap items-center justify-between gap-4">
-            <span className="font-code-label text-primary-fixed-dim tracking-widest">#{t.id.substring(0,8)}</span>
+            <span className="font-code-label text-primary-fixed-dim ">#{t.id.substring(0,8)}</span>
             <div className="flex gap-2 items-center">
               {t.requiresVerification && (
-                <span className="px-2 py-0.5 rounded border font-code-sm text-[11px] uppercase tracking-wider border-orange-500/30 bg-orange-500/10 text-orange-500">
+                <span className="px-2 py-0.5 rounded border font-code-sm text-xs border-orange-500/30 bg-orange-500/10 text-orange-500">
                   Verification Required
                 </span>
               )}
-              <a href="https://notebooklm.google.com/" target="_blank" rel="noreferrer" className="text-primary-fixed-dim hover:underline font-code-sm text-[11px] uppercase tracking-wider">
+              <a href="https://notebooklm.google.com/" target="_blank" rel="noreferrer" className="text-primary-fixed-dim hover:underline font-code-sm text-xs ">
                 Open NotebookLM
               </a>
               <button
                 type="button"
                 onClick={handleExport}
-                className="px-2 py-0.5 rounded font-code-sm text-[11px] uppercase tracking-wider bg-primary/20 text-primary hover:bg-primary/30 border border-primary/30 cursor-pointer transition-colors"
+                className="px-2 py-0.5 rounded font-code-sm text-xs bg-primary/20 text-primary hover:bg-primary/30 border border-primary/30 cursor-pointer transition-colors"
               >
                 Export brief
               </button>
@@ -122,16 +122,16 @@ export function DetailScreen({ id }: { id: string }) {
                   type="button"
                   onClick={() => verifyTicket.mutate()}
                   disabled={verifyTicket.isPending}
-                  className="px-2 py-0.5 rounded font-code-sm text-[11px] uppercase tracking-wider bg-primary/20 text-primary hover:bg-primary/30 border border-primary/30 cursor-pointer disabled:opacity-50"
+                  className="px-2 py-0.5 rounded font-code-sm text-xs bg-primary/20 text-primary hover:bg-primary/30 border border-primary/30 cursor-pointer disabled:opacity-50"
                 >
                   Record verification
                 </button>
               )}
-              <span className={`px-2 py-0.5 rounded border font-code-sm text-[11px] uppercase tracking-wider ${t.priority === 'high' ? 'border-error/30 bg-error/10 text-error shadow-[0_0_8px_rgba(255,180,171,0.2)]' : 'border-secondary/30 bg-secondary/10 text-secondary'}`}>
+              <span className={`px-2 py-0.5 rounded border font-code-sm text-xs ${t.priority === 'high' ? 'border-error/30 bg-error/10 text-error shadow-[0_0_8px_rgba(255,180,171,0.2)]' : 'border-secondary/30 bg-secondary/10 text-secondary'}`}>
                 {t.priority}
               </span>
               <select 
-                className="bg-transparent text-primary-fixed-dim text-xs font-code-label uppercase outline-none focus-visible:ring-1 focus-visible:ring-primary-fixed-dim cursor-pointer hover:bg-white/5 rounded px-2 py-1 disabled:opacity-50 disabled:cursor-not-allowed"
+                className="bg-transparent text-primary-fixed-dim text-xs font-code-label outline-none focus-visible:ring-1 focus-visible:ring-primary-fixed-dim cursor-pointer hover:bg-white/5 rounded px-2 py-1 disabled:opacity-50 disabled:cursor-not-allowed"
                 aria-label="Status" value={status ?? t.status} 
                 // A second change before the first save lands would send the old version and 409 against itself.
                 disabled={save.isPending}
@@ -151,7 +151,7 @@ export function DetailScreen({ id }: { id: string }) {
               <Link
                 to="/forge"
                 onClick={() => localStorage.setItem(SELECTED_TICKET_KEY, id)}
-                className="px-2 py-0.5 rounded font-code-sm text-[11px] uppercase tracking-wider bg-primary/20 text-primary hover:bg-primary/30 border border-primary/30 cursor-pointer transition-colors"
+                className="px-2 py-0.5 rounded font-code-sm text-xs bg-primary/20 text-primary hover:bg-primary/30 border border-primary/30 cursor-pointer transition-colors"
               >
                 Open in Forge
               </Link>
@@ -167,14 +167,14 @@ export function DetailScreen({ id }: { id: string }) {
             <div className="flex items-center gap-2">
               <Avatar actorId={t.assigneeId} size="md" />
               <div className="flex flex-col ml-2">
-                <span className="font-code-sm text-[11px] text-on-surface-variant uppercase opacity-50">Assignee</span>
+                <span className="font-code-sm text-xs text-on-surface-variant opacity-50">Assignee</span>
                 <span className="font-body-sm text-on-surface">{t.assigneeId ? actorName(t.assigneeId) : "Unassigned"}</span>
               </div>
             </div>
             <div className="flex items-center gap-2">
               <span className="material-symbols-outlined text-on-surface-variant text-base">category</span>
               <div className="flex flex-col">
-                <span className="font-code-sm text-[11px] text-on-surface-variant uppercase opacity-50">Project</span>
+                <span className="font-code-sm text-xs text-on-surface-variant opacity-50">Project</span>
                 <span className="font-body-sm text-on-surface">{pq.data?.find((p) => p.id === t.projectId)?.name ?? t.projectId}</span>
               </div>
             </div>
@@ -207,7 +207,7 @@ export function DetailScreen({ id }: { id: string }) {
           <div className="relative">
             <textarea 
               aria-label="Comment" rows={1}
-              className={`w-full bg-surface-container-lowest border border-white/10 rounded-xl px-4 py-2.5 pr-36 text-sm text-on-surface focus:border-primary-fixed-dim focus:ring-1 focus:ring-primary-fixed-dim/30 outline-none transition-all resize-y ${comment ? "min-h-[100px]" : "min-h-[44px] focus:min-h-[100px]"}`}
+              className={`w-full bg-surface-container-lowest border border-white/10 rounded-xl px-4 py-2.5 pr-36 text-sm text-on-surface focus:border-primary-fixed-dim focus:ring-1 focus:ring-primary-fixed-dim/30 outline-none transition-colors resize-y ${comment ? "min-h-[100px]" : "min-h-[44px] focus:min-h-[100px]"}`}
               placeholder="Comment — reaches the next run's planner and worker"
               value={comment}
               onChange={(e) => setComment(e.target.value)}
@@ -215,7 +215,7 @@ export function DetailScreen({ id }: { id: string }) {
             {commentError && <p role="alert" className="text-error text-xs mt-1">{commentError}</p>}
             <div className="absolute bottom-1.5 right-1.5 flex gap-2">
               <button 
-                className="px-4 py-1.5 bg-primary text-on-primary font-bold text-sm rounded transition-transform active:scale-95 shadow-[0_0_15px_rgba(0,219,233,0.3)] disabled:opacity-50 disabled:cursor-not-allowed cursor-pointer"
+                className="px-4 py-1.5 bg-primary text-on-primary font-semibold text-sm rounded transition-transform active:scale-95 disabled:opacity-50 disabled:cursor-not-allowed cursor-pointer"
                 disabled={!comment.trim() || addComment.isPending}
                 onClick={() => addComment.mutate()}
               >
@@ -228,30 +228,30 @@ export function DetailScreen({ id }: { id: string }) {
 
       {/* Right Sidebar (Insights Panel) */}
       <aside className="col-span-1 lg:col-span-4 space-y-4 lg:space-y-gutter lg:sticky lg:top-0 lg:max-h-screen">
-        <div className="glass-card rounded-xl p-6 space-y-6">
+        <div className="card rounded-xl p-6 space-y-6">
           {/* System Health Snapshot Panel */}
-          <div className="glass-card rounded-xl p-4 space-y-4">
-            <p className="font-code-sm text-[11px] text-on-surface-variant uppercase opacity-50 flex items-center gap-2">
+          <div className="card rounded-xl p-4 space-y-4">
+            <p className="font-code-sm text-xs text-on-surface-variant opacity-50 flex items-center gap-2">
               <span className="material-symbols-outlined text-xs">storage</span>
               System Health Snapshot
             </p>
             <div className="space-y-3">
               <div className="space-y-1">
-                <div className="flex justify-between text-[11px] font-code-label">
+                <div className="flex justify-between text-xs font-code-label">
                   <span>CPU LOAD</span>
                   <span className="text-primary-fixed-dim">{metricsQ.data?.cpuLoad ?? "--"}%</span>
                 </div>
                 <div className="h-1 bg-white/5 rounded-full overflow-hidden">
-                  <div className="h-full bg-primary-fixed-dim transition-all duration-1000" style={{ width: `${metricsQ.data?.cpuLoad ?? 0}%` }}></div>
+                  <div className="h-full bg-primary-fixed-dim transition-colors duration-1000" style={{ width: `${metricsQ.data?.cpuLoad ?? 0}%` }}></div>
                 </div>
               </div>
               <div className="space-y-1">
-                <div className="flex justify-between text-[11px] font-code-label">
+                <div className="flex justify-between text-xs font-code-label">
                   <span>MEMORY</span>
                   <span className="text-secondary">{metricsQ.data?.memoryUsed ?? "--"}%</span>
                 </div>
                 <div className="h-1 bg-white/5 rounded-full overflow-hidden">
-                  <div className="h-full bg-secondary shadow-[0_0_8px_rgba(207,92,255,0.4)] transition-all duration-1000" style={{ width: `${metricsQ.data?.memoryUsed ?? 0}%` }}></div>
+                  <div className="h-full bg-secondary transition-colors duration-1000" style={{ width: `${metricsQ.data?.memoryUsed ?? 0}%` }}></div>
                 </div>
               </div>
             </div>

@@ -40,7 +40,7 @@ export function SandboxActions({
       <button
         type="button"
         onClick={onToggleViewDiff}
-        className="px-4 py-2 rounded bg-surface-container-highest hover:bg-white/10 text-on-surface text-sm transition-all cursor-pointer"
+        className="px-4 py-2 rounded bg-surface-container-highest hover:bg-white/10 text-on-surface text-sm transition-colors cursor-pointer"
       >
         {viewDiff ? "Hide diff" : "View diff"}
       </button>
@@ -57,7 +57,7 @@ export function SandboxActions({
                 ? "Needs a passing review — inspect the diff, then use Approve override"
                 : undefined
         }
-        className="px-4 py-2 rounded bg-green-500/20 hover:bg-green-500/40 text-green-400 text-sm font-bold uppercase transition-all disabled:opacity-50 cursor-pointer"
+        className="px-4 py-2 rounded bg-green-500/20 hover:bg-green-500/40 text-green-400 text-sm font-semibold transition-colors disabled:opacity-50 cursor-pointer"
       >
         Promote
       </button>
@@ -67,7 +67,7 @@ export function SandboxActions({
           onClick={onApprove}
           disabled={runActiveForTicket}
           title={runActiveForTicket ? "Pipeline run in progress for this ticket" : undefined}
-          className="px-4 py-2 rounded bg-amber-500/20 hover:bg-amber-500/40 text-amber-400 text-sm font-bold uppercase transition-all disabled:opacity-50 cursor-pointer"
+          className="px-4 py-2 rounded bg-amber-500/20 hover:bg-amber-500/40 text-amber-400 text-sm font-semibold transition-colors disabled:opacity-50 cursor-pointer"
         >
           {confirmApprove ? "Confirm approve?" : "Approve override"}
         </button>
@@ -78,7 +78,7 @@ export function SandboxActions({
           onClick={onOverrideGate}
           disabled={runActiveForTicket}
           title={runActiveForTicket ? "Pipeline run in progress for this ticket" : "Downgrade every mechanical gate block to a warning for this and all later runs"}
-          className="px-4 py-2 rounded bg-amber-500/20 hover:bg-amber-500/40 text-amber-400 text-sm font-bold uppercase transition-all disabled:opacity-50 cursor-pointer"
+          className="px-4 py-2 rounded bg-amber-500/20 hover:bg-amber-500/40 text-amber-400 text-sm font-semibold transition-colors disabled:opacity-50 cursor-pointer"
         >
           Override gate
         </button>
@@ -88,7 +88,7 @@ export function SandboxActions({
         onClick={onDiscard}
         disabled={runActiveForTicket || promoting}
         title={promoting ? "Merging the sandbox into the project repository" : runActiveForTicket ? "Pipeline run in progress for this ticket" : "Deletes the sandbox branch and its commits"}
-        className="px-4 py-2 rounded bg-error/20 hover:bg-error/40 text-error text-sm font-bold uppercase transition-all disabled:opacity-50 disabled:cursor-not-allowed cursor-pointer"
+        className="px-4 py-2 rounded bg-error/20 hover:bg-error/40 text-error text-sm font-semibold transition-colors disabled:opacity-50 disabled:cursor-not-allowed cursor-pointer"
       >
         {confirmDiscard ? "Confirm discard?" : "Discard"}
       </button>
@@ -98,7 +98,7 @@ export function SandboxActions({
           onClick={onRework}
           disabled={runActiveForTicket || isSubmitting}
           title={runActiveForTicket ? "Pipeline run in progress for this ticket" : "Rework the existing sandbox against the review findings"}
-          className="px-4 py-2 rounded bg-primary/20 hover:bg-primary/40 text-primary text-sm font-bold uppercase transition-all disabled:opacity-50 cursor-pointer"
+          className="px-4 py-2 rounded bg-primary/20 hover:bg-primary/40 text-primary text-sm font-semibold transition-colors disabled:opacity-50 cursor-pointer"
         >
           Continue
         </button>

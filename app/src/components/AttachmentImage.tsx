@@ -25,8 +25,8 @@ export function AttachmentImage({ file, alt }: { file: string; alt: string }) {
     };
   }, [file]);
 
-  if (error) return <span className="text-on-surface-variant text-xs italic">[image unavailable]</span>;
-  if (!url) return <span className="text-on-surface-variant text-xs italic">Loading image…</span>;
+  if (error) return <span className="text-on-surface-variant text-xs ">[image unavailable]</span>;
+  if (!url) return <span className="text-on-surface-variant text-xs ">Loading image…</span>;
 
   return (
     <img

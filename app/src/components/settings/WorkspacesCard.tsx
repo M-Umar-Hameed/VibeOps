@@ -144,7 +144,7 @@ export function ProjectWorkspaceRow({ project }: { project: Project }) {
               const dir = await pickFolder();
               if (dir) setEditValue(dir);
             }}
-            className="shrink-0 px-4 py-2 rounded bg-primary text-on-primary hover:opacity-90 text-sm font-medium transition-all"
+            className="shrink-0 px-4 py-2 rounded bg-primary text-on-primary hover:opacity-90 text-sm font-medium transition-colors"
           >
             Browse
           </button>
@@ -152,7 +152,7 @@ export function ProjectWorkspaceRow({ project }: { project: Project }) {
         <button
           type="submit"
           disabled={!isDirty || savePath.isPending}
-          className="shrink-0 px-4 py-2 rounded bg-white/5 hover:bg-primary hover:text-on-primary text-on-surface text-sm font-medium transition-all disabled:opacity-50"
+          className="shrink-0 px-4 py-2 rounded bg-white/5 hover:bg-primary hover:text-on-primary text-on-surface text-sm font-medium transition-colors disabled:opacity-50"
         >
           Save
         </button>
@@ -168,7 +168,7 @@ export function ProjectWorkspaceRow({ project }: { project: Project }) {
               type="button"
               onClick={handleInitGit}
               disabled={initGit.isPending}
-              className="text-xs px-3 py-1 rounded bg-white/5 hover:bg-primary hover:text-on-primary text-on-surface font-medium transition-all disabled:opacity-50"
+              className="text-xs px-3 py-1 rounded bg-white/5 hover:bg-primary hover:text-on-primary text-on-surface font-medium transition-colors disabled:opacity-50"
             >
               Initialize git
             </button>
@@ -183,7 +183,7 @@ export function ProjectWorkspaceRow({ project }: { project: Project }) {
               onClick={handleIndexRepo}
               disabled={indexRepo.isPending || !!indexing}
               title="Re-read this project's docs into knowledge search"
-              className="flex items-center gap-1.5 text-xs px-3 py-1 rounded bg-white/5 hover:bg-primary hover:text-on-primary text-on-surface font-medium transition-all disabled:opacity-50"
+              className="flex items-center gap-1.5 text-xs px-3 py-1 rounded bg-white/5 hover:bg-primary hover:text-on-primary text-on-surface font-medium transition-colors disabled:opacity-50"
             >
               {(indexRepo.isPending || !!indexing) && (
                 <span className="material-symbols-outlined animate-spin text-sm">sync</span>
@@ -193,14 +193,14 @@ export function ProjectWorkspaceRow({ project }: { project: Project }) {
             <button
               type="button"
               onClick={handleSendBrief}
-              className="text-xs px-3 py-1 rounded bg-white/5 hover:bg-primary hover:text-on-primary text-on-surface font-medium transition-all"
+              className="text-xs px-3 py-1 rounded bg-white/5 hover:bg-primary hover:text-on-primary text-on-surface font-medium transition-colors"
             >
               Send to NotebookLM
             </button>
             <button
               type="button"
               onClick={handleExportBrief}
-              className="text-xs px-3 py-1 rounded bg-white/5 hover:bg-primary hover:text-on-primary text-on-surface font-medium transition-all"
+              className="text-xs px-3 py-1 rounded bg-white/5 hover:bg-primary hover:text-on-primary text-on-surface font-medium transition-colors"
             >
               Export brief
             </button>
@@ -242,14 +242,14 @@ export function WorkspacesCard() {
   });
 
   return (
-    <div className="glass-card rounded-xl overflow-hidden border border-white/10 flex flex-col group hover:border-primary/30 transition-all duration-300">
+    <div className="card rounded-xl overflow-hidden border border-white/10 flex flex-col group hover:border-primary/30 transition-colors duration-300">
       <div className="p-6 border-b border-white/5 bg-surface-container/30 flex items-center justify-between gap-4">
         <div className="flex items-center gap-4">
           <div className="w-10 h-10 bg-primary/20 rounded-full flex items-center justify-center">
             <span className="material-symbols-outlined text-primary">folder</span>
           </div>
           <div>
-            <h3 className="font-headline-sm text-on-surface font-bold">Workspaces</h3>
+            <h3 className="font-headline-md text-on-surface font-semibold">Workspaces</h3>
             <p className="text-xs text-on-surface-variant">Local repositories for projects</p>
           </div>
         </div>

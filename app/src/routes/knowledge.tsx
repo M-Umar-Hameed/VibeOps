@@ -97,19 +97,19 @@ function RecentSearches({ projectId, onOpen }: { projectId: string | null; onOpe
 
   return (
     <div className="space-y-3">
-      <h3 id="recent-searches" className="font-code-label text-sm uppercase tracking-widest text-on-surface-variant">Recent searches</h3>
+      <h3 id="recent-searches" className="font-code-label text-sm text-on-surface-variant">Recent searches</h3>
       <p className="text-xs text-on-surface-variant/70">{projectId ? "Only searches of the selected project." : "Searches from all projects."}</p>
       <label className="flex items-center gap-2 text-sm text-on-surface-variant cursor-pointer">
         <input type="checkbox" checked={noHits} onChange={(e) => setNoHits(e.target.checked)} />
         No result only
       </label>
-      {searches.isPending && <div role="status" className="text-center text-on-surface-variant font-code-sm uppercase tracking-widest">Loading searches...</div>}
+      {searches.isPending && <div role="status" className="text-center text-on-surface-variant font-code-sm ">Loading searches...</div>}
       {searches.isError && <div className="text-error text-xs">{searches.error.message}</div>}
-      {searches.data?.length === 0 && <p className="italic text-on-surface-variant/70">No searches yet</p>}
+      {searches.data?.length === 0 && <p className=" text-on-surface-variant/70">No searches yet</p>}
       {!!searches.data?.length && (
         <table aria-labelledby="recent-searches" className="w-full table-fixed text-left">
           <thead>
-            <tr className="font-code-label text-[11px] uppercase tracking-widest text-on-surface-variant border-b border-white/10">
+            <tr className="font-code-label text-xs text-on-surface-variant border-b border-white/10">
               <th className="py-2 font-normal">Time</th>
               <th className="py-2 font-normal">Caller</th>
               <th className="py-2 font-normal">Project</th>
@@ -137,8 +137,8 @@ function RecentSearches({ projectId, onOpen }: { projectId: string | null; onOpe
                 {openId === r.id && (
                   <tr className="border-b border-white/5">
                     <td colSpan={5} className="py-2 pl-4">
-                      {!r.hits ? <p className="italic text-on-surface-variant/70">Not recorded</p>
-                        : r.hits.length === 0 ? <p className="italic text-on-surface-variant/70">None</p>
+                      {!r.hits ? <p className=" text-on-surface-variant/70">Not recorded</p>
+                        : r.hits.length === 0 ? <p className=" text-on-surface-variant/70">None</p>
                         : r.hits.map((h, i) => (
                           <button
                             key={i}
@@ -147,9 +147,9 @@ function RecentSearches({ projectId, onOpen }: { projectId: string | null; onOpe
                             className="flex w-full items-center gap-3 text-left px-1 py-1 rounded hover:bg-white/5 cursor-pointer focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-primary-fixed-dim"
                             onClick={() => onOpen(h)}
                           >
-                            <span className="w-16 font-code-label text-[11px] uppercase tracking-widest text-on-surface-variant">{h.kind}</span>
+                            <span className="w-16 font-code-label text-xs text-on-surface-variant">{h.kind}</span>
                             <span className="flex-1 min-w-0 truncate text-primary">{sourceName(h.kind, h.ref, h.title ?? null, "")}</span>
-                            <span className="text-[11px] text-on-surface-variant/70">{matchText(h)}</span>
+                            <span className="text-xs text-on-surface-variant/70">{matchText(h)}</span>
                           </button>
                         ))}
                     </td>
@@ -269,15 +269,15 @@ export function KnowledgeScreen() {
             <h2 className="font-headline-lg text-headline-lg text-on-surface">Knowledge</h2>
             <div className="flex justify-center gap-8 mt-4 border-b border-white/10 w-full max-w-sm mx-auto">
               <button 
-                className={`font-code-label text-sm uppercase tracking-widest pb-2 border-b-2 transition-colors cursor-pointer ${tab === "Search" ? "border-primary text-primary" : "border-transparent text-on-surface-variant hover:text-on-surface"}`}
+                className={`font-code-label text-sm pb-2 border-b-2 transition-colors cursor-pointer ${tab === "Search" ? "border-primary text-primary" : "border-transparent text-on-surface-variant hover:text-on-surface"}`}
                 onClick={() => setTab("Search")}
               >Search</button>
               <button 
-                className={`font-code-label text-sm uppercase tracking-widest pb-2 border-b-2 transition-colors cursor-pointer ${tab === "Sessions" ? "border-primary text-primary" : "border-transparent text-on-surface-variant hover:text-on-surface"}`}
+                className={`font-code-label text-sm pb-2 border-b-2 transition-colors cursor-pointer ${tab === "Sessions" ? "border-primary text-primary" : "border-transparent text-on-surface-variant hover:text-on-surface"}`}
                 onClick={() => setTab("Sessions")}
               >Sessions</button>
               <button
-                className={`font-code-label text-sm uppercase tracking-widest pb-2 border-b-2 transition-colors cursor-pointer ${tab === "Index" ? "border-primary text-primary" : "border-transparent text-on-surface-variant hover:text-on-surface"}`}
+                className={`font-code-label text-sm pb-2 border-b-2 transition-colors cursor-pointer ${tab === "Index" ? "border-primary text-primary" : "border-transparent text-on-surface-variant hover:text-on-surface"}`}
                 onClick={() => setTab("Index")}
               >Index</button>
             </div>
@@ -285,7 +285,7 @@ export function KnowledgeScreen() {
               <div className="flex items-center justify-center gap-3">
                 <button
                   type="button"
-                  className="flex items-center gap-2 px-3 py-1.5 bg-surface-container-lowest border border-white/10 rounded font-code-label text-[11px] uppercase tracking-widest text-on-surface-variant hover:text-primary hover:border-primary/30 transition-colors cursor-pointer disabled:opacity-50"
+                  className="flex items-center gap-2 px-3 py-1.5 bg-surface-container-lowest border border-white/10 rounded font-code-label text-xs text-on-surface-variant hover:text-primary hover:border-primary/30 transition-colors cursor-pointer disabled:opacity-50"
                   disabled={sync.isPending || !!runningJob}
                   title={runningJob ? (runningJob.trigger === "auto" ? "Auto-sync sweep running" : "Sync already running") : undefined}
                   onClick={() => sync.mutate()}
@@ -300,9 +300,9 @@ export function KnowledgeScreen() {
                   <JobProgress job={runningJob} />
                 </div>
               ) : syncResult ? (
-                <span className="font-code-sm text-[11px] text-on-surface-variant/70">{syncResult}</span>
+                <span className="font-code-sm text-xs text-on-surface-variant/70">{syncResult}</span>
               ) : latest?.state === "done" && latest.result ? (
-                <span className="font-code-sm text-[11px] text-on-surface-variant/70">{formatSummary(latest.result)}</span>
+                <span className="font-code-sm text-xs text-on-surface-variant/70">{formatSummary(latest.result)}</span>
               ) : latest?.state === "failed" ? (
                 <div className="w-full max-w-sm">
                   <JobProgress job={latest} />
@@ -316,10 +316,10 @@ export function KnowledgeScreen() {
               {/* Large Search Bar */}
               <div className="relative group w-full">
                 <div className="absolute -inset-1 bg-gradient-to-r from-primary-fixed-dim to-secondary rounded-lg blur opacity-20 group-focus-within:opacity-40 transition duration-500"></div>
-                <div className="relative flex items-center bg-surface-container-lowest border border-white/10 glow-border-primary px-4 md:px-6 py-3 md:py-5 rounded">
+                <div className="relative flex items-center bg-surface-container-lowest border border-white/10  px-4 md:px-6 py-3 md:py-5 rounded">
                   <span className="material-symbols-outlined text-primary-fixed-dim text-2xl md:text-3xl mr-2 md:mr-4">manage_search</span>
                   <input 
-                    className="bg-transparent border-none text-headline-sm md:text-headline-md font-headline-sm md:font-headline-md w-full focus:ring-0 placeholder:text-outline/40 text-on-surface outline-none focus-visible:ring-1 focus-visible:ring-primary-fixed-dim" 
+                    className="bg-transparent border-none text-headline-sm md:text-headline-md font-headline-md md:font-headline-md w-full focus:ring-0 placeholder:text-outline/40 text-on-surface outline-none focus-visible:ring-1 focus-visible:ring-primary-fixed-dim" 
                     aria-label="Search knowledge" placeholder="Search knowledge"
                     type="text"
                     value={q}
@@ -329,7 +329,7 @@ export function KnowledgeScreen() {
                     }}
                   />
                   <button 
-                    className="bg-primary-fixed-dim text-on-primary font-code-label px-3 md:px-4 py-2 rounded-sm uppercase tracking-widest hover:brightness-110 active:scale-95 transition-all cursor-pointer shadow-[0_0_15px_rgba(0,219,233,0.3)] ml-2 md:ml-4 text-xs md:text-sm"
+                    className="bg-primary-fixed-dim text-on-primary font-code-label px-3 md:px-4 py-2 rounded-sm hover:brightness-110 active:scale-95 transition-colors cursor-pointer ml-2 md:ml-4 text-xs md:text-sm"
                     aria-label="Run search"
                     onClick={() => setSubmitted(q)}
                   >
@@ -338,7 +338,7 @@ export function KnowledgeScreen() {
                 </div>
               </div>
 
-              {sq.isLoading && <div role="status" className="text-center mt-12 text-primary-fixed-dim neon-pulse font-code-sm uppercase tracking-widest">Searching...</div>}
+              {sq.isLoading && <div role="status" className="text-center mt-12 text-primary-fixed-dim font-code-sm ">Searching...</div>}
               {sq.isError && <div className="text-center mt-12 text-error text-xs">{sq.error.message}</div>}
 
               {/* Rich Knowledge Cards Grid */}
@@ -352,7 +352,7 @@ export function KnowledgeScreen() {
                       type="button"
                       aria-label={hitTitle(h)}
                       title={h.citation}
-                      className="glass-card group relative flex flex-col w-full text-left p-6 hover:shadow-[0_0_20px_rgba(0,219,233,0.1)] transition-all duration-300 overflow-hidden cursor-pointer rounded-lg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary-fixed-dim"
+                      className="card group relative flex flex-col w-full text-left p-6 transition-colors duration-300 overflow-hidden cursor-pointer rounded-lg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary-fixed-dim"
                       onClick={() => openHit(h)}
                       onKeyDown={(e) => {
                         if (e.key === "Enter") { e.preventDefault(); openHit(h); }
@@ -366,8 +366,8 @@ export function KnowledgeScreen() {
                         {h.content}
                       </span>
                       <span className="mt-auto pt-4 border-t border-white/5 flex justify-between items-center gap-3 text-outline">
-                        <span className="font-code-label text-[11px] uppercase tracking-widest text-primary-fixed-dim/70">{h.sourceKind}</span>
-                        <span className="font-code-sm text-[11px] text-on-surface-variant/70">
+                        <span className="font-code-label text-xs text-primary-fixed-dim/70">{h.sourceKind}</span>
+                        <span className="font-code-sm text-xs text-on-surface-variant/70">
                           {age && <>{age} · </>}{matchText(h)}
                         </span>
                       </span>
@@ -377,14 +377,14 @@ export function KnowledgeScreen() {
                 </div>
               )}
               {sq.data && sq.data.length === 0 && (
-                <p className="text-center mt-12 font-code-sm italic text-on-surface-variant/70">No results for "{submitted}" in this project. Add markdown or PDF files to the project vault, or write a note, then search again.</p>
+                <p className="text-center mt-12 font-code-sm text-on-surface-variant/70">No results for "{submitted}" in this project. Add markdown or PDF files to the project vault, or write a note, then search again.</p>
               )}
               {!sq.data && !sq.isLoading && !sq.isError && (
                 <div className="text-center mt-24 flex flex-col items-center">
                   <span className="material-symbols-outlined text-6xl text-on-surface-variant/30 mb-6">analytics</span>
                   <div className="text-on-surface-variant max-w-md">
                     <p className="mb-6 text-lg">Knowledge holds your documents, notes, decisions and session summaries. It does not hold source code.</p>
-                    <button onClick={() => setTerminalOpen(true)} className="bg-primary text-on-primary px-6 py-2 rounded font-bold uppercase tracking-widest cursor-pointer hover:brightness-110">Write a note</button>
+                    <button onClick={() => setTerminalOpen(true)} className="bg-primary text-on-primary px-6 py-2 rounded font-semibold cursor-pointer hover:brightness-110">Write a note</button>
                   </div>
                 </div>
               )}
@@ -392,7 +392,7 @@ export function KnowledgeScreen() {
           ) : tab === "Index" ? (
             <div className="w-full space-y-8 mt-12">
               <div className="space-y-3">
-                <h3 className="font-code-label text-sm uppercase tracking-widest text-on-surface-variant">Sources</h3>
+                <h3 className="font-code-label text-sm text-on-surface-variant">Sources</h3>
                 <p className="text-xs text-on-surface-variant/70">Global notes and the shared vault appear in every project. Sessions belong to one project; sessions that are not tied to a project show only when no project is selected.</p>
                 <div className="flex gap-2">
                   <input
@@ -411,14 +411,14 @@ export function KnowledgeScreen() {
                     {INDEX_KINDS.map((kind) => <option key={kind} value={kind}>{kind}</option>)}
                   </select>
                 </div>
-                {sourcesQuery.isPending && <div role="status" className="text-center text-on-surface-variant font-code-sm uppercase tracking-widest">Loading sources...</div>}
+                {sourcesQuery.isPending && <div role="status" className="text-center text-on-surface-variant font-code-sm ">Loading sources...</div>}
                 {sourcesQuery.isError && <div className="text-error text-xs">{sourcesQuery.error.message}</div>}
-                {sourcesQuery.data?.length === 0 && <p className="italic text-on-surface-variant/70">No sources yet</p>}
-                {!!sourcesQuery.data?.length && filteredSources.length === 0 && <p className="italic text-on-surface-variant/70">No match</p>}
+                {sourcesQuery.data?.length === 0 && <p className=" text-on-surface-variant/70">No sources yet</p>}
+                {!!sourcesQuery.data?.length && filteredSources.length === 0 && <p className=" text-on-surface-variant/70">No match</p>}
                 {filteredSources.length > 0 && (
                   <table className="w-full table-fixed text-left">
                     <thead>
-                      <tr className="font-code-label text-[11px] uppercase tracking-widest text-on-surface-variant border-b border-white/10">
+                      <tr className="font-code-label text-xs text-on-surface-variant border-b border-white/10">
                         <th className="py-2 font-normal">Source</th>
                         <th className="py-2 font-normal w-20">Kind</th>
                         <th className="py-2 font-normal w-20 text-right">Chunks</th>
@@ -446,20 +446,20 @@ export function KnowledgeScreen() {
                     </tbody>
                   </table>
                 )}
-                {(sourcesQuery.data?.length ?? 0) >= SOURCE_LIST_MAX && <p className="italic text-xs text-on-surface-variant/70">Newest {SOURCE_LIST_MAX} sources</p>}
+                {(sourcesQuery.data?.length ?? 0) >= SOURCE_LIST_MAX && <p className=" text-xs text-on-surface-variant/70">Newest {SOURCE_LIST_MAX} sources</p>}
                 {pagedSources.pager}
               </div>
-              <p className="font-code-sm text-[11px] text-on-surface-variant/60 uppercase tracking-widest text-center">The index covers all projects. Search counts are not split by project.</p>
-              {usageQuery.isPending && <div className="text-center text-on-surface-variant font-code-sm uppercase tracking-widest">Loading index...</div>}
+              <p className="font-code-sm text-xs text-on-surface-variant/60 text-center">The index covers all projects. Search counts are not split by project.</p>
+              {usageQuery.isPending && <div className="text-center text-on-surface-variant font-code-sm ">Loading index...</div>}
               {usageQuery.isError && <div className="text-error text-xs">{usageQuery.error.message}</div>}
-              {indexEmpty && <div className="text-center text-on-surface-variant italic">Nothing indexed yet</div>}
+              {indexEmpty && <div className="text-center text-on-surface-variant ">Nothing indexed yet</div>}
               {usageQuery.data && !indexEmpty && (
                 <>
                   <div className="space-y-3">
-                    <h3 className="font-code-label text-sm uppercase tracking-widest text-on-surface-variant">Indexed</h3>
+                    <h3 className="font-code-label text-sm text-on-surface-variant">Indexed</h3>
                     <table className="w-full text-left">
                       <thead>
-                        <tr className="font-code-label text-[11px] uppercase tracking-widest text-on-surface-variant border-b border-white/10">
+                        <tr className="font-code-label text-xs text-on-surface-variant border-b border-white/10">
                           <th className="py-2 font-normal">Kind</th>
                           <th className="py-2 font-normal text-right">Documents</th>
                           <th className="py-2 font-normal text-right">Chunks</th>
@@ -479,13 +479,13 @@ export function KnowledgeScreen() {
                     </table>
                   </div>
                   <div className="space-y-3">
-                    <h3 className="font-code-label text-sm uppercase tracking-widest text-on-surface-variant">Searches by caller</h3>
+                    <h3 className="font-code-label text-sm text-on-surface-variant">Searches by caller</h3>
                     {typeof usageQuery.data.zeroHitSearches === "number" && (
                       <p className="font-code-sm text-on-surface">{`Searches with no hits: ${usageQuery.data.zeroHitSearches} of ${usageQuery.data.totalSearches ?? 0}`}</p>
                     )}
                     <table className="w-full text-left">
                       <thead>
-                        <tr className="font-code-label text-[11px] uppercase tracking-widest text-on-surface-variant border-b border-white/10">
+                        <tr className="font-code-label text-xs text-on-surface-variant border-b border-white/10">
                           <th className="py-2 font-normal">Caller</th>
                           <th className="py-2 font-normal">Scope</th>
                           <th className="py-2 font-normal text-right">Queries</th>
@@ -506,10 +506,10 @@ export function KnowledgeScreen() {
                   </div>
                   <RecentSearches projectId={activeProjectId} onOpen={(h) => openHit({ sourceKind: h.kind, sourceRef: h.ref, citation: h.ref })} />
                   <div className="space-y-3">
-                    <h3 className="font-code-label text-sm uppercase tracking-widest text-on-surface-variant">Hits by source kind</h3>
+                    <h3 className="font-code-label text-sm text-on-surface-variant">Hits by source kind</h3>
                     <table className="w-full text-left">
                       <thead>
-                        <tr className="font-code-label text-[11px] uppercase tracking-widest text-on-surface-variant border-b border-white/10">
+                        <tr className="font-code-label text-xs text-on-surface-variant border-b border-white/10">
                           <th className="py-2 font-normal">Kind</th>
                           <th className="py-2 font-normal text-right">Hits</th>
                         </tr>
@@ -539,7 +539,7 @@ export function KnowledgeScreen() {
                 />
               </div>
               
-              {sessionsQuery.isPending && <div className="text-center mt-8 text-primary-fixed-dim neon-pulse font-code-sm uppercase tracking-widest">Loading sessions...</div>}
+              {sessionsQuery.isPending && <div className="text-center mt-8 text-primary-fixed-dim font-code-sm ">Loading sessions...</div>}
               {sessionsQuery.isError && <div className="text-error bg-error/10 p-4 rounded text-center">Error loading sessions</div>}
               
               {sessionsQuery.data && (
@@ -548,7 +548,7 @@ export function KnowledgeScreen() {
                     <button
                       key={i}
                       type="button"
-                      className="glass-card w-full text-left p-4 hover:bg-white/5 transition-colors cursor-pointer rounded flex flex-col gap-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary-fixed-dim"
+                      className="card w-full text-left p-4 hover:bg-white/5 transition-colors cursor-pointer rounded flex flex-col gap-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary-fixed-dim"
                       onClick={() => setActiveSource({ kind: "session", ref: s.ref, citation: s.ref })}
                     >
                       <span className="flex justify-between items-center">
@@ -556,8 +556,8 @@ export function KnowledgeScreen() {
                           {s.ref.length > 40 ? s.ref.slice(0, 20) + "..." + s.ref.slice(-20) : s.ref}
                         </span>
                         <span className="flex items-center gap-3">
-                          <span className="text-[11px] uppercase font-code-sm text-on-surface-variant/70">{new Date(s.created_at).toLocaleString()}</span>
-                          <span className="bg-surface-container-highest text-on-surface text-[11px] px-2 py-0.5 rounded-full font-code-label">
+                          <span className="text-xs font-code-sm text-on-surface-variant/70">{new Date(s.created_at).toLocaleString()}</span>
+                          <span className="bg-surface-container-highest text-on-surface text-xs px-2 py-0.5 rounded-full font-code-label">
                             {s.chunkCount} {s.chunkCount === 1 ? "chunk" : "chunks"}
                           </span>
                         </span>
@@ -566,7 +566,7 @@ export function KnowledgeScreen() {
                     </button>
                   ))}
                   {filteredSessions.length === 0 && (
-                    <div className="text-center mt-8 text-on-surface-variant font-code-sm uppercase tracking-widest opacity-50">No sessions match filter</div>
+                    <div className="text-center mt-8 text-on-surface-variant font-code-sm opacity-50">No sessions match filter</div>
                   )}
                   {pagedSessions.pager}
                 </div>
@@ -583,12 +583,12 @@ export function KnowledgeScreen() {
       {/* Terminal AI Side Panel for Creating Notes */}
       <div 
         inert={!terminalOpen}
-        className={`fixed right-4 md:right-6 bottom-20 md:bottom-24 w-[calc(100vw-32px)] md:w-[380px] glass-card flex flex-col border border-white/10 shadow-2xl z-50 rounded-lg overflow-hidden transition-transform duration-500 ease-in-out ${terminalOpen ? 'translate-x-0' : 'translate-x-[calc(100vw+32px)] md:translate-x-[420px]'}`}
+        className={`fixed right-4 md:right-6 bottom-20 md:bottom-24 w-[calc(100vw-32px)] md:w-[380px] card flex flex-col border border-white/10 shadow-2xl z-50 rounded-lg overflow-hidden transition-transform duration-500 ease-in-out ${terminalOpen ? 'translate-x-0' : 'translate-x-[calc(100vw+32px)] md:translate-x-[420px]'}`}
       >
         <div className="p-4 bg-surface-container-high flex items-center justify-between border-b border-white/10">
           <div className="flex items-center gap-2">
             <span className="w-2 h-2 rounded-full bg-secondary"></span>
-            <span className="font-code-label text-code-label text-on-surface uppercase tracking-widest">Save Knowledge Node</span>
+            <span className="font-code-label text-code-label text-on-surface ">Save Knowledge Node</span>
           </div>
           <button className="text-outline hover:text-on-surface cursor-pointer" aria-label="Close" onClick={() => setTerminalOpen(false)}>
             <span className="material-symbols-outlined">close</span>
@@ -603,7 +603,7 @@ export function KnowledgeScreen() {
             <div className="bg-error-container/20 border border-error p-2 rounded text-error text-center">{saveError}</div>
           )}
           <div className="space-y-1">
-            <label className="text-on-surface-variant uppercase text-[11px]">Scope</label>
+            <label className="text-on-surface-variant text-xs">Scope</label>
             <div className="relative">
               <select 
                 className="w-full bg-surface-container-lowest border border-white/5 px-3 py-2 pr-8 rounded text-on-surface appearance-none outline-none focus-visible:ring-1 focus-visible:ring-primary-fixed-dim cursor-pointer"
@@ -620,7 +620,7 @@ export function KnowledgeScreen() {
           
           {scope !== "global" && (
             <div className="space-y-1">
-              <label className="text-on-surface-variant uppercase text-[11px]">Reference ID</label>
+              <label className="text-on-surface-variant text-xs">Reference ID</label>
               <input 
                 className="w-full bg-surface-container-lowest border border-white/5 px-3 py-2 rounded text-on-surface outline-none focus-visible:ring-1 focus-visible:ring-primary-fixed-dim"
                 value={refId} 
@@ -631,7 +631,7 @@ export function KnowledgeScreen() {
           )}
           
           <div className="space-y-1">
-            <label className="text-on-surface-variant uppercase text-[11px]">Node Content</label>
+            <label className="text-on-surface-variant text-xs">Node Content</label>
             <textarea 
               className="w-full bg-surface-container-lowest border border-white/5 px-3 py-2 rounded text-on-surface outline-none focus-visible:ring-1 focus-visible:ring-primary-fixed-dim min-h-[100px] resize-y"
               value={body} 
@@ -641,7 +641,7 @@ export function KnowledgeScreen() {
           </div>
           
           <button 
-            className="w-full bg-secondary/20 hover:bg-secondary/40 text-secondary border border-secondary/50 py-2 rounded font-code-label uppercase tracking-widest transition-colors cursor-pointer disabled:opacity-50"
+            className="w-full bg-secondary/20 hover:bg-secondary/40 text-secondary border border-secondary/50 py-2 rounded font-code-label transition-colors cursor-pointer disabled:opacity-50"
             disabled={!body || save.isPending} 
             onClick={() => save.mutate()}
           >
@@ -652,7 +652,7 @@ export function KnowledgeScreen() {
 
       {/* Terminal Toggle FAB */}
       <button 
-        className="fixed right-4 bottom-4 md:right-6 md:bottom-8 w-12 h-12 md:w-14 md:h-14 flex items-center justify-center bg-secondary text-on-secondary rounded-full shadow-[0_0_20px_rgba(207,92,255,0.4)] hover:scale-105 active:scale-95 transition-all z-40 cursor-pointer" 
+        className="fixed right-4 bottom-4 md:right-6 md:bottom-8 w-12 h-12 md:w-14 md:h-14 flex items-center justify-center bg-secondary text-on-secondary rounded-full active:scale-95 transition-colors z-40 cursor-pointer" 
         onClick={() => setTerminalOpen(!terminalOpen)}
         title="Save Note"
       >
@@ -662,15 +662,15 @@ export function KnowledgeScreen() {
       <div 
         ref={panelRef}
         inert={!activeSource}
-        className={`fixed inset-0 z-50 transition-all duration-300 flex justify-end ${activeSource ? 'opacity-100 pointer-events-auto' : 'opacity-0 pointer-events-none'}`}
+        className={`fixed inset-0 z-50 transition-colors duration-300 flex justify-end ${activeSource ? 'opacity-100 pointer-events-auto' : 'opacity-0 pointer-events-none'}`}
       >
-        <div className={`absolute inset-0 bg-background/80 backdrop-blur-sm transition-opacity duration-300 ${activeSource ? 'opacity-100' : 'opacity-0'}`} onClick={() => setActiveSource(null)} />
+        <div className={`absolute inset-0 bg-background/80 transition-opacity duration-300 ${activeSource ? 'opacity-100' : 'opacity-0'}`} onClick={() => setActiveSource(null)} />
         
         <div className={`relative w-full max-w-3xl bg-surface-container border-l border-white/10 h-full shadow-2xl transform transition-transform duration-300 flex flex-col ${activeSource ? 'translate-x-0' : 'translate-x-full'}`}>
           <div className="flex items-center justify-between p-6 border-b border-white/10">
             <div>
-              <h2 ref={headingRef} tabIndex={-1} className="font-headline-md text-headline-md font-bold text-primary">{activeSource?.citation}</h2>
-              <p className="font-code-sm text-xs text-on-surface-variant uppercase mt-1">
+              <h2 ref={headingRef} tabIndex={-1} className="font-headline-md text-headline-md font-semibold text-primary">{activeSource?.citation}</h2>
+              <p className="font-code-sm text-xs text-on-surface-variant mt-1">
                 {activeSource ? (SOURCE_LABEL[activeSource.kind] ?? 'DATABASE_NOTE') : ''}
               </p>
             </div>
@@ -683,7 +683,7 @@ export function KnowledgeScreen() {
             {sourceQuery.isPending && activeSource ? (
               <div className="flex flex-col items-center justify-center h-40 opacity-50">
                 <span className="material-symbols-outlined animate-spin text-3xl text-primary-fixed-dim mb-4">sync</span>
-                <p className="font-code-label text-code-label uppercase tracking-widest text-primary-fixed-dim">Fetching Node Source...</p>
+                <p className="font-code-label text-code-label text-primary-fixed-dim">Fetching Node Source...</p>
               </div>
             ) : sourceQuery.isError ? (
               <div className="text-error bg-error/10 p-4 rounded font-code-sm border border-error/20 whitespace-pre-wrap">
@@ -695,7 +695,7 @@ export function KnowledgeScreen() {
               return (
                 <>
                   {labels.map((label, i) => (
-                    <span key={i} className="inline-block font-code-label text-[11px] uppercase tracking-widest px-2 py-0.5 rounded border border-white/10 bg-surface-container-lowest text-on-surface-variant mb-2 mr-2">
+                    <span key={i} className="inline-block font-code-label text-xs px-2 py-0.5 rounded border border-white/10 bg-surface-container-lowest text-on-surface-variant mb-2 mr-2">
                       untrusted: {label}
                     </span>
                   ))}
@@ -707,10 +707,10 @@ export function KnowledgeScreen() {
             })() : null}
             {activeSource && (
               <div className="mt-8 pt-6 border-t border-white/10 space-y-2">
-                <h3 className="font-code-label text-code-label uppercase tracking-widest text-on-surface-variant">Similar documents</h3>
+                <h3 className="font-code-label text-code-label text-on-surface-variant">Similar documents</h3>
                 {similarQuery.isPending && <p role="status" className="text-sm text-on-surface-variant/70">Loading...</p>}
                 {similarQuery.isError && <div className="text-error text-xs">{similarQuery.error.message}</div>}
-                {similarQuery.data?.length === 0 && <p className="italic text-sm text-on-surface-variant/70">None</p>}
+                {similarQuery.data?.length === 0 && <p className=" text-sm text-on-surface-variant/70">None</p>}
                 {similarQuery.data?.map((r) => (
                   <button
                     key={`${r.kind}:${r.ref}`}
@@ -720,8 +720,8 @@ export function KnowledgeScreen() {
                     onClick={() => setActiveSource({ kind: r.kind, ref: r.ref, citation: r.ref })}
                   >
                     <span className="flex-1 min-w-0 truncate text-sm text-primary">{sourceName(r.kind, r.ref, r.title, r.indexedAt)}</span>
-                    <span className="font-code-label text-[11px] uppercase tracking-widest text-on-surface-variant">{r.kind}</span>
-                    <span className="font-code-sm text-[11px] text-on-surface-variant/70">{scorePct(r.score)}</span>
+                    <span className="font-code-label text-xs text-on-surface-variant">{r.kind}</span>
+                    <span className="font-code-sm text-xs text-on-surface-variant/70">{scorePct(r.score)}</span>
                   </button>
                 ))}
               </div>

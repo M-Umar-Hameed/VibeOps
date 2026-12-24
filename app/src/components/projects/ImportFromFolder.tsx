@@ -107,7 +107,7 @@ export function ImportFromFolder() {
       <button
         type="button"
         onClick={() => setOpen(true)}
-        className="w-full flex items-center gap-2 px-4 py-2 text-sm text-on-surface-variant hover:text-primary hover:bg-primary/10 rounded transition-all"
+        className="w-full flex items-center gap-2 px-4 py-2 text-sm text-on-surface-variant hover:text-primary hover:bg-primary/10 rounded transition-colors"
       >
         <span className="material-symbols-outlined text-sm">folder_open</span>
         Import from folder...

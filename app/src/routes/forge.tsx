@@ -206,7 +206,7 @@ export function ForgeScreen() {
             <span className="material-symbols-outlined text-6xl text-on-surface-variant/30 mb-6">construction</span>
             <div className="text-on-surface-variant max-w-md">
               <p className="mb-6 text-lg">The Forge is where autonomous agents write and review code for your tickets.</p>
-              <button onClick={() => document.querySelector('textarea')?.focus()} className="bg-primary text-on-primary px-6 py-2 rounded font-bold uppercase tracking-widest cursor-pointer hover:brightness-110">Create a task to start</button>
+              <button onClick={() => document.querySelector('textarea')?.focus()} className="bg-primary text-on-primary px-6 py-2 rounded font-semibold cursor-pointer hover:brightness-110">Create a task to start</button>
             </div>
           </div>
         ) : (

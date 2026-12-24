@@ -33,7 +33,7 @@ export function Avatar({ actorId, size = "md" }: { actorId?: string | null, size
           onError={() => setImgError(true)}
         />
       ) : (
-        <span className="material-symbols-outlined text-[10px] text-on-surface-variant">person_off</span>
+        <span className="material-symbols-outlined text-xs text-on-surface-variant">person_off</span>
       )}
     </div>
   );

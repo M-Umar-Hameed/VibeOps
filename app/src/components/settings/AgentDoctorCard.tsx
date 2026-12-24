@@ -77,10 +77,10 @@ export function AgentDoctorCard() {
   const failure = actionError || (error ? (error as Error).message : "");
 
   return (
-    <div className="glass-card rounded-xl border border-white/10 p-6 flex flex-col gap-4">
+    <div className="card rounded-xl border border-white/10 p-6 flex flex-col gap-4">
       <div className="flex items-center justify-between">
         <div>
-          <h3 className="font-headline-sm text-on-surface font-bold flex items-center gap-2">
+          <h3 className="font-headline-md text-on-surface font-semibold flex items-center gap-2">
             <span className="material-symbols-outlined text-primary text-xl">monitor_heart</span>
             AI Accounts
           </h3>
@@ -92,7 +92,7 @@ export function AgentDoctorCard() {
         <button
           onClick={runChecks}
           disabled={isFetching || busy}
-          className="px-4 py-2 rounded bg-surface-container-highest hover:bg-white/10 text-on-surface text-xs font-bold uppercase tracking-widest transition-all disabled:opacity-50 cursor-pointer"
+          className="px-4 py-2 rounded bg-surface-container-highest hover:bg-white/10 text-on-surface text-xs font-semibold transition-colors disabled:opacity-50 cursor-pointer"
         >
           Run checks
         </button>

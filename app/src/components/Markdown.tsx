@@ -74,7 +74,7 @@ export function Markdown({ text, className }: { text: string; className?: string
     const heading = /^#{1,6}\s+(.*)$/.exec(line);
     if (heading) {
       flushPara(); flushList();
-      blocks.push(<div key={key++} className="font-bold mt-3 first:mt-0">{inlineNodes(heading[1])}</div>);
+      blocks.push(<div key={key++} className="font-semibold mt-3 first:mt-0">{inlineNodes(heading[1])}</div>);
       continue;
     }
     const bullet = /^[-*]\s+(.*)$/.exec(line);

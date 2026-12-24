@@ -74,38 +74,38 @@ export function ListScreen() {
       </div>
 
       <section className="grid grid-cols-1 sm:grid-cols-2 gap-4 md:gap-gutter mb-4 md:mb-gutter">
-        <div className="glass-card p-6 flex flex-col justify-between group hover:border-primary-fixed-dim/30 transition-all glow-blue">
+        <div className="card p-6 flex flex-col justify-between group hover:border-primary-fixed-dim/30 transition-colors ">
           <div className="flex justify-between items-start mb-4">
-            <span className="text-on-surface-variant font-code-label text-xs uppercase tracking-widest">Active tickets</span>
+            <span className="text-on-surface-variant font-code-label text-xs ">Active tickets</span>
             <span className="material-symbols-outlined text-primary-fixed-dim">confirmation_number</span>
           </div>
           <div className="flex items-baseline gap-2">
-            <span className="text-4xl font-headline-lg text-primary-fixed-dim font-bold tabular-nums">{listQ.data?.length ?? "--"}</span>
+            <span className="text-4xl font-headline-lg text-primary-fixed-dim font-semibold tabular-nums">{listQ.data?.length ?? "--"}</span>
             <span className="text-xs text-on-surface-variant/60 font-code-sm">Matching filter</span>
           </div>
         </div>
 
-        <div className="glass-card p-6 flex flex-col justify-between group hover:border-secondary-container/30 transition-all glow-purple">
+        <div className="card p-6 flex flex-col justify-between group hover:border-secondary-container/30 transition-colors ">
           <div className="flex justify-between items-start mb-4">
-            <span className="text-on-surface-variant font-code-label text-xs uppercase tracking-widest">System Uptime</span>
+            <span className="text-on-surface-variant font-code-label text-xs ">System Uptime</span>
             <span className="material-symbols-outlined text-secondary">cloud_done</span>
           </div>
           <div className="flex items-baseline gap-2">
-            <span className="text-4xl font-headline-lg text-secondary font-bold tabular-nums">{metricsQ.data ? formatUptime(metricsQ.data.uptimeMs) : "--"}</span>
+            <span className="text-4xl font-headline-lg text-secondary font-semibold tabular-nums">{metricsQ.data ? formatUptime(metricsQ.data.uptimeMs) : "--"}</span>
             <span className="text-xs text-on-surface-variant/60 font-code-sm">Since server start</span>
           </div>
         </div>
 
       </section>
 
-      <section className="glass-card overflow-hidden mb-4 md:mb-gutter">
+      <section className="card overflow-hidden mb-4 md:mb-gutter">
         <div className="px-4 md:px-6 py-4 border-b border-white/5">
           <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4">
             <div>
-              <h3 className="font-headline-sm md:font-headline-md text-headline-sm md:text-headline-md text-primary">Active tickets</h3>
+              <h3 className="font-headline-md md:font-headline-md text-headline-sm md:text-headline-md text-primary">Active tickets</h3>
               <p className="text-sm text-on-surface-variant/70 mt-1">Track tickets from open through promoted.</p>
             </div>
-            <Link to="/create" className="bg-primary-fixed-dim text-on-primary-fixed px-4 py-2 font-code-label text-code-label rounded-lg flex items-center gap-2 hover:brightness-110 active:scale-95 transition-all shadow-lg shadow-primary-fixed-dim/20 cursor-pointer inline-flex w-full sm:w-auto justify-center">
+            <Link to="/create" className="bg-primary-fixed-dim text-on-primary-fixed px-4 py-2 font-code-label text-code-label rounded-lg flex items-center gap-2 hover:brightness-110 active:scale-95 transition-colors shadow-lg cursor-pointer inline-flex w-full sm:w-auto justify-center">
               <span className="material-symbols-outlined text-sm">add</span>
               New ticket
             </Link>
@@ -113,7 +113,7 @@ export function ListScreen() {
         </div>
         <div className="overflow-x-auto w-full">
           <table className="w-full text-left font-body-sm text-on-surface-variant min-w-[800px]">
-            <thead className="bg-white/[0.02] font-code-label text-xs uppercase tracking-widest">
+            <thead className="bg-white/[0.02] font-code-label text-xs ">
               <tr>
                 <th className="px-6 py-4 font-medium">ID</th>
                 <th className="px-6 py-4 font-medium">Subject</th>
@@ -128,7 +128,7 @@ export function ListScreen() {
                 <tr><td colSpan={6} className="px-6 py-8 text-center text-error">Failed to load tickets</td></tr>
               )}
               {listQ.isLoading && (
-                <tr><td colSpan={6} className="px-6 py-8 text-center text-primary-fixed-dim neon-pulse">Loading tickets...</td></tr>
+                <tr><td colSpan={6} className="px-6 py-8 text-center text-primary-fixed-dim ">Loading tickets...</td></tr>
               )}
               {listQ.data?.length === 0 && (
                 <tr><td colSpan={6} className="px-6 py-16 text-center">
@@ -136,7 +136,7 @@ export function ListScreen() {
                     <span className="material-symbols-outlined text-5xl text-on-surface-variant/30">task</span>
                     <div className="text-on-surface-variant max-w-md">
                       <p className="mb-6 text-lg">The Board tracks tasks from planned to promoted.</p>
-                      <Link to="/create" className="bg-primary text-on-primary px-6 py-2 rounded font-bold uppercase tracking-widest">Create a ticket for the forge</Link>
+                      <Link to="/create" className="bg-primary text-on-primary px-6 py-2 rounded font-semibold ">Create a ticket for the forge</Link>
                     </div>
                   </div>
                 </td></tr>
@@ -152,7 +152,7 @@ export function ListScreen() {
                     </div>
                   </td>
                   <td className="px-6 py-4">
-                    <span className="px-2 py-0.5 rounded text-[11px] font-code-label border border-primary-fixed-dim/50 bg-primary-fixed-dim/10 text-primary-fixed-dim uppercase">
+                    <span className="px-2 py-0.5 rounded text-xs font-code-label border border-primary-fixed-dim/50 bg-primary-fixed-dim/10 text-primary-fixed-dim ">
                       {t.priority}
                     </span>
                   </td>
@@ -162,7 +162,7 @@ export function ListScreen() {
                       {t.activeRun && (
                         <span
                           data-testid="active-run-badge"
-                          className="px-2 py-0.5 rounded text-[11px] font-code-label border border-secondary/50 bg-secondary/10 text-secondary uppercase neon-pulse"
+                          className="px-2 py-0.5 rounded text-xs font-code-label border border-secondary/50 bg-secondary/10 text-secondary "
                         >
                           {t.activeRun.stage}
                         </span>
@@ -189,7 +189,7 @@ export function ListScreen() {
       </section>
 
       <section className="grid grid-cols-1 lg:grid-cols-3 gap-4 md:gap-gutter pb-24 md:pb-margin-desktop">
-        <div className="lg:col-span-2 glass-card flex flex-col self-start">
+        <div className="lg:col-span-2 card flex flex-col self-start">
           <button
             type="button"
             aria-expanded={logsOpen}
@@ -202,7 +202,7 @@ export function ListScreen() {
               <div className="w-2 h-2 rounded-full bg-secondary/40"></div>
               <div className="w-2 h-2 rounded-full bg-primary-fixed-dim/40"></div>
             </div>
-            <span className="font-code-label text-[11px] uppercase text-on-surface-variant/60">System log</span>
+            <span className="font-code-label text-xs text-on-surface-variant/60">System log</span>
             <span aria-hidden="true" className={`material-symbols-outlined text-base text-on-surface-variant ${logsOpen ? "rotate-180" : ""}`}>expand_more</span>
           </button>
           {logsOpen && (
@@ -225,9 +225,9 @@ export function ListScreen() {
           )}
         </div>
         
-        <div className="glass-card p-6 flex flex-col space-y-6">
+        <div className="card p-6 flex flex-col space-y-6">
           <div className="flex items-center justify-between">
-            <h4 className="font-code-label text-xs uppercase tracking-widest text-on-surface-variant">System Status</h4>
+            <h4 className="font-code-label text-xs text-on-surface-variant">System Status</h4>
             <button
               onClick={() => statusQ.refetch()}
               className="text-on-surface-variant/60 hover:text-on-surface"

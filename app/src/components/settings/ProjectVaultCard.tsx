@@ -24,13 +24,13 @@ export function ProjectVaultCard({ projectId, projectName }: { projectId: string
   });
 
   return (
-    <div className="glass-card rounded-xl overflow-hidden border border-white/10 flex flex-col group hover:border-[#7A52B3]/30 transition-all duration-300">
+    <div className="card rounded-xl overflow-hidden border border-white/10 flex flex-col group hover:border-[#7A52B3]/30 transition-colors duration-300">
       <div className="p-6 border-b border-white/5 bg-surface-container/30 flex items-center gap-4">
         <div className="w-10 h-10 bg-[#7A52B3]/20 rounded-full flex items-center justify-center">
           <span className="material-symbols-outlined text-[#7A52B3]">edit_document</span>
         </div>
         <div>
-          <h3 className="font-headline-sm text-on-surface font-bold">Knowledge Vault</h3>
+          <h3 className="font-headline-md text-on-surface font-semibold">Knowledge Vault</h3>
           <p className="text-xs text-on-surface-variant">Project vault for <span className="text-on-surface">{projectName}</span></p>
         </div>
       </div>
@@ -77,7 +77,7 @@ export function ProjectVaultCard({ projectId, projectName }: { projectId: string
             <div className="flex flex-col gap-2 p-3 bg-surface-container-lowest/30 rounded border border-white/5">
               <div className="flex justify-between items-center">
                 <span className="text-xs text-on-surface-variant">Status</span>
-                <span className={`text-xs font-bold ${status?.isRunning ? "text-green-400" : "text-on-surface-variant"}`}>
+                <span className={`text-xs font-semibold ${status?.isRunning ? "text-green-400" : "text-on-surface-variant"}`}>
                   {status?.isRunning ? "Indexing (Active)" : "Disconnected"}
                 </span>
               </div>

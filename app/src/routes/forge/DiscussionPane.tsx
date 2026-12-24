@@ -72,13 +72,13 @@ export function DiscussionPane({ selectedTicket, actors, onTicketUpdated }: Disc
   };
 
   return (
-    <div className="glass-card rounded-xl border border-white/10 p-6 flex flex-col gap-4">
-      <h3 className="font-headline-sm text-on-surface font-bold border-b border-white/5 pb-2">Discussion</h3>
+    <div className="card rounded-xl border border-white/10 p-6 flex flex-col gap-4">
+      <h3 className="font-headline-md text-on-surface font-semibold border-b border-white/5 pb-2">Discussion</h3>
       <CommentList items={ticketComments} actorName={actorName} />
       
       <div className="relative mt-4">
         <textarea 
-          className="w-full bg-surface-container-lowest border border-white/10 rounded-xl p-4 text-sm text-on-surface focus:border-primary-fixed-dim focus:ring-1 focus:ring-primary-fixed-dim/30 outline-none transition-all min-h-[100px] resize-y pb-12" 
+          className="w-full bg-surface-container-lowest border border-white/10 rounded-xl p-4 text-sm text-on-surface focus:border-primary-fixed-dim focus:ring-1 focus:ring-primary-fixed-dim/30 outline-none transition-colors min-h-[100px] resize-y pb-12" 
           aria-label="Comment"
           placeholder="Type your comment... prefix with CHANGE REQUEST: or use the button."
           value={commentInput}
@@ -86,7 +86,7 @@ export function DiscussionPane({ selectedTicket, actors, onTicketUpdated }: Disc
         />
         <div className="absolute bottom-3 right-3 flex gap-2">
           <button 
-            className="px-4 py-2 bg-surface-container border border-white/10 hover:bg-white/5 text-on-surface font-bold text-sm rounded transition-transform active:scale-95 disabled:opacity-50 cursor-pointer"
+            className="px-4 py-2 bg-surface-container border border-white/10 hover:bg-white/5 text-on-surface font-semibold text-sm rounded transition-transform active:scale-95 disabled:opacity-50 cursor-pointer"
             disabled={!commentInput.trim() || postingComment || requestingChanges || (selectedTicket.status !== "review" && selectedTicket.status !== "planned")}
             onClick={handleRequestChanges}
             title="Enabled when status is review or planned"
@@ -94,7 +94,7 @@ export function DiscussionPane({ selectedTicket, actors, onTicketUpdated }: Disc
             Request changes
           </button>
           <button 
-            className="px-4 py-2 bg-primary text-on-primary font-bold text-sm rounded transition-transform active:scale-95 shadow-[0_0_15px_rgba(0,219,233,0.3)] disabled:opacity-50 cursor-pointer"
+            className="px-4 py-2 bg-primary text-on-primary font-semibold text-sm rounded transition-transform active:scale-95 disabled:opacity-50 cursor-pointer"
             disabled={!commentInput.trim() || postingComment || requestingChanges}
             onClick={handlePostComment}
           >

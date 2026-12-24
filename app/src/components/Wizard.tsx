@@ -77,9 +77,9 @@ export function Wizard({ onComplete }: { onComplete: () => void }) {
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 backdrop-blur-sm">
-      <div className="glass-card p-8 max-w-lg w-full flex flex-col gap-6">
-        <h2 className="text-2xl font-bold text-primary">Welcome to VibeOps</h2>
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 ">
+      <div className="card p-8 max-w-lg w-full flex flex-col gap-6">
+        <h2 className="text-2xl font-semibold text-primary">Welcome to VibeOps</h2>
         {step === 1 && (
           <form onSubmit={handleCreateProject} className="flex flex-col gap-4">
             <p className="text-on-surface-variant">Step 1: Let's set up your first project workspace.</p>
@@ -89,7 +89,7 @@ export function Wizard({ onComplete }: { onComplete: () => void }) {
               {canBrowse && <button type="button" onClick={async () => { const dir = await pickFolder(); if (dir) setPath(dir); }} className="px-4 bg-primary text-on-primary rounded hover:opacity-90 font-medium">Browse</button>}
             </div>
             {createErr && <p className="text-error">{createErr}</p>}
-            <button type="submit" disabled={!name || isSubmitting} className="bg-primary text-on-primary py-2 rounded font-bold uppercase tracking-widest disabled:opacity-50">Create Project</button>
+            <button type="submit" disabled={!name || isSubmitting} className="bg-primary text-on-primary py-2 rounded font-semibold disabled:opacity-50">Create Project</button>
           </form>
         )}
         {step === 2 && (
@@ -108,7 +108,7 @@ export function Wizard({ onComplete }: { onComplete: () => void }) {
               </div>
             )}
             {bootstrapErr && <p className="text-error">{bootstrapErr}</p>}
-            <button onClick={handleBootstrap} disabled={isSubmitting || docQ.isLoading} className="bg-primary text-on-primary py-2 rounded font-bold uppercase tracking-widest disabled:opacity-50">Generate relay.json & Continue</button>
+            <button onClick={handleBootstrap} disabled={isSubmitting || docQ.isLoading} className="bg-primary text-on-primary py-2 rounded font-semibold disabled:opacity-50">Generate relay.json & Continue</button>
           </div>
         )}
         {step === 3 && (
@@ -117,7 +117,7 @@ export function Wizard({ onComplete }: { onComplete: () => void }) {
             <input required placeholder="Title" value={title} onChange={e => setTitle(e.target.value)} className="bg-surface-container border border-white/10 p-2 rounded text-on-surface" />
             <textarea required placeholder="Description" value={body} onChange={e => setBody(e.target.value)} className="bg-surface-container border border-white/10 p-2 rounded text-on-surface min-h-[100px]" />
             {ticketErr && <p className="text-error">{ticketErr}</p>}
-            <button type="submit" disabled={!title || !body || isSubmitting} className="bg-primary text-on-primary py-2 rounded font-bold uppercase tracking-widest disabled:opacity-50">Start Building</button>
+            <button type="submit" disabled={!title || !body || isSubmitting} className="bg-primary text-on-primary py-2 rounded font-semibold disabled:opacity-50">Start Building</button>
           </form>
         )}
       </div>

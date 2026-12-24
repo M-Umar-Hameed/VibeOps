@@ -36,11 +36,11 @@ function InstallRow({ label, client }: { label: string; client: InstallableClien
         )}
       </div>
       <button
-        className="px-4 py-2 rounded bg-white/5 hover:bg-primary hover:text-on-primary text-on-surface text-sm font-medium transition-all disabled:opacity-50 flex items-center gap-2"
+        className="px-4 py-2 rounded bg-white/5 hover:bg-primary hover:text-on-primary text-on-surface text-sm font-medium transition-colors disabled:opacity-50 flex items-center gap-2"
         onClick={() => install.mutate()}
         disabled={install.isPending}
       >
-        <span className="material-symbols-outlined text-[16px]">{install.isSuccess ? "check" : "download"}</span>
+        <span className="material-symbols-outlined text-base">{install.isSuccess ? "check" : "download"}</span>
         {install.isSuccess ? "Installed" : install.isPending ? "Installing..." : "Install"}
       </button>
     </div>
@@ -59,13 +59,13 @@ export function McpConnectCard() {
   }
 
   return (
-    <div className="glass-card rounded-xl overflow-hidden border border-white/10 flex flex-col group hover:border-primary/30 transition-all duration-300">
+    <div className="card rounded-xl overflow-hidden border border-white/10 flex flex-col group hover:border-primary/30 transition-colors duration-300">
       <div className="p-6 border-b border-white/5 bg-surface-container/30 flex items-center gap-4">
         <div className="w-10 h-10 bg-primary/20 rounded-full flex items-center justify-center">
           <span className="material-symbols-outlined text-primary">hub</span>
         </div>
         <div>
-          <h3 className="font-headline-sm text-on-surface font-bold">Connect an Agent</h3>
+          <h3 className="font-headline-md text-on-surface font-semibold">Connect an Agent</h3>
           <p className="text-xs text-on-surface-variant">Model Context Protocol (MCP)</p>
         </div>
       </div>
@@ -99,10 +99,10 @@ export function McpConnectCard() {
                   aria-label="Claude Code command" value={configQ.data.claudeCode.command}
                 />
                 <button
-                  className="px-4 py-2 rounded bg-white/5 hover:bg-primary hover:text-on-primary text-on-surface text-sm font-medium transition-all flex items-center gap-2"
+                  className="px-4 py-2 rounded bg-white/5 hover:bg-primary hover:text-on-primary text-on-surface text-sm font-medium transition-colors flex items-center gap-2"
                   onClick={copyCommand}
                 >
-                  <span className="material-symbols-outlined text-[16px]">{copied ? "check" : "content_copy"}</span>
+                  <span className="material-symbols-outlined text-base">{copied ? "check" : "content_copy"}</span>
                   {copied ? "Copied" : "Copy"}
                 </button>
               </div>

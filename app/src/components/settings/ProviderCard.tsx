@@ -48,13 +48,13 @@ export function ProviderCard({ settingKey, name, subtitle, icon, placeholder, bo
   const hasValue = Boolean(setting);
   
   return (
-    <div className={`glass-card rounded-xl overflow-hidden border border-white/10 flex flex-col md:flex-row md:items-center gap-6 p-6 group hover:border-${borderColorClass} transition-all duration-300`}>
+    <div className={`card rounded-xl overflow-hidden border border-white/10 flex flex-col md:flex-row md:items-center gap-6 p-6 group hover:border-${borderColorClass} transition-colors duration-300`}>
       <div className="flex items-center gap-4 md:w-[260px] md:shrink-0">
         {icon}
         <div className="min-w-0">
-          <h3 className="font-headline-sm text-on-surface font-bold">{name}</h3>
+          <h3 className="font-headline-md text-on-surface font-semibold">{name}</h3>
           <p className="text-xs text-on-surface-variant">{subtitle}</p>
-          {note && <p className="text-[11px] text-on-surface-variant/60 mt-1">{note}</p>}
+          {note && <p className="text-xs text-on-surface-variant/60 mt-1">{note}</p>}
           {extra}
         </div>
       </div>
@@ -94,7 +94,7 @@ export function ProviderCard({ settingKey, name, subtitle, icon, placeholder, bo
           <button 
             onClick={() => saveMutation.mutate(value)}
             disabled={saveMutation.isPending || isLoading}
-            className="px-6 py-2 rounded bg-white/5 hover:bg-primary hover:text-on-primary text-on-surface text-sm font-medium transition-all h-[38px] flex items-center gap-2 min-w-[90px] justify-center"
+            className="px-6 py-2 rounded bg-white/5 hover:bg-primary hover:text-on-primary text-on-surface text-sm font-medium transition-colors h-[38px] flex items-center gap-2 min-w-[90px] justify-center"
           >
             {saveMutation.isPending ? (
               <span className="material-symbols-outlined text-sm animate-spin">progress_activity</span>

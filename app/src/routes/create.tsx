@@ -47,14 +47,14 @@ export function CreateScreen() {
         <button
           type="button"
           onClick={() => setMode("council")}
-          className={`px-6 py-2 font-code-label text-code-label uppercase tracking-widest rounded-sm cursor-pointer ${mode === "council" ? "bg-primary-fixed-dim text-on-primary" : "bg-surface-container-lowest text-on-surface-variant border border-white/10"}`}
+          className={`px-6 py-2 font-code-label text-code-label rounded-sm cursor-pointer ${mode === "council" ? "bg-primary-fixed-dim text-on-primary" : "bg-surface-container-lowest text-on-surface-variant border border-white/10"}`}
         >
           Council
         </button>
         <button
           type="button"
           onClick={() => setMode("quick")}
-          className={`px-6 py-2 font-code-label text-code-label uppercase tracking-widest rounded-sm cursor-pointer ${mode === "quick" ? "bg-primary-fixed-dim text-on-primary" : "bg-surface-container-lowest text-on-surface-variant border border-white/10"}`}
+          className={`px-6 py-2 font-code-label text-code-label rounded-sm cursor-pointer ${mode === "quick" ? "bg-primary-fixed-dim text-on-primary" : "bg-surface-container-lowest text-on-surface-variant border border-white/10"}`}
         >
           Quick create
         </button>
@@ -63,10 +63,10 @@ export function CreateScreen() {
       {mode === "council" && <CouncilPanel projects={pq.data ?? []} activeProjectId={activeProjectId} nav={nav} />}
 
       {mode === "quick" && (
-        <div className="glass-card rounded-lg p-8 relative overflow-hidden">
+        <div className="card rounded-lg p-8 relative overflow-hidden">
           <div className="absolute top-0 left-0 w-full h-[2px] bg-gradient-to-r from-primary-fixed-dim via-transparent to-transparent opacity-50"></div>
           <div className="mb-10 text-center">
-            <h2 className="font-code-label text-2xl text-primary-fixed-dim tracking-[0.2em] uppercase terminal-cursor">New ticket</h2>
+            <h2 className="font-code-label text-2xl text-primary-fixed-dim tracking-[0.2em] terminal-cursor">New ticket</h2>
             <div className="h-[1px] w-24 bg-primary-fixed-dim/30 mx-auto mt-4"></div>
           </div>
           <WorkOrderComposer
@@ -387,7 +387,7 @@ function CouncilPanel({ projects, activeProjectId, nav }: { projects: Project[];
 
   const personaGridLabeled = (
     <div className="space-y-2">
-      <div className="font-code-sm text-on-surface-variant uppercase tracking-widest">Round {councilRound} positions</div>
+      <div className="font-code-sm text-on-surface-variant ">Round {councilRound} positions</div>
       {personaGrid}
     </div>
   );
@@ -470,13 +470,13 @@ function CouncilPanel({ projects, activeProjectId, nav }: { projects: Project[];
     setRowMenu({ items: buildCouncilItems(row), x, y, label: `Actions for session ${row.id.substring(0, 8)}` });
 
   return (
-    <div className="glass-card rounded-lg p-8 relative overflow-clip space-y-6">
+    <div className="card rounded-lg p-8 relative overflow-clip space-y-6">
       <CouncilList rows={rows} activeCount={activeRows.length} max={MAX_ACTIVE} onOpen={loadCouncil} onRowMenu={openCouncilMenu} />
       {councilStatus !== "idle" && (
         <button
           type="button"
           onClick={handleStartOver}
-          className="px-6 py-2 bg-surface-container-highest text-on-surface font-code-label uppercase tracking-widest rounded-sm cursor-pointer"
+          className="px-6 py-2 bg-surface-container-highest text-on-surface font-code-label rounded-sm cursor-pointer"
         >
           New council
         </button>
@@ -486,7 +486,7 @@ function CouncilPanel({ projects, activeProjectId, nav }: { projects: Project[];
           <div className="space-y-4">
 
           <div className="space-y-2">
-            <label className="font-code-sm text-on-surface-variant uppercase tracking-widest">Idea</label>
+            <label className="font-code-sm text-on-surface-variant ">Idea</label>
             <textarea
               className="w-full bg-surface-container-lowest border border-white/5 p-6 font-code-label text-on-surface rounded-sm outline-none focus-visible:ring-1 focus-visible:ring-primary-fixed-dim resize-y"
               aria-label="Idea" placeholder="Describe the idea for the council to evaluate..."
@@ -496,7 +496,7 @@ function CouncilPanel({ projects, activeProjectId, nav }: { projects: Project[];
             />
           </div>
           <div className="space-y-2">
-            <label className="font-code-sm text-on-surface-variant uppercase tracking-widest">Project</label>
+            <label className="font-code-sm text-on-surface-variant ">Project</label>
             <select
               className="w-full bg-surface-container-lowest border border-white/5 px-4 py-4 font-code-label text-on-surface rounded-sm outline-none focus-visible:ring-1 focus-visible:ring-primary-fixed-dim cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
               aria-label="Council project" value={councilProjectId}
@@ -516,7 +516,7 @@ function CouncilPanel({ projects, activeProjectId, nav }: { projects: Project[];
             type="button"
             onClick={handleEvaluate}
             disabled={evaluating || !ideaPrompt.trim() || !councilProjectId}
-            className="w-full px-10 py-4 bg-primary-fixed-dim text-on-primary font-code-label font-bold uppercase tracking-[0.15em] rounded-sm disabled:opacity-50 cursor-pointer"
+            className="w-full px-10 py-4 bg-primary-fixed-dim text-on-primary font-code-label font-semibold tracking-[0.15em] rounded-sm disabled:opacity-50 cursor-pointer"
           >
             Convene council
           </button>
@@ -527,15 +527,15 @@ function CouncilPanel({ projects, activeProjectId, nav }: { projects: Project[];
         <div className="space-y-4">
           {personaGridLabeled}
           {allPersonasHaveText ? (
-            <div className="text-xs uppercase tracking-widest text-primary-fixed-dim animate-pulse">Chairman deliberating...</div>
+            <div className="text-xs text-primary-fixed-dim animate-pulse">Chairman deliberating...</div>
           ) : (
-            <div className="text-xs uppercase tracking-widest text-on-surface-variant animate-pulse">Council in session...</div>
+            <div className="text-xs text-on-surface-variant animate-pulse">Council in session...</div>
           )}
           <ConsoleToggle show={showConsole} onToggle={() => setShowConsole(s => !s)} chunks={councilChunks} />
           <button
             type="button"
             onClick={() => handleStopCouncil(councilId)}
-            className="px-6 py-2 bg-surface-container-highest text-error font-code-label uppercase tracking-widest rounded-sm cursor-pointer"
+            className="px-6 py-2 bg-surface-container-highest text-error font-code-label rounded-sm cursor-pointer"
           >
             Stop session
           </button>
@@ -562,14 +562,14 @@ function CouncilPanel({ projects, activeProjectId, nav }: { projects: Project[];
             type="button"
             onClick={handleSubmitAnswers}
             disabled={submittingAnswers}
-            className="w-full px-10 py-4 bg-primary-fixed-dim text-on-primary font-code-label font-bold uppercase tracking-[0.15em] rounded-sm disabled:opacity-50 cursor-pointer"
+            className="w-full px-10 py-4 bg-primary-fixed-dim text-on-primary font-code-label font-semibold tracking-[0.15em] rounded-sm disabled:opacity-50 cursor-pointer"
           >
             Submit answers
           </button>
           <button
             type="button"
             onClick={() => handleStopCouncil(councilId)}
-            className="px-6 py-2 bg-surface-container-highest text-error font-code-label uppercase tracking-widest rounded-sm cursor-pointer"
+            className="px-6 py-2 bg-surface-container-highest text-error font-code-label rounded-sm cursor-pointer"
           >
             Dismiss session
           </button>
@@ -596,7 +596,7 @@ function CouncilPanel({ projects, activeProjectId, nav }: { projects: Project[];
             type="button"
             onClick={handleCreateTicket}
             disabled={creatingTicket || (councilDecision !== "GO" && !forceCreate)}
-            className="w-full px-10 py-4 bg-primary-fixed-dim text-on-primary font-code-label font-bold uppercase tracking-[0.15em] rounded-sm disabled:opacity-50 cursor-pointer"
+            className="w-full px-10 py-4 bg-primary-fixed-dim text-on-primary font-code-label font-semibold tracking-[0.15em] rounded-sm disabled:opacity-50 cursor-pointer"
           >
             Create ticket
           </button>
@@ -615,14 +615,14 @@ function CouncilPanel({ projects, activeProjectId, nav }: { projects: Project[];
               onClick={resumeFromView}
               disabled={resuming}
               title={resuming ? "Resuming" : undefined}
-              className="px-6 py-2 bg-primary-fixed-dim text-on-primary font-code-label uppercase tracking-widest rounded-sm cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
+              className="px-6 py-2 bg-primary-fixed-dim text-on-primary font-code-label rounded-sm cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
             >
               {resuming ? "Resuming..." : "Resume"}
             </button>
             <button
               type="button"
               onClick={handleStartOver}
-              className="px-6 py-2 bg-surface-container-highest text-on-surface font-code-label uppercase tracking-widest rounded-sm cursor-pointer"
+              className="px-6 py-2 bg-surface-container-highest text-on-surface font-code-label rounded-sm cursor-pointer"
             >
               Start over
             </button>
@@ -637,7 +637,7 @@ function CouncilPanel({ projects, activeProjectId, nav }: { projects: Project[];
           <button
             type="button"
             onClick={handleStartOver}
-            className="px-6 py-2 bg-surface-container-highest text-on-surface font-code-label uppercase tracking-widest rounded-sm cursor-pointer"
+            className="px-6 py-2 bg-surface-container-highest text-on-surface font-code-label rounded-sm cursor-pointer"
           >
             Start over
           </button>
@@ -668,12 +668,12 @@ function SpecBlock({ spec, onExpand }: { spec: string; onExpand: () => void }) {
   return (
     <div className="p-4 max-h-64 overflow-y-auto bg-background/80 border border-white/10 rounded-lg">
       <div className="flex items-center justify-between gap-2 mb-2">
-        <div className="font-code-label text-xs uppercase tracking-widest text-on-surface-variant">Spec</div>
+        <div className="font-code-label text-xs text-on-surface-variant">Spec</div>
         <button
           type="button"
           aria-label="Expand spec"
           onClick={onExpand}
-          className="text-[11px] uppercase tracking-wider text-primary-fixed-dim hover:underline cursor-pointer"
+          className="text-xs text-primary-fixed-dim hover:underline cursor-pointer"
         >
           Expand
         </button>
@@ -691,7 +691,7 @@ function CouncilList({ rows, activeCount, max, onOpen, onRowMenu }: {
   return (
     <div className="space-y-2">
       <div className="flex items-center justify-between">
-        <div className="font-code-sm text-on-surface-variant uppercase tracking-widest">Sessions</div>
+        <div className="font-code-sm text-on-surface-variant ">Sessions</div>
         <div className="text-xs text-on-surface-variant">{activeCount}/{max} active</div>
       </div>
       <ul className="space-y-1">
@@ -705,10 +705,10 @@ function CouncilList({ rows, activeCount, max, onOpen, onRowMenu }: {
                 onContextMenu={(e) => { e.preventDefault(); onRowMenu(r, e.clientX, e.clientY); }}
                 className={`w-full text-left flex items-center gap-3 px-3 py-2 pr-9 rounded-sm border cursor-pointer ${awaiting ? "border-amber-500/40 bg-amber-500/10" : "border-white/10 bg-surface-container-lowest"}`}
               >
-                <span className={`px-2 py-0.5 rounded-sm text-[11px] uppercase tracking-wider ${awaiting ? "bg-amber-500/20 text-amber-400" : "bg-surface-container-highest text-on-surface-variant"}`}>{r.status}</span>
+                <span className={`px-2 py-0.5 rounded-sm text-xs ${awaiting ? "bg-amber-500/20 text-amber-400" : "bg-surface-container-highest text-on-surface-variant"}`}>{r.status}</span>
                 <span className="text-xs text-on-surface-variant">R{r.round}</span>
                 <span className="flex-1 truncate text-sm text-on-surface">{r.promptPreview}</span>
-                {awaiting && <span className="text-[11px] uppercase tracking-wider text-amber-400">Answer</span>}
+                {awaiting && <span className="text-xs text-amber-400">Answer</span>}
               </button>
               <button
                 type="button"
@@ -749,7 +749,7 @@ export function VerdictCard({ rating, decision, councilId }: { rating?: number; 
     <div className="flex flex-col gap-4 p-4 border border-white/10 rounded-sm">
       <div className="flex justify-between items-center w-full">
         <div className="flex items-center gap-4">
-          <span className={`px-4 py-2 rounded-sm font-code-label text-lg font-bold uppercase ${
+          <span className={`px-4 py-2 rounded-sm font-code-label text-lg font-semibold  ${
             decision === "GO" ? "bg-green-500/20 text-green-400"
             : decision === "NO-GO" ? "bg-red-500/20 text-red-400"
             : decision === "NEEDS-INFO" ? "bg-amber-500/20 text-amber-400"
@@ -766,14 +766,14 @@ export function VerdictCard({ rating, decision, councilId }: { rating?: number; 
             <button
               type="button"
               onClick={handleSendToNotebookLM}
-              className="px-2 py-0.5 rounded font-code-sm text-[11px] uppercase tracking-wider bg-primary/20 text-primary hover:bg-primary/30 border border-primary/30 cursor-pointer transition-colors"
+              className="px-2 py-0.5 rounded font-code-sm text-xs bg-primary/20 text-primary hover:bg-primary/30 border border-primary/30 cursor-pointer transition-colors"
             >
               Send to NotebookLM
             </button>
             <button
               type="button"
               onClick={handleExport}
-              className="px-2 py-0.5 rounded font-code-sm text-[11px] uppercase tracking-wider bg-primary/20 text-primary hover:bg-primary/30 border border-primary/30 cursor-pointer transition-colors"
+              className="px-2 py-0.5 rounded font-code-sm text-xs bg-primary/20 text-primary hover:bg-primary/30 border border-primary/30 cursor-pointer transition-colors"
             >
               Export brief
             </button>
@@ -791,13 +791,13 @@ function PersonaCard({ name, text, onExpand }: { name: string; text?: string; on
   return (
     <div className="p-4 border border-white/10 rounded-sm space-y-2">
       <div className="flex items-center justify-between gap-2">
-        <div className="font-code-label text-xs uppercase tracking-widest text-on-surface-variant">{name}</div>
+        <div className="font-code-label text-xs text-on-surface-variant">{name}</div>
         {text && (
           <button
             type="button"
             aria-label={`Expand ${name}`}
             onClick={onExpand}
-            className="text-[11px] uppercase tracking-wider text-primary-fixed-dim hover:underline cursor-pointer"
+            className="text-xs text-primary-fixed-dim hover:underline cursor-pointer"
           >
             Expand
           </button>
@@ -817,12 +817,12 @@ function ReadingOverlay({ title, text, onClose }: { title: string; text: string;
     <div role="dialog" aria-modal="true" aria-label={title} className="fixed inset-0 z-50 bg-background/95 overflow-y-auto">
       <div className="max-w-[72ch] mx-auto p-8 space-y-4">
         <div className="flex items-center justify-between">
-          <div className="font-code-label text-sm uppercase tracking-widest text-on-surface-variant">{title}</div>
+          <div className="font-code-label text-sm text-on-surface-variant">{title}</div>
           <button
             type="button"
             aria-label="Collapse"
             onClick={onClose}
-            className="text-xs uppercase tracking-widest text-on-surface-variant hover:text-on-surface cursor-pointer"
+            className="text-xs text-on-surface-variant hover:text-on-surface cursor-pointer"
           >
             Collapse
           </button>
@@ -841,7 +841,7 @@ function ConsoleToggle({ show, onToggle, chunks }: {
       <button
         type="button"
         onClick={onToggle}
-        className="text-xs uppercase tracking-widest text-on-surface-variant hover:text-on-surface cursor-pointer"
+        className="text-xs text-on-surface-variant hover:text-on-surface cursor-pointer"
       >
         {show ? "Hide console" : "Show console"}
       </button>

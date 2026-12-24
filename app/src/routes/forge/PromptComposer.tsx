@@ -43,7 +43,7 @@ export function PromptComposer({ extraPrompt, onExtraPromptChange, skills }: Pro
 
   return (
     <div className="flex flex-col gap-1 relative">
-      <label className="text-xs font-code-sm text-on-surface-variant uppercase">Operator Prompt</label>
+      <label className="text-xs font-code-sm text-on-surface-variant ">Operator Prompt</label>
       <textarea
         className="bg-surface-container/50 border border-white/10 rounded px-3 py-2 text-sm text-on-surface outline-none focus-visible:ring-1 focus-visible:ring-primary-fixed-dim min-h-[80px] resize-y"
         aria-label="Operator Prompt"

@@ -46,7 +46,7 @@ function VoyageModelSelect() {
   });
   return (
     <div className="mt-2 flex items-center gap-2">
-      <label htmlFor="voyageModel" className="text-[11px] text-on-surface-variant/70 font-code-sm">Model</label>
+      <label htmlFor="voyageModel" className="text-xs text-on-surface-variant/70 font-code-sm">Model</label>
       <select
         id="voyageModel"
         value={data && VOYAGE_MODELS.includes(data) ? data : VOYAGE_MODELS[0]}
@@ -170,13 +170,13 @@ export function AIModelsTab() {
           <div className="flex bg-surface-container-lowest/50 p-1 rounded-lg border border-white/5">
             <button
               onClick={() => setActiveTab("providers")}
-              className={`px-4 py-1.5 text-sm font-medium rounded-md transition-all ${activeTab === "providers" ? "bg-primary/20 text-primary" : "text-on-surface-variant hover:text-on-surface"}`}
+              className={`px-4 py-1.5 text-sm font-medium rounded-md transition-colors ${activeTab === "providers" ? "bg-primary/20 text-primary" : "text-on-surface-variant hover:text-on-surface"}`}
             >
               Providers & Routing
             </button>
             <button
               onClick={() => setActiveTab("usage")}
-              className={`px-4 py-1.5 text-sm font-medium rounded-md transition-all ${activeTab === "usage" ? "bg-primary/20 text-primary" : "text-on-surface-variant hover:text-on-surface"}`}
+              className={`px-4 py-1.5 text-sm font-medium rounded-md transition-colors ${activeTab === "usage" ? "bg-primary/20 text-primary" : "text-on-surface-variant hover:text-on-surface"}`}
             >
               Token Usage
             </button>
@@ -192,11 +192,11 @@ export function AIModelsTab() {
           <LocalModelsCard />
 
           {/* Routing Strategy Card */}
-          <div className="glass-card rounded-xl border border-white/10 p-6 flex flex-col gap-4 relative overflow-hidden">
+          <div className="card rounded-xl border border-white/10 p-6 flex flex-col gap-4 relative overflow-hidden">
             <div className="absolute top-0 right-0 w-32 h-32 bg-primary/10 rounded-full blur-3xl -mr-10 -mt-10 pointer-events-none"></div>
             
             <div>
-              <h3 className="font-headline-sm text-on-surface font-bold flex items-center gap-2">
+              <h3 className="font-headline-md text-on-surface font-semibold flex items-center gap-2">
                 <span className="material-symbols-outlined text-primary text-xl">route</span>
                 Smart Routing Strategy
               </h3>
@@ -209,7 +209,7 @@ export function AIModelsTab() {
                   <input
                     type="radio"
                     name="strategy"
-                    className="peer appearance-none w-4 h-4 rounded-full border border-white/20 checked:border-primary transition-all"
+                    className="peer appearance-none w-4 h-4 rounded-full border border-white/20 checked:border-primary transition-colors"
                     checked={(strategy ?? "cost") === "cost"}
                     onChange={() => setStrategy.mutate("cost")}
                   />
@@ -226,7 +226,7 @@ export function AIModelsTab() {
                   <input
                     type="radio"
                     name="strategy"
-                    className="peer appearance-none w-4 h-4 rounded-full border border-white/20 checked:border-primary transition-all"
+                    className="peer appearance-none w-4 h-4 rounded-full border border-white/20 checked:border-primary transition-colors"
                     checked={strategy === "max"}
                     onChange={() => setStrategy.mutate("max")}
                   />
@@ -239,13 +239,13 @@ export function AIModelsTab() {
               </label>
             </div>
             <SaveError error={setStrategy.error} />
-            <p className="text-[11px] text-on-surface-variant/60 mt-1">Enforced with verification for supported CLIs; stored preference elsewhere.</p>
+            <p className="text-xs text-on-surface-variant/60 mt-1">Enforced with verification for supported CLIs; stored preference elsewhere.</p>
           </div>
 
           {/* Budget Caps */}
-          <div className="glass-card rounded-xl border border-white/10 p-6 flex flex-col gap-4">
+          <div className="card rounded-xl border border-white/10 p-6 flex flex-col gap-4">
             <div>
-              <h3 className="font-headline-sm text-on-surface font-bold flex items-center gap-2">
+              <h3 className="font-headline-md text-on-surface font-semibold flex items-center gap-2">
                 <span className="material-symbols-outlined text-primary text-xl">account_balance_wallet</span>
                 Router Cost Caps
               </h3>
@@ -292,7 +292,7 @@ export function AIModelsTab() {
                 placeholder="3"
               />
               <SaveError error={setMaxActiveRuns.error} />
-              <p className="text-[11px] text-on-surface-variant/60 mt-1">Max simultaneous forge runs. Empty/invalid defaults to 3.</p>
+              <p className="text-xs text-on-surface-variant/60 mt-1">Max simultaneous forge runs. Empty/invalid defaults to 3.</p>
             </div>
             <div className="flex flex-col gap-1 w-1/2">
               <label htmlFor="councilContextTokenBudget" className="text-sm text-on-surface">Council codebase context budget</label>
@@ -306,14 +306,14 @@ export function AIModelsTab() {
                 placeholder="unlimited"
               />
               <SaveError error={setCouncilContextBudget.error} />
-              <p className="text-[11px] text-on-surface-variant/60 mt-1">Token cap for the repository briefing injected into council personas. Empty or "unlimited" means no cap; 0 disables context injection.</p>
+              <p className="text-xs text-on-surface-variant/60 mt-1">Token cap for the repository briefing injected into council personas. Empty or "unlimited" means no cap; 0 disables context injection.</p>
             </div>
           </div>
 
           {/* Communication Profile Card */}
-          <div className="glass-card rounded-xl border border-white/10 p-6 flex flex-col gap-4 relative overflow-hidden">
+          <div className="card rounded-xl border border-white/10 p-6 flex flex-col gap-4 relative overflow-hidden">
             <div>
-              <h3 className="font-headline-sm text-on-surface font-bold flex items-center gap-2">
+              <h3 className="font-headline-md text-on-surface font-semibold flex items-center gap-2">
                 <span className="material-symbols-outlined text-primary text-xl">forum</span>
                 Communication Profile
               </h3>
@@ -351,7 +351,7 @@ export function AIModelsTab() {
           </div>
           <div className="space-y-6">
             <div className="ml-2">
-              <h3 className="text-xs font-code-sm uppercase tracking-widest text-on-surface-variant/50">Optional provider API keys</h3>
+              <h3 className="text-xs font-code-sm text-on-surface-variant/50">Optional provider API keys</h3>
               <p className="text-xs text-on-surface-variant/70 mt-1 max-w-3xl">
                 These are not how VibeOps talks to AI. The normal path is signing in to each CLI under AI Accounts above. Keys here are an optional fallback, passed through as environment variables to any agent CLI that is not signed in through its own subscription. Leave them empty unless a CLI needs one.
               </p>
@@ -364,7 +364,7 @@ export function AIModelsTab() {
               borderColorClass="[#D97757]/40"
               icon={
                 <div className="w-12 h-12 bg-[#D97757]/20 rounded-xl flex items-center justify-center">
-                  <span className="font-serif italic text-2xl text-[#D97757]">C</span>
+                  <span className="font-serif text-2xl text-[#D97757]">C</span>
                 </div>
               }
             />
@@ -406,7 +406,7 @@ export function AIModelsTab() {
             />
 
             <div className="ml-2 pt-2">
-              <h3 className="text-xs font-code-sm uppercase tracking-widest text-on-surface-variant/50">Embeddings (used by VibeOps)</h3>
+              <h3 className="text-xs font-code-sm text-on-surface-variant/50">Embeddings (used by VibeOps)</h3>
               <p className="text-xs text-on-surface-variant/70 mt-1 max-w-3xl">
                 Unlike the passthrough keys above, VibeOps itself uses this key, for semantic search over your tickets and knowledge. The key is optional. Without it, everything is embedded on this computer. With it, the text of notes, documents and indexed sessions is sent to Voyage for better vectors. Search questions never leave this computer.
               </p>
@@ -427,7 +427,7 @@ export function AIModelsTab() {
             />
 
             <div className="ml-2 pt-2">
-              <h3 className="text-xs font-code-sm uppercase tracking-widest text-on-surface-variant/50">Chat (used by VibeOps)</h3>
+              <h3 className="text-xs font-code-sm text-on-surface-variant/50">Chat (used by VibeOps)</h3>
               <p className="text-xs text-on-surface-variant/70 mt-1 max-w-3xl">
                 VibeOps chat calls OpenRouter directly with this key. Pick the openrouter lane in the chat model picker and its model catalog loads automatically. Chat, tools on tool-capable models, and the plan/review pipeline stages. The work stage still needs an agent CLI.
               </p>

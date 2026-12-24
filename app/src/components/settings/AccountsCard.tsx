@@ -25,9 +25,9 @@ export function AccountsCard() {
   const lanes = data?.lanes ?? [];
   const runsActive = data?.runsActive ?? false;
   return (
-    <div className="glass-card rounded-xl border border-white/10 p-6 flex flex-col gap-4">
+    <div className="card rounded-xl border border-white/10 p-6 flex flex-col gap-4">
       <div>
-        <h3 className="font-headline-sm text-on-surface font-bold flex items-center gap-2">
+        <h3 className="font-headline-md text-on-surface font-semibold flex items-center gap-2">
           <span className="material-symbols-outlined text-primary text-xl">group</span>
           Accounts
         </h3>
@@ -37,7 +37,7 @@ export function AccountsCard() {
       {error && <div className="text-error text-xs">{(error as Error).message}</div>}
       <div className="space-y-6">
         {lanes.map((lane) => <LaneAccounts key={lane.agent} lane={lane} runsActive={runsActive} />)}
-        {lanes.length === 0 && !error && <div className="text-sm text-on-surface-variant italic">No subscription lanes</div>}
+        {lanes.length === 0 && !error && <div className="text-sm text-on-surface-variant ">No subscription lanes</div>}
       </div>
     </div>
   );
@@ -78,10 +78,10 @@ function LaneAccounts({ lane, runsActive }: { lane: AccountLane; runsActive: boo
   const labelOf = (id: string) => lane.accounts.find((a) => a.id === id)?.label ?? id;
   return (
     <div className="space-y-2">
-      <h4 className="font-code-label text-code-label uppercase tracking-widest text-on-surface-variant">
+      <h4 className="font-code-label text-code-label text-on-surface-variant">
         {lane.agent} ({lane.kind}) · {lane.accounts.length}
       </h4>
-      {lane.accounts.length === 0 && <div className="text-sm text-on-surface-variant italic">None</div>}
+      {lane.accounts.length === 0 && <div className="text-sm text-on-surface-variant ">None</div>}
       {lane.accounts.map((a, i) => (
         <AccountRow key={a.id} lane={lane} account={a} index={i} runsActive={runsActive}
           onUp={i > 0 ? () => move(i, i - 1) : undefined}
@@ -136,23 +136,23 @@ function AccountRow({ lane, account: a, index, runsActive, onUp, onDown }: {
   return (
     <div className={`p-3 rounded border border-white/5 space-y-1 ${a.disabled ? "opacity-60" : ""}`}>
       <div className="flex items-center gap-2 flex-wrap">
-        <span className="text-sm font-bold text-on-surface">{a.label || a.id}</span>
-        <span className="text-[11px] font-code-label uppercase text-primary">{index === 0 ? "Primary" : `Backup ${index}`}</span>
-        <span className={`text-[11px] font-code-label uppercase px-1.5 rounded ${pill}`}>{login}</span>
-        {a.disabled && <span className="text-[11px] font-code-label uppercase text-on-surface-variant">disabled</span>}
+        <span className="text-sm font-semibold text-on-surface">{a.label || a.id}</span>
+        <span className="text-xs font-code-label text-primary">{index === 0 ? "Primary" : `Backup ${index}`}</span>
+        <span className={`text-xs font-code-label px-1.5 rounded ${pill}`}>{login}</span>
+        {a.disabled && <span className="text-xs font-code-label text-on-surface-variant">disabled</span>}
         <div className="ml-auto flex gap-1">
           <button type="button" aria-label={`Move ${a.label} up`} onClick={onUp} disabled={!onUp || runsActive} title={lock} className={btn}>
-            <span className="material-symbols-outlined text-[16px]">arrow_upward</span>
+            <span className="material-symbols-outlined text-base">arrow_upward</span>
           </button>
           <button type="button" aria-label={`Move ${a.label} down`} onClick={onDown} disabled={!onDown || runsActive} title={lock} className={btn}>
-            <span className="material-symbols-outlined text-[16px]">arrow_downward</span>
+            <span className="material-symbols-outlined text-base">arrow_downward</span>
           </button>
           <button type="button" onClick={() => toggle.mutate()} disabled={runsActive || toggle.isPending} title={lock} className={btn}>
             {a.disabled ? "Enable" : "Disable"}
           </button>
           {lane.canCheckLogin && (
             <button type="button" onClick={() => check.mutate()} disabled={check.isPending} className={btn}>
-              {check.isPending && <span className="material-symbols-outlined text-[14px] animate-spin">progress_activity</span>} Check login
+              {check.isPending && <span className="material-symbols-outlined text-sm animate-spin">progress_activity</span>} Check login
             </button>
           )}
           <button type="button" aria-label={`Remove ${a.label}`} onClick={() => setConfirming(true)} disabled={runsActive} title={lock} className={btn}>Remove</button>

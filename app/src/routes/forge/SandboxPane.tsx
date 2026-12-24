@@ -152,8 +152,8 @@ export function SandboxPane({
   const gateOverridden = /^\s*GATE-OVERRIDE:/im.test(selectedTicket.body ?? "");
 
   return (
-    <div className="glass-card rounded-xl border border-white/10 p-6 flex flex-col gap-4">
-      <h3 className="font-headline-sm text-on-surface font-bold border-b border-white/5 pb-2">Sandbox</h3>
+    <div className="card rounded-xl border border-white/10 p-6 flex flex-col gap-4">
+      <h3 className="font-headline-md text-on-surface font-semibold border-b border-white/5 pb-2">Sandbox</h3>
       {(sandboxQError || sandboxError) && <div className="text-error text-sm">{sandboxQError || sandboxError}</div>}
       {promoted && (
         <div className="text-sm text-green-400" data-testid="promote-done">Promoted. The sandbox was merged into the project repository and the ticket is closed.</div>
@@ -162,8 +162,8 @@ export function SandboxPane({
       {sandbox?.exists ? (
         <div className="space-y-4">
           <div className="flex items-center gap-4">
-            <span className="text-sm text-on-surface-variant"><span className="font-bold text-on-surface">Branch:</span> {sandbox.branch}</span>
-            <span className="text-sm text-on-surface-variant"><span className="font-bold text-on-surface">Verdict:</span> {sandbox.lastVerdict || "none"}</span>
+            <span className="text-sm text-on-surface-variant"><span className="font-semibold text-on-surface">Branch:</span> {sandbox.branch}</span>
+            <span className="text-sm text-on-surface-variant"><span className="font-semibold text-on-surface">Verdict:</span> {sandbox.lastVerdict || "none"}</span>
           </div>
 
           <SandboxActions
@@ -199,7 +199,7 @@ export function SandboxPane({
           )}
 
           {viewDiff && diff === "" && (
-            <div className="p-4 bg-background/80 text-on-surface-variant italic border border-white/10 rounded-lg text-sm text-center">
+            <div className="p-4 bg-background/80 text-on-surface-variant border border-white/10 rounded-lg text-sm text-center">
               No sandbox / no changes yet
             </div>
           )}

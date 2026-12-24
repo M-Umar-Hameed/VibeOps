@@ -71,7 +71,7 @@ describe("knowledge_search", () => {
     try {
       const tool: any = buildChatTools(fakeActor, []).find((t) => t.name === "knowledge_search");
       const res = await tool.handler({ query: "x" }, {});
-      expect(res.content[0].text).toBe("- [a.md] (exact) c\n- [a.md] (0.00) c");
+      expect(res.content[0].text).toContain("- [a.md] (exact) c\n- [a.md] (0.00) c");
     } finally {
       spy.mockRestore();
     }

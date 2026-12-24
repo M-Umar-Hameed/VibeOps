@@ -73,8 +73,11 @@ export const VOYAGE_MODELS = ["voyage-4-large", "voyage-4", "voyage-4-lite"];
 export class NanoEmbedder implements Embedder {
   model = VOYAGE_4.model;
   dim = VOYAGE_4.dim;
-  embed(texts: string[], as?: "query"): Promise<number[][]> {
-    return Promise.all(texts.map((t) => embedNano(t, as ?? "document")));
+  // One after the other: the parts of a long document must not fill the queue before the notes and chats of others.
+  async embed(texts: string[], as?: "query"): Promise<number[][]> {
+    const vectors: number[][] = [];
+    for (const t of texts) vectors.push(await embedNano(t, as ?? "document"));
+    return vectors;
   }
 }
 
@@ -101,28 +104,40 @@ async function embedVoyage(texts: string[], model: string, key: string): Promise
   return data.map((d) => d.embedding);
 }
 
+// Voyage refuses more than 1,000 texts or 120,000 tokens in one request.
+const VOYAGE_SLICE = 100;
 const VOYAGE_PAUSE_MS = 5 * 60_000;
 let voyagePausedUntil = 0;
 
 export class HybridEmbedder implements Embedder {
   model = VOYAGE_4.model;
   dim = VOYAGE_4.dim;
-  constructor(private key: string, readonly voyageModel: string, private local: Embedder = new NanoEmbedder()) {}
+  constructor(private local: Embedder = new NanoEmbedder()) {}
+  // Key and model are read at each use: a watcher or a sync keeps its instance, and the key can be removed meanwhile.
+  get voyageModel(): string {
+    // Settings of older versions hold other model names.
+    const model = process.env.VOYAGE_MODEL ?? process.env.EMBED_MODEL ?? "";
+    return VOYAGE_MODELS.includes(model) ? model : VOYAGE_MODELS[0];
+  }
   async embed(texts: string[], as?: "query"): Promise<number[][]> {
     if (as) return this.local.embed(texts, as);
-    if (Date.now() >= voyagePausedUntil) {
+    const vectors: number[][] = [];
+    for (let i = 0; i < texts.length; i += VOYAGE_SLICE) {
+      const key = process.env.VOYAGE_API_KEY;
+      if (!key || Date.now() < voyagePausedUntil) return this.local.embed(texts);
       try {
-        return await embedVoyage(texts, this.voyageModel, this.key);
+        vectors.push(...await embedVoyage(texts.slice(i, i + VOYAGE_SLICE), this.voyageModel, key));
       } catch (e) {
         const { message, cause } = e as Error & { cause?: { code?: string } };
         // 400: one request that Voyage refuses is no reason to leave it.
         const refused = message.endsWith(": 400");
         if (!refused) voyagePausedUntil = Date.now() + VOYAGE_PAUSE_MS;
         // The message of an invalid header holds the key.
-        console.warn(`${message.split(this.key).join("[key]")}${cause?.code ? ` (${cause.code})` : ""}, the local model does ${refused ? "these documents" : "the documents for 5 minutes"}`);
+        console.warn(`${message.split(key).join("[key]")}${cause?.code ? ` (${cause.code})` : ""}, the local model does ${refused ? "these documents" : "the documents for 5 minutes"}`);
+        return this.local.embed(texts);
       }
     }
-    return this.local.embed(texts);
+    return vectors;
   }
 }
 
@@ -137,10 +152,7 @@ export function getEmbedder(): Embedder {
     return new HttpEmbedder(model, dim, process.env.EMBED_HTTP_URL ?? "", process.env.EMBED_HTTP_KEY);
   }
   if (provider !== "local" && provider !== "voyage") throw new Error(`unsupported EMBED_PROVIDER: ${provider}`);
-  if (provider === "local" || !key) return new NanoEmbedder();
-  // Settings of older versions hold other model names.
-  const model = process.env.VOYAGE_MODEL ?? process.env.EMBED_MODEL ?? "";
-  return new HybridEmbedder(key, VOYAGE_MODELS.includes(model) ? model : VOYAGE_MODELS[0]);
+  return provider === "local" || !key ? new NanoEmbedder() : new HybridEmbedder();
 }
 
 export function embedderTitle(): string {

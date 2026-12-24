@@ -20,7 +20,6 @@ const MESSAGE_MAX = 200_000;
 const TITLE_TOO_LONG = `title must be at most ${TITLE_MAX} characters`;
 
 const int = (v: string | undefined, fallback: number, max: number) => Math.min(max, Math.max(1, Math.floor(Number(v)) || fallback));
-const chatRef = (projectId: string | null, id: string) => (projectId ? `${projectId}:${id}` : id);
 
 export function registerChatRoutes(app: Hono<AppEnv>): void {
   app.get("/chat/models", requireAdmin, async (c) => {
@@ -156,7 +155,7 @@ export function registerChatRoutes(app: Hono<AppEnv>): void {
     const uploads = linkedUploads((await store.getMessages(id)).map((m) => m.body));
     // Chunks first, then rows: a mid-failure leaves chunks already gone (deleteChatDoc is
     // idempotent), never an orphaned transcript still searchable after the session is gone.
-    await deleteChatDoc(chatRef(session.projectId, id));
+    await deleteChatDoc(store.chatRef(session.projectId, id));
     await deleteSessionDocs(await store.sdkSessionIds(id));
     await store.deleteSession(id);
     await removeUnlinkedUploads(uploads);
@@ -182,7 +181,7 @@ export function registerChatRoutes(app: Hono<AppEnv>): void {
     if (moved) {
       if (isRunning(id)) return c.json({ error: "a turn is already running for this session" }, 409);
       await chatIdle(id);
-      await moveChatDoc(chatRef(session.projectId, id), chatRef(projectId, id));
+      await moveChatDoc(store.chatRef(session.projectId, id), store.chatRef(projectId, id));
     }
     return c.json(await store.updateSessionRuntime(id, { title, model, projectId }));
   });

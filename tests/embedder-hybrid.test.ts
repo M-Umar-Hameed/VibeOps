@@ -24,7 +24,9 @@ afterEach(() => { vi.useRealTimers(); vi.restoreAllMocks(); vi.unstubAllGlobals(
 function setup(key = "key-123", model = "voyage-4-large") {
   const local = new FakeEmbedder(4);
   const localEmbed = vi.spyOn(local as Embedder, "embed");
-  return { hybrid: new HybridEmbedder(key, model, local), localEmbed };
+  vi.stubEnv("VOYAGE_API_KEY", key);
+  vi.stubEnv("VOYAGE_MODEL", model);
+  return { hybrid: new HybridEmbedder(local), localEmbed };
 }
 
 test("a question goes to the local model and never to Voyage", async () => {
@@ -100,6 +102,31 @@ test("the log line has the cause and neither the text nor the key", async () => 
   expect(line).toContain("(ECONNRESET)");
   expect(line).not.toContain("private words");
   expect(line).not.toContain("sk-secret");
+});
+
+test("a key that is removed is not used by an instance that already exists", async () => {
+  const { hybrid, localEmbed } = setup();
+  await hybrid.embed(["a"]);
+  vi.stubEnv("VOYAGE_API_KEY", "");
+  await hybrid.embed(["b"]);
+  expect(fetchMock).toHaveBeenCalledTimes(1);
+  expect(localEmbed).toHaveBeenCalledWith(["b"]);
+});
+
+test("a long document goes to Voyage in requests of 100 texts", async () => {
+  const { hybrid, localEmbed } = setup();
+  expect(await hybrid.embed(Array.from({ length: 250 }, (_, i) => `t${i}`))).toHaveLength(250);
+  expect(fetchMock.mock.calls.map(([, init]) => JSON.parse(init.body).input.length)).toEqual([100, 100, 50]);
+  expect(localEmbed).not.toHaveBeenCalled();
+});
+
+test("a key that is removed between two requests of one document stops the sending", async () => {
+  const { hybrid, localEmbed } = setup();
+  const texts = Array.from({ length: 150 }, (_, i) => `t${i}`);
+  fetchMock.mockImplementationOnce(async () => { vi.stubEnv("VOYAGE_API_KEY", ""); return answer(100); });
+  await hybrid.embed(texts);
+  expect(fetchMock).toHaveBeenCalledTimes(1);
+  expect(localEmbed).toHaveBeenCalledWith(texts);
 });
 
 function env(vars: Record<string, string | undefined>) {

@@ -33,7 +33,14 @@ export async function getSettings(): Promise<Settings> {
     };
   }
   const store = await load(FILE, { autoSave: false, defaults: {} });
-  const baseUrl = currentUrl((await store.get<string>("baseUrl")) ?? DEFAULT_BASE_URL);
+  let baseUrl = (await store.get<string>("baseUrl")) ?? DEFAULT_BASE_URL;
+  // Once: an address typed later is used as it is.
+  if (currentUrl(baseUrl) !== baseUrl && !(await store.get<boolean>("portMapped"))) {
+    baseUrl = currentUrl(baseUrl);
+    await store.set("baseUrl", baseUrl);
+    await store.set("portMapped", true);
+    await store.save();
+  }
   const apiKey = (await store.get<string>("apiKey")) ?? "";
   // The sidecar writes credentials.json part-way through its first boot, long
   // after the webview has loaded. Re-check on every read with no key, or a
@@ -57,5 +64,6 @@ export async function saveSettings(s: Settings): Promise<void> {
   const store = await load(FILE, { autoSave: false, defaults: {} });
   await store.set("baseUrl", s.baseUrl);
   await store.set("apiKey", s.apiKey);
+  await store.set("portMapped", true);
   await store.save();
 }

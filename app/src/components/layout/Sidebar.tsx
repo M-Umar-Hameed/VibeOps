@@ -270,7 +270,7 @@ export function Sidebar({ setIsOpen = (_v: boolean) => {} }) {
           type="button"
           onClick={async () => {
             if (!confirm("Restart VibeOps server? Active Forge runs will be interrupted.")) return;
-            try { await api.post("/system/shutdown"); } catch {}
+            try { await api.post("/system/shutdown", { restart: true }); } catch {}
           }}
           className={`w-full ${row(false)}`}
         >

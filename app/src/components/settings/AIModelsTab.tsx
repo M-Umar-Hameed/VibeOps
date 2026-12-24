@@ -408,7 +408,7 @@ export function AIModelsTab() {
             <div className="ml-2 pt-2">
               <h3 className="text-xs font-code-sm text-on-surface-variant/50">Embeddings (used by VibeOps)</h3>
               <p className="text-xs text-on-surface-variant/70 mt-1 max-w-3xl">
-                Unlike the passthrough keys above, VibeOps itself uses this key, for semantic search over your tickets and knowledge. The key is optional. Without it, everything is embedded on this computer. With it, the text of notes, documents and indexed sessions is sent to Voyage for better vectors. Search questions never leave this computer.
+                Unlike the passthrough keys above, VibeOps itself uses this key, for semantic search over your tickets and knowledge. The key is optional. Without it, everything is embedded on this computer. With it, the text of notes, documents, indexed sessions and chats is sent to Voyage for better vectors. Search questions never leave this computer.
               </p>
             </div>
             <ProviderCard
@@ -417,7 +417,7 @@ export function AIModelsTab() {
               subtitle="Knowledge embeddings"
               placeholder="pa-..."
               borderColorClass="[#8B5CF6]/40"
-              note="Used only for search vectors of notes, documents and indexed sessions. Optional. Without it, or when Voyage cannot be reached, this computer makes them."
+              note="Used only for search vectors of notes, documents, indexed sessions and chats. Optional. Without it, or when Voyage cannot be reached, this computer makes them."
               extra={<VoyageModelSelect />}
               icon={
                 <div className="w-12 h-12 bg-[#8B5CF6]/20 rounded-xl flex items-center justify-center">

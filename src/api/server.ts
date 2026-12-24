@@ -15,10 +15,10 @@ import { configureExport } from "../services/export-debounce.js";
 import { timing } from "../services/metrics.js";
 import { installSdkTransportGuard } from "../relay/invoke-sdk.js";
 import { pruneKnowledgeQueryLogs } from "../services/usage.js";
-import { convertOldRows } from "../services/knowledge.js";
-import { sweepUnindexedNotes } from "../services/notes.js";
-import { stopNano } from "../knowledge/nano.js";
+import { startReindexTimers } from "../services/reindex.js";
 import { errorReason } from "../services/errors.js";
+import { getEmbedder } from "../knowledge/embedder.js";
+import { stopNano } from "../knowledge/nano.js";
 import { DEFAULT_PORT } from "../runtime/port.js";
 import { listenOldPort } from "./old-port.js";
 
@@ -96,6 +96,10 @@ async function bootNormally() {
       () => void checkpointEmbedded().catch((e) => console.warn(`periodic checkpoint failed: ${(e as Error).message}`)),
       checkpointMs,
     ).unref();
+    // PGlite has no autovacuum.
+    setInterval(() => void import("../db/cleanup.js")
+      .then((m) => m.cleanupIfDue())
+      .catch((e) => console.warn(`database clean-up failed: ${errorReason(e)}`)), 30 * 60_000).unref();
   }
 
   // Mark interrupted runs but do NOT auto-resume: resume is a human action.
@@ -120,12 +124,7 @@ async function bootNormally() {
     console.warn(`forge: stall sweep failed: ${(e as Error).message}`);
   }), 60_000).unref();
 
-  // Old vector spaces and notes saved while the model was not ready. A timer after each run, not an interval: runs must not overlap.
-  const reindex = () => void convertOldRows()
-    .then(() => sweepUnindexedNotes())
-    .catch((e) => console.warn(`knowledge repair failed: ${errorReason(e)}`))
-    .finally(() => setTimeout(reindex, 5 * 60_000).unref());
-  setTimeout(reindex, 60_000).unref();
+  startReindexTimers();
 
   // Sessions auto-ingest on a 30-min interval (opt-out via setting
   // sessions.autoSync="false"; interval via sessions.autoSyncIntervalMs). Serialized
@@ -153,7 +152,20 @@ async function bootNormally() {
     process.env.PORT = String(info.port);
     console.log(`api on :${info.port}${isEmbedded ? " (embedded db)" : ""}`);
   });
+  if (isEmbedded) {
+    // Not awaited: the server answers while the files are read into the OS cache.
+    const t0 = Date.now();
+    void import("../db/warm.js")
+      .then(async (m) => {
+        const { resolveEmbeddedDataDir } = await import("../runtime/home.js");
+        const bytes = await m.warmDatabaseFiles(resolveEmbeddedDataDir());
+        if (bytes) console.log(`database files read: ${Math.round(bytes / 1048576)} MB in ${((Date.now() - t0) / 1000).toFixed(1)} s`);
+      })
+      .catch((e) => console.warn(`reading the database files failed: ${errorReason(e)}`));
+  }
   const oldServer = isEmbedded ? listenOldPort(app.fetch, port) : undefined;
+  // Loads the local model: without it the first questions after a start are answered by exact words alone.
+  void getEmbedder().embed(["start"], "query").catch(() => {});
   const { installShutdown } = await import("./shutdown.js");
   // Laya's MCP stdio transport owns a spawned Python process. Windows will not
   // reap it when the sidecar exits, so it is closed before the DB is, chained

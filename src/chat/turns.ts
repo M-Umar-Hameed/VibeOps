@@ -12,7 +12,7 @@ import * as store from "./store.js";
 import type { Actor } from "../db/schema.js";
 import { roleStyle } from "../relay/style.js";
 import { getSetting } from "../services/settings.js";
-import { upsertSourceDoc } from "../services/knowledge.js";
+import { upsertSourceDoc, deleteChatDoc, moveChatDoc } from "../services/knowledge.js";
 import { getEmbedder } from "../knowledge/embedder.js";
 import { runAgent, killTree } from "../relay/invoke.js";
 import { runHttpTurn } from "./http-lane.js";
@@ -176,8 +176,12 @@ async function indexChat(sessionId: string) {
       .filter((m) => !m.meta || m.meta.status === "ok")
       .map((m) => `${m.role}: ${stripNotes(m.body)}`)
       .join("\n\n");
-    const ref = session.projectId ? `${session.projectId}:${sessionId}` : sessionId;
+    const ref = store.chatRef(session.projectId, sessionId);
     await upsertSourceDoc("chat", ref, transcript, getEmbedder());
+    // Deleted or moved while its text was embedded.
+    const now = await store.getSession(sessionId);
+    if (!now) await deleteChatDoc(ref);
+    else await moveChatDoc(ref, store.chatRef(now.projectId, sessionId));
   } catch (e) {
     console.warn(`chat transcript ingest failed for ${sessionId}: ${errorReason(e)}`);
   }

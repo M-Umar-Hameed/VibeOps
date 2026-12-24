@@ -2,6 +2,7 @@
 // stop every request and the database.
 import { homedir } from "node:os";
 import { join } from "node:path";
+import { removeDeadDownloads } from "./partial-downloads.js";
 
 const PROMPT = {
   query: "Represent the query for retrieving supporting documents: ",
@@ -14,6 +15,7 @@ async function load() {
   const id = "onnx-community/voyage-4-nano-ONNX";
   // Pinned: vectors of another file may not fit to the stored ones.
   const revision = "fb6f32cceb63b6eac92e1fdc08e00d03c41cdf5a";
+  removeDeadDownloads(join(t.env.cacheDir, id));
   const threads = Number(process.env.VIBEOPS_EMBED_THREADS) || 2;
   const [tokenizer, model] = await Promise.all([
     t.AutoTokenizer.from_pretrained(id, { revision }),

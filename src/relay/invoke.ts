@@ -14,6 +14,7 @@ import { registerEnvSecrets } from "../forge/redact.js";
 import { chooseAccount, allExhaustedResult, settleAccountResult, laneKind } from "./accounts.js";
 import { parseUsageJson } from "./usage-json.js";
 import { guard } from "./risk.js";
+import { localServerUrl } from "../runtime/port.js";
 
 const OUTPUT_CAP = 100_000;
 const DEFAULT_TIMEOUT_MS = 30 * 60_000;
@@ -224,6 +225,10 @@ async function runAgentInner(
     registerEnvSecrets(Object.fromEntries(keys.map((k, i) => [k, vals[i]])));
     childEnv = { ...baseEnv };
     keys.forEach((k, i) => { childEnv![k] = vals[i]; });
+  }
+  // A saved local lane names the port of the day it was added.
+  if (isLocal && childEnv?.ANTHROPIC_BASE_URL) {
+    childEnv.ANTHROPIC_BASE_URL = childEnv.ANTHROPIC_BASE_URL.replace(/^http:\/\/(127\.0\.0\.1|localhost):\d+(?=\/local-llm\/)/, localServerUrl());
   }
   // Subscription account (relay.json accounts): logins still at their usage limit are skipped; its provider env goes on top of agent.env.
   const acct = await chooseAccount(agent);

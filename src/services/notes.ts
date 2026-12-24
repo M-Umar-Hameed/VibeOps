@@ -76,16 +76,27 @@ export async function saveNote(
     return n;
   });
 
-  try {
+  return soon(note, async () => {
     if (await insertNoteEmbedding(note.id, noteIndexText(note), embedder)) {
       const [updated] = await db.update(notes)
         .set({ indexed: true }).where(eq(notes.id, note.id)).returning();
       return updated;
     }
     return note; // embedding skipped (stale/deleted); sweep will retry
-  } catch {
-    return note; // truth kept; sweep will re-index
-  }
+  });
+}
+
+// A person or an agent waits for the saved note. While the model is downloaded or busy, the note is returned after this
+// time and the indexing goes on.
+const INDEX_WAIT_MS = 5_000;
+
+function soon(note: Note, index: () => Promise<Note>): Promise<Note> {
+  return new Promise((resolve) => {
+    const timer = setTimeout(() => resolve(note), INDEX_WAIT_MS);
+    void index()
+      .catch(() => note) // truth kept; sweep will re-index
+      .then((n) => { clearTimeout(timer); resolve(n); });
+  });
 }
 
 // 0.70 with voyage-code-3; 0.62 gives the same number of similar pairs with
@@ -165,7 +176,7 @@ export async function updateNote(
 
   if (note.version === expectedVersion) return note; // no-op patch: nothing to re-embed
 
-  try {
+  return soon(note, async () => {
     if (!await insertNoteEmbedding(note.id, noteIndexText(note), embedder)) {
       return note; // embedding skipped (stale/deleted); sweep will retry
     }
@@ -179,9 +190,7 @@ export async function updateNote(
       return note;
     }
     return indexed;
-  } catch {
-    return note; // sweep re-embeds
-  }
+  });
 }
 
 export async function deleteNote(actorId: string, id: string, expectedVersion: number): Promise<void> {

@@ -54,7 +54,7 @@ test.each([["voyage-3", "voyage-4-large"], ["voyage-4-lite", "voyage-4-lite"]])(
 
 test("Voyage texts say what is sent and what stays on this computer", async () => {
   render(wrap(<AIModelsTab />));
-  expect(await screen.findByText(/the text of notes, documents and indexed sessions is sent to Voyage/)).toBeInTheDocument();
+  expect(await screen.findByText(/the text of notes, documents, indexed sessions and chats is sent to Voyage/)).toBeInTheDocument();
   expect(screen.getByText(/without it, everything is embedded on this computer/i)).toBeInTheDocument();
   expect(screen.getByText(/search questions never leave this computer/i)).toBeInTheDocument();
 });

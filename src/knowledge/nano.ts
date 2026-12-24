@@ -10,16 +10,19 @@ type Job = { text: string; as: Kind; resolve: (v: number[]) => void; reject: (e:
 type Reply = { ready?: true; vec?: Float32Array; error?: string };
 
 const IDLE_MS = 30 * 60_000;
-const WAIT_MS = 5_000;
+// Below the 3 s after which scripts/recall-hook.mjs gives up: it still gets the rules and the exact words.
+const WAIT_MS = 2_500;
+const PATIENCE_MS = 10_000;
 const jobs: Job[] = [];
 let child: ChildProcess | null = null;
 let current: Job | null = null;
-let ready = false;
 let starting = false;
 let stopped = false;
 let idle: NodeJS.Timeout | undefined;
+let patience: NodeJS.Timeout | undefined;
 let waitMs = WAIT_MS;
 let idleMs = IDLE_MS;
+let patienceMs = PATIENCE_MS;
 let workerFile: string | undefined;
 
 export function resolveEmbedThreads(raw: string | null): number {
@@ -36,6 +39,13 @@ async function threadSetting(): Promise<number> {
   }
 }
 
+// Documents step back for a game or a build. While all cores are busy Windows gives such a process no time at all, so
+// a question, what is in its way and a document that takes long run like every other program.
+function setUrgent(on: boolean): void {
+  const { PRIORITY_NORMAL, PRIORITY_BELOW_NORMAL } = constants.priority;
+  try { if (child?.pid) setPriority(child.pid, on ? PRIORITY_NORMAL : PRIORITY_BELOW_NORMAL); } catch { /* it stays as it is */ }
+}
+
 // Packaged: nano-worker.mjs sits next to server.mjs (scripts/build-server.mjs). Source: the .ts under the tsx loader.
 function start(threads: number): void {
   let file = workerFile ?? fileURLToPath(new URL("./nano-worker.mjs", import.meta.url));
@@ -50,13 +60,9 @@ function start(threads: number): void {
   };
   const c = fork(file, [], options);
   child = c;
-  ready = false;
-  // A game or a build goes first.
-  try { setPriority(c.pid!, constants.priority.PRIORITY_BELOW_NORMAL); } catch { /* the priority stays normal */ }
   const ended = (why: string | number) => {
     if (c !== child) return;
     child = null;
-    ready = false;
     current?.reject(new Error(`local embedding process ended (${why})`));
     current = null;
     void next();
@@ -65,7 +71,7 @@ function start(threads: number): void {
   c.on("error", (e) => ended(e.message));
   c.on("message", ({ ready: isReady, vec, error }: Reply) => {
     if (c !== child) return;
-    if (isReady) { ready = true; return; }
+    if (isReady) return;
     if (vec) current?.resolve(Array.from(vec));
     else current?.reject(new Error(`local embedding failed: ${error}`));
     current = null;
@@ -82,6 +88,7 @@ function hold(busy: boolean): void {
 async function next(): Promise<void> {
   if (current || starting) return;
   clearTimeout(idle);
+  clearTimeout(patience);
   if (!jobs.length) {
     hold(false);
     if (child) idle = setTimeout(kill, idleMs).unref();
@@ -92,21 +99,26 @@ async function next(): Promise<void> {
     const threads = await threadSetting();
     starting = false;
     // The wait time or stopNano can have emptied the list meanwhile.
-    if (jobs.length && !child) start(threads);
+    if (jobs.length && !child) {
+      try { start(threads); }
+      catch (e) { jobs.shift()!.reject(new Error(`local embedding process did not start: ${(e as Error).message}`)); }
+    }
     return next();
   }
   const question = jobs.findIndex((j) => j.as === "query");
   [current] = jobs.splice(Math.max(question, 0), 1);
   hold(true);
+  setUrgent(current.as === "query");
+  patience = setTimeout(() => setUrgent(true), patienceMs).unref();
   // A send that fails is followed by the exit of the child.
   child.send({ text: current.text, as: current.as }, () => {});
 }
 
 function kill(): void {
   clearTimeout(idle);
+  clearTimeout(patience);
   const c = child;
   child = null;
-  ready = false;
   c?.ref();
   c?.kill();
 }
@@ -120,14 +132,14 @@ export function embedNano(text: string, as: Kind): Promise<number[]> {
       resolve: (v) => { clearTimeout(timer); resolve(v); },
       reject: (e) => { clearTimeout(timer); reject(e); },
     };
-    // A document waits as long as needed once the model is ready; without it, the first download can take minutes.
-    const timer = setTimeout(() => {
-      if (as === "document" && ready) return;
+    // Only a question has a time limit: a document waits for the download or load, and a failed one comes back as an error.
+    const timer = as !== "query" ? undefined : setTimeout(() => {
       const i = jobs.indexOf(job);
       if (i >= 0) jobs.splice(i, 1);
       job.reject(new Error("the local embedding model is not ready"));
     }, waitMs).unref();
     jobs.push(job);
+    if (as === "query") setUrgent(true);
     void next();
   });
 }
@@ -143,10 +155,11 @@ export async function stopNano(): Promise<void> {
   await gone;
 }
 
-export function configureNanoForTest(opts: { worker?: string; waitMs?: number; idleMs?: number } = {}): void {
+export function configureNanoForTest(opts: { worker?: string; waitMs?: number; idleMs?: number; patienceMs?: number } = {}): void {
   void stopNano();
   stopped = false;
   workerFile = opts.worker;
   waitMs = opts.waitMs ?? WAIT_MS;
   idleMs = opts.idleMs ?? IDLE_MS;
+  patienceMs = opts.patienceMs ?? PATIENCE_MS;
 }

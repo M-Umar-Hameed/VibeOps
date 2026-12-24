@@ -103,6 +103,11 @@ test("similarSources returns the nearest other sources in scope, without the sou
   await place(note.id, near(base, 0.7));
   await place(far, near(base, 0.3));
   await place(hidden, base);
+  // Same vector, another space: its distance means nothing.
+  const other = `sim-other-${k}.md`;
+  await upsertSourceDoc("vault", other, "other", emb);
+  await place(other, base);
+  await db.execute(dsql`update embeddings set dim = 384 where source_ref = ${other}`);
 
   const res = await similarSources("session", self, A.id);
   expect(res.map((r) => r.ref)).toEqual([twoChunks, note.id]);

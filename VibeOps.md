@@ -64,7 +64,7 @@ Graphify is not a server dependency — install it in your AI assistant (Claude 
 | `SYNC_GITHUB_REPO` | sync | yes (for sync) | `owner/name` |
 | `SYNC_GITHUB_PROJECT` | sync | yes (for sync) | internal project UUID to import into |
 
-With a Voyage key, the text of notes, documents and indexed sessions is sent to Voyage. Search questions are always embedded on this computer. When Voyage fails, the local model does the documents. After an update, old parts are converted in the background, with a key through Voyage; until then only exact words find notes and documents of that time, and nothing finds old session text.
+With a Voyage key, the text of notes, documents, indexed sessions and chats is sent to Voyage. Search questions are always embedded on this computer. When Voyage fails, the local model does the documents. After an update, old parts are converted in the background, with a key through Voyage; until then only exact words find notes and documents of that time, and nothing finds old session text.
 
 Note: the dev scripts do NOT auto-load `.env` — export vars in the shell, or run via `node --env-file=.env`. `DATABASE_URL` has a code fallback, so the DB works without it set.
 

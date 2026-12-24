@@ -363,16 +363,18 @@ test("a fresh server with no stored key leaves a live foreign claude entry byte-
 });
 
 // fetch is stubbed: the old port answers, and no request leaves the test.
-async function wireOldEntry(host: string, port?: string) {
-  const { home, settingsPath } = agyHome(`http://${host}:${OLD_PORT}/mcp`, "current-key");
+async function wireOldEntry(host: string, port?: string, entryKey?: string) {
+  await deleteSetting("mcp.laneKey");
+  const ownKey = await getLaneKey();
+  const { home, settingsPath } = agyHome(`http://${host}:${OLD_PORT}/mcp`, entryKey ?? ownKey);
+  const before = readFileSync(settingsPath, "utf-8");
   const name = useAgyRelay();
-  await setSetting("mcp.laneKey", "current-key");
   const saved = process.env.PORT;
   if (port === undefined) delete process.env.PORT; else process.env.PORT = port;
   const fetchSpy = vi.spyOn(globalThis, "fetch").mockResolvedValue(new Response("ok"));
   try {
     const res = await ensureMcpWiring({ homeDir: home });
-    return { ...res, name, url: JSON.parse(readFileSync(settingsPath, "utf-8")).mcpServers.vibeops.httpUrl as string };
+    return { ...res, name, before, after: readFileSync(settingsPath, "utf-8"), url: JSON.parse(readFileSync(settingsPath, "utf-8")).mcpServers.vibeops.httpUrl as string };
   } finally {
     fetchSpy.mockRestore();
     if (saved === undefined) delete process.env.PORT; else process.env.PORT = saved;
@@ -384,6 +386,13 @@ test.each(["127.0.0.1", "localhost"])("an entry with the old port on %s is our o
   expect(r.failed).toEqual([]);
   expect(r.wired).toEqual([r.name]);
   expect(r.url).toBe(`http://127.0.0.1:${DEFAULT_PORT}/mcp`);
+});
+
+test("another server's entry on the old port stays byte-identical", async () => {
+  const r = await wireOldEntry("127.0.0.1", undefined, "foreign-key");
+  expect(r.wired).toEqual([]);
+  expect(r.failed).toEqual([{ name: r.name, error: `entry points at another running VibeOps server (http://127.0.0.1:${OLD_PORT}); left unchanged` }]);
+  expect(r.after).toBe(r.before);
 });
 
 test("a server on its own PORT leaves a live entry on the old port alone", async () => {

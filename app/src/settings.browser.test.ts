@@ -88,7 +88,17 @@ test.each([
   ["http://localhost:87870", "http://localhost:87870"],
 ])("a stored address %s is read as %s", async (stored, used) => {
   (window as any)[INTERNALS] = {};
-  load.mockResolvedValue({ get: vi.fn(async (k: string) => (k === "baseUrl" ? stored : "key")), set: vi.fn(), save: vi.fn() });
+  load.mockResolvedValue({ get: vi.fn(async (k: string) => ({ baseUrl: stored, apiKey: "key" })[k]), set: vi.fn(), save: vi.fn() });
   expect(DEFAULT_BASE_URL).toBe("http://localhost:41787");
   expect((await getSettings()).baseUrl).toBe(used);
+});
+
+test("the old address is mapped once; an address typed later is used as it is", async () => {
+  (window as any)[INTERNALS] = {};
+  const data = new Map<string, unknown>([["baseUrl", "http://localhost:8787"], ["apiKey", "key"]]);
+  load.mockResolvedValue({ get: async (k: string) => data.get(k), set: async (k: string, v: unknown) => { data.set(k, v); }, save: vi.fn() });
+  expect((await getSettings()).baseUrl).toBe(DEFAULT_BASE_URL);
+  expect(data.get("baseUrl")).toBe(DEFAULT_BASE_URL);
+  await saveSettings({ baseUrl: "http://localhost:8787", apiKey: "key" });
+  expect((await getSettings()).baseUrl).toBe("http://localhost:8787");
 });

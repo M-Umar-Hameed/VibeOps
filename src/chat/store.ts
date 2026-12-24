@@ -5,6 +5,9 @@ import { chatSessions, chatMessages, projects, settings, type ChatSession, type 
 import { noZeroBytes } from "../services/knowledge.js";
 import { setSetting } from "../services/settings.js";
 
+// Where a chat stands in the knowledge index.
+export const chatRef = (projectId: string | null, id: string) => (projectId ? `${projectId}:${id}` : id);
+
 export async function createSession(title?: string, model = "sonnet", projectId?: string | null): Promise<ChatSession> {
   const now = new Date(); // milliseconds, so updatedAt works as a list cursor
   const [row] = await db.insert(chatSessions).values({

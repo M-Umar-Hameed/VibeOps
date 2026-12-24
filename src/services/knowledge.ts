@@ -711,15 +711,17 @@ export async function searchKnowledge(
   const score = dsql`(1 - c.cosine_distance) * ${weight}`;
   // Cosine distance; filter to active dim so mixed-dim rows never compare.
   // SET LOCAL needs the same connection as the query, hence the transaction.
-  // ef_search 100 (default 40): the dim filter runs AFTER the ANN scan, so
+  // ef_search 200 (default 40): the dim and scope filters run AFTER the ANN scan, so
   // mixed-dim/mixed-source indexes need a wider candidate pool or exact
-  // matches fall out of the top-k as the table grows.
+  // matches fall out of the top-k as the table grows. The iterative scan goes on when
+  // the filters leave too few rows, as in a small project beside a large one.
   // Inner query does the ANN scan (cheap, index-assisted) over a wider
   // candidate pool; outer query re-ranks that pool by score, applying the
   // recency decay to session chunks only (repo/vault/note keep their rank),
   // so the HNSW index is never asked to order by anything but distance.
   const res: unknown = !lit ? [] : await db.transaction(async (tx) => {
     await tx.execute(dsql`set local hnsw.ef_search = 200`);
+    await tx.execute(dsql`set local hnsw.iterative_scan = 'relaxed_order'`);
     return tx.execute(dsql`
     select c.source_kind, c.source_ref, c.content, c.created_at,
            ${score} as score
@@ -964,6 +966,7 @@ export async function similarSources(kind: string, ref: string, projectId?: stri
   const lit = vecLiteral(own.embedding);
   const res = await db.transaction(async (tx) => {
     await tx.execute(dsql`set local hnsw.ef_search = 200`);
+    await tx.execute(dsql`set local hnsw.iterative_scan = 'relaxed_order'`);
     return tx.execute(withNoteTitles(dsql`
       select source_kind, source_ref, max(1 - distance) as score, max(created_at) as indexed_at
       from (

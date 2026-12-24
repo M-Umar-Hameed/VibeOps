@@ -1,17 +1,28 @@
 import { spawn } from "node:child_process";
 import { mkdtempSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { constants, tmpdir } from "node:os";
 import { join } from "node:path";
 import { createRequire } from "node:module";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { configureNanoForTest, embedNano, resolveEmbedThreads, stopNano } from "../src/knowledge/nano.js";
+import { NanoEmbedder } from "../src/knowledge/embedder.js";
 import { withSetting } from "./helpers/settings.js";
+
+const forks = vi.hoisted(() => ({ fail: false }));
+vi.mock("node:child_process", async (original) => {
+  const real = await original<typeof import("node:child_process")>();
+  const fork = (...args: unknown[]) => {
+    if (forks.fail) throw new Error("spawn ENOMEM");
+    return (real.fork as (...a: unknown[]) => unknown)(...args);
+  };
+  return { ...real, fork };
+});
 
 const worker = fileURLToPath(new URL("./fixtures/nano-worker-fake.mjs", import.meta.url));
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 const alive = (pid: number) => { try { process.kill(pid, 0); return true; } catch { return false; } };
-const configure = (opts: { waitMs?: number; idleMs?: number } = {}) => configureNanoForTest({ worker, ...opts });
+const configure = (opts: { waitMs?: number; idleMs?: number; patienceMs?: number } = {}) => configureNanoForTest({ worker, ...opts });
 const order = async (p: Promise<number[]>) => (await p)[0];
 const pidOf = async (p: Promise<number[]>) => (await p)[1];
 
@@ -44,6 +55,26 @@ test("a question overtakes waiting documents", async () => {
   expect(await Promise.all([first, question, second])).toEqual([2, 3, 4]);
 });
 
+// Elsewhere a process cannot get its normal priority back.
+test.runIf(process.platform === "win32")("a question and a document in its way have normal priority, other documents a lower one", async () => {
+  configure({ patienceMs: 60_000, waitMs: 60_000 });
+  const priority = async (p: Promise<number[]>) => (await p)[4];
+  const { PRIORITY_NORMAL, PRIORITY_BELOW_NORMAL } = constants.priority;
+  expect(await priority(embedNano("a", "document"))).toBe(PRIORITY_BELOW_NORMAL);
+  expect(await priority(embedNano("b", "query"))).toBe(PRIORITY_NORMAL);
+  expect(await priority(embedNano("c", "document"))).toBe(PRIORITY_BELOW_NORMAL);
+  const inTheWay = priority(embedNano("wait:500", "document"));
+  await sleep(100);
+  await embedNano("d", "query");
+  expect(await inTheWay).toBe(PRIORITY_NORMAL);
+});
+
+test.runIf(process.platform === "win32")("a document that a busy computer holds up gets normal priority", async () => {
+  configure({ patienceMs: 100 });
+  expect((await embedNano("wait:400", "document"))[4]).toBe(constants.priority.PRIORITY_NORMAL);
+  expect((await embedNano("a", "document"))[4]).toBe(constants.priority.PRIORITY_BELOW_NORMAL);
+});
+
 test("an error of the worker rejects only its job", async () => {
   await expect(embedNano("fail", "query")).rejects.toThrow("local embedding failed: boom");
   expect(await order(embedNano("a", "query"))).toBe(1);
@@ -56,11 +87,40 @@ test("a worker that ends rejects only its job, and the next one gets a new worke
   expect(b.value[1]).not.toBe(a.value[1]);
 });
 
-test("a worker that never gets ready: question and document are rejected after the wait time", async () => {
+test("a worker that never gets ready: a question is rejected after the wait time, a document waits", async () => {
   vi.stubEnv("FAKE_NANO_NEVER_READY", "1");
   configure({ waitMs: 300 });
-  const results = await Promise.allSettled([embedNano("a", "document"), embedNano("b", "query")]);
-  for (const r of results) expect(r).toMatchObject({ status: "rejected", reason: new Error("the local embedding model is not ready") });
+  let settled = false;
+  const document = embedNano("a", "document").catch((e: Error) => e.message).finally(() => { settled = true; });
+  await expect(embedNano("b", "query")).rejects.toThrow("the local embedding model is not ready");
+  await sleep(300);
+  expect(settled).toBe(false);
+  await stopNano();
+  expect(await document).toBe("local embedding stopped");
+});
+
+test("a document waits for a model that gets ready late", async () => {
+  vi.stubEnv("FAKE_NANO_LOAD_MS", "900");
+  configure({ waitMs: 200 });
+  expect(await order(embedNano("a", "document"))).toBe(1);
+});
+
+test("a worker that cannot be started rejects the jobs and the next one tries again", async () => {
+  forks.fail = true;
+  try {
+    const results = await Promise.allSettled([embedNano("a", "document"), embedNano("b", "document")]);
+    for (const r of results) expect(r).toMatchObject({ status: "rejected", reason: new Error("local embedding process did not start: spawn ENOMEM") });
+  } finally { forks.fail = false; }
+  expect(await order(embedNano("c", "document"))).toBe(1);
+});
+
+test("the parts of one call do not fill the queue: another document comes in between", async () => {
+  const done: string[] = [];
+  const embedder = new NanoEmbedder();
+  const long = embedder.embed(["wait:100 a", "wait:100 b", "wait:100 c"]).then(() => done.push("long"));
+  const short = embedder.embed(["d"]).then(() => done.push("short"));
+  await Promise.all([long, short]);
+  expect(done).toEqual(["short", "long"]);
 });
 
 test("once the model was ready a slow document waits, a question does not", async () => {

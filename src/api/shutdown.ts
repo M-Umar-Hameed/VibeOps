@@ -4,18 +4,21 @@ import type { Server as HttpServer } from "node:http";
 import { releasePollers } from "../browser/channel.js";
 
 // Single idempotent shutdown: stop accepting connections, checkpoint the DB by
-// closing it, then exit 0. Exposed as a factory so it can be unit-tested without
+// closing it, then exit 0 (75 when a restart was asked for). Exposed as a factory so it can be unit-tested without
 // real signals.
 // A hung server close, pre-close export or closeDb must never trap the process.
 // Bound each: server close 5s (matches the sql.end timeout; a clean PGlite
 // checkpoint is sub-second), pre-close export 20s (a logical export can take
 // minutes on a large database; past the deadline it is skipped and the
 // database is closed anyway), db close 5s. Hit deadline on server close -> log,
-// proceed anyway. Hit deadline or close error on db close -> log, exit 1 anyway.
-// Clean -> exit 0. The desktop shell's SIDECAR_EXIT_WAIT (app/src-tauri/src/lib.rs)
+// proceed anyway. Hit deadline or close error on db close -> log, exit 76 anyway.
+// Clean -> exit 0. The desktop shell starts the server again after 75, not after 0 or 76. The desktop shell's SIDECAR_EXIT_WAIT (app/src-tauri/src/lib.rs)
 // must stay above the sum of these deadlines (5s + 20s + 5s).
 const CLOSE_DEADLINE_MS = 5000;
 const BEFORE_CLOSE_DEADLINE_MS = 20000;
+// The desktop shell writes this before it closes stdin when Windows ends the session. Windows waits about 5s for
+// everything, so there is no export and no time for open connections.
+const SESSION_END = "session end";
 
 // Race p against ms (default CLOSE_DEADLINE_MS); resolves "timeout" on deadline, clears its timer either way.
 async function withDeadline<T>(p: Promise<T>, ms = CLOSE_DEADLINE_MS): Promise<T | "timeout"> {
@@ -27,9 +30,10 @@ async function withDeadline<T>(p: Promise<T>, ms = CLOSE_DEADLINE_MS): Promise<T
 
 export function makeShutdown(server: ServerType, closeDb: () => Promise<void>, onBeforeClose?: () => Promise<void>) {
   let closing = false;
-  return async function shutdown(reason: string): Promise<void> {
+  return async function shutdown(reason: string, restart = false): Promise<void> {
     if (closing) return;
     closing = true;
+    const hurry = reason === SESSION_END;
     console.log(`shutting down (${reason}); checkpointing embedded database`);
     // Long-lived clients (UI /events SSE, Chrome extension, MCP streamable-HTTP GET)
     // never end their sockets, and server.close() only calls back once all have
@@ -38,12 +42,12 @@ export function makeShutdown(server: ServerType, closeDb: () => Promise<void>, o
     releasePollers();
     const http = server as Partial<Pick<HttpServer, "closeIdleConnections" | "closeAllConnections">>;
     http.closeIdleConnections?.();
-    const grace = setTimeout(() => http.closeAllConnections?.(), 2000);
+    const grace = setTimeout(() => http.closeAllConnections?.(), hurry ? 0 : 2000);
     if (await withDeadline(closed) === "timeout") {
       console.error(`server close exceeded ${CLOSE_DEADLINE_MS}ms deadline; checkpointing anyway`);
     }
     clearTimeout(grace);
-    if (onBeforeClose) {
+    if (onBeforeClose && !hurry) {
       // A dump still running past the deadline is abandoned; its late rejection
       // (db closed under it) is absorbed by withDeadline's Promise.race.
       try {
@@ -57,13 +61,13 @@ export function makeShutdown(server: ServerType, closeDb: () => Promise<void>, o
       const result = await withDeadline(closeDb().then(() => "closed" as const));
       if (result === "timeout") {
         console.error(`db close exceeded ${CLOSE_DEADLINE_MS}ms deadline; exiting anyway`);
-        code = 1;
+        code = 76;
       }
     } catch (e) {
       console.error(`db close failed: ${(e as Error).message}`);
-      code = 1;
+      code = 76;
     }
-    process.exit(code);
+    process.exit(restart ? 75 : code);
   };
 }
 
@@ -71,16 +75,16 @@ export function makeShutdown(server: ServerType, closeDb: () => Promise<void>, o
 // the same graceful path signals/stdin-EOF use, but the route exists at import
 // time while server+closeDb only exist after boot. installShutdown registers the
 // live handler here; the route calls requestShutdown.
-let shutdownHandler: ((reason: string) => Promise<void>) | undefined;
-export function setShutdownHandler(fn: ((reason: string) => Promise<void>) | undefined): void {
+let shutdownHandler: ((reason: string, restart?: boolean) => Promise<void>) | undefined;
+export function setShutdownHandler(fn: ((reason: string, restart?: boolean) => Promise<void>) | undefined): void {
   shutdownHandler = fn;
 }
 // False when no server is wired (unit tests, pre-boot) so the route answers 503.
 export function isShutdownWired(): boolean {
   return shutdownHandler !== undefined;
 }
-export function requestShutdown(reason: string): void {
-  void shutdownHandler?.(reason);
+export function requestShutdown(reason: string, restart = false): void {
+  void shutdownHandler?.(reason, restart);
 }
 
 // Returns true if stdin is a real pipe (from Tauri), false if /dev/null or NUL
@@ -106,7 +110,8 @@ export function installShutdown(
   process.once("SIGINT", () => void shutdown("SIGINT"));
   process.once("SIGTERM", () => void shutdown("SIGTERM"));
   if (embedded && stdinIsPipe()) {
-    process.stdin.on("end", () => void shutdown("stdin-eof"));
-    process.stdin.resume();
+    let said = "";
+    process.stdin.on("data", (d) => { said += d; });
+    process.stdin.on("end", () => void shutdown(said === SESSION_END ? SESSION_END : "stdin-eof"));
   }
 }

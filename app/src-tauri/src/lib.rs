@@ -63,14 +63,36 @@ fn app_sidecar_log_path(app: &tauri::AppHandle) -> Option<PathBuf> {
 #[derive(Debug, PartialEq)]
 pub enum AfterExit { Restart, Stay, GiveUp }
 
+/// Exit codes of src/api/shutdown.ts: "Restart server", and a requested stop that could not close the database.
+const EXIT_RESTART: i32 = 75;
+const EXIT_UNCLEAN_STOP: i32 = 76;
+
+/// Longer after a restart: after a crash of the window the old server holds the database for up to 30s.
+pub fn watch_delay(recent: usize) -> Duration {
+    Duration::from_secs(if recent == 0 { 2 } else { 15 })
+}
+
 /// The server process has ended while the window program goes on. `recent`: restarts in the last ten minutes.
 pub fn after_exit(code: Option<i32>, recent: usize) -> AfterExit {
     match code {
         Some(0) => AfterExit::Stay,           // it was asked to stop: updater or installation script
         Some(0x4001_0004) => AfterExit::Stay, // Windows shuts down
+        Some(EXIT_UNCLEAN_STOP) => AfterExit::Stay,
+        Some(EXIT_RESTART) => AfterExit::Restart,
         _ if recent >= 3 => AfterExit::GiveUp,
         _ => AfterExit::Restart,
     }
+}
+
+/// Windows ends the programs of a session in the order of their level, high first, and waits for each. The server has the
+/// default 0x280: with a higher one this program closes it before Windows ends it.
+#[cfg(windows)]
+fn end_before_the_server() {
+    #[link(name = "kernel32")]
+    extern "system" {
+        fn SetProcessShutdownParameters(level: u32, flags: u32) -> i32;
+    }
+    unsafe { SetProcessShutdownParameters(0x3ff, 0) };
 }
 
 fn start_sidecar(app: &tauri::AppHandle) -> Option<Child> {
@@ -140,7 +162,7 @@ fn watch_sidecar(app: tauri::AppHandle) {
     std::thread::spawn(move || {
         let mut restarts: Vec<Instant> = Vec::new();
         loop {
-            std::thread::sleep(Duration::from_secs(2));
+            std::thread::sleep(watch_delay(restarts.len()));
             let state = app.state::<Sidecar>();
             let mut slot = state.0.lock().unwrap();
             // Empty: the exit handler took the child, or none was started.
@@ -158,7 +180,9 @@ fn watch_sidecar(app: tauri::AppHandle) {
                         log("server not started again".to_string());
                         return;
                     }
-                    restarts.push(Instant::now());
+                    if status.code() != Some(EXIT_RESTART) {
+                        restarts.push(Instant::now());
+                    }
                 }
                 AfterExit::Stay => {
                     log(format!("server ended ({status})"));
@@ -262,6 +286,8 @@ pub fn run() {
                 let _ = app.autolaunch().enable();
             }
 
+            #[cfg(windows)]
+            end_before_the_server();
             let child = start_sidecar(app.handle());
             *app.state::<Sidecar>().0.lock().unwrap() = child;
             watch_sidecar(app.handle().clone());
@@ -276,7 +302,12 @@ pub fn run() {
                     // Drop the sidecar's stdin: EOF tells Node to export, close the
                     // embedded database and exit cleanly. Wait up to SIDECAR_EXIT_WAIT,
                     // then hard-kill only as a last resort.
-                    drop(child.stdin.take());
+                    let mut stdin = child.stdin.take();
+                    // Quitting sends ExitRequested first. Exit alone: Windows ends the session.
+                    if let (tauri::RunEvent::Exit, Some(s)) = (&event, stdin.as_mut()) {
+                        let _ = s.write_all(b"session end");
+                    }
+                    drop(stdin);
                     let deadline = Instant::now() + SIDECAR_EXIT_WAIT;
                     let mut status = None;
                     while Instant::now() < deadline {
@@ -319,6 +350,23 @@ mod tests {
         assert_eq!(after_exit(Some(1), 2), AfterExit::Restart);
         assert_eq!(after_exit(Some(1), 3), AfterExit::GiveUp);
         assert_eq!(after_exit(None, 0), AfterExit::Restart);
+        assert_eq!(after_exit(Some(EXIT_RESTART), 3), AfterExit::Restart);
+        assert_eq!(after_exit(Some(EXIT_UNCLEAN_STOP), 0), AfterExit::Stay);
+        // The tries must outlast the 30s an old server can hold the database (src/api/shutdown.ts).
+        assert!(watch_delay(0) + watch_delay(1) + watch_delay(2) > Duration::from_secs(30));
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn windows_ends_this_program_before_the_server() {
+        #[link(name = "kernel32")]
+        extern "system" {
+            fn GetProcessShutdownParameters(level: *mut u32, flags: *mut u32) -> i32;
+        }
+        end_before_the_server();
+        let (mut level, mut flags) = (0, 0);
+        assert_ne!(unsafe { GetProcessShutdownParameters(&mut level, &mut flags) }, 0);
+        assert!(level > 0x280);
     }
 
     #[test]

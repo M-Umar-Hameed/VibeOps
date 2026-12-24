@@ -5,7 +5,7 @@ import { tmpdir, homedir } from "node:os";
 import { dirname, join, basename } from "node:path";
 import { fileURLToPath } from "node:url";
 import { execFileSync, spawn, type ChildProcess } from "node:child_process";
-import { and, eq, inArray } from "drizzle-orm";
+import { and, DrizzleQueryError, eq, inArray } from "drizzle-orm";
 import {
   startPipeline,
   stopRun,
@@ -207,6 +207,25 @@ async function waitForPersistedRun(runId: string, timeoutMs = 20_000) {
 }
 
 describe("forge run manager", () => {
+  it("a failed query in a run is reported with the database's reason, not the query", async () => {
+    const { actorId, ticket } = await seedTicket("Plan insert fails");
+    setScript("plan", true);
+    const original = commentsSvc.addComment;
+    const spy = vi.spyOn(commentsSvc, "addComment").mockImplementation(async (...args) => {
+      if (args[3] === "plan") throw new DrizzleQueryError("insert into comments values ($1)", ["private plan"], new Error("disk full"));
+      return original(...args);
+    });
+    try {
+      const { runId } = await startPipeline(actorId, relayConfig(), { ticketId: ticket.id, planAgent: "fake", workAgent: "fake", reviewAgent: "fake" });
+      expect((await waitForPersistedRun(runId)).causeDetail).toBe("pipeline error: disk full");
+      const seen = [getRunOutput(runId, 0)?.chunk, ...(await listComments(ticket.id)).map((c) => c.body)].join("\n");
+      expect(seen.match(/pipeline error: .*/g)).toEqual(["pipeline error: disk full", "pipeline error: disk full"]);
+      expect(seen).not.toMatch(/private plan|Failed query/);
+    } finally {
+      spy.mockRestore();
+    }
+  });
+
   it("knowledge search is scoped to the ticket's project", async () => {
     const spy = vi.spyOn(knowledgeSvc, "searchKnowledge");
     const { actorId, ticket } = await seedTicket("Scoped knowledge");

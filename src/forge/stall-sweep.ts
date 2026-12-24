@@ -8,6 +8,7 @@ import { forgeCommit, sandboxPath } from "./sandbox.js";
 import { getTicket } from "../services/history.js";
 import { listActors } from "../services/actors.js";
 import { getSetting } from "../services/settings.js";
+import { errorReason } from "../services/errors.js";
 import { activeRuns, setCause, settle, bounce, append } from "./run-state.js";
 import { isLocalAgent, loadRelayConfig, type RelayAgent } from "../relay/config.js";
 import { laneKind } from "../relay/accounts.js";
@@ -184,7 +185,7 @@ export async function sweepStalledRuns(now: number, windowMs: number, agents?: R
       // One run's failure must never abort the sweep and starve every other run of
       // judgement (root cause of incident 6e3dcc32: a throwing sweep body under the
       // .catch(()=>{}) in server.ts made a wedged run immortal). Surface and continue.
-      console.warn(`forge: stall sweep skipped run ${run.id}: ${(e as Error).message}`);
+      console.warn(`forge: stall sweep skipped run ${run.id}: ${errorReason(e)}`);
     }
   }
   return stalled;

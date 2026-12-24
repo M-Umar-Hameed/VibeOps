@@ -189,8 +189,9 @@ export async function writeSourceDoc(
   // whole document would stall reads. Each step writes at most WRITE_BATCH rows and deletes
   // the rows they replace in the same transaction, so a step that the database refuses leaves
   // the old rows. By id: when another write has replaced them meanwhile, the unique index
-  // refuses this one. Chunk 0 is written in the last step, and the "already indexed" checks
-  // read chunk 0, so a write cut off halfway is indexed again by the next run.
+  // refuses this one. The "already indexed" checks read the hash of chunk 0. If parts are new,
+  // it goes before the first of several steps and comes back in the last one, so a write cut off
+  // halfway is indexed again by the next run, also when the document has its old text again.
   const slices = <T>(xs: T[]) => {
     const out: T[][] = [];
     for (let i = 0; i < xs.length; i += WRITE_BATCH) out.push(xs.slice(i, i + WRITE_BATCH));
@@ -212,10 +213,16 @@ export async function writeSourceDoc(
   // newChunks and reuseIds are in chunk order, so chunk 0 is in the first slice of whichever list holds it.
   const steps = prep.newChunks[0]?.index === 0 ? [...updates, ...inserts.reverse()] : [...inserts, ...updates.reverse()];
   const last = steps.pop();
+  const ofDoc = and(eq(embeddings.sourceKind, prep.kind as any), eq(embeddings.sourceRef, prep.ref));
+  if (steps.length && rows.length) await db.update(embeddings).set({ contentHash: "" }).where(and(ofDoc, eq(embeddings.chunkIndex, 0)));
   for (const step of steps) await db.transaction(step);
   await db.transaction(async (tx) => {
-    for (const ids of slices(prep.deadIds)) await tx.delete(embeddings).where(inArray(embeddings.id, ids));
+    await tx.delete(embeddings).where(inArray(embeddings.id, prep.deadIds));
     await last?.(tx);
+    // When another write has replaced a reused row meanwhile, its update has changed nothing.
+    const stored = await tx.select({ hash: embeddings.contentHash }).from(embeddings).where(ofDoc);
+    if (stored.length !== rows.length + prep.reuseIds.length || stored.some((r) => r.hash !== prep.hash))
+      throw new ConflictError("another write has changed this document");
   });
   bump("embed.chunks", vecs.length);
   return vecs.length;

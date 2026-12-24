@@ -174,6 +174,17 @@ test("a write that the database refuses keeps the old rows, and the next run com
   expect(await stored()).toEqual(parts("new", 0, 15));
 });
 
+test("a refused step in the middle of a write keeps the rows of that step", async () => {
+  const ref = uniqRef("inc-step");
+  const parts = (word: string, from: number, to: number) => Array.from({ length: to - from }, (_, i) => `# H${from + i}\n${word}`);
+  await upsertSourceDoc("repo", ref, parts("old", 0, 30).join("\n\n"), emb);
+  // Parts 20 to 29 are written first, then 10 to 19, then 0 to 9.
+  const bad = { model: "fake", dim: 1024, embed: async (texts: string[]) => (await emb.embed(texts)).map((v, i) => (i === 15 ? [1, 2, 3] : v)) };
+  await expect(upsertSourceDoc("repo", ref, parts("new", 0, 30).join("\n\n"), bad)).rejects.toThrow();
+  const stored = (await rows("repo", ref)).sort((a, b) => a.chunkIndex - b.chunkIndex).map((r) => r.content);
+  expect(stored).toEqual([...parts("old", 0, 20), ...parts("new", 20, 30)]);
+});
+
 test("a late write of an older text fails and leaves the newer rows", async () => {
   const ref = uniqRef("inc-late");
   await upsertSourceDoc("session", ref, doc(["first"]), emb);
@@ -188,6 +199,66 @@ test("a late write of an older text fails and leaves the newer rows", async () =
   };
   await expect(upsertSourceDoc("session", ref, doc(["older"]), slow)).rejects.toThrow();
   expect((await rows("session", ref)).map((r) => r.content)).toEqual(["# H0\nnewer"]);
+});
+
+test.each([["the first part has changed", 0], ["the first part is unchanged", 1]])("a file that goes back to its old text after a refused write is indexed again: %s", async (_which, from) => {
+  const dir = mkdtempSync(join(tmpdir(), "knowledge-revert-"));
+  try {
+    const ref = uniqRef("inc-revert");
+    const path = join(dir, "doc.md");
+    const old = Array.from({ length: 25 }, (_, i) => `old ${i}`);
+    writeFileSync(path, doc(old));
+    expect(await reindexFile(path, emb, ref)).toBe(true);
+
+    writeFileSync(path, doc(old.map((s, i) => (i < from ? s : `new ${i}`))));
+    // Some parts are written before the one whose vector has the wrong length.
+    const bad = {
+      model: "fake",
+      dim: 1024,
+      embed: async (texts: string[]) => {
+        const v = await emb.embed(texts);
+        v[from ? 12 : 0] = [1, 2, 3];
+        return v;
+      },
+    };
+    await expect(reindexFile(path, bad, ref)).rejects.toThrow();
+
+    writeFileSync(path, doc(old));
+    expect(await reindexFile(path, emb, ref)).toBe(true);
+    const stored = await db.select({ content: embeddings.content }).from(embeddings)
+      .where(and(eq(embeddings.sourceKind, "vault"), eq(embeddings.sourceRef, ref))).orderBy(embeddings.chunkIndex);
+    expect(stored.map((r) => r.content)).toEqual(old.map((s, i) => `# H${i}\n${s}`));
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("a write whose reused rows were replaced meanwhile fails, and the next run repairs the document", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "knowledge-overlap-"));
+  try {
+    const ref = uniqRef("inc-overlap");
+    const path = join(dir, "doc.md");
+    writeFileSync(path, doc(["a", "b", "c"]));
+    await reindexFile(path, emb, ref);
+
+    // While the newer text embeds, an older write ends that changes b and drops c.
+    writeFileSync(path, doc(["a", "b", "c new"]));
+    const slow = {
+      model: "fake",
+      dim: 1024,
+      embed: async (texts: string[]) => {
+        await upsertSourceDoc("vault", ref, doc(["a", "b old"]), emb);
+        return emb.embed(texts);
+      },
+    };
+    await expect(reindexFile(path, slow, ref)).rejects.toThrow("another write has changed this document");
+    expect(await reindexFile(path, emb, ref)).toBe(true);
+    const stored = await db.select({ content: embeddings.content }).from(embeddings)
+      .where(and(eq(embeddings.sourceKind, "vault"), eq(embeddings.sourceRef, ref))).orderBy(embeddings.chunkIndex);
+    expect(stored.map((r) => r.content)).toEqual(["# H0\na", "# H1\nb", "# H2\nc new"]);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
 });
 
 test("other queries run while a large append is written", async () => {

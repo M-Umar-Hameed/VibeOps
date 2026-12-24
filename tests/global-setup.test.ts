@@ -56,14 +56,14 @@ test.skipIf(EMBEDDED)("a tracked database behind the migration folder is brought
   const sql = await freshDb();
   try {
     await ensureSharedSchema(sql); // full provision (tracked)
-    // Simulate one migration behind by undoing the journal's LAST entry: drizzle
-    // only replays migrations newer than the latest recorded row, so deleting
-    // any earlier row proves nothing (that is how this test rotted when 0022
-    // landed while it still hardcoded 0021). The columns to drop are read from
+    // Simulate a database behind the folder by undoing the last entry that adds
+    // columns or indexes, together with everything after it (0036 only deletes
+    // rows): drizzle only replays migrations newer than the latest recorded row,
+    // so deleting any earlier row proves nothing. The columns to drop are read from
     // the migration's own SQL, so a future migration that adds columns or indexes
     // needs no edit here; one that does more than that needs a new fixture.
     const journal = JSON.parse(readFileSync("drizzle/meta/_journal.json", "utf-8"));
-    const last = journal.entries[journal.entries.length - 1];
+    const last = journal.entries.findLast((e: { tag: string }) => /ADD COLUMN|CREATE INDEX/.test(readFileSync(`drizzle/${e.tag}.sql`, "utf-8")));
     const migrationSql = readFileSync(`drizzle/${last.tag}.sql`, "utf-8");
     const added = [...migrationSql.matchAll(/ALTER TABLE "(\w+)" ADD COLUMN "(\w+)"/g)].map((m) => ({ table: m[1], column: m[2] }));
     const indexes = [...migrationSql.matchAll(/CREATE INDEX "(\w+)"/g)].map((m) => m[1]);
@@ -75,7 +75,7 @@ test.skipIf(EMBEDDED)("a tracked database behind the migration folder is brought
     for (const { table, column } of added.slice().reverse()) {
       await sql`ALTER TABLE ${sql(table)} DROP COLUMN ${sql(column)}`;
     }
-    await sql`DELETE FROM drizzle.__drizzle_migrations WHERE created_at = ${last.when}`;
+    await sql`DELETE FROM drizzle.__drizzle_migrations WHERE created_at >= ${last.when}`;
     await ensureSharedSchema(sql);
     for (const { table, column } of added) {
       const [col] = await sql`SELECT EXISTS (

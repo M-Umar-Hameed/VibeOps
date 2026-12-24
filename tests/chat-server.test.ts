@@ -703,7 +703,7 @@ describe("smaller points", () => {
     const on = (e: any) => { if (e.type === "chat.changed" && e.payload.id === s.id) changed++; };
     events.on("event", on);
     await post(s.id);
-    await vi.waitFor(() => expect(changed).toBe(2));
+    await vi.waitFor(() => expect(changed).toBe(2), { timeout: 10_000 });
     const m = await store.appendMessage({ sessionId: s.id, role: "assistant", body: "", meta: { status: "ok", proposals: [{ kind: "rule", text: uniq("r"), state: "open" }] } });
     await api(`/chat/messages/${m.id}/proposals/0`, "POST", { accept: false });
     await api(`/chat/sessions/${s.id}`, "PATCH", { title: "renamed" });

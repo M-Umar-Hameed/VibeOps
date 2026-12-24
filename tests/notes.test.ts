@@ -1,9 +1,9 @@
-import { expect, test } from "vitest";
+import { expect, test, vi } from "vitest";
 import { eq } from "drizzle-orm";
 import { db } from "../src/db/client.js";
 import { notes, events, embeddings } from "../src/db/schema.js";
 import { createActor } from "../src/services/actors.js";
-import { saveNote, sweepUnindexedNotes } from "../src/services/notes.js";
+import { getNote, saveNote, sweepUnindexedNotes } from "../src/services/notes.js";
 import { FakeEmbedder } from "../src/knowledge/embedder.js";
 import { NotFoundError } from "../src/services/errors.js";
 import { EMBEDDED } from "./helpers/embedded.js";
@@ -13,7 +13,8 @@ const emb = new FakeEmbedder(1024);
 test.skipIf(EMBEDDED)("saveNote writes note + audit event + embedding", async () => {
   const { actor } = await createActor({ name: "mem", kind: "agent" });
   const note = await saveNote(actor.id, { body: "chose port 5433", scope: "global" }, emb);
-  expect(note.indexed).toBe(true);
+  // A save answers after 1 s at the latest; on a busy computer the vector comes later.
+  await vi.waitFor(async () => expect((await getNote(note.id)).indexed).toBe(true), 15_000);
 
   const evts = await db.select().from(events).where(eq(events.noteId, note.id));
   expect(evts).toHaveLength(1);

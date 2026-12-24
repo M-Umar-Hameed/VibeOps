@@ -1,11 +1,11 @@
-import { expect, test } from "vitest";
+import { expect, test, vi } from "vitest";
 import { eq, sql } from "drizzle-orm";
 import { readFileSync } from "node:fs";
 import { db } from "../src/db/client.js";
 import { notes, embeddings, chatSessions } from "../src/db/schema.js";
 import { createActor } from "../src/services/actors.js";
 import { createProject } from "../src/services/projects.js";
-import { saveNote, updateNote, noteIndexText, sweepUnindexedNotes } from "../src/services/notes.js";
+import { getNote, saveNote, updateNote, noteIndexText, sweepUnindexedNotes } from "../src/services/notes.js";
 import { searchKnowledge, upsertSourceDoc } from "../src/services/knowledge.js";
 import { FakeEmbedder } from "../src/knowledge/embedder.js";
 
@@ -71,7 +71,8 @@ test("patching rationale on a decision re-embeds body+rationale", async () => {
   }, emb);
   const updated = await updateNote(actor.id, note.id, note.version, { rationale: "second reason" }, emb);
   expect(updated.rationale).toBe("second reason");
-  expect(updated.indexed).toBe(true);
+  // A save answers after 1 s at the latest; on a busy computer the vector comes later.
+  await vi.waitFor(async () => expect((await getNote(note.id)).indexed).toBe(true), 15_000);
   const embs = await db.select().from(embeddings).where(eq(embeddings.sourceRef, note.id));
   expect(embs.length).toBeGreaterThan(0);
   expect(embs.some((e) => e.content.includes("second reason"))).toBe(true);

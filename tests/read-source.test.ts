@@ -13,6 +13,7 @@ import { createActor } from "../src/services/actors.js";
 import { createProject } from "../src/services/projects.js";
 import { indexRepoDocs, searchKnowledge } from "../src/services/knowledge.js";
 import { saveNote } from "../src/services/notes.js";
+import { startJob } from "../src/services/jobs.js";
 import { reindexRepoDocs } from "../src/services/reindex.js";
 
 vi.stubEnv("EMBED_PROVIDER", "fake");
@@ -82,6 +83,33 @@ test("the job reads a changed document of an indexed repository again, but not w
     expect(await found(second)).toBe(false);
     await reindexRepoDocs(() => false);
     expect(await found(second)).toBe(true);
+  } finally {
+    await db.update(projects).set({ repoPath: null }).where(eq(projects.id, project.id));
+    rmSync(root, { recursive: true, force: true });
+  }
+}, 30_000);
+
+test("the re-read waits for a running Index docs job of the project and starts no second one", async () => {
+  const root = mkdtempSync(join(tmpdir(), "reread-"));
+  mkdirSync(join(root, "docs"));
+  const file = join(root, "docs", "a.md");
+  const project = await createProject({ key: `rj-${randomUUID()}`, name: "Reread job" });
+  await db.update(projects).set({ repoPath: root }).where(eq(projects.id, project.id));
+  try {
+    writeFileSync(file, "first text");
+    await indexRepoDocs(project.id);
+    const second = word();
+    writeFileSync(file, `about ${second}`);
+    let end = () => {};
+    const button = startJob("index-repo", `index-repo:${project.id}`, "Index docs", () => new Promise<void>((resolve) => { end = resolve; }));
+    let done = false;
+    const reread = reindexRepoDocs(() => false).then(() => { done = true; });
+    await new Promise((r) => setTimeout(r, 1_000));
+    expect(done).toBe(false);
+    end();
+    await Promise.all([button.promise, reread]);
+    // The job of this test reads nothing, so a second run would show here.
+    expect((await searchKnowledge(second, { projectId: project.id })).some((h) => h.content.includes(second))).toBe(false);
   } finally {
     await db.update(projects).set({ repoPath: null }).where(eq(projects.id, project.id));
     rmSync(root, { recursive: true, force: true });

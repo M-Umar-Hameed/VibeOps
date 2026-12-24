@@ -3,6 +3,7 @@ import { sweepUnindexedChats } from "../chat/turns.js";
 import { db } from "../db/client.js";
 import { projects } from "../db/schema.js";
 import { listRuns } from "../forge/runs.js";
+import { startJob } from "./jobs.js";
 import { convertOldRows, indexRepoDocs, repoIndexed } from "./knowledge.js";
 import { sweepUnindexedNotes } from "./notes.js";
 import { errorReason } from "./errors.js";
@@ -19,7 +20,8 @@ export async function reindexRepoDocs(
   for (const p of rows) {
     if (runActive()) return false;
     if (!(await repoIndexed(p.id))) continue;
-    try { await indexRepoDocs(p.id); }
+    // The job of the button "Index docs": two runs for one project would write the same rows.
+    try { await startJob("index-repo", `index-repo:${p.id}`, "Index docs", (ctx) => indexRepoDocs(p.id, ctx), { trigger: "auto" }).promise; }
     catch (e) { console.warn(`repository documents of ${p.key} not read: ${errorReason(e)}`); }
   }
   return true;

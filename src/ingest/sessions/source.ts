@@ -9,3 +9,7 @@ export interface SessionSource {
   source: string;
   listSessionDocs(sinceDays: number, cursors?: ReadonlyMap<string, number>): Promise<SessionDoc[]>;
 }
+
+// The walks over the transcript folders use synchronous file calls and took seconds in one piece; this lets the server
+// answer requests between two folders.
+export const breathe = () => new Promise<void>((resolve) => setImmediate(resolve));

@@ -70,3 +70,23 @@ test("a step without text, which only calls tools, leaves nothing in the transcr
   const [doc] = await makeAntigravitySource([root], { resolveProject: async () => null }).listSessionDocs(30);
   expect(doc.text).toBe("### User\nhello\n\n### Antigravity\ndone");
 });
+
+// Counts how often the event loop comes round while p runs.
+async function turnsDuring(p: () => Promise<unknown>): Promise<number> {
+  let turns = 0, on = true;
+  const tick = () => { if (on) { turns++; setImmediate(tick); } };
+  setImmediate(tick);
+  await p();
+  on = false;
+  return turns;
+}
+
+test("the server can answer between two folders of the walk", async () => {
+  const root = mkdtempSync(join(tmpdir(), "antigravity-"));
+  for (let i = 0; i < 30; i++) {
+    mkdirSync(join(root, "brain", `conv-${i}`, "sub"), { recursive: true });
+    writeFileSync(join(root, "brain", `conv-${i}`, "sub", "plan.md"), `plan ${i}`);
+  }
+  const src = makeAntigravitySource([root], { resolveProject: async () => null });
+  expect(await turnsDuring(async () => expect(await src.listSessionDocs(30)).toHaveLength(30))).toBeGreaterThanOrEqual(60);
+});

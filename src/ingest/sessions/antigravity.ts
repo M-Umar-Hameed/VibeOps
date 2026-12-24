@@ -1,8 +1,8 @@
-import { existsSync, readdirSync, statSync } from "node:fs";
+import { existsSync, readdirSync, statSync, type Dirent } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { readIndexTail } from "./tail.js";
-import type { SessionSource, SessionDoc } from "./source.js";
+import { breathe, type SessionSource, type SessionDoc } from "./source.js";
 import { antigravityKey, keepNewest } from "./session-key.js";
 
 // ponytail: not append-cursored — .md/.txt artifacts are rewritten in place, not plain append-only JSONL; keeps tail+hash replace.
@@ -16,14 +16,15 @@ export function isRawToolOutput(key: string): boolean {
   return /^brain\/[^/]+\/\.system_generated\/steps\/\d+\/output\.txt$/.test(key);
 }
 
-function* walkFiles(dir: string): Generator<string> {
-  let entries: string[];
-  try { entries = readdirSync(dir); } catch { return; }
-  for (const name of entries) {
-    const path = join(dir, name);
-    let st;
-    try { st = statSync(path); } catch { continue; }
-    if (st.isDirectory()) {
+async function* walkFiles(dir: string): AsyncGenerator<string> {
+  await breathe();
+  let entries: Dirent[];
+  try { entries = readdirSync(dir, { withFileTypes: true }); } catch { return; }
+  for (const entry of entries) {
+    const name = entry.name, path = join(dir, name);
+    let isDir = entry.isDirectory();
+    if (entry.isSymbolicLink()) try { isDir = statSync(path).isDirectory(); } catch { continue; }
+    if (isDir) {
       yield* walkFiles(path);
     } else {
       if (EXTS.some((e) => name.endsWith(e))) yield path;
@@ -78,7 +79,7 @@ export function makeAntigravitySource(
         for (const sub of SUBDIRS) {
           const dir = join(rootDir, sub);
         if (!existsSync(dir)) continue;
-        for (const path of walkFiles(dir)) {
+        for await (const path of walkFiles(dir)) {
           if (isRawToolOutput(antigravityKey(rootDir, path))) continue;
           try {
             const st = statSync(path);

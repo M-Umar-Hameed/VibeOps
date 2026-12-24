@@ -2,7 +2,7 @@ import { existsSync, readdirSync, statSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { readJsonlDelta, readHead, TAIL_BYTES, MAX_TAIL_BYTES } from "./tail.js";
-import type { SessionSource, SessionDoc } from "./source.js";
+import { breathe, type SessionSource, type SessionDoc } from "./source.js";
 import { pathSessionKey, keepNewest } from "./session-key.js";
 import { sandboxRoot, inside } from "../../forge/sandbox.js";
 import {
@@ -91,6 +91,7 @@ export function makeClaudeCodeSource(
       const projectIdByFolder = new Map<string, string | null>();
 
       for (const proj of readdirSync(projectsDir)) {
+        await breathe();
         if (isSkippedSessionDir(proj, skipDirs)) continue;
 
         const pdir = join(projectsDir, proj);
@@ -115,6 +116,7 @@ export function makeClaudeCodeSource(
 
         for (const name of entries) {
           if (!name.endsWith(".jsonl")) continue;
+          await breathe();
           const path = join(pdir, name);
           const ref = pathSessionKey(path);
           try {

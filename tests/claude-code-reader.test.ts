@@ -85,3 +85,24 @@ test("transcript reader drops system-reminder blocks and tool-result payloads", 
 
   rmSync(dir, { recursive: true, force: true });
 });
+
+// Counts how often the event loop comes round while p runs.
+async function turnsDuring(p: () => Promise<unknown>): Promise<number> {
+  let turns = 0, on = true;
+  const tick = () => { if (on) { turns++; setImmediate(tick); } };
+  setImmediate(tick);
+  await p();
+  on = false;
+  return turns;
+}
+
+test("the server can answer between two transcript folders", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "ccode-"));
+  for (let i = 0; i < 30; i++) {
+    mkdirSync(join(dir, `D--P${i}`));
+    writeFileSync(join(dir, `D--P${i}`, `s${i}.jsonl`), JSON.stringify({ type: "user", message: { role: "user", content: "hello" } }) + "\n");
+  }
+  const src = makeClaudeCodeSource(dir, undefined, { resolveProject: async () => null });
+  expect(await turnsDuring(async () => expect(await src.listSessionDocs(30)).toHaveLength(30))).toBeGreaterThanOrEqual(30);
+  rmSync(dir, { recursive: true, force: true });
+});

@@ -53,6 +53,7 @@ pub fn open_sidecar_log(path: &Path, cap: u64) -> std::io::Result<File> {
 }
 
 pub fn log_line(path: &Path, msg: &str) {
+    if let Some(dir) = path.parent() { let _ = std::fs::create_dir_all(dir); }
     let ts = SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0);
     if let Ok(mut f) = OpenOptions::new().create(true).append(true).open(path) {
         let _ = writeln!(f, "[unix {ts}] {msg}");

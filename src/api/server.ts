@@ -17,6 +17,7 @@ import { installSdkTransportGuard } from "../relay/invoke-sdk.js";
 import { pruneKnowledgeQueryLogs } from "../services/usage.js";
 import { startReindexTimers } from "../services/reindex.js";
 import { errorReason } from "../services/errors.js";
+import { getEmbedder } from "../knowledge/embedder.js";
 import { stopNano } from "../knowledge/nano.js";
 import { DEFAULT_PORT } from "../runtime/port.js";
 import { listenOldPort } from "./old-port.js";
@@ -163,6 +164,8 @@ async function bootNormally() {
       .catch((e) => console.warn(`reading the database files failed: ${errorReason(e)}`));
   }
   const oldServer = isEmbedded ? listenOldPort(app.fetch, port) : undefined;
+  // Loads the local model: without it the first questions after a start are answered by exact words alone.
+  void getEmbedder().embed(["start"], "query").catch(() => {});
   const { installShutdown } = await import("./shutdown.js");
   // Laya's MCP stdio transport owns a spawned Python process. Windows will not
   // reap it when the sidecar exits, so it is closed before the DB is, chained

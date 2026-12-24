@@ -80,7 +80,7 @@ export const sourceName = (kind: string, ref: string, title: string | null, crea
   const name = hitTitle({ sourceKind: kind, sourceRef: ref, content: title ?? "", createdAt });
   // Sessions and chats of one day share a title; the first 8 characters behind the fixed start of the ref differ.
   const id = ref.replace(/^([0-9a-f-]{36}:|rollout-[\dT-]{19}-|claude-mem#|(brain|conversations)\/)/, "").slice(0, 8);
-  return kind === "session" || kind === "chat" ? `${name} \u00b7 ${id}` : name;
+  return kind === "session" || kind === "chat" ? `${name}, ${id}` : name;
 };
 
 // The most rows /knowledge/sources returns.

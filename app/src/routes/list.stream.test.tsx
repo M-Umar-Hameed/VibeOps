@@ -24,6 +24,7 @@ vi.mock("@tanstack/react-router", () => ({
 
 vi.mock("../lib/events.js", () => ({
   useStreamConnected: () => true,
+  useStreamDown: () => false,
   startEventStream: vi.fn(),
   stopEventStream: vi.fn(),
 }));

@@ -1176,7 +1176,7 @@ test("Run History lists the documents a run was given, once each, only when open
   await waitFor(() => expect(toggle).toHaveTextContent("Context given (3)"));
   expect(apiFetch).toHaveBeenCalledWith("/knowledge/searches?run=run456");
   const items = screen.getAllByRole("listitem").filter((li) => /sop\.md|Deploy rule|0f5c1ab2/.test(li.textContent ?? ""));
-  expect(items.map((li) => li.textContent)).toEqual(["vaultsop.md90%", "noteDeploy ruleexact words", "sessionSession \u00b7 0f5c1ab230%"]);
+  expect(items.map((li) => li.textContent)).toEqual(["vaultsop.md90%", "noteDeploy ruleexact words", "sessionSession, 0f5c1ab230%"]);
 });
 
 test("Run History context says when nothing was recorded", async () => {

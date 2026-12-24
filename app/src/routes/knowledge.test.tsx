@@ -765,9 +765,9 @@ test("sessions and chats of one day are told apart, and the filter finds the vis
   render(wrap(<KnowledgeScreen />));
   openIndex();
   const date = new Date(day).toLocaleDateString();
-  expect(await screen.findByRole("button", { name: `Session \u00b7 ${date} \u00b7 aaaaaaaa` })).toBeInTheDocument();
-  expect(screen.getByRole("button", { name: `Chat \u00b7 ${date} \u00b7 cccccccc` })).toBeInTheDocument();
-  fireEvent.change(screen.getByLabelText("Filter sources"), { target: { value: "session \u00b7" } });
+  expect(await screen.findByRole("button", { name: `Session, ${date}, aaaaaaaa` })).toBeInTheDocument();
+  expect(screen.getByRole("button", { name: `Chat, ${date}, cccccccc` })).toBeInTheDocument();
+  fireEvent.change(screen.getByLabelText("Filter sources"), { target: { value: "session," } });
   expect(screen.getByRole("button", { name: /bbbbbbbb/ })).toBeInTheDocument();
   expect(screen.queryByRole("button", { name: /cccccccc/ })).toBeNull();
   fireEvent.click(screen.getByRole("button", { name: /aaaaaaaa/ }));
@@ -836,5 +836,5 @@ test.each([
   ["brain/77aa88bb-1111-4222-8333-444455556666/plan.md", "77aa88bb"],
   ["aaaaaaaa-1111-4222-8333-444455556666", "aaaaaaaa"],
 ])("the name of session %s ends with %s", (ref, id) => {
-  expect(sourceName("session", ref, null, "2026-12-01T10:00:00Z").endsWith(` \u00b7 ${id}`)).toBe(true);
+  expect(sourceName("session", ref, null, "2026-12-01T10:00:00Z").endsWith(`, ${id}`)).toBe(true);
 });

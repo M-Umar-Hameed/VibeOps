@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { useQuery } from "@tanstack/react-query";
-import { useStreamConnected } from "../lib/events.js";
+import { useStreamConnected, useStreamDown } from "../lib/events.js";
 import { Link } from "@tanstack/react-router";
 import { tickets } from "../api/tickets.js";
 import { projects } from "../api/projects.js";
@@ -70,7 +70,8 @@ export function ListScreen() {
   const metricsQ = useQuery({ queryKey: ["systemMetrics"], queryFn: system.getMetrics, refetchInterval: 30_000 });
   const [logsOpen, setLogsOpen] = useState(false);
   const logsQ = useQuery({ queryKey: ["systemLogs"], queryFn: system.getLogs, enabled: logsOpen, refetchInterval: 10_000 });
-  const statusQ = useQuery({ queryKey: ["systemStatus"], queryFn: system.getStatus });
+  const statusQ = useQuery({ queryKey: ["systemStatus"], queryFn: system.getStatus, refetchInterval: 30_000 });
+  const away = useStreamDown() || statusQ.isError;
 
   const select = `${FIELD} appearance-none pr-8 cursor-pointer w-full`;
   const chevron = <span aria-hidden="true" className="absolute right-2 top-1/2 -translate-y-1/2 material-symbols-outlined text-[18px] text-outline pointer-events-none">expand_more</span>;
@@ -196,7 +197,7 @@ export function ListScreen() {
               <span className="material-symbols-outlined text-[18px]">refresh</span>
             </button>
           </div>
-          {statusQ.data && (
+          {away ? statusRow("Server", "Not reachable", "bg-red-500") : statusQ.data && (
             <>
               {statusRow("Database", statusQ.data.db, statusQ.data.db === "ok" ? ok : "bg-red-500")}
               {statusRow("Embedder", statusQ.data.embedder, ok)}
@@ -205,7 +206,7 @@ export function ListScreen() {
               {statusRow("Forge", `${statusQ.data.activeRuns} active runs`, ok)}
             </>
           )}
-          {statusRow("Uptime", metricsQ.data ? formatUptime(metricsQ.data.uptimeMs) : "--", ok)}
+          {!away && statusRow("Uptime", metricsQ.data ? formatUptime(metricsQ.data.uptimeMs) : "--", ok)}
         </div>
         <div className="lg:col-span-2 min-w-0">
           <button

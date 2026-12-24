@@ -87,7 +87,7 @@ export function ChatList({ openId, activeProjectId, projects, options, actions, 
         <div className="flex-1 overflow-y-auto px-2 pb-2">
           {query.isPending && <p className="px-2 text-xs text-outline">Loading...</p>}
           {query.isError && !all.length && <p className="px-2 text-xs text-error">{(query.error as Error).message}</p>}
-          {query.data && !sessions.length && <p className="px-2 text-xs italic text-outline">{q ? "No chat found" : "No chats yet"}</p>}
+          {query.data && !sessions.length && <p className="px-2 text-xs text-outline">{q ? "No chat found" : "No chats yet"}</p>}
           {sessions.map((s) => {
             const date = new Date(stamp(s));
             const heading = group(date);

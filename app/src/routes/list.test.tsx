@@ -41,8 +41,7 @@ beforeEach(() => {
   });
 });
 
-function TestHarness() {
-  const queryClient = new QueryClient();
+function TestHarness({ queryClient = new QueryClient() }: { queryClient?: QueryClient }) {
   return (
     <ProjectProvider>
       <QueryClientProvider client={queryClient}>
@@ -52,6 +51,16 @@ function TestHarness() {
     </ProjectProvider>
   );
 }
+
+test("a server that does not answer is not shown as ok", async () => {
+  render(<TestHarness queryClient={new QueryClient({ defaultOptions: { queries: { retry: false } } })} />);
+  await screen.findByText("Database");
+  apiFetch.mockImplementation(() => Promise.reject(new Error("cannot reach server")));
+  fireEvent.click(screen.getByLabelText("Refresh system status"));
+  expect(await screen.findByText("Not reachable")).toBeInTheDocument();
+  expect(screen.queryByText("Database")).toBeNull();
+  expect(screen.queryByText("Uptime")).toBeNull();
+});
 
 test("renders tickets and handles project switching & creation", async () => {
   render(<TestHarness />);
@@ -147,6 +156,7 @@ test("active-run badge: renders stage for a live run, absent otherwise; one list
 test("dashboard shows server uptime and no hard-coded ping or health", async () => {
   apiFetch.mockImplementation((path: string) => {
     if (path === "/system/metrics") return Promise.resolve({ uptimeMs: (3 * 3600 + 12 * 60) * 1000, cpuLoad: 1, memoryUsed: 2 });
+    if (path === "/system/status") return Promise.resolve({ db: "ok", embedder: "fake-embedder", activeRuns: 0 });
     return Promise.resolve(undefined);
   });
   render(<TestHarness />);

@@ -282,3 +282,48 @@ test("a binary readme is skipped, a UTF-16 one is indexed", async () => {
     rmSync(root, { recursive: true, force: true });
   }
 });
+
+test("a document that cannot be read keeps its old rows, and the reason is logged", async () => {
+  const root = mkdtempSync(join(tmpdir(), "repo-index-read-"));
+  const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+  try {
+    writeFileSync(join(root, "a.md"), "# A\nalpha");
+    writeFileSync(join(root, "b.md"), "# B\nbravo");
+    const p = await createProject({ key: `ri-read-${Date.now()}-${Math.random().toString(36).slice(2)}`, name: "RI Read" });
+    await db.update(projects).set({ repoPath: root }).where(eq(projects.id, p.id));
+    expect((await indexRepoDocs(p.id)).indexed).toBe(2);
+
+    // Found by the walk, but the read fails: a folder has taken the name.
+    const progress = (u: { phase?: string }) => {
+      if (u.phase !== "reading docs") return;
+      rmSync(join(root, "b.md"));
+      mkdirSync(join(root, "b.md"));
+    };
+    expect(await indexRepoDocs(p.id, { cancelled: false, progress })).toEqual({ indexed: 1, skipped: 0, removed: 0 });
+    const rows = await db.select({ content: embeddings.content }).from(embeddings)
+      .where(and(eq(embeddings.sourceKind, "repo"), eq(embeddings.sourceRef, `${p.id}:b.md`)));
+    expect(rows).toEqual([{ content: "# B\nbravo" }]);
+    expect(warn.mock.calls).toEqual([[expect.stringMatching(`^doc ${p.id}:b.md failed: EISDIR`)]]);
+  } finally {
+    warn.mockRestore();
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("a repository folder that is not there is an error, and no rows are removed", async () => {
+  const root = mkdtempSync(join(tmpdir(), "repo-index-gone-"));
+  try {
+    writeFileSync(join(root, "a.md"), "# A\nalpha");
+    const p = await createProject({ key: `ri-gone-${Date.now()}-${Math.random().toString(36).slice(2)}`, name: "RI Gone" });
+    await db.update(projects).set({ repoPath: root }).where(eq(projects.id, p.id));
+    expect((await indexRepoDocs(p.id)).indexed).toBe(1);
+
+    rmSync(root, { recursive: true, force: true });
+    await expect(indexRepoDocs(p.id)).rejects.toThrow("repoPath does not exist");
+    const rows = await db.select({ content: embeddings.content }).from(embeddings)
+      .where(and(eq(embeddings.sourceKind, "repo"), eq(embeddings.sourceRef, `${p.id}:a.md`)));
+    expect(rows).toEqual([{ content: "# A\nalpha" }]);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});

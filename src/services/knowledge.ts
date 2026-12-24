@@ -460,15 +460,19 @@ export async function indexRepoDocs(
   if (!p) throw new NotFoundError(`project not found: ${projectId}`);
   if (!p.repoPath) throw new ConflictError("project has no repoPath set");
   const root = p.repoPath;
+  // The walk finds nothing in a folder that is not there (unplugged drive), which would remove every row.
+  if (!existsSync(root)) throw new ConflictError(`repoPath does not exist: ${root}`);
   const embedder = getEmbedder();
   const files = walkRepoDocs(root);
   ctx?.progress({ phase: "reading docs", done: 0, total: files.length });
   let skipped = 0;
   const items: { ref: string; text: string }[] = [];
+  const results: { ref: string; ok: boolean; error?: string }[] = [];
 
   for (let i = 0; i < files.length; i++) {
     if (ctx?.cancelled) break;
     const file = files[i];
+    const ref = `${projectId}:${relative(root, file).split(sep).join("/")}`;
     try {
       const stat = statSync(file);
       if (stat.size > 200 * 1024) {
@@ -477,28 +481,25 @@ export async function indexRepoDocs(
       }
       const buf = await readFile(file);
       // A zero byte means a binary file (readme.png), unless it is UTF-16 text as PowerShell writes it.
-      if (buf.includes(0) && buf.readUInt16BE(0) !== 0xfffe) {
+      if (buf.includes(0) && (buf[0] !== 0xff || buf[1] !== 0xfe)) {
         skipped++;
         continue;
       }
-      const text = buf.toString("utf-8");
-      const relPosix = relative(root, file).split(sep).join("/");
-      const ref = `${projectId}:${relPosix}`;
-      items.push({ ref, text });
+      items.push({ ref, text: buf.toString("utf-8") });
     } catch (e) {
-      // skip unreadable file
+      results.push({ ref, ok: false, error: errorReason(e) });
     } finally {
       ctx?.progress({ done: i + 1 });
     }
   }
 
   ctx?.progress({ phase: "embedding docs", done: 0, total: items.length });
-  const results = await upsertSourceDocsBatched("repo", items, embedder, EMBED_BATCH, {
+  results.push(...await upsertSourceDocsBatched("repo", items, embedder, EMBED_BATCH, {
     onDoc: (n) => ctx?.progress({ done: n }),
     isCancelled: () => !!ctx?.cancelled,
-  });
+  }));
   const indexed = results.filter((r) => r.ok).length;
-  // A document that could not be saved keeps its old rows.
+  // A document that could not be read or saved keeps its old rows.
   const kept = results.map((r) => r.ref);
   for (const r of results) if (!r.ok) console.warn(`doc ${r.ref} failed: ${r.error}`);
 

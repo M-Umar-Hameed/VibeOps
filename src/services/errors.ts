@@ -32,3 +32,17 @@ export function publicMessage(e: unknown): string {
   if (!(e instanceof DrizzleQueryError)) return (e as Error).message;
   return clientError(e)?.message ?? "invalid input: rejected by the database";
 }
+
+// The database's reason. A failed query's own message is the SQL text and its parameters,
+// which for an indexed document are its text and vectors. Cut, as some reasons quote a value.
+export function errorReason(e: unknown): string {
+  if (!(e instanceof DrizzleQueryError)) return (e as Error).message;
+  const cause = e.cause as (Error & { code?: string }) | undefined;
+  return (cause?.message || cause?.code || "query failed").slice(0, 300);
+}
+
+// The stack starts with the message, which for a failed query holds the parameters.
+export function errorStack(err: unknown): string {
+  const e = err as Error;
+  return String(e?.stack ?? e).replace(e?.message, () => errorReason(e));
+}

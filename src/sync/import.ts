@@ -5,7 +5,7 @@ import { createTicket, updateTicket } from "../services/tickets.js";
 import { addComment } from "../services/comments.js";
 import { getTicket } from "../services/history.js";
 import { getProjectSettings } from "../services/projects.js";
-import { StaleVersionError } from "../services/errors.js";
+import { StaleVersionError, errorReason } from "../services/errors.js";
 import { stripGateDirectives } from "../forge/policy.js";
 import { resolveSyncActor } from "./actor.js";
 import type { SourceConnector } from "./connector.js";
@@ -77,7 +77,7 @@ export async function runSync(connector: SourceConnector, opts: { projectId: str
         res.commentsAdded++;
       }
     } catch (e) {
-      console.error(`sync failed for ${ext.externalId}:`, (e as Error).message);
+      console.error(`sync failed for ${ext.externalId}:`, errorReason(e));
       res.failed++;
     }
     if (!res.failed) done = Math.max(done, Date.parse(ext.updatedAt));

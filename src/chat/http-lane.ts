@@ -3,6 +3,7 @@
 // context, same contract as the CLI lanes. Tool calling (below) is optional:
 // omit `tools` for the plain streaming path.
 // ponytail: fetch + hand-rolled SSE split; no openai dep for one endpoint.
+import { errorReason } from "../services/errors.js";
 
 // Provider-neutral tool the http lane can call; the caller (turns.ts, via
 // openai-tools.ts) adapts the SDK chat tools into this shape.
@@ -113,7 +114,7 @@ async function runToolLoop(p: HttpTurnParams, messages: any[]): Promise<HttpTurn
           p.onData(`[${name}] running...\n`);
           result = await tool.run(args);
         } catch (e) {
-          result = `tool error: ${(e as Error).message}`;
+          result = `tool error: ${errorReason(e)}`;
         }
       }
       // Stream a progress line per call: a tool loop can grind for minutes

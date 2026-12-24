@@ -10,9 +10,11 @@ import { sweepUnindexedNotes } from "../services/notes.js";
 import { sql } from "drizzle-orm";
 import { getEmbedder, type Embedder } from "../knowledge/embedder.js";
 import { convertPdf } from "./pdf.js";
+import { decodeText } from "./sessions/tail.js";
 import { getSetting } from "../services/settings.js";
 import { listProjects } from "../services/projects.js";
 import { defaultProjectVaultPath, resolveProjectVaultPath, vaultFolderProject, vaultProjectMap } from "./vault-path.js";
+import { errorReason } from "../services/errors.js";
 
 let pdfConverter: (path: string) => Promise<string> = convertPdf;
 export function setPdfConverter(fn: (path: string) => Promise<string>) { pdfConverter = fn; }
@@ -30,11 +32,11 @@ function walkDocs(dir: string): string[] {
 
 export async function reindexFile(absPath: string, embedder: Embedder, ref: string = absPath): Promise<boolean> {
   const isPdf = absPath.toLowerCase().endsWith(".pdf");
-  const hash = isPdf ? fileHashBytes(readFileSync(absPath)) : fileHash(readFileSync(absPath, "utf8"));
+  const hash = isPdf ? fileHashBytes(readFileSync(absPath)) : fileHash(decodeText(readFileSync(absPath)));
   const [existing] = await db.select({ h: embeddings.contentHash }).from(embeddings)
     .where(and(eq(embeddings.sourceKind, "vault"), eq(embeddings.sourceRef, ref), eq(embeddings.chunkIndex, 0))).limit(1);
   if (existing && existing.h === hash) return false;
-  const text = isPdf ? await pdfConverter(absPath) : readFileSync(absPath, "utf8");
+  const text = isPdf ? await pdfConverter(absPath) : decodeText(readFileSync(absPath));
   // Legacy global refs (ref === absPath) take their project from the folder map; project-vault
   // refs keep their uuid scope. ponytail: root is the configured vault path, so a startWatcher(customPath)
   // override that differs from it gets no folder mapping; one map read + project lookup per file.
@@ -83,13 +85,20 @@ export async function indexVaultOnce(
     try {
       if (await reindexFile(path, embedder, refFor(path))) indexed++; else skipped++;
     }
-    catch (e) { console.error(`ingest failed for ${path}:`, (e as Error).message); }
+    catch (e) { console.error(`ingest failed for ${path}:`, errorReason(e)); }
   }
   return { indexed, skipped };
 }
 
 export async function handleUnlink(ref: string): Promise<void> {
   await deleteVaultFile(ref);
+}
+
+// Of two writes of one document at once the later one is refused, and its text would be missing
+// until the file changes again. So each document waits for its last job.
+const lastJob = new Map<string, Promise<void>>();
+function inTurn(ref: string, job: () => Promise<void>): void {
+  lastJob.set(ref, (lastJob.get(ref) ?? Promise.resolve()).then(job).catch(() => {}));
 }
 
 let watcher: import("chokidar").FSWatcher | null = null;
@@ -137,7 +146,7 @@ export async function startWatcher(customPath?: string) {
       await indexVaultOnce(dir, embedder);
       lastSync = new Date();
     } catch (e) {
-      lastError = (e as Error).message;
+      lastError = errorReason(e);
     }
     await sweepUnindexedNotes(embedder);
 
@@ -146,12 +155,12 @@ export async function startWatcher(customPath?: string) {
     const debounce = new Map<string, NodeJS.Timeout>();
     const reindex = (path: string) => {
       clearTimeout(debounce.get(path));
-      debounce.set(path, setTimeout(async () => {
+      debounce.set(path, setTimeout(() => inTurn(path, async () => {
         try { await reindexFile(path, embedder); lastSync = new Date(); lastError = null; }
-        catch (e) { lastError = (e as Error).message; console.error(`ingest failed for ${path}:`, (e as Error).message); }
-      }, 300));
+        catch (e) { lastError = errorReason(e); console.error(`ingest failed for ${path}:`, errorReason(e)); }
+      }), 300));
     };
-    watcher.on("add", reindex).on("change", reindex).on("unlink", (p) => handleUnlink(p).catch(() => {}));
+    watcher.on("add", reindex).on("change", reindex).on("unlink", (p) => inTurn(p, () => handleUnlink(p)));
   } finally {
     starting = false;
   }
@@ -197,19 +206,19 @@ async function startProjectVault(projectId: string, dir: string, embedder: Embed
     await indexVaultOnce(dir, embedder, refOf);
     lastSyncByProject.set(projectId, new Date());
   } catch (e) {
-    lastErrorByProject.set(projectId, (e as Error).message);
+    lastErrorByProject.set(projectId, errorReason(e));
   }
   const { default: chokidar } = await import("chokidar");
   const w = chokidar.watch(dir, { ignoreInitial: true });
   const debounce = new Map<string, NodeJS.Timeout>();
   const reindex = (absPath: string) => {
     clearTimeout(debounce.get(absPath));
-    debounce.set(absPath, setTimeout(async () => {
+    debounce.set(absPath, setTimeout(() => inTurn(refOf(absPath), async () => {
       try { await reindexFile(absPath, embedder, refOf(absPath)); lastSyncByProject.set(projectId, new Date()); lastErrorByProject.set(projectId, null); }
-      catch (e) { lastErrorByProject.set(projectId, (e as Error).message); console.error(`ingest failed for ${absPath}:`, (e as Error).message); }
-    }, 300));
+      catch (e) { lastErrorByProject.set(projectId, errorReason(e)); console.error(`ingest failed for ${absPath}:`, errorReason(e)); }
+    }), 300));
   };
-  w.on("add", reindex).on("change", reindex).on("unlink", (p) => handleUnlink(refOf(p)).catch(() => {}));
+  w.on("add", reindex).on("change", reindex).on("unlink", (p) => inTurn(refOf(p), () => handleUnlink(refOf(p))));
   projectWatchers.set(projectId, w);
   watchedPath.set(projectId, dir);
 }
@@ -221,7 +230,7 @@ let rescanChain: Promise<void> = Promise.resolve();
 export function rescanProjectVaults(embedder: Embedder = getEmbedder(), projectIds?: string[]): Promise<void> {
   rescanChain = rescanChain
     .then(() => doRescanProjectVaults(embedder, projectIds))
-    .catch((e) => { console.warn(`project vault rescan failed: ${(e as Error).message}`); });
+    .catch((e) => { console.warn(`project vault rescan failed: ${errorReason(e)}`); });
   return rescanChain;
 }
 

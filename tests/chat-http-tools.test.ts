@@ -110,6 +110,24 @@ describe("http lane tool wiring", () => {
     expect(sys).toContain("This lane has no tools.");
   });
 
+  it("a tool that fails in the database gives the model the reason, not the query", async () => {
+    mockRelay();
+    await setSetting("openrouterApiKey", "k");
+    let toolResult = "";
+    chatHandler = (round, body, res) => {
+      res.writeHead(200, { "Content-Type": "application/json", Connection: "close" });
+      if (round === 2) toolResult = body.messages.at(-1).content;
+      const call = { id: "c1", type: "function", function: { name: "save_decision", arguments: JSON.stringify({ text: "private\0text", rationale: "r" }) } };
+      res.end(JSON.stringify({ choices: [{ message: round === 1 ? { role: "assistant", tool_calls: [call] } : { role: "assistant", content: "done" } }] }));
+    };
+    const { actor } = await createActor({ name: uniq("http-tools-db"), kind: "human" });
+    const sess = await store.createSession("failed query in a tool", "openrouter::m");
+
+    await runTurn(actor, sess.id, "save it");
+
+    expect(toolResult).toBe('tool error: invalid byte sequence for encoding "UTF8": 0x00');
+  });
+
   it("a model the catalog marks tools:true gets tools attached", async () => {
     mockRelay();
     await setSetting("openrouterApiKey", "k");

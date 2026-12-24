@@ -1,7 +1,8 @@
 import { expect, test, vi } from "vitest";
 import { randomUUID } from "node:crypto";
 import { ingestSessions, ingestSessionsSerialized } from "../src/ingest/sessions/ingest.js";
-import { searchKnowledge, upsertSourceDocsBatched } from "../src/services/knowledge.js";
+import { noZeroBytes, searchKnowledge, upsertSourceDocsBatched } from "../src/services/knowledge.js";
+import { redactSecrets } from "../src/forge/redact.js";
 import { FakeEmbedder } from "../src/knowledge/embedder.js";
 import type { SessionSource } from "../src/ingest/sessions/source.js";
 
@@ -105,7 +106,7 @@ test("upsertSourceDocsBatched: mid-batch write failure isolates error and subseq
   expect(results[0]).toEqual({ ref: doc0.ref, ok: true });
   expect(results[1].ref).toBe(doc1.ref);
   expect(results[1].ok).toBe(false);
-  expect(results[1].error).toBeDefined();
+  expect(results[1].error).toBe('invalid input syntax for type uuid: "invalid-uuid"');
   expect(results[2]).toEqual({ ref: doc2.ref, ok: true });
 
   // doc1 failed to write: no rows in DB
@@ -197,4 +198,90 @@ test("cancel between docs stops before completing all sources", async () => {
   expect(r.a.indexed).toBeLessThan(2);
   expect(bCalls).toBe(0);
   expect(r.b).toBeUndefined();
+});
+
+test("a document with zero bytes is indexed without them, and the next sync skips it", async () => {
+  const { db } = await import("../src/db/client.js");
+  const { embeddings } = await import("../src/db/schema.js");
+  const { eq } = await import("drizzle-orm");
+  const uniq = randomUUID();
+  const key = ["sk", "abcdefghij0123456789"].join("-");
+  // A UTF-16 file as a source sees it: read as UTF-8.
+  const text = Buffer.from(`notes ${uniq} key ${key}`, "utf16le").toString("utf8");
+  const doc = { ref: `zero#${uniq}`, text, hash: `h-${uniq}` };
+  const src: SessionSource = { source: "zero", listSessionDocs: async () => [doc] };
+  const own = new FakeEmbedder(1024);
+  const embed = vi.spyOn(own, "embed");
+  const clean = `notes ${uniq} key [redacted]`;
+
+  expect(await ingestSessions([src], own, 30)).toEqual({ zero: { indexed: 1, skipped: 0, failed: 0 } });
+  const rows = await db.select({ content: embeddings.content }).from(embeddings).where(eq(embeddings.sourceRef, doc.ref));
+  expect(rows).toEqual([{ content: clean }]);
+
+  expect(await ingestSessions([src], own, 30)).toEqual({ zero: { indexed: 0, skipped: 1, failed: 0 } });
+  expect(embed.mock.calls).toEqual([[[clean]]]);
+});
+
+test("zero bytes between words become spaces, so a secret after one is still masked", async () => {
+  const { db } = await import("../src/db/client.js");
+  const { embeddings } = await import("../src/db/schema.js");
+  const { eq } = await import("drizzle-orm");
+  const uniq = randomUUID();
+  const key = ["sk", "abcdefghij0123456789"].join("-");
+  const password = ["DB_PASSWORD", "hunter2hunter2"].join("=");
+  // The form of /proc/self/environ and /proc/self/cmdline.
+  const text = `USER=root\0${password}\0HOME=/home/app\0-n\x001\0${key}\0${uniq}`;
+  const doc = { ref: `zero-list#${uniq}`, text, hash: `h-${uniq}` };
+  const src: SessionSource = { source: "zero", listSessionDocs: async () => [doc] };
+  const own = new FakeEmbedder(1024);
+  const embed = vi.spyOn(own, "embed");
+  const clean = `USER=root DB_PASSWORD=[redacted] HOME=/home/app -n 1 [redacted] ${uniq}`;
+
+  expect(await ingestSessions([src], own, 30)).toEqual({ zero: { indexed: 1, skipped: 0, failed: 0 } });
+  expect(embed.mock.calls).toEqual([[[clean]]]);
+  const rows = await db.select({ content: embeddings.content }).from(embeddings).where(eq(embeddings.sourceRef, doc.ref));
+  expect(rows).toEqual([{ content: clean }]);
+});
+
+const utf16 = (s: string) => Buffer.from(s, "utf16le");
+test.each([
+  ["before a one-letter word", (key: string) => `--key\0${key}\0A\0--yes`, "--key [redacted] A --yes"],
+  ["in UTF-16 after a Japanese word", (key: string) => utf16(`the \u3042${key} is`).toString(), "the  B0 [redacted] is"],
+  ["in UTF-16 after UTF-8 text", (key: string) => `Notes${utf16(key)}`, "Notes [redacted]"],
+  ["at the end of big-endian UTF-16", (key: string) => utf16(`the ${key}`).swap16().toString(), "the [redacted]"],
+])("a key is masked next to zero bytes: %s", (_where, text, masked) => {
+  for (const key of [["AKIA", "IOSFODNN7EXAMPLE"].join(""), ["ghp", "a1b2c3d4e5f6".repeat(3)].join("_")])
+    expect(redactSecrets(noZeroBytes(text(key))).trimEnd()).toBe(masked);
+});
+
+test("an appended text with a zero byte is indexed and its cursor is saved", async () => {
+  const { db } = await import("../src/db/client.js");
+  const { embeddings, sessionCursors } = await import("../src/db/schema.js");
+  const { eq } = await import("drizzle-orm");
+  const uniq = randomUUID();
+  const doc = { ref: `zero-append#${uniq}`, text: `tool output a\0b ${uniq}`, hash: `h-${uniq}`, append: true, cursor: { offset: 10, size: 10 } };
+  const src: SessionSource = { source: "zero", listSessionDocs: async () => [doc] };
+
+  expect(await ingestSessions([src], emb, 30)).toEqual({ zero: { indexed: 1, skipped: 0, failed: 0 } });
+  const rows = await db.select({ content: embeddings.content }).from(embeddings).where(eq(embeddings.sourceRef, doc.ref));
+  expect(rows).toEqual([{ content: `tool output a b ${uniq}` }]);
+  const [cursor] = await db.select({ offset: sessionCursors.byteOffset }).from(sessionCursors).where(eq(sessionCursors.sourceRef, doc.ref));
+  expect(cursor.offset).toBe(10);
+});
+
+test("a failed session write logs the database's reason, not the document", async () => {
+  const uniq = randomUUID();
+  const bad = (name: string) => ({ ref: `${name}#${uniq}`, text: `private text ${uniq}`, hash: `h-${uniq}`, projectId: "not-a-uuid" });
+  const src: SessionSource = {
+    source: "bad",
+    listSessionDocs: async () => [bad("new"), { ...bad("grown"), append: true, cursor: { offset: 1, size: 1 } }],
+  };
+  const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+  try {
+    expect(await ingestSessions([src], emb, 30)).toEqual({ bad: { indexed: 0, skipped: 0, failed: 2 } });
+    const reason = 'invalid input syntax for type uuid: "not-a-uuid"';
+    expect(warn.mock.calls).toEqual([[`doc new#${uniq} failed: ${reason}`], [`append failed for grown#${uniq}: ${reason}`]]);
+  } finally {
+    warn.mockRestore();
+  }
 });

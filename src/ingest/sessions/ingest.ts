@@ -6,6 +6,7 @@ import { getEmbedder, type Embedder } from "../../knowledge/embedder.js";
 import type { SessionSource } from "./source.js";
 import { compressSessionText } from "./compress.js";
 import { startJob, type JobCtx } from "../../services/jobs.js";
+import { errorReason } from "../../services/errors.js";
 
 // ponytail: a session doc past this keeps only its tail (the newest turns). One
 // huge transcript otherwise means thousands of chunk writes holding the embedded
@@ -44,7 +45,7 @@ export async function ingestSessions(
     try {
       docs = await src.listSessionDocs(sinceDays, cursors);
     } catch (e) {
-      console.warn(`source ${src.source} failed: ${(e as Error).message}`);
+      console.warn(`source ${src.source} failed: ${errorReason(e)}`);
       r.failed++;
       continue;
     }
@@ -75,7 +76,7 @@ export async function ingestSessions(
           changed.push(doc);
         }
       } catch (e) {
-        console.warn(`hash check failed for ${doc.ref}: ${(e as Error).message}`);
+        console.warn(`hash check failed for ${doc.ref}: ${errorReason(e)}`);
         r.failed++;
         ctx?.progress({ done: ++done });
       }
@@ -102,7 +103,7 @@ export async function ingestSessions(
             const d = byRef.get(res.ref);
             if (d?.cursor) {
               try { await saveCursor(d.ref, d.cursor); }
-              catch (e) { console.warn(`cursor save failed for ${d.ref}: ${(e as Error).message}`); }
+              catch (e) { console.warn(`cursor save failed for ${d.ref}: ${errorReason(e)}`); }
             }
           } else {
             console.warn(`doc ${res.ref} failed: ${res.error}`);
@@ -111,7 +112,7 @@ export async function ingestSessions(
         }
         done += changed.length;
       } catch (e) {
-        console.warn(`batch ingest failed for ${src.source}: ${(e as Error).message}`);
+        console.warn(`batch ingest failed for ${src.source}: ${errorReason(e)}`);
         r.failed += changed.length;
       }
 
@@ -124,7 +125,7 @@ export async function ingestSessions(
           else r.skipped++;
           await saveCursor(doc.ref, doc.cursor!);
         } catch (e) {
-          console.warn(`append failed for ${doc.ref}: ${(e as Error).message}`);
+          console.warn(`append failed for ${doc.ref}: ${errorReason(e)}`);
           r.failed++;
         }
         ctx?.progress({ done: ++done });

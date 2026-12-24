@@ -1,6 +1,7 @@
 import { recallBlock } from "../services/recall.js";
 import { redactSecrets } from "./redact.js";
 import { searchKnowledge } from "../services/knowledge.js";
+import { errorReason } from "../services/errors.js";
 
 const KNOWLEDGE_BODY_CHARS = 500;
 const KNOWLEDGE_LIMIT = 5;
@@ -23,5 +24,5 @@ export async function getKnowledgeSafe(q: string, projectId?: string, runId?: st
 
 export async function getMemorySafe(q: string, projectId?: string | null, runId?: string): Promise<string> {
   try { return await recallBlock(q, { projectId: projectId ?? undefined, runId }); }
-  catch (e) { console.warn(`forge: recall failed: ${(e as Error).message}`); return ""; }
+  catch (e) { console.warn(`forge: recall failed: ${errorReason(e)}`); return ""; }
 }

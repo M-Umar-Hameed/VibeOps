@@ -20,6 +20,7 @@ import { fenceUntrusted, UNTRUSTED_CLAUSE } from "../relay/prompts.js";
 import { captureMemory } from "../services/memory-capture.js";
 import { HANDOFF_RE, saveHandoff } from "../services/handoff.js";
 import { beginCliTurn, endCliTurn, drainBrowserCalls } from "../browser/pending-grants.js";
+import { errorReason } from "../services/errors.js";
 
 // Composed onto the chat voice clause for the tool-capable SDK lane only. States
 // what the connected tools can do and the act-grant rule, so the agent stops
@@ -142,7 +143,7 @@ export async function runTurn(
     try {
       memory = await recallBlock(userBody, { projectId: session.projectId ?? undefined });
     } catch (e) {
-      console.warn(`chat: recall failed for ${sessionId}: ${(e as Error).message}`);
+      console.warn(`chat: recall failed for ${sessionId}: ${errorReason(e)}`);
     }
     const sysBase = memory ? `${voice}\n${fenceUntrusted("memory", memory)}\n${UNTRUSTED_CLAUSE}` : voice;
 
@@ -299,13 +300,13 @@ export async function runTurn(
       const ref = session.projectId ? `${session.projectId}:${sessionId}` : sessionId;
       await upsertSourceDoc("chat", ref, transcript, getEmbedder());
     } catch (e) {
-      console.warn(`chat transcript ingest failed for ${sessionId}: ${(e as Error).message}`);
+      console.warn(`chat transcript ingest failed for ${sessionId}: ${errorReason(e)}`);
     }
   } catch (e) {
     // The route calls runTurn fire-and-forget, so an exception here would
     // otherwise vanish: no assistant message, chat just sits there looking
     // ignored. Persist the failure where the user will actually see it.
-    const msg = ac.signal.aborted ? "[chat: stopped]" : `[chat: turn failed: ${(e as Error).message}]`;
+    const msg = ac.signal.aborted ? "[chat: stopped]" : `[chat: turn failed: ${errorReason(e)}]`;
     const b = live.get(sessionId);
     if (b) b.output += msg;
     await store.appendMessage({ sessionId, role: "assistant", body: msg }).catch(() => {});

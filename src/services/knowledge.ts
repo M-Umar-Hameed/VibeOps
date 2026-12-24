@@ -6,7 +6,7 @@ import { resolveProjectVaultPath } from "../ingest/vault-path.js";
 import { and, eq, gt, isNull, inArray, like, ne, notInArray, or, sql as dsql } from "drizzle-orm";
 import { db } from "../db/client.js";
 import { embeddings, embeddingTerms, notes, projects, tickets } from "../db/schema.js";
-import { ConflictError, NotFoundError } from "./errors.js";
+import { ConflictError, NotFoundError, errorReason } from "./errors.js";
 
 type Executor = typeof db | Parameters<Parameters<typeof db.transaction>[0]>[0];
 import { CHUNKER_VERSION, chunkMarkdown } from "../knowledge/chunker.js";
@@ -16,6 +16,7 @@ import { redactSecrets } from "../forge/redact.js";
 import { logKnowledgeQuery } from "./usage.js";
 import { bump } from "../services/metrics.js";
 import { noteIndexText } from "./note-index-text.js";
+import { decodeText } from "../ingest/sessions/tail.js";
 
 // vault sourceRef is either a legacy absolute path (global vault) or
 // "<projectId>:<relPosix>" for a project vault; map the latter back to disk.
@@ -91,6 +92,15 @@ function vecLiteral(v: number[]): string {
   return `[${v.join(",")}]`;
 }
 
+// Postgres text cannot hold a zero byte. Four or more that alternate with characters are UTF-16 read as
+// UTF-8: they go, and the run becomes a word of its own. Any other separates words (environ, find -print0)
+// and becomes a space, because redactSecrets needs the word boundary. Before chunking, so that it sees whole words.
+// ponytail: a key at the start or end of big-endian text stays unmasked if other text comes right before that text.
+export const noZeroBytes = (text: string) => text
+  .replace(/(?:[^\0]\0){4,}|(?:\0[^\0]){4,}/g, (run, at: number) =>
+    `${/\w/.test(text.charAt(at - 1)) ? " " : ""}${run.replaceAll("\0", "")} `)
+  .replaceAll("\0", " ");
+
 export async function prepareSourceDoc(
   kind: "vault" | "note" | "session" | "repo" | "chat",
   ref: string,
@@ -102,11 +112,11 @@ export async function prepareSourceDoc(
   ref: string;
   hash: string;
   scopeId: string | null;
-  newChunks: { index: number; content: string }[];
+  newChunks: { index: number; content: string; oldId?: string }[];
   reuseIds: string[];
   deadIds: string[];
 }> {
-  const chunks = chunkMarkdown(text);
+  const chunks = chunkMarkdown(noZeroBytes(text));
   const hash = contentHash ?? fileHash(text);
   // Incremental diff: reuse a stored row when an incoming chunk at the SAME index has
   // identical redacted content — only new/changed chunks are embedded. Chat re-ingests
@@ -126,14 +136,15 @@ export async function prepareSourceDoc(
 
   const incoming = chunks.map((c) => ({ index: c.index, content: redactSecrets(c.content) }));
   const reuseIds: string[] = [];
-  const reusedIndexes = new Set<number>();
-  const newChunks: { index: number; content: string }[] = [];
+  const newChunks: { index: number; content: string; oldId?: string }[] = [];
   for (const c of incoming) {
     const prev = existingByIndex.get(c.index);
-    if (prev && prev.digest === md5(c.content)) { reuseIds.push(prev.id); reusedIndexes.add(c.index); }
-    else newChunks.push(c);
+    existingByIndex.delete(c.index);
+    if (prev && prev.digest === md5(c.content)) reuseIds.push(prev.id);
+    else newChunks.push({ ...c, oldId: prev?.id });
   }
-  const deadIds = existing.filter((r) => !reusedIndexes.has(r.chunkIndex)).map((r) => r.id);
+  // What is left lies past the new end.
+  const deadIds = [...existingByIndex.values()].map((r) => r.id);
 
   // S5 moved scope from query-time (the old predicate resolved notes via a subquery
   // on every read, so it was right no matter who wrote the row) to WRITE time, which
@@ -156,7 +167,7 @@ export async function writeSourceDoc(
     ref: string;
     hash: string;
     scopeId: string | null;
-    newChunks: { index: number; content: string }[];
+    newChunks: { index: number; content: string; oldId?: string }[];
     reuseIds: string[];
     deadIds: string[];
   },
@@ -175,33 +186,44 @@ export async function writeSourceDoc(
     projectId: prep.scopeId,
   }));
   // Not one transaction: embedded PGlite blocks every other query until it ends, so a
-  // whole document would stall reads. Each statement is at most WRITE_BATCH rows. Chunk 0
-  // is written last, and the "already indexed" checks read chunk 0, so a write cut off
-  // halfway is indexed again by the next run.
-  // Delete dead rows first; reused rows get this hash and scope. Reused rows that already
-  // carry both are skipped by the update guard: rewriting an unchanged row re-inserts its
-  // vector into the HNSW index.
+  // whole document would stall reads. Each step writes at most WRITE_BATCH rows and deletes
+  // the rows they replace in the same transaction, so a step that the database refuses leaves
+  // the old rows. By id: when another write has replaced them meanwhile, the unique index
+  // refuses this one. The "already indexed" checks read the hash of chunk 0. If parts are new,
+  // it goes before the first of several steps and comes back in the last one, so a write cut off
+  // halfway is indexed again by the next run, also when the document has its old text again.
   const slices = <T>(xs: T[]) => {
     const out: T[][] = [];
     for (let i = 0; i < xs.length; i += WRITE_BATCH) out.push(xs.slice(i, i + WRITE_BATCH));
     return out;
   };
-  const runUpdate = (ids: string[]) => db.update(embeddings).set({ contentHash: prep.hash, projectId: prep.scopeId }).where(and(
-    inArray(embeddings.id, ids),
-    or(ne(embeddings.contentHash, prep.hash), dsql`${embeddings.projectId} is distinct from ${prep.scopeId}`),
-  ));
-  // newChunks and reuseIds are in chunk order, so chunk 0 is the first entry of whichever
-  // list holds it. It goes into the last statement: reversed slices, first slice last.
-  for (const ids of slices(prep.deadIds)) await db.delete(embeddings).where(inArray(embeddings.id, ids));
-  const updates = slices(prep.reuseIds);
-  const inserts = slices(rows);
-  if (prep.newChunks[0]?.index === 0) {
-    for (const ids of updates) await runUpdate(ids);
-    for (const slice of inserts.reverse()) await db.insert(embeddings).values(slice);
-  } else {
-    for (const slice of inserts) await db.insert(embeddings).values(slice);
-    for (const ids of updates.reverse()) await runUpdate(ids);
-  }
+  const oldIds = slices(prep.newChunks.map((c) => c.oldId));
+  const inserts = slices(rows).map((slice, i) => async (tx: Executor) => {
+    await tx.delete(embeddings).where(inArray(embeddings.id, oldIds[i].flatMap((id) => id ?? [])));
+    await tx.insert(embeddings).values(slice);
+  });
+  // Reused rows get this hash and scope. Those that already carry both are skipped by the
+  // guard: rewriting an unchanged row re-inserts its vector into the HNSW index.
+  const updates = slices(prep.reuseIds).map((ids) => async (tx: Executor) => {
+    await tx.update(embeddings).set({ contentHash: prep.hash, projectId: prep.scopeId }).where(and(
+      inArray(embeddings.id, ids),
+      or(ne(embeddings.contentHash, prep.hash), dsql`${embeddings.projectId} is distinct from ${prep.scopeId}`),
+    ));
+  });
+  // newChunks and reuseIds are in chunk order, so chunk 0 is in the first slice of whichever list holds it.
+  const steps = prep.newChunks[0]?.index === 0 ? [...updates, ...inserts.reverse()] : [...inserts, ...updates.reverse()];
+  const last = steps.pop();
+  const ofDoc = and(eq(embeddings.sourceKind, prep.kind as any), eq(embeddings.sourceRef, prep.ref));
+  if (steps.length && rows.length) await db.update(embeddings).set({ contentHash: "" }).where(and(ofDoc, eq(embeddings.chunkIndex, 0)));
+  for (const step of steps) await db.transaction(step);
+  await db.transaction(async (tx) => {
+    await tx.delete(embeddings).where(inArray(embeddings.id, prep.deadIds));
+    await last?.(tx);
+    // When another write has replaced a reused row meanwhile, its update has changed nothing.
+    const stored = await tx.select({ hash: embeddings.contentHash }).from(embeddings).where(ofDoc);
+    if (stored.length !== rows.length + prep.reuseIds.length || stored.some((r) => r.hash !== prep.hash))
+      throw new ConflictError("another write has changed this document");
+  });
   bump("embed.chunks", vecs.length);
   return vecs.length;
 }
@@ -229,7 +251,7 @@ export async function appendSourceDoc(
   contentHash?: string,
   projectId?: string | null,
 ): Promise<number> {
-  const contents = chunkMarkdown(text).map((c) => redactSecrets(c.content)).filter((c) => c.trim());
+  const contents = chunkMarkdown(noZeroBytes(text)).map((c) => redactSecrets(c.content)).filter((c) => c.trim());
   if (!contents.length) return 0;
   const [{ max }] = await db.select({ max: dsql<number | null>`max(${embeddings.chunkIndex})` })
     .from(embeddings)
@@ -287,7 +309,7 @@ export async function upsertSourceDocsBatched(
           await writeSourceDoc(prep, vecs, label);
           settle(docIndex, { ref: prep.ref, ok: true });
         } catch (e) {
-          settle(docIndex, { ref: prep.ref, ok: false, error: (e as Error).message });
+          settle(docIndex, { ref: prep.ref, ok: false, error: errorReason(e) });
         }
       }
     } catch (e) {
@@ -298,7 +320,7 @@ export async function upsertSourceDocsBatched(
           await writeSourceDoc(prep, vecs, embedder);
           settle(docIndex, { ref: prep.ref, ok: true });
         } catch (err) {
-          settle(docIndex, { ref: prep.ref, ok: false, error: (err as Error).message });
+          settle(docIndex, { ref: prep.ref, ok: false, error: errorReason(err) });
         }
       }
     }
@@ -323,7 +345,7 @@ export async function upsertSourceDocsBatched(
         }
       }
     } catch (e) {
-      settle(i, { ref: doc.ref, ok: false, error: (e as Error).message });
+      settle(i, { ref: doc.ref, ok: false, error: errorReason(e) });
     }
   }
 
@@ -477,6 +499,7 @@ export function walkRepoDocs(
   depth = 0,
   files: string[] = [],
   ignore: GitignoreDirs = readGitignoreDirs(root),
+  unlisted: string[] = [],
 ): string[] {
   if (depth > 4) return files;
   try {
@@ -488,7 +511,7 @@ export function walkRepoDocs(
         if (existsSync(join(currentDir, name, ".git"))) continue; // nested worktree, submodule or clone
         if (ignore.anyDepth.has(name)) continue;
         if (ignore.rooted.size && ignore.rooted.has(relative(root, join(currentDir, name)).split(sep).join("/"))) continue;
-        walkRepoDocs(root, join(currentDir, name), depth + 1, files, ignore);
+        walkRepoDocs(root, join(currentDir, name), depth + 1, files, ignore, unlisted);
       } else {
         if (/\.md$/i.test(name) || /^readme/i.test(name) || name === "CLAUDE.md" || name === "AGENTS.md") {
           files.push(join(currentDir, name));
@@ -496,7 +519,10 @@ export function walkRepoDocs(
       }
     }
   } catch (e) {
-    // skip unreadable
+    const why = (e as Error).message;
+    if (depth === 0) throw new ConflictError(`repository folder cannot be read: ${why}`);
+    console.warn(`repo index: ${why}`);
+    unlisted.push(currentDir);
   }
   return files;
 }
@@ -504,44 +530,56 @@ export function walkRepoDocs(
 export async function indexRepoDocs(
   projectId: string,
   ctx?: JobCtx,
-): Promise<{ indexed: number; skipped: number; removed: number; cancelled?: boolean }> {
+): Promise<{ indexed: number; skipped: number; removed: number; failed?: number; cancelled?: boolean }> {
   const [p] = await db.select().from(projects).where(eq(projects.id, projectId));
   if (!p) throw new NotFoundError(`project not found: ${projectId}`);
   if (!p.repoPath) throw new ConflictError("project has no repoPath set");
   const root = p.repoPath;
   const embedder = getEmbedder();
-  const files = walkRepoDocs(root);
+  const unlisted: string[] = [];
+  const files = walkRepoDocs(root, root, 0, [], undefined, unlisted);
+  const refOf = (path: string) => `${projectId}:${relative(root, path).split(sep).join("/")}`;
   ctx?.progress({ phase: "reading docs", done: 0, total: files.length });
   let skipped = 0;
   const items: { ref: string; text: string }[] = [];
+  const results: { ref: string; ok: boolean; error?: string }[] = [];
 
   for (let i = 0; i < files.length; i++) {
     if (ctx?.cancelled) break;
     const file = files[i];
+    const ref = refOf(file);
     try {
       const stat = statSync(file);
       if (stat.size > 200 * 1024) {
         skipped++;
         continue;
       }
-      const text = await readFile(file, "utf-8");
-      const relPosix = relative(root, file).split(sep).join("/");
-      const ref = `${projectId}:${relPosix}`;
+      const text = decodeText(await readFile(file));
+      // The walk takes readme.png for its name. A zero byte means that it is not text.
+      if (text.includes("\0") && !/\.md$/i.test(file)) {
+        skipped++;
+        continue;
+      }
       items.push({ ref, text });
     } catch (e) {
-      // skip unreadable file
+      // Deleted since the walk, or a link without a target. Without the repository folder nothing is known.
+      if ((e as NodeJS.ErrnoException).code === "ENOENT" && existsSync(root)) continue;
+      results.push({ ref, ok: false, error: errorReason(e) });
     } finally {
       ctx?.progress({ done: i + 1 });
     }
   }
 
   ctx?.progress({ phase: "embedding docs", done: 0, total: items.length });
-  const results = await upsertSourceDocsBatched("repo", items, embedder, EMBED_BATCH, {
+  results.push(...await upsertSourceDocsBatched("repo", items, embedder, EMBED_BATCH, {
     onDoc: (n) => ctx?.progress({ done: n }),
     isCancelled: () => !!ctx?.cancelled,
-  });
+  }));
   const indexed = results.filter((r) => r.ok).length;
-  const kept = results.filter((r) => r.ok).map((r) => r.ref);
+  const failed = results.length - indexed + unlisted.length;
+  // A document that could not be read or saved still exists: its rows are not stale.
+  const kept = results.map((r) => r.ref);
+  for (const r of results) if (!r.ok) console.warn(`doc ${r.ref} failed: ${r.error}`);
 
   if (ctx?.cancelled) {
     // A partial kept list would delete docs that were never processed.
@@ -553,13 +591,15 @@ export async function indexRepoDocs(
     .where(and(
       eq(embeddings.sourceKind, "repo"),
       like(embeddings.sourceRef, `${projectId}:%`),
-      kept.length ? notInArray(embeddings.sourceRef, kept) : undefined
+      kept.length ? notInArray(embeddings.sourceRef, kept) : undefined,
+      // What is below a folder that could not be listed is not known, so its rows stay.
+      ...unlisted.map((dir) => dsql`not starts_with(${embeddings.sourceRef}, ${`${refOf(dir)}/`}::text)`),
     ))
     .returning({ ref: embeddings.sourceRef });
   const removed = new Set(removedRows.map(r => r.ref)).size;
   // upsertSourceDoc diffs per chunk, so re-indexing only embeds changed/new chunks;
   // unchanged repo docs cost one content compare (no embeds). No per-file gate needed.
-  return { indexed, skipped, removed };
+  return { indexed, skipped, removed, ...(failed && { failed }) };
 }
 
 export async function repoIndexed(projectId: string): Promise<boolean> {
@@ -724,7 +764,7 @@ export async function searchKnowledge(
         limit ${limit * 2}`);
       });
     } catch (e) {
-      console.warn(`knowledge: text search failed: ${(e as Error).message}`);
+      console.warn(`knowledge: text search failed: ${errorReason(e)}`);
     }
   }
   // Merge both lists by reciprocal rank; a chunk found by both rises.
@@ -825,7 +865,7 @@ export async function getKnowledgeSource(kind: string, ref: string): Promise<str
       .where(and(eq(embeddings.sourceKind, "vault"), eq(embeddings.sourceRef, ref))).limit(1);
     if (!indexed) return `Error: ${ref} is not an indexed vault source.`;
     try {
-      return await readFile(await resolveVaultRefPath(ref), "utf-8");
+      return decodeText(await readFile(await resolveVaultRefPath(ref)));
     } catch (e) {
       return `Error: Could not read vault file ${ref}.`;
     }
@@ -862,7 +902,7 @@ export async function getKnowledgeSource(kind: string, ref: string): Promise<str
     // Symlinks/junctions: compare canonical paths (repoPath itself may be a junction).
     if (!inside(realRoot, realFile)) return `Error: ${ref} resolves outside the project repo.`;
     try {
-      return await readFile(realFile, "utf-8");
+      return decodeText(await readFile(realFile));
     } catch {
       return chunks;
     }

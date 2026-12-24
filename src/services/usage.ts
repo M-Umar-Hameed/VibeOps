@@ -3,6 +3,7 @@ import { db } from "../db/client.js";
 import { aiUsageLogs, agentSessions, knowledgeQueryLogs, notes, projects } from "../db/schema.js";
 import { getSetting } from "./settings.js";
 import { redactSecrets } from "../forge/redact.js";
+import { errorReason } from "./errors.js";
 
 // We keep the fuller entry shape for call-site clarity. Only the sdk lane reports
 // real usage; other lanes estimate tokens and are stored with exact=false. ok is tracked separately via agent_sessions.status.
@@ -91,7 +92,7 @@ export async function logKnowledgeQuery(entry: {
       runId: entry.runId,
     });
   } catch (e) {
-    console.warn("logKnowledgeQuery failed:", (e as Error).message);
+    console.warn("logKnowledgeQuery failed:", errorReason(e));
   }
 }
 

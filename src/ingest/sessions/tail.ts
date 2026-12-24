@@ -11,6 +11,13 @@ export const TAIL_BYTES = 4_194_304;
 // line and would be skipped entirely.
 export const MAX_TAIL_BYTES = 16_777_216;
 
+// Windows PowerShell writes UTF-16 with a byte order mark. Everything else is read as UTF-8.
+export function decodeText(buf: Buffer): string {
+  if (buf[0] === 0xff && buf[1] === 0xfe) return new TextDecoder("utf-16le").decode(buf);
+  if (buf[0] === 0xfe && buf[1] === 0xff) return new TextDecoder("utf-16be").decode(buf);
+  return buf.toString("utf8");
+}
+
 export function readIndexTail(
   path: string,
   maxBytes = TAIL_BYTES,
@@ -42,7 +49,7 @@ export function readIndexTail(
     closeSync(fd);
   }
 
-  let text = buf.toString("utf8");
+  let text = decodeText(buf);
   if (len < size) {
     const nl = text.indexOf("\n");
     if (nl === -1) {

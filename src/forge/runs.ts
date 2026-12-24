@@ -19,7 +19,7 @@ import { getSetting } from "../services/settings.js";
 import { engineDir, readEngineLane } from "../local-llm/engine-config.js";
 import { engine } from "../local-llm/engine.js";
 import { projectWorkdir } from "../services/projects.js";
-import { ConflictError } from "../services/errors.js";
+import { ConflictError, errorReason } from "../services/errors.js";
 import { listActors } from "../services/actors.js";
 import { and, desc, eq, inArray, isNotNull } from "drizzle-orm";
 import { db } from "../db/client.js";
@@ -391,7 +391,7 @@ export async function startPipeline(
   if (await projectWorkdir(ticket.projectId)) {
     if (!(await repoIndexed(ticket.projectId))) {
       indexRepoDocs(ticket.projectId)
-        .catch((e) => console.warn(`repo index failed: ${(e as Error).message}`)); // non-blocking
+        .catch((e) => console.warn(`repo index failed: ${errorReason(e)}`)); // non-blocking
     }
   }
 
@@ -430,15 +430,16 @@ export async function startPipeline(
   if (escalated) append(run, escalated);
   await persistRun(run);
   run.done = pipeline(run, actorId, agents, workdir, styleSetting ?? "", lessons, config, opts.extraPrompt, opts.resumeStage).catch(async (e) => {
-    const cause = (e as Error & { cause?: Error }).cause?.message;
-    append(run, `\nforge: pipeline error: ${(e as Error).message}${cause ? `\ncause: ${cause}` : ""}\n`);
+    const why = errorReason(e); // of a failed query: its cause
+    const cause = why === (e as Error).message ? (e as Error & { cause?: Error }).cause?.message : undefined;
+    append(run, `\nforge: pipeline error: ${why}${cause ? `\ncause: ${cause}` : ""}\n`);
     // Uphold the never-stuck-in_progress invariant even for unexpected throws
     // (forgeCommit/addComment failures land here, after the claim).
-    await bounce(run, actorId, `pipeline error: ${(e as Error).message}`, "");
+    await bounce(run, actorId, `pipeline error: ${why}`, "");
     if (e instanceof DiskFullError) {
       setCause(run, "disk_full", e.message);
     } else {
-      setCause(run, "pipeline_error", `pipeline error: ${(e as Error).message}`);
+      setCause(run, "pipeline_error", `pipeline error: ${why}`);
     }
     settle(run, "failed");
   }).then(() => run.persisted).catch(() => {})
@@ -446,7 +447,7 @@ export async function startPipeline(
       ...opts, planAgent: planPick.agent, planModel: planPick.model, workAgent: workPick.agent, workModel: workPick.model,
       reviewAgent: reviewPick.agent, reviewModel: reviewPick.model,
     }))
-    .catch((e) => append(run, `\nforge: usage-limit retry not started: ${(e as Error).message}\n`));
+    .catch((e) => append(run, `\nforge: usage-limit retry not started: ${errorReason(e)}\n`));
   return { runId: run.id, doctorWarnings };
 }
 

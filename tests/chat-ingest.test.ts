@@ -1,10 +1,11 @@
-import { expect, test } from "vitest";
+import { expect, test, vi } from "vitest";
 import { randomUUID } from "node:crypto";
-import { and, eq } from "drizzle-orm";
+import { and, DrizzleQueryError, eq } from "drizzle-orm";
 import * as store from "../src/chat/store.js";
 import { setChatAgent, runTurn } from "../src/chat/turns.js";
 import { searchKnowledge } from "../src/services/knowledge.js";
 import { createActor } from "../src/services/actors.js";
+import { FakeEmbedder } from "../src/knowledge/embedder.js";
 import { db } from "../src/db/client.js";
 import { embeddings } from "../src/db/schema.js";
 
@@ -55,4 +56,55 @@ test("completed turn ingests transcript; second turn re-ingests without duplicat
   const distinctHashes = await db.selectDistinct({ h: embeddings.contentHash }).from(embeddings)
     .where(and(eq(embeddings.sourceKind, "chat"), eq(embeddings.sourceRef, sess.id)));
   expect(distinctHashes.length).toBe(1); // one hash => one live version, prior chunks deleted
+});
+
+test("a failed transcript write logs the database's reason, not the chat", async () => {
+  const { actor } = await createActor({ name: uniq("chat-ingest-fail"), kind: "human" });
+  const sess = await store.createSession("ingest failure test");
+  setChatAgent(async () => ({ ok: true, text: "private answer", sessionId: "sdk-1" }));
+  const embed = vi.spyOn(FakeEmbedder.prototype, "embed").mockImplementation(async (texts) => texts.map(() => [1, 2, 3]));
+  const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+  try {
+    await runTurn(actor, sess.id, "private question");
+    expect(warn.mock.calls).toContainEqual([`chat transcript ingest failed for ${sess.id}: expected 1024 dimensions, not 3`]);
+  } finally {
+    embed.mockRestore();
+    warn.mockRestore();
+  }
+});
+
+test("an answer with a zero byte is saved", async () => {
+  const { actor } = await createActor({ name: uniq("chat-zero"), kind: "human" });
+  const sess = await store.createSession("zero byte test");
+  setChatAgent(async () => ({ ok: true, text: "tool output a\0b", sessionId: "sdk-1" }));
+  await runTurn(actor, sess.id, "question");
+  expect((await store.getMessages(sess.id)).map((m) => m.body)).toEqual(["question", "tool output a b"]);
+});
+
+test("an answer in UTF-16 is saved as text, and its key is masked in the index", async () => {
+  const { actor } = await createActor({ name: uniq("chat-utf16"), kind: "human" });
+  const sess = await store.createSession("utf-16 test");
+  const key = ["sk", "abcdefghij0123456789"].join("-");
+  // What a Windows tool such as wsl.exe prints, read as UTF-8.
+  setChatAgent(async () => ({ ok: true, text: Buffer.from(`key ${key} end`, "utf16le").toString(), sessionId: "sdk-1" }));
+  await runTurn(actor, sess.id, "question");
+  expect((await store.getMessages(sess.id))[1].body.trim()).toBe(`key ${key} end`);
+  const [row] = await db.select({ content: embeddings.content }).from(embeddings)
+    .where(and(eq(embeddings.sourceKind, "chat"), eq(embeddings.sourceRef, sess.id)));
+  expect(row.content).toContain("key [redacted] end");
+});
+
+test("an answer whose tool call holds a zero byte is saved", async () => {
+  const sess = await store.createSession("zero byte in a tool call");
+  const call = (query: string) => [{ name: "knowledge_search", input: { query }, summary: "0 hit(s)" }];
+  const row = await store.appendMessage({ sessionId: sess.id, role: "assistant", body: "answer", toolCalls: call("PATH\0HOME") });
+  expect(row.toolCalls).toEqual(call("PATH HOME"));
+});
+
+test("a turn that fails in the database shows the reason, not the query", async () => {
+  const { actor } = await createActor({ name: uniq("chat-query"), kind: "human" });
+  const sess = await store.createSession("failed query test");
+  setChatAgent(async () => { throw new DrizzleQueryError("select $1", ["private text"], new Error("disk full")); });
+  await runTurn(actor, sess.id, "question");
+  expect((await store.getMessages(sess.id)).map((m) => m.body)).toEqual(["question", "[chat: turn failed: disk full]"]);
 });

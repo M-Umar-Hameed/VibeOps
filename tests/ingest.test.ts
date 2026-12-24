@@ -1,4 +1,4 @@
-import { expect, test } from "vitest";
+import { expect, test, vi } from "vitest";
 import { mkdtempSync, writeFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -7,6 +7,7 @@ import { db } from "../src/db/client.js";
 import { embeddings } from "../src/db/schema.js";
 import { FakeEmbedder } from "../src/knowledge/embedder.js";
 import { indexVaultOnce, handleUnlink, reindexFile } from "../src/ingest/watch.js";
+import { getKnowledgeSource } from "../src/services/knowledge.js";
 
 const emb = new FakeEmbedder(1024);
 const rows = (p: string) =>
@@ -47,4 +48,34 @@ test("reindexFile hash-gates a single path", async () => {
   expect(await reindexFile(file, emb)).toBe(true);           // changed -> re-embed
 
   rmSync(dir, { recursive: true, force: true });
+});
+
+test("a failed vault write logs the database's reason, not the file's text", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "vault-"));
+  const file = join(dir, "doc.md");
+  writeFileSync(file, "# Title\nprivate text");
+  const short = Object.assign(new FakeEmbedder(1024), { embed: async (texts: string[]) => texts.map(() => [1, 2, 3]) });
+  const error = vi.spyOn(console, "error").mockImplementation(() => {});
+  try {
+    expect(await indexVaultOnce(dir, short)).toEqual({ indexed: 0, skipped: 0 });
+    expect(error.mock.calls).toEqual([[`ingest failed for ${file}:`, "expected 1024 dimensions, not 3"]]);
+  } finally {
+    error.mockRestore();
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("a UTF-16 vault file is indexed once, as readable text with its secrets masked", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "vault-"));
+  const file = join(dir, "doc.md");
+  const key = ["sk", "abcdefghij0123456789"].join("-");
+  writeFileSync(file, Buffer.from(`\ufeff# Caf\u00e9\r\nthe key \u662f${key}`, "utf16le"));
+  try {
+    expect(await indexVaultOnce(dir, emb)).toEqual({ indexed: 1, skipped: 0 });
+    expect((await rows(file)).map((r) => r.content)).toEqual(["# Caf\u00e9\nthe key \u662f[redacted]"]);
+    expect(await indexVaultOnce(dir, emb)).toEqual({ indexed: 0, skipped: 1 });
+    expect(await getKnowledgeSource("vault", file)).toBe(`# Caf\u00e9\r\nthe key \u662f${key}`);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
 });

@@ -5,7 +5,7 @@ import { saveNote, updateNote, listNotes } from "../services/notes.js";
 import { listActors } from "../services/actors.js";
 import { getSetting } from "../services/settings.js";
 import { redactSecrets } from "./redact.js";
-import { StaleVersionError, NotFoundError, ConflictError } from "../services/errors.js";
+import { StaleVersionError, NotFoundError, ConflictError, errorReason } from "../services/errors.js";
 import { createEndpointTracker } from "./endpoint-status.js";
 import { loadRelayConfig, resolveCmd } from "../relay/config.js";
 import { runAgent } from "../relay/dispatch.js";
@@ -73,7 +73,7 @@ async function writeNote(actorId: string, projectId: string, title: string, text
   try {
     await upsertNote(actorId, projectId, title, capped);
   } catch (e) {
-    console.warn(`forge: failed to update ${title} note:`, (e as Error).message);
+    console.warn(`forge: failed to update ${title} note:`, errorReason(e));
   }
 }
 

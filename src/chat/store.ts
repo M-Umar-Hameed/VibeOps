@@ -2,6 +2,7 @@ import { and, eq, asc, desc, ne, gte, notExists, sql } from "drizzle-orm";
 import { alias } from "drizzle-orm/pg-core";
 import { db } from "../db/client.js";
 import { chatSessions, chatMessages, projects, type ChatSession, type ChatMessage } from "../db/schema.js";
+import { noZeroBytes } from "../services/knowledge.js";
 
 export async function createSession(title?: string, model = "sonnet", projectId?: string | null): Promise<ChatSession> {
   const [row] = await db.insert(chatSessions).values({
@@ -49,8 +50,9 @@ export async function appendMessage(m: {
   const [row] = await db.insert(chatMessages).values({
     sessionId: m.sessionId,
     role: m.role,
-    body: m.body,
-    toolCalls: m.toolCalls ?? null,
+    // Neither text nor jsonb can hold a zero byte.
+    body: noZeroBytes(m.body),
+    toolCalls: m.toolCalls ? JSON.parse(JSON.stringify(m.toolCalls), (_key, v) => (typeof v === "string" ? noZeroBytes(v) : v)) : null,
   }).returning();
   return row;
 }

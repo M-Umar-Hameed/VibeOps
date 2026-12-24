@@ -1,4 +1,4 @@
-import { describe, it, expect, beforeAll, afterAll } from "vitest";
+import { describe, it, expect, beforeAll, afterAll, vi } from "vitest";
 import { eq } from "drizzle-orm";
 import { db } from "../src/db/client.js";
 import { knowledgeQueryLogs } from "../src/db/schema.js";
@@ -125,6 +125,18 @@ describe("knowledge retrieval telemetry", () => {
     expect(row.hits).toHaveLength(10);
     expect(row.hits![0]).toEqual({ kind: "vault", ref: "f0.md", score: 0.1235 });
     expect(row.runId).toBe(runId);
+  });
+
+  it("a failed query log prints the database's reason, not the search text", async () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    try {
+      await setSetting("knowledge.logQueryText", "true");
+      await logKnowledgeQuery({ caller: "recall", hitKinds: [], queryText: "private\0text" });
+      expect(warn.mock.calls).toEqual([["logKnowledgeQuery failed:", 'invalid byte sequence for encoding "UTF8": 0x00']]);
+    } finally {
+      await deleteSetting("knowledge.logQueryText");
+      warn.mockRestore();
+    }
   });
 
   it("old rows are removed", async () => {

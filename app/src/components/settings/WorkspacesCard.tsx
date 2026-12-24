@@ -2,6 +2,7 @@ import { useState, useEffect, type FormEvent } from "react";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { api } from "../../lib/api.js";
 import type { Project } from "../../api/types.js";
+import { indexSummary } from "../../lib/index-summary.js";
 import { pickFolder, dialogAvailable } from "../../lib/native-dialog.js";
 import { ImportFromFolder } from "../projects/ImportFromFolder.js";
 import { saveProjectBriefFiles, briefFilesNotice } from "../../lib/notebooklm.js";
@@ -89,7 +90,7 @@ export function ProjectWorkspaceRow({ project }: { project: Project }) {
     setIndexResult("");
     indexRepo.mutate(project.id, {
       onSuccess: (r: any) => {
-        setIndexResult(`indexed ${r.indexed}, skipped ${r.skipped}, removed ${r.removed}`);
+        setIndexResult(indexSummary(r));
       },
       onError: (err: any) => {
         setError(err instanceof Error ? err.message : "Failed to index repo");
@@ -222,7 +223,7 @@ export function ProjectWorkspaceRow({ project }: { project: Project }) {
         <div className="text-xs text-on-surface-variant font-code-sm">{indexResult}</div>
       ) : job?.state === "done" && job.result ? (
         <div className="text-xs text-on-surface-variant font-code-sm">
-          {`indexed ${(job.result as any).indexed}, skipped ${(job.result as any).skipped}, removed ${(job.result as any).removed}`}
+          {indexSummary(job.result as any)}
         </div>
       ) : job?.state === "failed" ? (
         <JobProgress job={job} />

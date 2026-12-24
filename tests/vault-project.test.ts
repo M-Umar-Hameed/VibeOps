@@ -3,6 +3,7 @@ import { randomUUID } from "node:crypto";
 import { existsSync, mkdtempSync, writeFileSync, rmSync, readdirSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
+import { eq } from "drizzle-orm";
 
 // Temp home directory used by the default-vault test; set before vi.mock.
 let mockHomeDir: string | null = null;
@@ -21,7 +22,9 @@ vi.mock("node:os", async (importOriginal) => {
 const { FakeEmbedder } = await import("../src/knowledge/embedder.js");
 const { upsertVaultFile, searchKnowledge } = await import("../src/services/knowledge.js");
 const { createProject, setProjectSetting, getProjectSettings } = await import("../src/services/projects.js");
-const { rescanProjectVaults, stopProjectVaults, watchedProjectPaths, reindexFile } = await import("../src/ingest/watch.js");
+const { getProjectVaultStatus, rescanProjectVaults, stopProjectVaults, watchedProjectPaths, reindexFile } = await import("../src/ingest/watch.js");
+const { db } = await import("../src/db/client.js");
+const { embeddings } = await import("../src/db/schema.js");
 const { defaultProjectVaultPath } = await import("../src/ingest/vault-path.js");
 
 const emb = new FakeEmbedder(1024);
@@ -86,6 +89,43 @@ test("rescan starts, re-points, and stops project watchers without restart", asy
     rmSync(dirB, { recursive: true, force: true });
   }
 });
+
+test("of two quick saves of a vault file the later one is indexed", async () => {
+  await stopProjectVaults();
+  const { default: chokidar } = await import("chokidar");
+  const on: Record<string, (path: string) => void> = {};
+  const fake = { on: (event: string, f: (path: string) => void) => { on[event] = f; return fake; }, close: async () => {} };
+  const watch = vi.spyOn(chokidar, "watch").mockReturnValue(fake as any);
+  // An embedding takes longer than the watcher waits after a save.
+  const slow = new FakeEmbedder(1024);
+  const embed = vi.spyOn(slow, "embed").mockImplementation(async (texts) => {
+    await new Promise((r) => setTimeout(r, 1000));
+    return emb.embed(texts);
+  });
+  const dir = mkdtempSync(join(tmpdir(), "vault-twice-"));
+  const file = join(dir, "note.md");
+  try {
+    const p = await createProject({ key: `vt-${Date.now()}`, name: "VaultTwice" });
+    await setProjectSetting(p.id, "vault.path", dir);
+    writeFileSync(file, "# N\nold");
+    await rescanProjectVaults(slow, [p.id]);
+
+    writeFileSync(file, "# N\nfirst save");
+    on.change(file);
+    await vi.waitFor(() => expect(embed).toHaveBeenCalledTimes(2), { timeout: 5000 });
+    writeFileSync(file, "# N\nsecond save");
+    on.change(file);
+    await vi.waitFor(async () => {
+      const rows = await db.select({ content: embeddings.content }).from(embeddings).where(eq(embeddings.sourceRef, `${p.id}:note.md`));
+      expect(rows).toEqual([{ content: "# N\nsecond save" }]);
+    }, { timeout: 5000 });
+    expect((await getProjectVaultStatus(p.id)).error).toBeNull();
+  } finally {
+    watch.mockRestore();
+    await stopProjectVaults();
+    rmSync(dir, { recursive: true, force: true });
+  }
+}, 20_000);
 
 test("vault.path project setting is stored raw, not binding-normalized", async () => {
   const p = await createProject({ key: `vpp-${Date.now()}`, name: "VaultPath" });

@@ -2,7 +2,7 @@ import { expect, test } from "vitest";
 import { mkdtempSync, writeFileSync, appendFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { readIndexTail, TAIL_BYTES, MAX_TAIL_BYTES } from "../src/ingest/sessions/tail.js";
+import { decodeText, readIndexTail, TAIL_BYTES, MAX_TAIL_BYTES } from "../src/ingest/sessions/tail.js";
 
 test("larger-than-cap file returns only the tail, starting at a line boundary", () => {
   const dir = mkdtempSync(join(tmpdir(), "tail-"));
@@ -81,4 +81,18 @@ test("returns null when even the widest window finds no line boundary", () => {
 
 test("default window and retry constants are ordered so the retry can widen", () => {
   expect(MAX_TAIL_BYTES).toBeGreaterThan(TAIL_BYTES);
+});
+
+test("UTF-16 files are decoded by their byte order mark, other files are read as UTF-8", () => {
+  const text = "# Caf\u00e9 \u5bc6\u94a5\r\nplain\r\n";
+  const le = Buffer.from(`\ufeff${text}`, "utf16le");
+  expect(decodeText(le)).toBe(text);
+  expect(decodeText(Buffer.from(le).swap16())).toBe(text);
+  expect(decodeText(Buffer.from(text))).toBe(text);
+  expect(decodeText(Buffer.from(`\ufeff${text}`))).toBe(`\ufeff${text}`); // unchanged: stored hashes depend on it
+  expect(decodeText(Buffer.alloc(0))).toBe("");
+
+  const path = join(mkdtempSync(join(tmpdir(), "tail-")), "commits.txt");
+  writeFileSync(path, le);
+  expect(readIndexTail(path, 1000)!.text).toBe(text);
 });

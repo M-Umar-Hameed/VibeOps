@@ -19,7 +19,7 @@ import { addComment, listComments } from "../services/comments.js";
 import { getTicket, getTicketHistory } from "../services/history.js";
 import { getSetting } from "../services/settings.js";
 import { getProjectSettings } from "../services/projects.js";
-import { StaleVersionError } from "../services/errors.js";
+import { StaleVersionError, errorReason } from "../services/errors.js";
 import { listActors } from "../services/actors.js";
 import { captureMemory, reportTail } from "../services/memory-capture.js";
 import { type Ticket, projects } from "../db/schema.js";
@@ -453,7 +453,7 @@ export async function pipeline(
         ticket = await writeSpecFromPlan(actorId, ticket.id, stripGateDirectives(redactSecrets(res.output)));
         if (ticket.version !== before) append(run, `\n=== FORGE spec populated from plan ===\n`);
       } catch (e) {
-        console.warn(`forge: spec write failed for ${ticket.id}:`, e);
+        console.warn(`forge: spec write failed for ${ticket.id}:`, errorReason(e));
       }
     }
   } else {

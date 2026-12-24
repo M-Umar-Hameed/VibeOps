@@ -115,3 +115,18 @@ test("the operator prompt is cleared when another work order is selected", async
   fireEvent.click(screen.getByText("Second Ticket"));
   await waitFor(() => expect(screen.getByPlaceholderText(/Extra instructions for this run/)).toHaveValue(""));
 });
+
+test("a promote refused for another branch can go into that branch with a second click", async () => {
+  const refused = Object.assign(new Error('reviewed on main, but the repository is on trial'), { body: { base: "main", current: "trial" } });
+  let calls = 0;
+  mockReviewTicket((path) => path === "/forge/tickets/t2/promote" ? (calls++ ? {} : Promise.reject(refused)) : undefined);
+  render(wrap(<ForgeScreen />));
+  fireEvent.click(await screen.findByText("Review Ticket"));
+  const promote = await screen.findByRole("button", { name: /Promote/i });
+  await waitFor(() => expect(promote).not.toBeDisabled());
+  fireEvent.click(promote);
+  fireEvent.click(await screen.findByRole("button", { name: "Merge into trial instead" }));
+  await screen.findByTestId("promote-done");
+  expect(apiFetch).toHaveBeenCalledWith("/forge/tickets/t2/promote", expect.objectContaining({ body: { into: "trial" } }));
+  expect(screen.queryByRole("button", { name: "Merge into trial instead" })).not.toBeInTheDocument();
+});

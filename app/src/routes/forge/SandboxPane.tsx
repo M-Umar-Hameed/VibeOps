@@ -39,6 +39,8 @@ export function SandboxPane({
   const [diff, setDiff] = useState<string | null>(null);
   const [diffParsed, setDiffParsed] = useState<DiffFile[]>([]);
   const [sandboxError, setSandboxError] = useState("");
+  // The repository is on another branch than the reviewed one: the name of that branch.
+  const [otherBranch, setOtherBranch] = useState<string | null>(null);
   const [viewDiff, setViewDiff] = useState(false);
   const [confirmApprove, setConfirmApprove] = useState(false);
   const [confirmDiscard, setConfirmDiscard] = useState(false);
@@ -52,7 +54,7 @@ export function SandboxPane({
   }, [sandbox]);
 
   useEffect(() => {
-    setSandboxError(""); setViewDiff(false); setDiff(null); setDiffParsed([]); setConfirmApprove(false);
+    setSandboxError(""); setOtherBranch(null); setViewDiff(false); setDiff(null); setDiffParsed([]); setConfirmApprove(false);
   }, [selectedTicket.id]);
 
   // A new run, or the current one settling, changes what the branch holds; a
@@ -82,12 +84,13 @@ export function SandboxPane({
     }
   }, [viewDiff, selectedTicket, diff, runStatus]);
 
-  const handlePromote = async () => {
+  const handlePromote = async (into?: string) => {
     if (!selectedTicket) return;
     setPromoting(true);
     setSandboxError("");
+    setOtherBranch(null);
     try {
-      await api.post(`/forge/tickets/${selectedTicket.id}/promote`);
+      await api.post(`/forge/tickets/${selectedTicket.id}/promote`, into ? { into } : undefined);
       // Closed list first: the ticket leaves the open list on the next refetch,
       // and the selection is only kept if some list still carries it.
       await queryClient.invalidateQueries({ queryKey: ["forge", "closed"] });
@@ -96,6 +99,7 @@ export function SandboxPane({
       setPromoted(true);
     } catch (e: any) {
       setSandboxError(e.message || "Failed to promote");
+      setOtherBranch(e.body?.current ?? null);
     } finally {
       setPromoting(false);
     }
@@ -155,6 +159,11 @@ export function SandboxPane({
     <div className="border-t border-white/10 pt-4 flex flex-col gap-4">
       <h3 className="text-[15px] font-semibold text-on-surface">Sandbox</h3>
       {(sandboxQError || sandboxError) && <div className="text-error text-sm">{sandboxQError || sandboxError}</div>}
+      {otherBranch && (
+        <button type="button" onClick={() => handlePromote(otherBranch)} className="self-start px-3 py-1.5 rounded-lg border border-white/10 text-sm text-on-surface hover:bg-white/5 cursor-pointer focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-primary-fixed-dim">
+          Merge into {otherBranch} instead
+        </button>
+      )}
       {promoted && (
         <div className="text-sm text-green-400" data-testid="promote-done">Promoted. The sandbox was merged into the project repository and the ticket is closed.</div>
       )}
@@ -177,7 +186,7 @@ export function SandboxPane({
             promoting={promoting}
             isRejected={ticketRuns[0]?.status === "rejected"}
             isSubmitting={isSubmitting}
-            onPromote={handlePromote}
+            onPromote={() => handlePromote()}
             onApprove={handleApprove}
             onDiscard={handleDiscard}
             onRework={onRework}

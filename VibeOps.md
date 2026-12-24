@@ -24,7 +24,7 @@ Every mutation — REST, MCP, ingest, or sync — goes through one service layer
 | **Docker** + Docker Compose | any recent | Postgres+pgvector | image `pgvector/pgvector:pg16` (pgvector must be baked in — the plain `postgres` image will NOT work) |
 | **Java (JDK)** | 11+ (Java 21 present) | PDF ingestion only | `@opendataloader/pdf` runs on the JVM; without it PDFs are skipped, markdown still ingests |
 | **Rust / cargo** | stable (1.96 present) | building the desktop app only | installed at `~/.cargo/bin`; add to PATH before `tauri:dev`/`tauri:build`. Not needed for the server. |
-| **Embedding API key** | — | real semantic search only | `EMBED_PROVIDER=fake` needs no key (deterministic, for dev/test) |
+| **Voyage API key** | — | optional | without a key the local model voyage-4-nano does all embedding; `EMBED_PROVIDER=fake` is deterministic, for dev/test |
 | **GitHub token** | — | GitHub sync only | classic/fine-grained PAT with repo read |
 
 ## External services, apps & repos
@@ -32,7 +32,8 @@ Every mutation — REST, MCP, ingest, or sync — goes through one service layer
 | Dependency | Type | Used by | Link |
 |---|---|---|---|
 | pgvector/pgvector:pg16 | Docker image | DB | https://hub.docker.com/r/pgvector/pgvector |
-| Voyage / OpenAI / Gemini embeddings | HTTP API | knowledge embedding | Voyage default (`voyage-3`, 1024-dim). Only Voyage is wired in code today. |
+| Voyage embeddings | HTTP API | document embedding, only with a key | `voyage-4-large` (default), `voyage-4` or `voyage-4-lite`; 1024 numbers stored |
+| voyage-4-nano (`onnx-community/voyage-4-nano-ONNX`) | local model | embedding of questions, and of documents without Voyage | about 243 MB downloaded once, about 700 MB of memory while it works, own process with low priority |
 | GitHub REST API (`@octokit/rest`) | HTTP API | sync connector | https://github.com/octokit/rest.js |
 | `@opendataloader/pdf` | npm pkg (JVM) | PDF ingestion | https://github.com/opendataloader-project/opendataloader-pdf |
 | Graphify | agent-side skill | optional knowledge graph, complements `search_knowledge` | https://github.com/Graphify-Labs/graphify — runs on the agent machine, NOT the server |
@@ -54,14 +55,16 @@ Graphify is not a server dependency — install it in your AI assistant (Claude 
 |---|---|---|---|
 | `DATABASE_URL` | all server | no (fallback) | `postgres://tickets:tickets@localhost:5433/tickets` |
 | `PORT` | API server | no | `8787` |
-| `EMBED_PROVIDER` | knowledge/ingest | for real embeddings | `voyage` \| `fake`. `fake` = no key, deterministic |
-| `EMBED_MODEL` | knowledge/ingest | no | `voyage-3` (1024-dim) |
-| `VOYAGE_API_KEY` | knowledge/ingest | if `EMBED_PROVIDER=voyage` | — |
+| `EMBED_PROVIDER` | knowledge/ingest | no | `local` \| `voyage` \| `fake` \| `http` \| `model2vec`. Unset = local, plus Voyage for documents when there is a key |
+| `VOYAGE_MODEL` | knowledge/ingest | no | `voyage-4-large` (default), `voyage-4`, `voyage-4-lite` |
+| `VOYAGE_API_KEY` | knowledge/ingest | no | — |
 | `VAULT_PATH` | ingest watcher | yes (for watcher) | path to the Obsidian vault |
 | `TICKETS_API_KEY` | MCP server | yes (for MCP) | an actor's API key |
 | `GITHUB_TOKEN` | sync | yes (for sync) | GitHub PAT |
 | `SYNC_GITHUB_REPO` | sync | yes (for sync) | `owner/name` |
 | `SYNC_GITHUB_PROJECT` | sync | yes (for sync) | internal project UUID to import into |
+
+With a Voyage key, the text of notes, documents and indexed sessions is sent to Voyage. Search questions are always embedded on this computer. When Voyage fails, the local model does the documents. After an update, old parts are converted in the background, with a key through Voyage; until then only exact words find notes and documents of that time, and nothing finds old session text.
 
 Note: the dev scripts do NOT auto-load `.env` — export vars in the shell, or run via `node --env-file=.env`. `DATABASE_URL` has a code fallback, so the DB works without it set.
 

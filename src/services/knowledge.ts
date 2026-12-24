@@ -10,7 +10,7 @@ import { ConflictError, NotFoundError, errorReason } from "./errors.js";
 
 type Executor = typeof db | Parameters<Parameters<typeof db.transaction>[0]>[0];
 import { CHUNKER_VERSION, chunkMarkdown } from "../knowledge/chunker.js";
-import { getEmbedder, voyageInFallback, VoyageWithLocalFallback, type Embedder } from "../knowledge/embedder.js";
+import { getEmbedder, VOYAGE_4, VOYAGE_MODELS, type Embedder } from "../knowledge/embedder.js";
 import type { JobCtx } from "./jobs.js";
 import { redactSecrets } from "../forge/redact.js";
 import { logKnowledgeQuery } from "./usage.js";
@@ -405,58 +405,50 @@ export async function insertNoteEmbedding(noteId: string, body: string, embedder
   });
 }
 
-export const FIRST_ID = "00000000-0000-0000-0000-000000000000";
-// Characters in one request of the repair. A Voyage key without a payment method allows 10,000 tokens in a minute.
+// Characters of one part that are sent. The longest text that a model reads is far shorter.
 const REPAIR_CHARS = 20_000;
+const oldSpace = dsql`${embeddings.dim} <> 2048`;
 
-// The local model indexes text while Voyage is away and before a Voyage key is set. A search with a Voyage vector does
-// not see those rows. Voyage embeds them again here.
-// `next` belongs to the timer that calls this. A run starts where the last one stopped, so that texts which Voyage never
-// takes do not hide the rows after them. After a 429 each run sends one request, because searches share the limit.
-export async function repairFallbackRows(
-  embedder: Embedder = getEmbedder(),
-  next = { id: FIRST_ID, requests: Infinity },
-): Promise<number> {
-  if (!(embedder instanceof VoyageWithLocalFallback) || voyageInFallback()) return 0;
-  const { primary, local } = embedder;
-  const label = { model: primary.model, dim: primary.dim };
-  // Until 2026-12-24 a Voyage vector could get the label of the local model. It has numbers where the local model has
-  // only padding, and needs nothing but its label.
-  const padded = dsql<boolean>`vector_norm(subvector(${embeddings.embedding}, ${local.dim + 1}, ${1024 - local.dim})) = 0`;
+export async function countOldRows(): Promise<number> {
+  if (getEmbedder().dim !== VOYAGE_4.dim) return 0;
+  const [{ n }] = await db.select({ n: dsql<number>`count(*)::int` }).from(embeddings).where(oldSpace);
+  return n;
+}
+
+// Rows of another vector space (an older Voyage model, or the local model before December 2026) are found only by their exact
+// words. They get new vectors here, notes and documents before sessions.
+export async function convertOldRows(embedder: Embedder = getEmbedder()): Promise<number> {
+  if (embedder.dim !== VOYAGE_4.dim) return 0;
   // 1,000 characters more than are sent: a secret is masked only when its end is there too.
   const content = dsql<string>`left(${embeddings.content}, ${REPAIR_CHARS + 1000}::int)`;
   let done = 0;
   try {
-    for (let n = 0; n < next.requests; n++) {
-      const page = await db.select({ id: embeddings.id, content, padded }).from(embeddings)
-        .where(and(eq(embeddings.model, local.model), gt(embeddings.id, next.id)))
-        .orderBy(embeddings.id).limit(EMBED_BATCH);
-      let chars = 0;
-      const rows = page.filter((r, i) => (chars += r.padded ? r.content.length : 0) <= REPAIR_CHARS || i === 0);
-      next.id = rows.length ? rows[rows.length - 1].id : FIRST_ID;
-      if (!rows.length) break;
-      const texts = rows.filter((r) => r.padded).map((r) => {
-        const safe = redactSecrets(r.content);
-        // The end of a text that was cut can hold half a secret, and masking moves that end forward.
-        return r.content.length > REPAIR_CHARS ? safe.slice(0, Math.min(REPAIR_CHARS, safe.length - 1000)) : safe;
-      });
-      const vecs = texts.length ? await primary.embed(texts, true) : [];
-      // Several texts and none accepted: the texts are not the reason, so do not send the rest.
-      const stop = vecs.length > 1 && vecs.every((v) => !v.length);
-      // One row per statement: each one writes to the vector index (see WRITE_BATCH).
-      for (const r of rows) {
-        const embedding = r.padded ? vecs.shift()! : null;
-        if (embedding?.length === 0) continue; // refused: at most its exact words find it
-        await db.update(embeddings).set(embedding ? { ...label, embedding } : label).where(eq(embeddings.id, r.id));
-        done++;
+    for (const kind of ["note", "vault", "repo", "chat", "session"] as const) {
+      let after = "00000000-0000-0000-0000-000000000000";
+      for (;;) {
+        const rows = await db.select({ id: embeddings.id, content, model: embeddings.model }).from(embeddings)
+          .where(and(eq(embeddings.sourceKind, kind), oldSpace, gt(embeddings.id, after)))
+          .orderBy(embeddings.id).limit(EMBED_BATCH);
+        if (!rows.length) break;
+        after = rows[rows.length - 1].id;
+        // An earlier version saved vectors of the Voyage 4 API models with dim 1024: they need only the label.
+        const stale = rows.filter((r) => !VOYAGE_MODELS.includes(r.model));
+        const texts = stale.map((r) => {
+          const safe = redactSecrets(r.content);
+          // The end of a text that was cut can hold half a secret, and masking moves that end forward.
+          return r.content.length > REPAIR_CHARS ? safe.slice(0, Math.min(REPAIR_CHARS, safe.length - 1000)) : safe;
+        });
+        const vecs = texts.length ? await embedder.embed(texts) : [];
+        // One row per statement: each one writes to the vector index (see WRITE_BATCH).
+        for (const r of rows) {
+          const embedding = VOYAGE_MODELS.includes(r.model) ? undefined : vecs.shift()!;
+          await db.update(embeddings).set({ model: embedder.model, dim: embedder.dim, embedding }).where(eq(embeddings.id, r.id));
+          done++;
+        }
       }
-      if (stop) break;
     }
-  } catch (e) {
-    if ((e as Error).message.endsWith(": 429")) next.requests = 1;
-    throw e;
   } finally {
-    if (done) console.log(`knowledge: ${done} parts that the local model had indexed now have Voyage vectors`);
+    if (done) console.log(`knowledge: ${done} parts have vectors of the new model`);
   }
   return done;
 }
@@ -648,8 +640,9 @@ function readableWhere(projectId?: string) {
     : dsql`(project_id IS NULL OR project_id NOT IN (select id from projects where left(key, 7) = 'replay-'))`;
 }
 
-// ponytail: fixed floor, not per-embedder (unmeasured for both all-MiniLM-L6-v2 and voyage-code-3; tune on real data). Ceiling: a different embedder shifts the scale. Upgrade: calibrate per embedder.model and store it in settings.
-export const MIN_SCORE = 0.35;
+// Measured with voyage-4-nano on 577 questions: 99% of the right texts have more than 0.35, a wrong
+// text in the first place about 0.55.
+export const MIN_SCORE = 0.3;
 
 const STOP_WORDS = new Set(("a an and are as at be by can did do does for from has have how i if in into is it its of on or our " +
   "out so than that the their them then there this to was we what when where which while who why will with you your my me not no yes " +
@@ -678,11 +671,18 @@ export async function searchKnowledge(
   opts: { limit?: number; projectId?: string; caller?: string; minScore?: number; runId?: string } = {},
   embedder: Embedder = getEmbedder(),
 ): Promise<{ content: string; sourceKind: string; sourceRef: string; score: number; citation: string; createdAt: string; exact?: true }[]> {
-  const [qv] = await embedder.embed([query]);
+  let qv: number[] | undefined;
+  try {
+    [qv] = await embedder.embed([query], "query");
+  } catch (e) {
+    console.warn(`knowledge: the question has no vector: ${errorReason(e)}`);
+  }
   const { dim } = embedder;
   const limit = opts.limit ?? 5;
   const minScore = opts.minScore ?? MIN_SCORE;
-  const lit = vecLiteral(qv);
+  const lit = qv ? vecLiteral(qv) : null;
+  // A distance to a row of another space means nothing: score 0.
+  const distance = lit ? dsql`case when dim = ${dim} then embedding <=> ${lit}::vector else 1::float8 end` : dsql`1::float8`;
   const scope = dsql`AND ${readableWhere(opts.projectId)}`;
   // Source and provenance weight of a candidate row c (joined to its note n).
   const weight = dsql`(case
@@ -706,7 +706,7 @@ export async function searchKnowledge(
   // candidate pool; outer query re-ranks that pool by score, applying the
   // recency decay to session chunks only (repo/vault/note keep their rank),
   // so the HNSW index is never asked to order by anything but distance.
-  const res: unknown = await db.transaction(async (tx) => {
+  const res: unknown = !lit ? [] : await db.transaction(async (tx) => {
     await tx.execute(dsql`set local hnsw.ef_search = 200`);
     return tx.execute(dsql`
     select c.source_kind, c.source_ref, c.content, c.created_at,
@@ -759,7 +759,7 @@ export async function searchKnowledge(
         select c.source_kind, c.source_ref, c.content, c.created_at, ${score} as score
         from (
           select source_kind, source_ref, content, created_at,
-                 embedding <=> ${lit}::vector as cosine_distance
+                 ${distance} as cosine_distance
           from embeddings
           where id in (select id from rare)
         ) c

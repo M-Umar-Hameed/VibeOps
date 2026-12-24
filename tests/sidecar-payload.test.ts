@@ -9,6 +9,7 @@ test("built sidecar payload boots embedded and serves 401", { timeout: 120_000 }
   expect(existsSync("dist-server/server.mjs")).toBe(true);
   expect(existsSync("dist-server/node_modules/@electric-sql/pglite/package.json")).toBe(true);
   expect(existsSync("dist-server/drizzle")).toBe(true);
+  expect(existsSync("dist-server/nano-worker.mjs")).toBe(true);
 
   const home = mkdtempSync(join(tmpdir(), "vibeops-home-"));
   // VIBEOPS_HOME too: an inherited one from the embedded test lane points this

@@ -38,12 +38,25 @@ test("switching the comm profile to Off persists via PATCH", async () => {
   );
 });
 
-test("voyage dropdown renders new model options", async () => {
+test("voyage dropdown offers only the Voyage 4 models, voyage-4-large by default", async () => {
   render(wrap(<AIModelsTab />));
-  await waitFor(() => expect(screen.getAllByRole("combobox").length).toBeGreaterThan(0));
-  for (const m of ["voyage-4-large", "voyage-4", "voyage-4-lite", "voyage-3-large", "voyage-law-2", "voyage-finance-2"]) {
-    expect(document.querySelector(`option[value="${m}"]`)).not.toBeNull();
-  }
+  const select = await screen.findByLabelText<HTMLSelectElement>("Model");
+  expect(Array.from(select.options, (o) => o.value)).toEqual(["voyage-4-large", "voyage-4", "voyage-4-lite"]);
+  expect(select.value).toBe("voyage-4-large");
+});
+
+test.each([["voyage-3", "voyage-4-large"], ["voyage-4-lite", "voyage-4-lite"]])("a stored %s shows as %s", async (stored, shown) => {
+  apiFetch.mockImplementation((path: string) => Promise.resolve({ value: path === "/settings/voyage.model" ? stored : "" }));
+  render(wrap(<AIModelsTab />));
+  await waitFor(() => expect(apiFetch.mock.calls.map((c) => c[0])).toContain("/settings/voyage.model"));
+  await waitFor(() => expect(screen.getByLabelText<HTMLSelectElement>("Model").value).toBe(shown));
+});
+
+test("Voyage texts say what is sent and what stays on this computer", async () => {
+  render(wrap(<AIModelsTab />));
+  expect(await screen.findByText(/the text of notes, documents and indexed sessions is sent to Voyage/)).toBeInTheDocument();
+  expect(screen.getByText(/without it, everything is embedded on this computer/i)).toBeInTheDocument();
+  expect(screen.getByText(/search questions never leave this computer/i)).toBeInTheDocument();
 });
 
 test("providers section explains passthrough keys and distinguishes Voyage", async () => {

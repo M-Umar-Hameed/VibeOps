@@ -88,9 +88,9 @@ export async function saveNote(
   }
 }
 
-// Measured with voyage-code-3 on the decisions of this repo: a decision and the one that reversed it 0.90,
-// two about the same choice 0.79. ponytail: one floor for every embedder, like MIN_SCORE.
-const SIMILAR_DECISION_MIN = 0.7;
+// 0.70 with voyage-code-3; 0.62 gives the same number of similar pairs with
+// voyage-4 vectors (measured on 998 notes).
+const SIMILAR_DECISION_MIN = 0.62;
 
 // Active decisions with the same scope and refId that are close to this one. Compares the stored vectors,
 // so it costs no embedding call and other kinds of documents cannot take the places.

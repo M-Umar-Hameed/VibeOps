@@ -18,7 +18,9 @@ VibeOps needs no AI provider API key; a key is optional in Settings. You install
 
 Once logged in, open **Settings > AI Models**. The agent doctor card has a **Run checks** button. Click it to confirm each connection. The **Accounts** card lists your signed-in accounts, and **Add account** adds one. See [docs/AGENT_CLIS.md](AGENT_CLIS.md) for detailed relay wiring instructions.
 
-Optional: **Settings > AI Models** also has provider API-key fields under *Optional provider API keys*. These are a fallback that VibeOps passes through to a CLI that is not signed in above. The normal path needs none of them, and they can stay empty. The Voyage key is the one key VibeOps itself uses, for embeddings. It is optional. Without it, embeddings run on the local model. Saving a Voyage key in the **Embeddings (used by VibeOps)** section makes Voyage the embedder, and indexed text and search queries then go to Voyage.
+Optional: **Settings > AI Models** also has provider API-key fields under *Optional provider API keys*. These are a fallback that VibeOps passes through to a CLI that is not signed in above. The normal path needs none of them, and they can stay empty. The Voyage key is the one key VibeOps itself uses, for embeddings. It is optional. Without it, everything is embedded on this computer by the local model voyage-4-nano. It is downloaded once (about 243 MB), runs in its own process with low priority and uses about 700 MB of memory while it works. With a key saved in the **Embeddings (used by VibeOps)** section, the text of notes, documents and indexed sessions is sent to Voyage for better vectors. Search questions never leave this computer. When Voyage fails, the local model does the work.
+
+After an update from an older version, old parts of the search index are converted in the background, with a key through Voyage. The **System Status** card shows how many parts are left. Until then only exact words find notes and documents of that time, and nothing finds old session text.
 
 ## Your first ticket
 1. Click **New ticket** in the sidebar, then choose **Quick create**. The Forge screen has the same composer.

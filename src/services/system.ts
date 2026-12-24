@@ -3,7 +3,8 @@ import { db } from "../db/client.js";
 import { aiUsageLogs, agentSessions, tickets, knowledgeQueryLogs, embeddings } from "../db/schema.js";
 import { sql, eq, isNotNull, desc } from "drizzle-orm";
 
-import { getEmbedder } from "../knowledge/embedder.js";
+import { embedderTitle } from "../knowledge/embedder.js";
+import { countOldRows } from "./knowledge.js";
 import { getVaultStatus } from "../ingest/watch.js";
 
 import { listRuns, listRunsWithHistory } from "../forge/runs.js";
@@ -174,7 +175,12 @@ export async function getSystemStatus() {
 
   let embedderName = "unknown";
   try {
-    embedderName = getEmbedder().model;
+    embedderName = embedderTitle();
+  } catch (e) {}
+
+  let partsLeft = 0;
+  try {
+    partsLeft = await countOldRows();
   } catch (e) {}
 
   let watcherState = { status: "stopped", indexed: 0 };
@@ -196,6 +202,7 @@ export async function getSystemStatus() {
   return {
     db: dbStatus,
     embedder: embedderName,
+    partsLeft,
     watcher: watcherState,
     activeRuns,
     uptimeMs

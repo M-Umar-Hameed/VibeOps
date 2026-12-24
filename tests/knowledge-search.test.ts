@@ -137,7 +137,7 @@ test("searchKnowledge dedupes identical content across refs", async () => {
 });
 
 test("results below MIN_SCORE are dropped", async () => {
-  expect(MIN_SCORE).toBe(0.35);
+  expect(MIN_SCORE).toBe(0.3);
   const uniq = `floor-${Date.now()}-${Math.random()}`;
   const contentA = `Alpha document ${uniq}`;
   const refA = `floor-ref-${uniq}`;
@@ -379,4 +379,30 @@ test("a chunk above one megabyte can be stored and searched", async () => {
 
   const hits = await searchKnowledge(name, { limit: 5, projectId: p.id }, axisEmbedder(740));
   expect(hits.map((h) => h.sourceRef)).toEqual([`${uniq}-huge`]);
+});
+
+test("a question that cannot be embedded is answered by exact words alone, with one log line", async () => {
+  const name = `wordsOnly${Date.now()}`;
+  const ref = `words-${name}`;
+  await upsertSourceDoc("repo", ref, `set ${name} before the run`, emb);
+  const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+  const failing = { model: "fake", dim: 1024, embed: async (): Promise<number[][]> => { throw new Error("the local embedding model is not ready"); } };
+
+  const hits = await searchKnowledge(`what is ${name}`, { limit: 20 }, failing);
+
+  expect(hits.map((h) => [h.sourceRef, h.exact, h.score])).toEqual([[ref, true, 0]]);
+  expect(warn.mock.calls).toEqual([["knowledge: the question has no vector: the local embedding model is not ready"]]);
+  warn.mockRestore();
+});
+
+test("a row of another vector space of the same width never appears by meaning", async () => {
+  const name = `otherSpace${Date.now()}`;
+  const ref = `space-${name}`;
+  const content = `set ${name} before the run`;
+  await upsertSourceDoc("repo", ref, content, emb);
+  const other = { model: "other", dim: 2048, embed: (texts: string[]) => emb.embed(texts) };
+  const mine = async (query: string) => (await searchKnowledge(query, { limit: 20 }, other)).filter((h) => h.sourceRef === ref);
+
+  expect(await mine(content.replace(name, "nothing"))).toEqual([]);
+  expect((await mine(name)).map((h) => [h.exact, h.score])).toEqual([[true, 0]]);
 });

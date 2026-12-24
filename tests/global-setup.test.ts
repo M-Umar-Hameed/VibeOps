@@ -69,6 +69,9 @@ test.skipIf(EMBEDDED)("a tracked database behind the migration folder is brought
     const indexes = [...migrationSql.matchAll(/CREATE INDEX "(\w+)"/g)].map((m) => m[1]);
     expect(added.length + indexes.length).toBeGreaterThan(0);
     for (const name of indexes) await sql`DROP INDEX ${sql(name)}`;
+    // An index that it dropped is not restored: the replay only drops it again.
+    const dropped = [...migrationSql.matchAll(/DROP INDEX "(\w+)"/g)].map((m) => m[1]);
+    for (const name of dropped) await sql`CREATE INDEX ${sql(name)} ON "embeddings" ("id")`;
     for (const { table, column } of added.slice().reverse()) {
       await sql`ALTER TABLE ${sql(table)} DROP COLUMN ${sql(column)}`;
     }

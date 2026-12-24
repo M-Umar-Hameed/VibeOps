@@ -15,7 +15,9 @@ import { configureExport } from "../services/export-debounce.js";
 import { timing } from "../services/metrics.js";
 import { installSdkTransportGuard } from "../relay/invoke-sdk.js";
 import { pruneKnowledgeQueryLogs } from "../services/usage.js";
-import { FIRST_ID, repairFallbackRows } from "../services/knowledge.js";
+import { convertOldRows } from "../services/knowledge.js";
+import { sweepUnindexedNotes } from "../services/notes.js";
+import { stopNano } from "../knowledge/nano.js";
 import { errorReason } from "../services/errors.js";
 
 const port = Number(process.env.PORT ?? 8787);
@@ -116,12 +118,12 @@ async function bootNormally() {
     console.warn(`forge: stall sweep failed: ${(e as Error).message}`);
   }), 60_000).unref();
 
-  // Rows that the local model wrote. A timer after each run, not an interval: runs must not overlap.
-  const next = { id: FIRST_ID, requests: Infinity };
-  const repairFallback = () => void repairFallbackRows(undefined, next)
+  // Old vector spaces and notes saved while the model was not ready. A timer after each run, not an interval: runs must not overlap.
+  const reindex = () => void convertOldRows()
+    .then(() => sweepUnindexedNotes())
     .catch((e) => console.warn(`knowledge repair failed: ${errorReason(e)}`))
-    .finally(() => setTimeout(repairFallback, 5 * 60_000).unref());
-  setTimeout(repairFallback, 5 * 60_000).unref();
+    .finally(() => setTimeout(reindex, 5 * 60_000).unref());
+  setTimeout(reindex, 60_000).unref();
 
   // Sessions auto-ingest on a 30-min interval (opt-out via setting
   // sessions.autoSync="false"; interval via sessions.autoSyncIntervalMs). Serialized
@@ -158,6 +160,7 @@ async function bootNormally() {
     await stopEngine().catch((e) => console.warn(`engine stop failed: ${(e as Error).message}`));
     const { closeLaya } = await import("../laya/client.js");
     await closeLaya();
+    await stopNano();
     if (runLogicalExport) await runLogicalExport();
   };
   installShutdown(server, closeDb, isEmbedded, beforeClose);

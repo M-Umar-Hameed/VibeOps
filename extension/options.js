@@ -33,9 +33,14 @@ async function probe(apiKey) {
   const res = await fetch(`${API_BASE}/browser/instances`, {
     headers: { Authorization: `Bearer ${apiKey}` },
   });
-  if (!res.ok) throw new Error(`server answered ${res.status}`);
+  if (res.status === 401) throw Object.assign(new Error("401"), { refused: true });
+  if (!res.ok) throw new Error(`VibeOps answered ${res.status}`);
   return res.json();
 }
+
+const showError = (err) => setReadout("failed", err.refused ? "Key refused" : "Not reachable", "", err.refused
+  ? "VibeOps does not know this key. Copy it again in VibeOps: Settings, Local node, Copy key for the extension."
+  : `${err instanceof TypeError ? "VibeOps does not answer" : err.message || err}. Is it running?`);
 
 // Linking is the worker's job: we save the key, ask the worker to re-register,
 // then watch the server list until OUR profile's instance appears. The options
@@ -56,28 +61,27 @@ async function waitForOwnInstance(apiKey, timeoutMs) {
 saveButton.addEventListener("click", async () => {
   const apiKey = apiKeyInput.value.trim();
   if (!apiKey) {
-    setReadout("failed", "Link failed", "", "Enter the server key first.");
+    setReadout("failed", "Not connected", "", "Paste the key first.");
     return;
   }
   saveButton.disabled = true;
-  setReadout("checking", "Linking");
+  setReadout("checking", "Connecting");
   try {
     await probe(apiKey); // reject a bad key before touching stored state
     await chrome.storage.local.set({ apiKey });
     // Wakes the worker if Chrome killed it; no receiver is not an error here.
     await chrome.runtime.sendMessage("relink").catch(() => {});
     const mine = await waitForOwnInstance(apiKey, 10000);
-    if (mine) setReadout("linked", "Linked", mine.instanceId.slice(0, 8));
-    else setReadout("failed", "Link failed", "", "Server is up but the extension did not register within 10s - try reloading the extension.");
+    if (mine) setReadout("linked", "Connected", mine.instanceId.slice(0, 8));
+    else setReadout("failed", "Not connected", "", "VibeOps answers, but this browser did not register within 10 seconds. Reload the extension and try again.");
   } catch (err) {
-    setReadout("failed", "Link failed", "", String(err.message || err)
-      + " - check that the VibeOps server is running on 127.0.0.1:41787.");
+    showError(err);
   } finally {
     saveButton.disabled = false;
   }
 });
 
-// On load: restore the key, then verify against the server. Linked means OUR
+// On load: restore the key, then verify against the server. Connected means OUR
 // instance is in the server's live list - not merely that the server answers,
 // and never remembered local state. A dead session must read as disconnected.
 chrome.storage.local.get(["apiKey"]).then(async ({ apiKey }) => {
@@ -88,14 +92,12 @@ chrome.storage.local.get(["apiKey"]).then(async ({ apiKey }) => {
     const [instances, profileId] = await Promise.all([probe(apiKey), getProfileId()]);
     const mine = instances.find((i) => i.profileId === profileId);
     if (mine) {
-      setReadout("linked", "Linked", mine.instanceId.slice(0, 8));
+      setReadout("linked", "Connected", mine.instanceId.slice(0, 8));
     } else {
-      setReadout("failed", "Not linked", "",
-        "Server is up but this browser has no live session. " +
-        "The extension reconnects within about 30 seconds, or click Save to link now.");
+      setReadout("failed", "Not connected", "",
+        "VibeOps answers, but this browser has no session. The extension connects within about 30 seconds, or press Connect.");
     }
   } catch (err) {
-    setReadout("failed", "Not reachable", "", String(err.message || err)
-      + " - is the VibeOps server running?");
+    showError(err);
   }
 });

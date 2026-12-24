@@ -32,17 +32,17 @@ try {
   if (!sw) sw = await ctx.waitForEvent("serviceworker", { timeout: 15000 });
   const extId = new URL(sw.url()).host;
 
-  // 1. Link through the real options UI; Linked must be server-confirmed.
+  // 1. Connect through the real options UI; Connected must be server-confirmed.
   const page = await ctx.newPage();
   await page.goto(`chrome-extension://${extId}/options.html`);
   await page.fill("#apiKey", apiKey);
   await page.click("#save");
-  await page.waitForFunction(() => document.getElementById("state").textContent === "Linked", null, { timeout: 10000 });
+  await page.waitForFunction(() => document.getElementById("state").textContent === "Connected", null, { timeout: 10000 });
   const shownId = await page.textContent("#detail");
   const listed = await (await fetch(`${API}/browser/instances`, { headers: H })).json();
   const mine = listed.find((i) => i.instanceId.startsWith(shownId));
-  assert.ok(mine, `options page shows ${shownId} but the server list has no such instance - LINKED lied`);
-  console.log("ok 1 - options page Linked is server-confirmed:", shownId);
+  assert.ok(mine, `options page shows ${shownId} but the server list has no such instance - Connected lied`);
+  console.log("ok 1 - options page Connected is server-confirmed:", shownId);
 
   // 2. The heartbeat alarm is scheduled in the real browser.
   const alarm = await sw.evaluate(() => chrome.alarms.get("poll-heartbeat"));
@@ -99,17 +99,17 @@ try {
 
   if (BENCH) await runBench(sw, mine.instanceId); // before check 5, which poisons the key
 
-  // 5. A session the server does not vouch for must never read as Linked.
+  // 5. A session the server does not vouch for must never read as Connected.
   // LAST on purpose: the bogus key poisons the worker's polling for anything after.
   await page.goto(`chrome-extension://${extId}/options.html`);
   await page.evaluate(() => chrome.storage.local.set({ apiKey: "bogus-key" }));
   await page.reload();
   await page.waitForFunction(() => {
     const t = document.getElementById("state").textContent;
-    return t !== "Checking" && t !== "Not linked";
+    return t !== "Checking" && t !== "Not connected";
   }, null, { timeout: 10000 });
   const state = await page.textContent("#state");
-  assert.notEqual(state, "Linked", "options page claimed Linked on a key the server rejects");
+  assert.notEqual(state, "Connected", "options page claimed Connected on a key the server rejects");
   console.log("ok 5 - unverified session reads as disconnected:", state);
 
   console.log("PASS");

@@ -1,165 +1,121 @@
 <!DOCTYPE html>
-<html>
+<html lang="en">
 <head>
   <meta charset="utf-8">
-  <title>Browser Agent - VibeOps</title>
+  <title>VibeOps browser agent</title>
+  <link rel="icon" href="icon-48.png">
   <style>
+    /* The colours of the desktop app (app/src/index.css). */
     :root {
-      --bg: #0b0e12;
-      --panel: #12171d;
-      --hairline: rgba(255, 255, 255, 0.08);
-      --ink: #e7edf3;
-      --muted: #8a97a3;
-      --cyan: #35d6e8;
-      --green: #43d98a;
-      --red: #f27e7e;
+      --surface: #141415;
+      --raised: #1b1b1d;
+      --well: #0f0f10;
+      --line: rgba(255, 255, 255, 0.1);
+      --ink: #ededed;
+      --soft: #a1a1a6;
+      --muted: #85858b;
+      --accent: #e9a23b;
+      --on-accent: #241703;
+      --ok: #22c55e;
+      --bad: #ef7377;
     }
     * { box-sizing: border-box; }
     body {
       margin: 0;
       min-height: 100vh;
-      background: var(--bg);
+      background: var(--surface);
       color: var(--ink);
-      font-family: "Cascadia Code", Consolas, ui-monospace, "SF Mono", Menlo, monospace;
-      font-size: 13px;
-      line-height: 1.5;
+      font-family: Inter, "Segoe UI", system-ui, sans-serif;
+      font-size: 14px;
+      line-height: 20px;
       display: grid;
       place-items: start center;
-      padding: 48px 20px;
+      padding: 64px 24px;
     }
-    main { width: 100%; max-width: 400px; }
+    main { width: 100%; max-width: 440px; }
 
-    .eyebrow {
-      color: var(--cyan);
-      font-size: 10px;
-      letter-spacing: 0.35em;
-      text-transform: uppercase;
-      margin: 0 0 6px;
-    }
-    h1 {
-      font-size: 20px;
-      font-weight: 600;
-      letter-spacing: 0.04em;
-      margin: 0 0 28px;
-    }
+    header { display: flex; align-items: center; gap: 12px; }
+    header img { width: 32px; height: 32px; }
+    h1 { font-size: 20px; line-height: 28px; font-weight: 600; margin: 0; }
+    .lead { color: var(--soft); margin: 8px 0 24px; }
 
     .panel {
-      background: var(--panel);
-      border: 1px solid var(--hairline);
-      border-radius: 8px;
+      background: var(--raised);
+      border: 1px solid var(--line);
+      border-radius: 12px;
       padding: 20px;
     }
 
-    /* Link readout - reflects a real probe, never stored state alone */
+    /* Reflects a real probe, never stored state alone. */
     .readout {
       display: flex;
       align-items: center;
-      gap: 10px;
-      padding: 10px 12px;
-      border: 1px solid var(--hairline);
-      border-radius: 6px;
-      margin-bottom: 20px;
-      background: rgba(0, 0, 0, 0.25);
+      gap: 8px;
+      padding-bottom: 16px;
+      margin-bottom: 16px;
+      border-bottom: 1px solid var(--line);
     }
-    .dot {
-      width: 8px; height: 8px;
-      border-radius: 2px;           /* square-ish: a wire indicator, not a bubble */
-      background: var(--muted);
-      flex: none;
-    }
-    .readout.checking .dot { background: var(--cyan); animation: pulse 1.2s ease-in-out infinite; }
-    .readout.linked   .dot { background: var(--green); }
-    .readout.failed   .dot { background: var(--red); }
-    @keyframes pulse { 50% { opacity: 0.3; } }
-    @media (prefers-reduced-motion: reduce) { .readout.checking .dot { animation: none; } }
-
-    .readout .state {
-      font-size: 10px;
-      letter-spacing: 0.25em;
-      text-transform: uppercase;
-      color: var(--muted);
-    }
-    .readout.linked .state { color: var(--green); }
-    .readout.failed .state { color: var(--red); }
-    .readout.checking .state { color: var(--cyan); }
+    .dot { width: 8px; height: 8px; border-radius: 4px; background: var(--muted); flex: none; }
+    .readout.linked .dot { background: var(--ok); }
+    .readout.failed .dot { background: var(--bad); }
     .readout .detail {
       margin-left: auto;
       color: var(--muted);
-      font-size: 11px;
-      overflow: hidden;
-      text-overflow: ellipsis;
-      white-space: nowrap;
-      max-width: 55%;
+      font: 12px/20px "Cascadia Code", Consolas, ui-monospace, monospace;
     }
 
-    label {
-      display: block;
-      font-size: 10px;
-      letter-spacing: 0.25em;
-      text-transform: uppercase;
-      color: var(--muted);
-      margin-bottom: 8px;
-    }
+    label { display: block; font-size: 12px; line-height: 16px; color: var(--soft); margin-bottom: 4px; }
     input {
       width: 100%;
-      padding: 10px 12px;
-      background: var(--bg);
-      border: 1px solid var(--hairline);
-      border-radius: 6px;
+      height: 36px;
+      padding: 0 12px;
+      background: var(--well);
+      border: 1px solid var(--line);
+      border-radius: 8px;
       color: var(--ink);
       font: inherit;
     }
-    input:focus-visible { outline: 2px solid var(--cyan); outline-offset: 1px; border-color: transparent; }
-    input::placeholder { color: #55616c; }
-
-    .hint { color: var(--muted); font-size: 11px; margin: 8px 0 20px; }
-    .hint code { color: var(--ink); font-size: 11px; }
+    input:focus-visible, button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+    .hint { color: var(--soft); font-size: 12px; line-height: 16px; margin: 8px 0 16px; }
 
     button {
-      width: 100%;
-      padding: 10px;
-      background: var(--cyan);
-      color: #062126;
+      height: 36px;
+      padding: 0 16px;
+      background: var(--accent);
+      color: var(--on-accent);
       border: 0;
-      border-radius: 6px;
+      border-radius: 8px;
       font: inherit;
-      font-weight: 700;
-      font-size: 11px;
-      letter-spacing: 0.25em;
-      text-transform: uppercase;
+      font-weight: 500;
       cursor: pointer;
     }
     button:hover { filter: brightness(1.1); }
     button:disabled { opacity: 0.5; cursor: default; }
-    button:focus-visible { outline: 2px solid var(--ink); outline-offset: 2px; }
 
-    .error-detail {
-      color: var(--red);
-      font-size: 11px;
-      margin: 14px 0 0;
-      word-break: break-word;
-      display: none;
-    }
+    .error-detail { color: var(--bad); margin: 16px 0 0; overflow-wrap: anywhere; display: none; }
   </style>
 </head>
 <body>
   <main>
-    <p class="eyebrow">VibeOps</p>
-    <h1>Browser Agent</h1>
+    <header>
+      <img src="icon-48.png" alt="">
+      <h1>Browser agent</h1>
+    </header>
+    <p class="lead">Your VibeOps agents can read the pages of this browser. They click and type only on sites you allow in VibeOps.</p>
 
     <div class="panel">
-      <div class="readout" id="readout">
+      <div class="readout" id="readout" role="status">
         <span class="dot"></span>
-        <span class="state" id="state">Not linked</span>
+        <span class="state" id="state">Not connected</span>
         <span class="detail" id="detail"></span>
       </div>
 
-      <label for="apiKey">VibeOps server key</label>
-      <input type="password" id="apiKey" placeholder="apiKey from ~/.vibeops/credentials.json" autocomplete="off">
-      <p class="hint">Bearer token for your local server at <code>127.0.0.1:41787</code> — created on the server's first run. Not an AI provider key; nothing is billed.</p>
+      <label for="apiKey">Key for the extension</label>
+      <input type="password" id="apiKey" autocomplete="off">
+      <p class="hint">In VibeOps: Settings, Local node, Copy key for the extension</p>
 
       <button id="save">Connect</button>
-      <p class="error-detail" id="errorDetail"></p>
+      <p class="error-detail" id="errorDetail" role="alert"></p>
     </div>
   </main>
 

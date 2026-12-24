@@ -1,14 +1,14 @@
 {
   "manifest_version": 3,
   "name": "VibeOps Browser Agent",
-  "version": "0.1.12",
+  "version": "0.1.13",
   "icons": {
     "16": "icon-16.png",
     "48": "icon-48.png",
     "128": "icon-128.png"
   },
   "action": {
-    "default_title": "VibeOps Browser Agent - open settings"
+    "default_title": "VibeOps browser agent"
   },
   "permissions": [
     "storage",

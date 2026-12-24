@@ -498,7 +498,9 @@ export async function indexRepoDocs(
     isCancelled: () => !!ctx?.cancelled,
   });
   const indexed = results.filter((r) => r.ok).length;
-  const kept = results.filter((r) => r.ok).map((r) => r.ref);
+  // A document that could not be saved keeps its old rows.
+  const kept = results.map((r) => r.ref);
+  for (const r of results) if (!r.ok) console.warn(`doc ${r.ref} failed: ${r.error}`);
 
   if (ctx?.cancelled) {
     // A partial kept list would delete docs that were never processed.

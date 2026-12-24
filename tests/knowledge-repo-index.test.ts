@@ -1,10 +1,11 @@
-import { test, expect } from "vitest";
+import { test, expect, vi } from "vitest";
 process.env.EMBED_PROVIDER = "fake";
 import { mkdtempSync, mkdirSync, writeFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, relative, sep, dirname } from "node:path";
 import { createProject } from "../src/services/projects.js";
 import { indexRepoDocs, walkRepoDocs, parseGitignoreDirs } from "../src/services/knowledge.js";
+import { FakeEmbedder } from "../src/knowledge/embedder.js";
 import { db } from "../src/db/client.js";
 import { projects, embeddings } from "../src/db/schema.js";
 import { eq, and, like, sql } from "drizzle-orm";
@@ -236,6 +237,31 @@ test("cancelled indexRepoDocs does not delete stale rows", async () => {
     const distinctRefs = new Set(rows.map((r) => r.sourceRef));
     expect(distinctRefs.size).toBe(4);
   } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("a document that could not be saved keeps its old rows, and the reason is logged", async () => {
+  const root = mkdtempSync(join(tmpdir(), "repo-index-fail-"));
+  const embed = vi.spyOn(FakeEmbedder.prototype, "embed");
+  const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+  try {
+    writeFileSync(join(root, "a.md"), "# A\nalpha");
+    writeFileSync(join(root, "b.md"), "# B\nbravo");
+    const p = await createProject({ key: `ri-fail-${Date.now()}-${Math.random().toString(36).slice(2)}`, name: "RI Fail" });
+    await db.update(projects).set({ repoPath: root }).where(eq(projects.id, p.id));
+    expect((await indexRepoDocs(p.id)).indexed).toBe(2);
+
+    writeFileSync(join(root, "b.md"), "# B\nchanged");
+    embed.mockRejectedValue(new Error("model is offline"));
+    expect(await indexRepoDocs(p.id)).toEqual({ indexed: 1, skipped: 0, removed: 0 });
+    const rows = await db.select({ content: embeddings.content }).from(embeddings)
+      .where(and(eq(embeddings.sourceKind, "repo"), eq(embeddings.sourceRef, `${p.id}:b.md`)));
+    expect(rows).toEqual([{ content: "# B\nbravo" }]);
+    expect(warn.mock.calls).toEqual([[`doc ${p.id}:b.md failed: model is offline`]]);
+  } finally {
+    embed.mockRestore();
+    warn.mockRestore();
     rmSync(root, { recursive: true, force: true });
   }
 });

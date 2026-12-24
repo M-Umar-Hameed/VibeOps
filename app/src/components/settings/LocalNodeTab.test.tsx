@@ -18,6 +18,7 @@ import { queryClient } from "../../lib/queryClient.js";
 
 beforeEach(() => {
   apiFetch.mockReset();
+  queryClient.removeQueries();
 });
 
 test("the extension button copies the member key from /mcp/extension-key, not the settings key", async () => {
@@ -43,4 +44,27 @@ test("Save asks the failed queries again", async () => {
   fireEvent.click(screen.getByRole("button", { name: "Save" }));
   await waitFor(() => expect(fn).toHaveBeenCalledTimes(2));
   off();
+});
+
+const ago = (ms: number) => new Date(Date.now() - ms).toISOString();
+const HOUR = 3600_000;
+const backup = (status: object) => apiFetch.mockImplementation(async (path: string) => (path === "/system/backup" ? status : {}));
+
+test("the last export shows its age, with the file as its title", async () => {
+  backup({ lastLocalExport: { at: ago(2 * HOUR), path: "D:/export.json" }, lastExportError: { at: ago(3 * HOUR), error: "old" } });
+  render(<LocalNodeTab rejected={false} />);
+  expect(await screen.findByText("2 hours ago")).toHaveAttribute("title", "D:/export.json");
+  expect(apiFetch).toHaveBeenCalledWith("/system/backup", {});
+});
+
+test("no export yet is said", async () => {
+  backup({ lastLocalExport: null });
+  render(<LocalNodeTab rejected={false} />);
+  expect(await screen.findByText("None yet")).toBeInTheDocument();
+});
+
+test("a failure newer than the last export is shown with its reason", async () => {
+  backup({ lastLocalExport: { at: ago(48 * HOUR), path: "D:/export.json" }, lastExportError: { at: ago(HOUR), error: "disk full" } });
+  render(<LocalNodeTab rejected={false} />);
+  expect(await screen.findByText("Failed 1 hour ago: disk full")).toBeInTheDocument();
 });

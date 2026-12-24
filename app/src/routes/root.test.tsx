@@ -124,3 +124,17 @@ test("cancelling active job calls /jobs/:id/cancel", async () => {
     expect(api.post).toHaveBeenCalledWith("/jobs/j-idx-2/cancel");
   });
 });
+
+test("a database that cannot be used does not open the wizard", async () => {
+  const { DatabaseDownError } = await import("../api/errors.js");
+  let asked = 0;
+  (api.get as any).mockImplementation((path: string) => {
+    if (path !== "/system/first-run") return Promise.resolve({});
+    asked++;
+    return Promise.reject(new DatabaseDownError("The disk is full"));
+  });
+  render(wrap(<Root />));
+  await waitFor(() => expect(asked).toBeGreaterThan(0));
+  await new Promise(r => setTimeout(r, 100));
+  expect(screen.queryByText("Welcome to VibeOps")).not.toBeInTheDocument();
+});

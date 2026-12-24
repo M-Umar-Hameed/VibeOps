@@ -3,7 +3,7 @@ import { QueryClient, type QueryKey } from "@tanstack/react-query";
 import { queryClient } from "./queryClient.js";
 import { getSettings } from "../settings.js";
 
-export type EventType = "run.stage" | "run.settled" | "ticket.changed" | "engine.changed" | "chat.changed";
+export type EventType = "run.stage" | "run.settled" | "ticket.changed" | "engine.changed" | "chat.changed" | "database.cleanup";
 
 // One mapping table: event type -> query keys to invalidate. run.settled also
 // refreshes the sandbox verdict (the 1s output poll can miss the terminal
@@ -14,6 +14,7 @@ export const INVALIDATIONS: Record<EventType, QueryKey[]> = {
   "ticket.changed": [["tickets"], ["ticket"], ["history"], ["comments"], ["forge", "tickets"], ["jobs"]],
   "engine.changed": [["local-engine"]],
   "chat.changed": [["chat", "session"], ["chat", "sessions"]],
+  "database.cleanup": [],
 };
 
 export function applyInvalidation(client: QueryClient, type: EventType): void {
@@ -41,6 +42,17 @@ export function useStreamDown(): boolean {
   return useSyncExternalStore(subscribe, () => streamDown, () => false);
 }
 
+let cleaning = false;
+function setCleaning(v: boolean) {
+  if (v === cleaning) return;
+  cleaning = v;
+  subs.forEach((f) => f());
+}
+// True while the server tidies its database and answers nothing.
+export function useCleaning(): boolean {
+  return useSyncExternalStore(subscribe, () => cleaning, () => false);
+}
+
 type ESImpl = new (url: string) => EventSource;
 let ESImpl: ESImpl | undefined = (globalThis as { EventSource?: ESImpl }).EventSource;
 export function setEventSourceImpl(impl: ESImpl) { ESImpl = impl; }
@@ -58,11 +70,12 @@ export async function startEventStream(client: QueryClient = queryClient): Promi
     if (es) return;
     es = new ESImpl(`${baseUrl}/events?access_token=${encodeURIComponent(apiKey)}`);
     // (Re)open: changes made while the stream was down were never pushed.
-    es.onopen = () => { setConnected(true); applyInvalidation(client, "ticket.changed"); applyInvalidation(client, "engine.changed"); applyInvalidation(client, "chat.changed"); };
+    es.onopen = () => { setConnected(true); setCleaning(false); applyInvalidation(client, "ticket.changed"); applyInvalidation(client, "engine.changed"); applyInvalidation(client, "chat.changed"); };
     es.onerror = () => setConnected(false); // EventSource auto-reconnects; onopen re-fires
     for (const type of Object.keys(INVALIDATIONS) as EventType[]) {
-      es.addEventListener(type, () => applyInvalidation(client, type));
+      if (type !== "database.cleanup") es.addEventListener(type, () => applyInvalidation(client, type));
     }
+    es.addEventListener("database.cleanup", (e) => setCleaning(JSON.parse((e as MessageEvent).data).running));
   } finally {
     starting = false;
   }
@@ -73,4 +86,5 @@ export function stopEventStream(): void {
   es = null;
   starting = false;
   setConnected(false);
+  setCleaning(false);
 }

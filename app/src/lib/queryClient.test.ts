@@ -45,3 +45,19 @@ test("when the server answers again, queries that failed while it was down refet
   await vi.waitFor(() => expect(obs.getCurrentResult().data).toBe("ok"));
   unsub();
 });
+
+test("a database_down answer is kept until a query succeeds, then the failed queries run again", async () => {
+  const { DatabaseDownError } = await import("../api/errors.js");
+  const { databaseDownMessage } = await import("./queryClient.js");
+  const { QueryObserver } = await import("@tanstack/react-query");
+  let up = false;
+  const fn = vi.fn(async () => { if (!up) throw new DatabaseDownError("The disk is full"); return "ok"; });
+  const obs = new QueryObserver(queryClient, { queryKey: ["db-down"], queryFn: fn, retry: false });
+  const unsub = obs.subscribe(() => {});
+  await vi.waitFor(() => expect(databaseDownMessage()).toBe("The disk is full"));
+  up = true;
+  await queryClient.fetchQuery({ queryKey: ["db-ping"], queryFn: async () => 1 });
+  expect(databaseDownMessage()).toBeNull();
+  await vi.waitFor(() => expect(obs.getCurrentResult().data).toBe("ok"));
+  unsub();
+});

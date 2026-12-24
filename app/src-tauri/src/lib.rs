@@ -4,6 +4,7 @@ use std::net::TcpStream;
 use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 use std::process::{Child, Command, Stdio};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 use tauri::menu::{Menu, MenuItem};
@@ -15,6 +16,9 @@ use tauri_plugin_dialog::DialogExt;
 use tauri_plugin_window_state::StateFlags;
 
 struct Sidecar(Mutex<Option<Child>>);
+
+/// Set before the exit handler takes the child: from then on no server is started.
+static EXITING: AtomicBool = AtomicBool::new(false);
 
 /// Same as DEFAULT_PORT in src/runtime/port.ts.
 const DEFAULT_PORT: &str = "41787";
@@ -95,9 +99,35 @@ fn end_before_the_server() {
     unsafe { SetProcessShutdownParameters(0x3ff, 0) };
 }
 
-fn start_sidecar(app: &tauri::AppHandle) -> Option<Child> {
+#[derive(Debug, PartialEq)]
+pub enum EmptySlot { Stop, Wait, Start }
+
+/// No server of our own: the port may belong to an old one that is still closing its database.
+pub fn empty_slot(exiting: bool, port_busy: bool) -> EmptySlot {
+    if exiting { EmptySlot::Stop } else if port_busy { EmptySlot::Wait } else { EmptySlot::Start }
+}
+
+/// The file the hidden watchdog task looks for (windows/keepalive-setup.ps1).
+#[cfg(windows)]
+fn stopped_by_user_path() -> Option<PathBuf> {
+    Some(PathBuf::from(std::env::var_os("LOCALAPPDATA")?).join("VibeOps").join("stopped-by-user"))
+}
+
+#[cfg(windows)]
+fn mark_stopped(path: &Path) -> std::io::Result<()> {
+    if let Some(dir) = path.parent() { std::fs::create_dir_all(dir)?; }
+    File::create(path).map(drop)
+}
+
+fn server_port() -> (String, u16) {
     let port = std::env::var("PORT").unwrap_or_else(|_| DEFAULT_PORT.to_string());
-    if port_in_use(port.parse().unwrap_or_else(|_| DEFAULT_PORT.parse().unwrap())) {
+    let number = port.parse().unwrap_or_else(|_| DEFAULT_PORT.parse().unwrap());
+    (port, number)
+}
+
+fn start_sidecar(app: &tauri::AppHandle) -> Option<Child> {
+    let (port, number) = server_port();
+    if port_in_use(number) {
         return None; // dev server / other instance already serving
     }
     let resources = app.path().resolve("resources", BaseDirectory::Resource).ok()?;
@@ -161,12 +191,27 @@ fn start_sidecar(app: &tauri::AppHandle) -> Option<Child> {
 fn watch_sidecar(app: tauri::AppHandle) {
     std::thread::spawn(move || {
         let mut restarts: Vec<Instant> = Vec::new();
+        let mut waiting = false;
         loop {
-            std::thread::sleep(watch_delay(restarts.len()));
+            std::thread::sleep(if waiting { Duration::from_secs(15) } else { watch_delay(restarts.len()) });
             let state = app.state::<Sidecar>();
             let mut slot = state.0.lock().unwrap();
-            // Empty: the exit handler took the child, or none was started.
-            let Some(child) = slot.as_mut() else { return };
+            // Empty: the exit handler took the child, or the port was taken.
+            let Some(child) = slot.as_mut() else {
+                let port = server_port().1;
+                match empty_slot(EXITING.load(Ordering::SeqCst), port_in_use(port)) {
+                    EmptySlot::Stop => return,
+                    EmptySlot::Wait => waiting = true,
+                    EmptySlot::Start => {
+                        waiting = false;
+                        if let Some(p) = app_sidecar_log_path(&app) { log_line(&p, "port is free now, starting the server"); }
+                        *slot = start_sidecar(&app);
+                        // A free port and still no server: resources missing or the spawn failed.
+                        if slot.is_none() && !port_in_use(port) { return }
+                    }
+                }
+                continue;
+            };
             let Ok(Some(status)) = child.try_wait() else { continue };
             restarts.retain(|t| t.elapsed() < Duration::from_secs(600));
             let next = after_exit(status.code(), restarts.len());
@@ -178,7 +223,6 @@ fn watch_sidecar(app: tauri::AppHandle) {
                     *slot = start_sidecar(&app);
                     if slot.is_none() {
                         log("server not started again".to_string());
-                        return;
                     }
                     if status.code() != Some(EXIT_RESTART) {
                         restarts.push(Instant::now());
@@ -251,7 +295,14 @@ pub fn run() {
                             let _ = w.set_focus();
                         }
                     }
-                    "quit" => app.exit(0),
+                    "quit" => {
+                        // Only here: after a crash, an update or a session end the watchdog starts the app again.
+                        #[cfg(windows)]
+                        if let Some(Err(e)) = stopped_by_user_path().map(|p| mark_stopped(&p)) {
+                            if let Some(p) = app_sidecar_log_path(app) { log_line(&p, &format!("stopped-by-user not written: {e}")); }
+                        }
+                        app.exit(0)
+                    }
                     _ => {}
                 })
                 .on_tray_icon_event(|tray, event| {
@@ -288,6 +339,8 @@ pub fn run() {
 
             #[cfg(windows)]
             end_before_the_server();
+            #[cfg(windows)]
+            if let Some(p) = stopped_by_user_path() { let _ = std::fs::remove_file(p); }
             let child = start_sidecar(app.handle());
             *app.state::<Sidecar>().0.lock().unwrap() = child;
             watch_sidecar(app.handle().clone());
@@ -298,6 +351,7 @@ pub fn run() {
         .run(|app, event| {
             if matches!(event, tauri::RunEvent::Exit | tauri::RunEvent::ExitRequested { .. }) {
                 if let Some(w) = app.get_webview_window("main") { let _ = w.hide(); }
+                EXITING.store(true, Ordering::SeqCst);
                 if let Some(mut child) = app.state::<Sidecar>().0.lock().unwrap().take() {
                     // Drop the sidecar's stdin: EOF tells Node to export, close the
                     // embedded database and exit cleanly. Wait up to SIDECAR_EXIT_WAIT,
@@ -354,6 +408,24 @@ mod tests {
         assert_eq!(after_exit(Some(EXIT_UNCLEAN_STOP), 0), AfterExit::Stay);
         // The tries must outlast the 30s an old server can hold the database (src/api/shutdown.ts).
         assert!(watch_delay(0) + watch_delay(1) + watch_delay(2) > Duration::from_secs(30));
+    }
+
+    #[test]
+    fn an_empty_slot_waits_for_a_free_port() {
+        assert_eq!(empty_slot(false, true), EmptySlot::Wait);
+        assert_eq!(empty_slot(false, false), EmptySlot::Start);
+        assert_eq!(empty_slot(true, false), EmptySlot::Stop);
+        assert_eq!(empty_slot(true, true), EmptySlot::Stop);
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn quit_leaves_a_marker_for_the_watchdog() {
+        let d = tmp("quit");
+        let p = d.join("VibeOps").join("stopped-by-user");
+        mark_stopped(&p).unwrap();
+        assert!(p.exists());
+        let _ = std::fs::remove_dir_all(&d);
     }
 
     #[cfg(windows)]

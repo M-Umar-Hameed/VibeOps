@@ -5,3 +5,6 @@ export class ConflictError extends Error {}
 export class ApiError extends Error {
   constructor(message: string, public status: number, public unreachable = false) { super(message); }
 }
+export class DatabaseDownError extends ApiError {
+  constructor(message: string) { super(message, 503); }
+}

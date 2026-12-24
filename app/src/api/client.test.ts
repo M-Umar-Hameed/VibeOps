@@ -1,6 +1,6 @@
 import { beforeEach, expect, test, vi } from "vitest";
 import { apiFetch, setFetchImpl, setSettingsImpl } from "./client.js";
-import { AuthError, StaleVersionError, NotFoundError, ApiError } from "./errors.js";
+import { AuthError, StaleVersionError, NotFoundError, ApiError, DatabaseDownError } from "./errors.js";
 
 beforeEach(() => {
   setSettingsImpl(async () => ({ baseUrl: "http://x", apiKey: "KEY" }));
@@ -56,4 +56,13 @@ test("hands an abort signal to fetch", async () => {
 test("a list that was made without a vector of the question is marked", async () => {
   setFetchImpl((async () => Object.assign(mockRes(200, []), { headers: new Headers({ "X-Words-Only": "1" }) })) as any);
   expect((await apiFetch("/knowledge", {})).wordsOnly).toBe(true);
+});
+
+test("a 503 with code database_down carries the server's words", async () => {
+  setFetchImpl((async () => mockRes(503, { code: "database_down", message: "The disk is full" })) as any);
+  const err = await apiFetch("/x", {}).catch((e) => e);
+  expect(err).toBeInstanceOf(DatabaseDownError);
+  expect(err).toMatchObject({ message: "The disk is full", status: 503 });
+  setFetchImpl((async () => mockRes(503, { error: "busy" })) as any);
+  expect(await apiFetch("/x", {}).catch((e) => e)).not.toBeInstanceOf(DatabaseDownError);
 });

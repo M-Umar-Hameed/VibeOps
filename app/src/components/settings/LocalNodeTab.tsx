@@ -1,12 +1,48 @@
 import { BTN, BTN_MAIN, FIELD } from "../../lib/ui.js";
 import { useState, useEffect } from "react";
+import { useQuery } from "@tanstack/react-query";
 import { getSettings, saveSettings, detectLocalNode, DEFAULT_BASE_URL } from "../../settings.js";
 import { projects } from "../../api/projects.js";
 import { apiFetch } from "../../api/client.js";
 import { AuthError } from "../../api/errors.js";
-import { refetchFailed } from "../../lib/queryClient.js";
+import { queryClient, refetchFailed } from "../../lib/queryClient.js";
+import { formatAge } from "../../routes/knowledge.js";
 import { BrowserGrantsCard } from "./BrowserGrantsCard.js";
 import { ActorsCard } from "./ActorsCard.js";
+
+type BackupStatus = {
+  lastLocalExport: { at: string; path: string } | null;
+  lastExportError?: { at: string; error: string } | null;
+};
+
+// formatAge counts whole days; an export is usually younger.
+function exportAge(at: string): string {
+  const minutes = Math.floor((Date.now() - Date.parse(at)) / 60000);
+  if (minutes < 1) return "just now";
+  if (minutes < 60) return `${minutes} ${minutes === 1 ? "minute" : "minutes"} ago`;
+  const hours = Math.floor(minutes / 60);
+  if (hours < 24) return `${hours} ${hours === 1 ? "hour" : "hours"} ago`;
+  return formatAge(at);
+}
+
+function LastExport() {
+  const { data, error } = useQuery(
+    { queryKey: ["settings", "backup"], queryFn: () => apiFetch("/system/backup", {}) as Promise<BackupStatus> },
+    queryClient,
+  );
+  const last = data?.lastLocalExport;
+  const failed = data?.lastExportError;
+  const newerFailure = failed && (!last || Date.parse(failed.at) > Date.parse(last.at)) ? failed : null;
+  return (
+    <div className="flex items-center justify-between gap-4 text-sm">
+      <span className="text-on-surface-variant">Last export</span>
+      {error ? <span className="text-xs text-error">{error.message}</span>
+        : !data ? <span className="text-outline">Checking</span>
+        : newerFailure ? <span className="text-xs text-error" title={last?.path}>{`Failed ${exportAge(newerFailure.at)}: ${newerFailure.error}`}</span>
+        : <span className="text-on-surface" title={last?.path}>{last ? exportAge(last.at) : "None yet"}</span>}
+    </div>
+  );
+}
 
 export function LocalNodeTab({ rejected }: { rejected: boolean }) {
   const [baseUrl, setBaseUrl] = useState(DEFAULT_BASE_URL);
@@ -147,6 +183,7 @@ export function LocalNodeTab({ rejected }: { rejected: boolean }) {
               {status === "ok" ? "Connected" : status === "refused" ? "Key refused" : status === "bad" ? "Not connected" : "Checking"}
             </span>
           </div>
+          <LastExport />
         </div>
 
         <div className="card p-6 rounded-xl">

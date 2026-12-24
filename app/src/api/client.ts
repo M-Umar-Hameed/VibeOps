@@ -1,6 +1,6 @@
 import { fetch as tauriFetch } from "@tauri-apps/plugin-http";
 import { getSettings, type Settings } from "../settings.js";
-import { ApiError, AuthError, NotFoundError, StaleVersionError } from "./errors.js";
+import { ApiError, AuthError, DatabaseDownError, NotFoundError, StaleVersionError } from "./errors.js";
 import { hasTauri } from "../lib/tauri.js";
 
 type FetchImpl = typeof tauriFetch;
@@ -42,6 +42,7 @@ export async function apiFetch(
   if (res.status === 401) throw new AuthError(msg);
   if (res.status === 404) throw new NotFoundError(msg);
   if (res.status === 409) throw Object.assign(new StaleVersionError(msg), { body });
+  if (res.status === 503 && body?.code === "database_down") throw new DatabaseDownError(body.message ?? msg);
   throw new ApiError(msg, res.status);
 }
 

@@ -2,12 +2,16 @@
 # registers (POSTINSTALL embeds this base64-encoded). Keeps VibeOps always-on:
 # a hidden wscript check every minute relaunches it --minimized if it died.
 # Logon start is the app's own autostart Run key; this only handles crash-heal.
+# Quit in the tray leaves stopped-by-user (src/lib.rs): then nothing is started.
+# hooks.nsh: [Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes((Get-Content -Raw keepalive-setup.ps1)))
 $ErrorActionPreference = "Stop"
 $dir = Join-Path $env:LOCALAPPDATA "VibeOps"
 New-Item -ItemType Directory -Force -Path $dir | Out-Null
 $vbs = @'
 Set sh = CreateObject("WScript.Shell")
-Set wmi = GetObject("winmgmts:\.\root\cimv2")
+Set fso = CreateObject("Scripting.FileSystemObject")
+If fso.FileExists(sh.ExpandEnvironmentStrings("%LOCALAPPDATA%") & "\VibeOps\stopped-by-user") Then WScript.Quit
+Set wmi = GetObject("winmgmts:\\.\root\cimv2")
 If wmi.ExecQuery("SELECT * FROM Win32_Process WHERE Name='VibeOps.exe'").Count = 0 Then
   sh.Run """" & sh.ExpandEnvironmentStrings("%LOCALAPPDATA%") & "\VibeOps\VibeOps.exe"" --minimized", 0, False
 End If

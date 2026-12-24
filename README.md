@@ -312,7 +312,7 @@ npm run build:sidecar          # bundles the server + portable Node (sha256-veri
 cd app && npm run tauri:build  # requires Rust
 ```
 
-First launch self-creates everything: an embedded Postgres-compatible database (PGlite with pgvector), an owner API key at `~/.vibeops/credentials.json`, and your vault. The app spawns its own bundled server on `127.0.0.1:41787`, or attaches if one is already running. The installed server also still answers on 8787, the port until December 2026, so older connections keep working. Quitting the app stops it. `~/.vibeops` is never touched by install or uninstall.
+First launch self-creates everything: an embedded Postgres-compatible database (PGlite with pgvector), an owner API key at `~/.vibeops/credentials.json`, and your vault. The app spawns its own bundled server on `127.0.0.1:41787`, or attaches if one is already running. The installed server also still answers on 8787, the port until December 2026, so older connections keep working. Quitting in the tray stops the app and its server. After a crash the installed app is started again within a minute by a hidden Windows task named VibeOps; after Quit it stays off until you start it. `~/.vibeops` is never touched by install or uninstall.
 
 ## Quick start (from source)
 
@@ -323,14 +323,15 @@ npm install
 npm run dev    # REST API on :41787 - embedded DB, migrations, bootstrap, vault, all automatic
 ```
 
-The desktop app auto-detects credentials. `~/.vibeops` is the single backup unit: copy the folder to back up; restore it before first run on a new machine. Treat `credentials.json` like `~/.ssh`.
+The desktop app auto-detects credentials. `~/.vibeops` is the single backup unit: copy the folder to back up; restore it before first run on a new machine. With `VIBEOPS_HOME` set there are two folders to copy: `.vibeops` under it and `~/.vibeops`. Treat `credentials.json` like `~/.ssh`.
 
-**Stop the app before you copy or back up that folder.** The embedded database is
+**Quit VibeOps in the tray and wait until the icon is gone before you copy that folder.** The embedded database is
 single-writer and has no inter-process locking, so a second process opening
 `~/.vibeops/data` while the app is running corrupts it, not the copy, the original. This
 is not theoretical: it destroyed this project's database three times in one day, every
-time by running a backup or a probe script against a live server. Hard kills are fine
-(the write-ahead log replays on restart); a concurrent open is not. The data directory now
+time by running a backup or a probe script against a live server. A killed process loses
+nothing (the write-ahead log replays on restart), a power cut can; a concurrent open is
+not safe. The data directory now
 takes an OS-held exclusive lock on open (released by the OS when the process dies, even on
 a hard kill) and a second opener is refused rather than admitted, and
 `npm run backup` reads `postmaster.pid` and refuses to run while a live process holds the

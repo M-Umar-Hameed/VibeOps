@@ -1,6 +1,6 @@
 import { QueryClient, QueryCache, MutationCache } from "@tanstack/react-query";
 import { useSyncExternalStore } from "react";
-import { ApiError, AuthError } from "../api/errors.js";
+import { ApiError, AuthError, DatabaseDownError } from "../api/errors.js";
 
 // A 401 anywhere (bad or rotated key) routes the user back to Settings.
 let authHandler: () => void = () => {};
@@ -37,13 +37,26 @@ export function useNetworkDown(): boolean {
   return useSyncExternalStore(subscribe, () => networkDown, () => false);
 }
 
+let databaseDown: string | null = null;
+function setDatabaseDown(v: string | null) {
+  if (v === databaseDown) return;
+  databaseDown = v;
+  netSubs.forEach((f) => f());
+  if (v === null) refetchFailed();
+}
+export function databaseDownMessage(): string | null { return databaseDown; }
+export function useDatabaseDown(): string | null {
+  return useSyncExternalStore(subscribe, databaseDownMessage, () => null);
+}
+
 function handle(err: unknown) {
+  if (err instanceof DatabaseDownError) setDatabaseDown(err.message);
   if (err instanceof ApiError && err.unreachable) setNetworkDown(true);
   if (err instanceof AuthError) { setRejected(true); authHandler(); }
 }
 
 export const queryClient = new QueryClient({
-  queryCache: new QueryCache({ onError: handle, onSuccess: () => { setNetworkDown(false); setRejected(false); } }),
+  queryCache: new QueryCache({ onError: handle, onSuccess: () => { setNetworkDown(false); setRejected(false); setDatabaseDown(null); } }),
   mutationCache: new MutationCache({ onError: handle }),
   defaultOptions: { queries: { refetchOnWindowFocus: true, retry: 1 } },
 });

@@ -4,7 +4,15 @@
 import { collectInteractive, buildSnapshot } from "./snapshot.js";
 import { keyCodeName, keyCodeNumber, parseKeyCombo, usesCdp, centrePoint, frameOffset } from "./cdp.js";
 
-const MUTATING_VERBS = new Set(["click", "type", "select", "press", "clickAt"]);
+const MUTATING_VERBS = new Set(["click", "type", "insert", "select", "press", "clickAt"]);
+
+function focusedTarget(doc) {
+  const el = doc.activeElement;
+  if (!el || el === doc.body) {
+    return { ok: false, error: "nothing has the focus - click into the editor or field first", code: "no_focus" };
+  }
+  return { el };
+}
 
 // Bound the wait for the destination document to load after a navigate; the
 // step fails past this. Mutable so a jsdom test can shrink it if needed.
@@ -172,6 +180,11 @@ function prepareTrusted(doc, refMap, step) {
   if (step.verb === "press") {
     return { ok: true, cdp: { verb: "press", key: step.key } };
   }
+  if (step.verb === "insert") {
+    const t = focusedTarget(doc);
+    if (!t.el) return t;
+    return { ok: true, cdp: { verb: "insert", text: step.text } };
+  }
   if (step.verb === "clickAt") {
     const p = clickAtPoint(doc, view, step);
     if (!p.target) return p;
@@ -272,6 +285,22 @@ function runMutation(doc, refMap, step) {
     p.target.dispatchEvent(new view.MouseEvent("click", {
       bubbles: true, cancelable: true, clientX: p.vx, clientY: p.vy,
     }));
+    return { ok: true };
+  }
+  if (step.verb === "insert") {
+    const t = focusedTarget(doc);
+    if (!t.el) return t;
+    const el = t.el;
+    const edoc = el.ownerDocument || doc;
+    let inserted = false;
+    try { inserted = !!(edoc.execCommand && edoc.execCommand("insertText", false, step.text)); } catch { inserted = false; }
+    if (!inserted && typeof el.value === "string") {
+      const start = el.selectionStart ?? el.value.length;
+      const end = el.selectionEnd ?? start;
+      el.value = el.value.slice(0, start) + step.text + el.value.slice(end);
+      el.selectionStart = el.selectionEnd = start + step.text.length;
+      el.dispatchEvent(new (edoc.defaultView || view).Event("input", { bubbles: true }));
+    }
     return { ok: true };
   }
   const el = liveRef(refMap, step.ref);

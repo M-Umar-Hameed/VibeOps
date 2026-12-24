@@ -8,6 +8,7 @@ import type { ActionStep } from "./channel.js";
 const SHAPES: Record<string, Record<string, "string" | "number">> = {
   click: { ref: "string" },
   type: { ref: "string", text: "string" },
+  insert: { text: "string" },
   select: { ref: "string", option: "string" },
   press: { key: "string" },
   snapshot: {},
@@ -34,7 +35,7 @@ export function validateSteps(
     }
     const s = step as Record<string, unknown>;
     if (typeof s.verb !== "string" || !(s.verb in SHAPES)) {
-      return { ok: false, error: `there is no browser action called "${String(s.verb)}" - use one of: click, type, select, press, snapshot, screenshot, read, navigate, clickAt, tabs, newTab, switchTab, wait, scroll` };
+      return { ok: false, error: `there is no browser action called "${String(s.verb)}" - use one of: click, type, insert, select, press, snapshot, screenshot, read, navigate, clickAt, tabs, newTab, switchTab, wait, scroll` };
     }
     if (s.verb === "scroll") {
       const keys = Object.keys(s).filter((k) => k !== "verb");

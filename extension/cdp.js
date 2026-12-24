@@ -14,7 +14,7 @@ export function keyCodeName(key) {
 
 export function usesCdp(step) {
   if (!step) return false;
-  if (step.verb === "click" || step.verb === "clickAt" || step.verb === "type" || step.verb === "press") return true;
+  if (step.verb === "click" || step.verb === "clickAt" || step.verb === "type" || step.verb === "insert" || step.verb === "press") return true;
   if (step.verb === "scroll" && typeof step.dy === "number") return true;
   return false;
 }
@@ -142,7 +142,7 @@ export async function dispatchCdp(send, cdp) {
     await send("Input.dispatchMouseEvent", { type: "mouseReleased", x, y, button: "left", buttons: 0, clickCount: 1 });
     return;
   }
-  if (cdp.verb === "type") {
+  if (cdp.verb === "type" || cdp.verb === "insert") {
     await send("Input.insertText", { text: cdp.text });
     return;
   }

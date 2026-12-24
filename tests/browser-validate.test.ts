@@ -126,7 +126,17 @@ describe("validateSteps - scroll", () => {
   it("lists scroll in the unknown-verb error", () => {
     const r = validateSteps([{ verb: "bogus" }]) as { ok: false; error: string };
     expect(r.error).toBe(
-      'there is no browser action called "bogus" - use one of: click, type, select, press, snapshot, screenshot, read, navigate, clickAt, tabs, newTab, switchTab, wait, scroll',
+      'there is no browser action called "bogus" - use one of: click, type, insert, select, press, snapshot, screenshot, read, navigate, clickAt, tabs, newTab, switchTab, wait, scroll',
     );
+  });
+});
+
+describe("validateSteps - insert", () => {
+  it("accepts insert with a text", () => {
+    expect(validateSteps([{ verb: "insert", text: "abc" }]).ok).toBe(true);
+  });
+  it("rejects insert without a text or with a ref", () => {
+    expect(validateSteps([{ verb: "insert" }]).ok).toBe(false);
+    expect(validateSteps([{ verb: "insert", ref: "ref1", text: "abc" }]).ok).toBe(false);
   });
 });

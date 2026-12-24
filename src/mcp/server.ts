@@ -323,7 +323,7 @@ refs: ${refs}` }] };
     });
 
   server.registerTool("browser_act",
-    { description: "Run mutating steps (click/type/select/press/navigate/newTab/wait) on a browser instance; requires an act grant for targetOrigin. navigate and newTab need an act grant for the DESTINATION origin (http/https only); newTab {url} opens it in a new active tab, and later steps in the same batch run there. press takes combinations such as \"Control+Enter\".",
+    { description: "Run mutating steps (click/type/insert/select/press/navigate/newTab/wait) on a browser instance; requires an act grant for targetOrigin. type replaces the text of a field; insert {text} types at the cursor of the focused element, use it after a click in a code editor. press takes combinations such as \"Control+Enter\". navigate and newTab need an act grant for the DESTINATION origin (http/https only); newTab {url} opens it in a new active tab, and later steps in the same batch run there.",
       inputSchema: { instanceId: z.string().optional(), targetOrigin: z.string(), steps: z.array(z.any()) } },
     async ({ instanceId, targetOrigin, steps }) => {
       const sessionId = inChat()?.sessionId;

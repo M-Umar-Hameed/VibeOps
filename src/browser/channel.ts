@@ -13,6 +13,7 @@ export type ConnectedInstance = {
 export type ActionStep =
   | { verb: "click"; ref: string }
   | { verb: "type"; ref: string; text: string }
+  | { verb: "insert"; text: string }
   | { verb: "select"; ref: string; option: string }
   | { verb: "press"; key: string }
   | { verb: "snapshot" }

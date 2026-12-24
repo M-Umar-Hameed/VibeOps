@@ -541,6 +541,45 @@ describe("trusted mode (CDP prepare)", () => {
     expect(input.value).toBe("old");
   });
 
+  it("insert puts text at the cursor of a focused textarea without clearing existing text", async () => {
+    const doc = domAt("<textarea>ab</textarea>", "https://github.com/");
+    const ta = doc.querySelector("textarea") as any;
+    ta.focus();
+    ta.selectionStart = 1;
+    ta.selectionEnd = 1;
+    let fired = 0;
+    ta.addEventListener("input", () => fired++);
+    const out = (await executeSteps(doc, [{ verb: "insert", text: "XY" }], "act", "https://github.com")) as any;
+    expect(out.results[0]).toEqual({ ok: true });
+    expect(ta.value).toBe("aXYb");
+    expect(fired).toBeGreaterThan(0);
+  });
+
+  it("insert without a focused element is refused with no_focus and changes nothing", async () => {
+    for (const opts of [undefined, { trusted: true }]) {
+      const doc = domAt("<textarea>ab</textarea>", "https://github.com/");
+      const out = (await executeSteps(doc, [{ verb: "insert", text: "X" }], "act", "https://github.com", opts as any)) as any;
+      expect(out.results[0].code).toBe("no_focus");
+      expect((doc.querySelector("textarea") as any).value).toBe("ab");
+    }
+  });
+
+  it("insert without an act grant is refused with no_grant", async () => {
+    const doc = domAt("<textarea>ab</textarea>", "https://github.com/");
+    const ta = doc.querySelector("textarea") as any;
+    ta.focus();
+    const out = (await executeSteps(doc, [{ verb: "insert", text: "x" }], undefined, undefined)) as any;
+    expect(out.results[0].code).toBe("no_grant");
+    expect(ta.value).toBe("ab");
+  });
+
+  it("trusted insert on a focused element returns cdp insert", async () => {
+    const doc = domAt("<textarea>ab</textarea>", "https://github.com/");
+    (doc.querySelector("textarea") as any).focus();
+    const out = (await executeSteps(doc, [{ verb: "insert", text: "x" }], "act", "https://github.com", { trusted: true })) as any;
+    expect(out.results[0]).toEqual({ ok: true, cdp: { verb: "insert", text: "x" } });
+  });
+
   it("trusted click on origin mismatch returns origin_mismatch without cdp", async () => {
     const doc = domAt('<button id="b1">Go</button>', "https://evil.com/");
     const btn = doc.querySelector("#b1") as any;

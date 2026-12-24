@@ -9,7 +9,7 @@ const withClient = (ui: React.ReactElement) => (
 
 vi.mock("../lib/api.js", () => ({ api: { get: vi.fn(async () => []), post: vi.fn(async () => ({})), patch: vi.fn(async () => ({})), del: vi.fn(async () => ({})) } }));
 vi.mock("../api/projects.js", () => ({ projects: { list: vi.fn(async () => []) } }));
-vi.mock("../settings.js", () => ({ getSettings: vi.fn(async () => ({ baseUrl: "", apiKey: "" })), saveSettings: vi.fn(async () => {}), detectLocalNode: vi.fn(async () => null) }));
+vi.mock("../settings.js", () => ({ DEFAULT_BASE_URL: "http://localhost:41787", getSettings: vi.fn(async () => ({ baseUrl: "", apiKey: "" })), saveSettings: vi.fn(async () => {}), detectLocalNode: vi.fn(async () => null) }));
 vi.mock("../context/project.js", () => ({ useProject: () => ({ projects: [], activeProjectId: null }) }));
 
 // Every input, select and textarea must have a name: aria-label or a label element with text.

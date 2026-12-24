@@ -7,6 +7,7 @@ import { winCommand } from "../relay/win-bin.js";
 import { installClientConfig, clientEntryCurrent, clientEntryUrl } from "./clients.js";
 import { createActor, resolveActor } from "../services/actors.js";
 import { getSetting, setSetting } from "../services/settings.js";
+import { DEFAULT_PORT, OLD_PORT } from "../runtime/port.js";
 
 const execFileAsync = promisify(execFile);
 
@@ -26,6 +27,12 @@ async function serverIsLive(mcpUrl: string): Promise<string | undefined> {
   } catch {
     return undefined;
   }
+}
+
+// The address this server had before. On the default port it answers there too, so it is not another server.
+function isOldOwnUrl(url: string, current: string): boolean {
+  return current === `http://127.0.0.1:${DEFAULT_PORT}/mcp`
+    && [`http://127.0.0.1:${OLD_PORT}/mcp`, `http://localhost:${OLD_PORT}/mcp`].includes(url);
 }
 
 // ponytail: one shared bearer key for every CLI lane, stored in plaintext in
@@ -66,7 +73,7 @@ export async function ensureMcpWiring(opts: { homeDir?: string } = {}): Promise<
     return { wired: [], failed: [] };
   }
 
-  const url = `http://127.0.0.1:${process.env.PORT ?? 8787}/mcp`;
+  const url = `http://127.0.0.1:${process.env.PORT ?? DEFAULT_PORT}/mcp`;
   const wired: string[] = [];
   const failed: { name: string; error: string }[] = [];
   const needsFlag = new Set<string>();
@@ -98,7 +105,7 @@ export async function ensureMcpWiring(opts: { homeDir?: string } = {}): Promise<
       // points at a different server that is still answering.
       if (needsInstall && (bin === "agy" || bin === "gemini" || bin === "claude")) {
         const existing = clientEntryUrl(bin, opts.homeDir);
-        const liveOrigin = existing && existing !== url ? await serverIsLive(existing) : undefined;
+        const liveOrigin = existing && existing !== url && !isOldOwnUrl(existing, url) ? await serverIsLive(existing) : undefined;
         if (liveOrigin) {
           failed.push({ name, error: `entry points at another running VibeOps server (${liveOrigin}); left unchanged` });
           continue;

@@ -1,6 +1,7 @@
 import { existsSync } from "node:fs";
 import { join } from "node:path";
 import { vibeopsHome } from "../runtime/home.js";
+import { DEFAULT_PORT } from "../runtime/port.js";
 import { checkCommand, type Dialect, type LiftHit } from "./firewall.js";
 
 export type RiskHit = { id: string; reason: string };
@@ -16,7 +17,7 @@ export function guard() {
   const dir = process.env.VIBEOPS_GUARD_HOME || join(vibeopsHome(), ".vibeops");
   return {
     dir,
-    port: process.env.VIBEOPS_GUARD_PORT || process.env.PORT || "8787",
+    port: process.env.VIBEOPS_GUARD_PORT || process.env.PORT || String(DEFAULT_PORT),
     allow: [process.env.VIBEOPS_ATTACHMENTS_DIR || join(dir, "attachments")],
   };
 }

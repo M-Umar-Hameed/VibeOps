@@ -5,6 +5,10 @@ import { hasTauri } from "./lib/tauri.js";
 export type Settings = { baseUrl: string; apiKey: string };
 const FILE = "settings.json";
 
+export const DEFAULT_BASE_URL = "http://localhost:41787";
+// The default until December 2026, stored by older versions.
+const currentUrl = (url: string) => (/^http:\/\/(localhost|127\.0\.0\.1):8787\/?$/.test(url) ? DEFAULT_BASE_URL : url);
+
 type ReadImpl = (path: string, opts: { baseDir: number }) => Promise<string>;
 let readImpl: ReadImpl = readTextFile as unknown as ReadImpl;
 export function setReadTextFileImpl(fn: ReadImpl) { readImpl = fn; }
@@ -15,7 +19,7 @@ export async function detectLocalNode(): Promise<Settings | null> {
     const raw = await readImpl(".vibeops/credentials.json", { baseDir: BaseDirectory.Home });
     const parsed = JSON.parse(raw);
     if (typeof parsed.baseUrl !== "string" || typeof parsed.apiKey !== "string" || !parsed.apiKey) return null;
-    return { baseUrl: parsed.baseUrl, apiKey: parsed.apiKey };
+    return { baseUrl: currentUrl(parsed.baseUrl), apiKey: parsed.apiKey };
   } catch {
     return null;
   }
@@ -24,12 +28,12 @@ export async function detectLocalNode(): Promise<Settings | null> {
 export async function getSettings(): Promise<Settings> {
   if (!hasTauri()) {
     return {
-      baseUrl: import.meta.env.VITE_API_BASE ?? "http://localhost:8787",
+      baseUrl: import.meta.env.VITE_API_BASE ?? DEFAULT_BASE_URL,
       apiKey: import.meta.env.VITE_API_KEY ?? "",
     };
   }
   const store = await load(FILE, { autoSave: false, defaults: {} });
-  const baseUrl = (await store.get<string>("baseUrl")) ?? "http://localhost:8787";
+  const baseUrl = currentUrl((await store.get<string>("baseUrl")) ?? DEFAULT_BASE_URL);
   const apiKey = (await store.get<string>("apiKey")) ?? "";
   // The sidecar writes credentials.json part-way through its first boot, long
   // after the webview has loaded. Re-check on every read with no key, or a

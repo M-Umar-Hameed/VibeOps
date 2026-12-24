@@ -9,7 +9,7 @@ This guide will take you from installation to your first successfully promoted t
 - An autonomous coding agent installed on your machine (e.g. Claude Code, Antigravity, or Codex)
 
 ## 1. Start VibeOps
-Run the VibeOps REST API from the terminal. This launches it on `http://127.0.0.1:8787`:
+Run the VibeOps REST API from the terminal. This launches it on `http://127.0.0.1:41787`:
 ```bash
 npm run dev
 ```

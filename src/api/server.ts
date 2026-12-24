@@ -17,8 +17,10 @@ import { installSdkTransportGuard } from "../relay/invoke-sdk.js";
 import { pruneKnowledgeQueryLogs } from "../services/usage.js";
 import { FIRST_ID, repairFallbackRows } from "../services/knowledge.js";
 import { errorReason } from "../services/errors.js";
+import { DEFAULT_PORT } from "../runtime/port.js";
+import { listenOldPort } from "./old-port.js";
 
-const port = Number(process.env.PORT ?? 8787);
+const port = Number(process.env.PORT ?? DEFAULT_PORT);
 
 installSdkTransportGuard();
 
@@ -149,11 +151,14 @@ async function bootNormally() {
     process.env.PORT = String(info.port);
     console.log(`api on :${info.port}${isEmbedded ? " (embedded db)" : ""}`);
   });
+  const oldServer = isEmbedded ? listenOldPort(app.fetch, port) : undefined;
   const { installShutdown } = await import("./shutdown.js");
   // Laya's MCP stdio transport owns a spawned Python process. Windows will not
   // reap it when the sidecar exits, so it is closed before the DB is, chained
   // ahead of the logical export rather than replacing it.
   const beforeClose = async () => {
+    oldServer?.close();
+    (oldServer as import("node:http").Server | undefined)?.closeAllConnections();
     const { stopEngine } = await import("../local-llm/engine.js");
     await stopEngine().catch((e) => console.warn(`engine stop failed: ${(e as Error).message}`));
     const { closeLaya } = await import("../laya/client.js");

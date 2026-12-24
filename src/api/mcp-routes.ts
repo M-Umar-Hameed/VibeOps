@@ -5,6 +5,7 @@ import { buildServer } from "../mcp/server.js";
 import { buildMcpConfig, installClientConfig, INSTALLABLE_CLIENTS, type InstallableClient } from "../mcp/clients.js";
 import { getLaneKey } from "../mcp/autowire.js";
 import { requireAdmin } from "./auth.js";
+import { DEFAULT_PORT } from "../runtime/port.js";
 
 type AppEnv = { Variables: { actor: Actor } };
 
@@ -17,7 +18,7 @@ export function registerMcpRoutes(app: Hono<AppEnv>): void {
   // An admin gets the shared member lane key, never the admin key. A member gets
   // its own key back, so an agent with its own actor stays apart in the audit trail.
   app.get("/mcp/config", async (c) => {
-    const url = `http://127.0.0.1:${process.env.PORT ?? 8787}/mcp`;
+    const url = `http://127.0.0.1:${process.env.PORT ?? DEFAULT_PORT}/mcp`;
     const key = c.get("actor").role === "admin" ? await getLaneKey() : bearer(c.req.header("authorization"));
     return c.json(buildMcpConfig(url, key));
   });
@@ -31,7 +32,7 @@ export function registerMcpRoutes(app: Hono<AppEnv>): void {
         error: `client '${String(client)}' is not auto-installable; supported: ${INSTALLABLE_CLIENTS.join(", ")}. For Claude Code use GET /mcp/config for a copyable snippet.`,
       }, 400);
     }
-    const url = `http://127.0.0.1:${process.env.PORT ?? 8787}/mcp`;
+    const url = `http://127.0.0.1:${process.env.PORT ?? DEFAULT_PORT}/mcp`;
     try {
       return c.json(installClientConfig(client as InstallableClient, url, await getLaneKey()));
     } catch (e) {

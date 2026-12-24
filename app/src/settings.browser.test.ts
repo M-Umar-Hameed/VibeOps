@@ -3,7 +3,7 @@ import { afterEach, expect, test, vi } from "vitest";
 const { load } = vi.hoisted(() => ({ load: vi.fn() }));
 vi.mock("@tauri-apps/plugin-store", () => ({ load }));
 
-import { getSettings, saveSettings, setReadTextFileImpl } from "./settings.js";
+import { DEFAULT_BASE_URL, getSettings, saveSettings, setReadTextFileImpl } from "./settings.js";
 
 const INTERNALS = "__TAURI_INTERNALS__";
 
@@ -15,7 +15,7 @@ afterEach(() => {
 
 test("getSettings returns env defaults when Tauri bridge absent", async () => {
   delete (window as any)[INTERNALS];
-  expect(await getSettings()).toEqual({ baseUrl: "http://localhost:8787", apiKey: "" });
+  expect(await getSettings()).toEqual({ baseUrl: DEFAULT_BASE_URL, apiKey: "" });
   expect(load).not.toHaveBeenCalled();
 });
 
@@ -65,7 +65,7 @@ test("getSettings picks up the sidecar credentials file when the store has no ke
   load.mockResolvedValue(store);
   const creds = { baseUrl: "http://localhost:8787", apiKey: "k".repeat(48) };
   setReadTextFileImpl(async () => JSON.stringify(creds));
-  expect(await getSettings()).toEqual(creds);
+  expect(await getSettings()).toEqual({ ...creds, baseUrl: DEFAULT_BASE_URL });
   expect(store.set).toHaveBeenCalledWith("apiKey", creds.apiKey);
 });
 
@@ -76,4 +76,19 @@ test("getSettings returns the empty key when no credentials file exists yet", as
   setReadTextFileImpl(async () => { throw new Error("missing"); });
   expect((await getSettings()).apiKey).toBe("");
   expect(store.set).not.toHaveBeenCalled();
+});
+
+test.each([
+  ["http://localhost:8787", DEFAULT_BASE_URL],
+  ["http://localhost:8787/", DEFAULT_BASE_URL],
+  ["http://127.0.0.1:8787", DEFAULT_BASE_URL],
+  ["http://127.0.0.1:8787/", DEFAULT_BASE_URL],
+  ["http://192.168.0.9:8787", "http://192.168.0.9:8787"],
+  ["http://localhost:8787/api", "http://localhost:8787/api"],
+  ["http://localhost:87870", "http://localhost:87870"],
+])("a stored address %s is read as %s", async (stored, used) => {
+  (window as any)[INTERNALS] = {};
+  load.mockResolvedValue({ get: vi.fn(async (k: string) => (k === "baseUrl" ? stored : "key")), set: vi.fn(), save: vi.fn() });
+  expect(DEFAULT_BASE_URL).toBe("http://localhost:41787");
+  expect((await getSettings()).baseUrl).toBe(used);
 });

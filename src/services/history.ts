@@ -12,8 +12,9 @@ export async function getTicket(id: string): Promise<Ticket> {
 }
 
 export async function getTicketHistory(ticketId: string): Promise<Event[]> {
+  const size = await rowsPerPage(db, events, events.changes, eq(events.ticketId, ticketId));
   return pageAll(db, (tx, limit, offset) => tx.select().from(events).where(eq(events.ticketId, ticketId))
-    .orderBy(asc(events.at), asc(events.id)).limit(limit).offset(offset));
+    .orderBy(asc(events.at), asc(events.id)).limit(limit).offset(offset), size);
 }
 
 export async function listTickets(

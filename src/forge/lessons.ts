@@ -94,14 +94,24 @@ export type HarvestContext = {
   reviewFindings?: string;
   checkOutput?: string;
   changedFiles?: string[];
+  reviewer?: string; // "agent" or "agent:model" of the lane that reviewed the run
 };
 
 export async function harvestLessons(actorId: string, ctx: HarvestContext): Promise<string | undefined> {
   if (!ctx.reviewFindings && !ctx.checkOutput) return undefined;
 
-  const agentName = (await getSetting("forge.lessons.agent")) || "agy";
-  const model = (await getSetting("forge.lessons.model")) || "gemini-4-hydrogen-low";
-  const target = `${agentName}:${model}`;
+  // Findings stay with the lane that already saw them unless the owner names one.
+  const set = await getSetting("forge.lessons.agent");
+  const [reviewAgent, ...reviewModel] = (ctx.reviewer ?? "").split(":");
+  const agentName = set || reviewAgent;
+  const model = set
+    ? (await getSetting("forge.lessons.model")) || "gemini-4-hydrogen-low"
+    : reviewModel.join(":") || undefined;
+  const target = model ? `${agentName}:${model}` : agentName;
+  if (!agentName) {
+    tracker.fail("review lane", "the lane that reviewed the run is not known");
+    return undefined;
+  }
 
   let agent: ReturnType<typeof loadRelayConfig>["agents"][string];
   try {

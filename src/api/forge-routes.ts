@@ -16,7 +16,7 @@ import { runDoctor } from "../relay/doctor.js";
 import { parseVerdict, fenceUntrusted, UNTRUSTED_CLAUSE } from "../relay/prompts.js";
 import { startPipeline, resolvePicks, downEngineLanes, composite, listRunsWithHistory, getRunOutput, getSettledRunOutput, stopRun, resolveWorkdir, hasActiveRun, latestRunStatus, reviewDiffPayload, activeStageForTicket, latestRunPolicy, latestRunPolicies, markPolicyWaived, listInterruptedRuns, cleanupMergedSandboxes, parsePair, RUN_STATUSES, type RunListOpts, resolveMinFreeBytes } from "../forge/runs.js";
 import {
-  sandboxExists, branchName, sandboxDiff, promoteSandbox, discardSandbox, assertTicketId, hasCommitsToPromote, sandboxDiffSummary, sandboxHeadHash, sandboxActivity, sandboxWorkingDiff, withReadOnlyView,
+  sandboxExists, branchName, currentBranch, sandboxBaseBranch, sandboxDiff, promoteSandbox, discardSandbox, assertTicketId, hasCommitsToPromote, sandboxDiffSummary, sandboxHeadHash, sandboxActivity, sandboxWorkingDiff, withReadOnlyView,
   attachmentsDir, exportOutputs, validateExportPath, workdirDirtyFiles, checkSandboxDisk, sandboxUsage,
   sandboxPath, sandboxDiffNamesNoRenames, sandboxBaseMoved, syncSandboxWithBase,
 } from "../forge/sandbox.js";
@@ -103,11 +103,16 @@ async function inheritPicks(ticketId: string, body: Record<string, unknown>, sta
 
 const workdirLocks = new Map<string, Promise<unknown>>();
 
-async function withWorkdirLock<T>(key: string, fn: () => Promise<T>): Promise<T> {
+export async function withWorkdirLock<T>(key: string, fn: () => Promise<T>): Promise<T> {
   const run = (workdirLocks.get(key) ?? Promise.resolve()).catch(() => {}).then(fn);
   const tail = run.catch(() => {});
   workdirLocks.set(key, tail);
   try { return await run; } finally { if (workdirLocks.get(key) === tail) workdirLocks.delete(key); }
+}
+
+// Resolves when no promote holds a lock: the server waits for this before it ends.
+export async function promotesIdle(): Promise<void> {
+  while (workdirLocks.size) await Promise.all(workdirLocks.values());
 }
 
 // The promote gate is a security control: only ADMIN-authored review comments
@@ -575,6 +580,7 @@ export function registerForgeRoutes(app: Hono<AppEnv>): void {
 
   app.post("/forge/tickets/:id/promote", requireAdmin, async (c) => {
     const ticketId = c.req.param("id");
+    const into: unknown = (await c.req.json().catch(() => null))?.into;
     const gate = async () => {
       if (await hasActiveRun(ticketId)) return c.json({ error: "run in progress for this ticket" }, 409);
       const policy = await latestRunPolicy(ticketId);
@@ -587,6 +593,13 @@ export function registerForgeRoutes(app: Hono<AppEnv>): void {
       const verdict = await lastVerdict(ticketId);
       if (!sandboxExists(ticketId) || verdict !== "pass") {
         return c.json({ error: "sandbox must exist and have a passing review before promoting" }, 409);
+      }
+      const repo = await resolveWorkdir((await getTicket(ticketId)).projectId, forgeConfig());
+      const base = await sandboxBaseBranch(repo, ticketId);
+      const current = await currentBranch(repo);
+      if (base && base !== current && !(current && into === current)) {
+        const hint = current ? `, or promote with into: "${current}"` : "";
+        return c.json({ error: `reviewed on ${base}, but the repository is on ${current ?? "no branch"}: switch back${hint}`, base, current }, 409);
       }
       return null;
     };
@@ -631,7 +644,8 @@ export function registerForgeRoutes(app: Hono<AppEnv>): void {
       // BEFORE the merge. The merge is the only step that rewrites workdir files, which
       // restarts the dev file-watcher and can kill everything after it. DB writes are
       // cheap and cannot trigger a restart, so they land first.
-      await addComment(c.get("actor").id, ticketId, "forge: promoted", "comment");
+      const target = await currentBranch(workdir);
+      await addComment(c.get("actor").id, ticketId, target ? `forge: promoted into ${target}` : "forge: promoted", "comment");
       const beforeMerge = await getTicket(ticketId);
       const updated = await updateTicket(c.get("actor").id, ticketId, beforeMerge.version, { status: "closed" });
       try {

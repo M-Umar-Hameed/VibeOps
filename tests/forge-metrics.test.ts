@@ -114,6 +114,8 @@ describe("forgeMetrics", () => {
       mkComment(tA4.id, admin.actor.id, "review", "VERDICT: FAIL", new Date("2026-12-01T10:05:00Z")),
       mkComment(tA4.id, admin.actor.id, "review", "VERDICT: PASS", new Date("2026-12-01T11:05:00Z")),
       mkComment(tA4.id, admin.actor.id, "comment", "forge: promoted", new Date("2026-12-01T11:10:00Z")),
+      mkComment(tA1.id, admin.actor.id, "comment", "forge: promoted into main", new Date("2026-12-01T11:11:00Z")),
+      mkComment(tA2.id, admin.actor.id, "comment", "forge: promote merge failed, ticket reopened to review", new Date("2026-12-01T11:12:00Z")),
       // Project B review
       mkComment(tB1.id, admin.actor.id, "review", "VERDICT: PASS", new Date("2026-11-25T12:00:00Z")),
     ]);
@@ -132,9 +134,9 @@ describe("forgeMetrics", () => {
         week: "2026-W49",
         tickets: 1,
         firstReviewPassRate: 0,
-        meanReviewRounds: 2,
+        meanReviewRounds: 1.5,
         causes: { review_fail: 1 },
-        promoted: 1,
+        promoted: 2,
       },
     ]);
 

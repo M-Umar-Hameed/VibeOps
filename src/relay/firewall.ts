@@ -10,7 +10,7 @@ export type FirewallOptions = {
   dialect?: Dialect;
   allowHosts?: readonly string[];
   home?: string;
-  guard?: { dir: string; port: string; allow?: string[] };
+  guard?: { dirs: string[]; port: string; allow?: string[] };
   lift?: (hit: LiftHit) => boolean;
 };
 export type Verdict = { allow: true } | { allow: false; rule: string; reason: string; segment: string };
@@ -1503,7 +1503,7 @@ export function checkCommand(command: string, opts: FirewallOptions): Verdict {
       guard: opts.guard && {
         // On the default port the server answers on the old one too.
         ports: opts.guard.port === String(DEFAULT_PORT) ? [opts.guard.port, String(OLD_PORT)] : [opts.guard.port],
-        dirs: names(opts.guard.dir),
+        dirs: opts.guard.dirs.flatMap(names),
         ws: names(opts.workspace),
         allow: (opts.guard.allow ?? []).flatMap(names),
       },

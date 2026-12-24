@@ -1,6 +1,6 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
 import { randomUUID } from "node:crypto";
-import { mkdtempSync, writeFileSync, mkdirSync, rmSync, readFileSync, existsSync } from "node:fs";
+import { mkdtempSync, writeFileSync, mkdirSync, renameSync, rmSync, readFileSync, existsSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -12,14 +12,14 @@ import { createProject } from "../src/services/projects.js";
 import { createTicket, updateTicket } from "../src/services/tickets.js";
 import { getTicket } from "../src/services/history.js";
 import { app } from "../src/api/app.js";
-import { lastVerdict } from "../src/api/forge-routes.js";
+import { lastVerdict, promotesIdle, withWorkdirLock } from "../src/api/forge-routes.js";
 import { updateProjectRepo } from "../src/services/projects.js";
 import { indexRepoDocs, searchKnowledge, repoIndexed } from "../src/services/knowledge.js";
 import * as knowledgeSvc from "../src/services/knowledge.js";
 import { resolveSyncActor } from "../src/sync/actor.js";
 import { addComment, listComments } from "../src/services/comments.js";
 import * as commentsSvc from "../src/services/comments.js";
-import { settleAll, reconcileMergedTickets, stopRun, awaitRun, activeStageForTicket, latestRunPolicy, listRuns } from "../src/forge/runs.js";
+import { settleAll, reconcileMergedTickets, reopenLostPromotes, stopRun, awaitRun, activeStageForTicket, latestRunPolicy, listRuns } from "../src/forge/runs.js";
 import { resetLessonsEndpointStatus } from "../src/forge/lessons.js";
 import { resetSizingEndpointStatus } from "../src/forge/sizing.js";
 import { withSetting } from "./helpers/settings.js";
@@ -272,6 +272,75 @@ describe("forge API", () => {
 
     const afterPromote = await app.request(`/forge/tickets/${ticket.id}/sandbox`, { headers: h });
     expect((await afterPromote.json()).exists).toBe(false);
+  });
+
+  it("a project whose folder is missing gets 409 and nothing runs in the default folder", async () => {
+    const h = await adminHeaders();
+    const ticket = await seedTicket();
+    const own = initRepo();
+    await updateProjectRepo(ticket.projectId, own);
+    setScript("plan,work,review-pass", true);
+    await runToPassed(h, ticket.id);
+    const waiting = await seedTicket();
+    await updateProjectRepo(waiting.projectId, own);
+    renameSync(own, `${own}-moved`);
+    try {
+      const start = await app.request("/forge/pipeline", { method: "POST", headers: h,
+        body: JSON.stringify({ ticketId: waiting.id, planAgent: "fake", workAgent: "fake", reviewAgent: "fake" }) });
+      const promote = await app.request(`/forge/tickets/${ticket.id}/promote`, { method: "POST", headers: h });
+      for (const res of [start, promote]) {
+        expect(res.status).toBe(409);
+        expect((await res.json()).error).toContain(own);
+      }
+      expect(execFileSync("git", ["branch", "--list", "forge/*"], { cwd: workdir }).toString().trim()).toBe("");
+      expect((await getTicket(ticket.id)).status).not.toBe("closed");
+
+      const { actor } = await createActor({ name: uniq("forge-api-closer"), kind: "human" });
+      await updateTicket(actor.id, ticket.id, (await getTicket(ticket.id)).version, { status: "closed" });
+      const swept = await app.request("/forge/sandboxes/cleanup", { method: "POST", headers: h });
+      expect(swept.status).toBe(200);
+      expect(sandbox.sandboxExists(ticket.id)).toBe(true);
+    } finally {
+      renameSync(`${own}-moved`, own);
+      await sandbox.discardSandbox(own, ticket.id);
+      rmSync(own, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
+    }
+  });
+
+  it("promote refuses another branch than the reviewed one unless into names it", async () => {
+    const h = await adminHeaders();
+    const ticket = await seedTicket();
+    setScript("plan,work,review-pass", true);
+    await runToPassed(h, ticket.id);
+    const url = `/forge/tickets/${ticket.id}/promote`;
+    const git = (...a: string[]) => execFileSync("git", a, { cwd: workdir }).toString().trim();
+    git("checkout", "-q", "-b", "other");
+    const head = git("rev-parse", "HEAD");
+
+    for (const body of [undefined, JSON.stringify({ into: "main" })]) {
+      const res = await app.request(url, { method: "POST", headers: h, body });
+      expect(res.status).toBe(409);
+      expect(await res.json()).toMatchObject({ base: "main", current: "other" });
+    }
+    git("checkout", "-q", "--detach");
+    expect((await app.request(url, { method: "POST", headers: h })).status).toBe(409);
+    expect(git("rev-parse", "HEAD")).toBe(head);
+    git("checkout", "-q", "other");
+
+    const res = await app.request(url, { method: "POST", headers: h, body: JSON.stringify({ into: "other" }) });
+    expect(res.status).toBe(200);
+    expect(existsSync(join(workdir, "forge-made.txt"))).toBe(true);
+    expect((await listComments(ticket.id)).map((c) => c.body)).toContain("forge: promoted into other");
+  });
+
+  it("promote on the unchanged branch names it", async () => {
+    const h = await adminHeaders();
+    const ticket = await seedTicket();
+    setScript("plan,work,review-pass", true);
+    await runToPassed(h, ticket.id);
+    const res = await app.request(`/forge/tickets/${ticket.id}/promote`, { method: "POST", headers: h });
+    expect(res.status).toBe(200);
+    expect((await listComments(ticket.id)).map((c) => c.body)).toContain("forge: promoted into main");
   });
 
   it("promote without a passing review returns 409; admin approve override opens the gate", async () => {
@@ -1148,7 +1217,7 @@ describe("forge API", () => {
     expect(res.status).toBe(409);
     expect((await res.json()).files).toContain("readme.md");
     expect((await getTicket(ticket.id)).status).toBe("review");
-    expect((await listComments(ticket.id)).some((cm) => cm.body === "forge: promoted")).toBe(false);
+    expect((await listComments(ticket.id)).some((cm) => cm.body.startsWith("forge: promoted"))).toBe(false);
   });
 
   it("two concurrent promotes of one ticket: one 200, one 409, one promoted comment", async () => {
@@ -1162,7 +1231,7 @@ describe("forge API", () => {
       app.request(url, { method: "POST", headers: h }),
     ]);
     expect([a.status, b.status].sort()).toEqual([200, 409]);
-    expect((await listComments(ticket.id)).filter((cm) => cm.body === "forge: promoted").length).toBe(1);
+    expect((await listComments(ticket.id)).filter((cm) => cm.body.startsWith("forge: promoted")).length).toBe(1);
     expect((await getTicket(ticket.id)).status).toBe("closed");
   });
 });
@@ -1818,6 +1887,48 @@ it("boot reconcile closes a review ticket whose branch is merged and last run pa
   expect((await getTicket(ticket.id)).status).toBe("closed");
   const comments = await listComments(ticket.id);
   expect(comments.some((c) => c.body.includes("forge: reconcile"))).toBe(true);
+});
+
+it("reopens a ticket closed by a promote whose merge never landed, and no other", async () => {
+  const h = await adminHeaders();
+  const { actor } = await createActor({ name: uniq("forge-api-closer"), kind: "human" });
+  const git = (...a: string[]) => execFileSync("git", a, { cwd: workdir });
+  const project = await createProject({ key: uniq("forge-api-proj"), name: "Lost promotes" });
+  const closedAfterPromote = async (last = "forge: promoted into main") => {
+    const ticket = await createTicket(actor.id, { projectId: project.id, title: "Lost promote" });
+    rmSync(counterFile, { force: true });
+    setScript("plan,work,review-pass", true);
+    await runToPassed(h, ticket.id);
+    await addComment(actor.id, ticket.id, last, "comment");
+    await updateTicket(actor.id, ticket.id, (await getTicket(ticket.id)).version, { status: "closed" });
+    return ticket.id;
+  };
+  const lost = await closedAfterPromote();
+  const merged = await closedAfterPromote("forge: promoted");
+  const elsewhere = await closedAfterPromote();
+  const byHand = await closedAfterPromote("closed by hand");
+  // Merged after all runs: a later run would find the fake agent's file already there.
+  git("merge", "--no-ff", `forge/${merged}`, "-m", "promote");
+  git("branch", "release", `forge/${elsewhere}`);
+
+  const reopened = await reopenLostPromotes();
+  expect(reopened).toContain(lost);
+  for (const id of [merged, elsewhere, byHand]) expect((await getTicket(id)).status).toBe("closed");
+  expect((await getTicket(lost)).status).toBe("review");
+  expect((await listComments(lost)).map((c) => c.body)).toContain("forge: the server ended during the promote, the code is not in any branch yet. Promote again.");
+  expect(await reopenLostPromotes()).not.toContain(lost);
+}, 180_000);
+
+it("promotesIdle waits for a held promote lock", async () => {
+  let release!: () => void;
+  const held = withWorkdirLock("k", () => new Promise<void>((r) => { release = r; }));
+  let idle = false;
+  const waiting = promotesIdle().then(() => { idle = true; });
+  await new Promise((r) => setTimeout(r, 30));
+  expect(idle).toBe(false);
+  release();
+  await Promise.all([held, waiting]);
+  expect(idle).toBe(true);
 });
 
 it("boot reconcile does NOT touch a review ticket with unmerged commits", async () => {

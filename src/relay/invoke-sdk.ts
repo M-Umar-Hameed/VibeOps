@@ -9,6 +9,7 @@ import { query, type PermissionResult, type HookCallback } from "@anthropic-ai/c
 import { loadWall, allowRules, DENY_RULES } from "./wall.js";
 import { registerEnvSecrets } from "../forge/redact.js";
 import { commandRisk, guard } from "./risk.js";
+import { endsCollector } from "./output.js";
 import { chooseAccount, allExhaustedResult, settleAccountResult } from "./accounts.js";
 
 const OUTPUT_CAP = 100_000;
@@ -47,8 +48,9 @@ function guardedRead(toolName: string, input: Record<string, unknown>, sandbox: 
   const fold = (p: string) => (process.platform === "win32" ? p.toLowerCase() : p);
   const under = (p: string, dirs: string[]) =>
     dirs.some((d) => fold(p) === fold(d) || fold(p).startsWith(fold(d.endsWith(path.sep) ? d : d + path.sep)));
-  const { dir, allow } = guard();
-  const dirs = [path.resolve(dir), real(dir)];
+  const guarded = guard();
+  const { allow } = guarded;
+  const dirs = guarded.dirs.flatMap((d) => [path.resolve(d), real(d)]);
   return asked.find((p) => {
     const given = path.resolve(sandbox, p.replace(/^~(?=$|[/\\])/, homedir()));
     const target = real(given);
@@ -212,8 +214,8 @@ export async function runAgentSdk(
   onAbort?.(() => controller.abort());
   const timer = setTimeout(() => controller.abort(), agent.timeoutMs ?? DEFAULT_TIMEOUT_MS);
 
-  let output = "";
-  const append = (s: string) => { if (output.length < OUTPUT_CAP) output += s; onData?.(s); };
+  const output = endsCollector(OUTPUT_CAP);
+  const append = (s: string) => { output.push(s); onData?.(s); };
   let usage: { tokens: number; cost: number } | undefined;
   let ok = false;
   let cliVersion = "unknown";
@@ -253,7 +255,7 @@ export async function runAgentSdk(
     clearTimeout(timer);
     dropTestHome(testHome);
   }
-  return settleAccountResult(agent, { ok, output: output.slice(0, OUTPUT_CAP), usage }, acct.account);
+  return settleAccountResult(agent, { ok, output: output.text, usage }, acct.account);
 }
 
 export function isSdkTransportClosedError(err: unknown): boolean {

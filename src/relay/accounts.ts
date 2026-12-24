@@ -21,6 +21,13 @@ export function laneKind(agent: Pick<RelayAgent, "type" | "cmd">): string | unde
   return binBasename(agent.cmd[0]).toLowerCase();
 }
 
+// True when the lane runs on the owner's Claude login, so its output may go to that account.
+export function onClaudeLogin(agent: Pick<RelayAgent, "type" | "cmd" | "local" | "env">): boolean {
+  const kind = laneKind(agent);
+  return (kind === "claude" || kind === "claude-sdk")
+    && !agent.local && !agent.env?.ANTHROPIC_BASE_URL && !agent.env?.ANTHROPIC_API_KEY;
+}
+
 // Lowest priority number wins; ties keep relay.json order (sort is stable).
 // `exhausted` holds configDirs whose usage limit has not reset yet.
 export function pickAccount(agent: RelayAgent, exhausted: ReadonlySet<string> = new Set()): RelayAccount | undefined {

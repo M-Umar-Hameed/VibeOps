@@ -51,8 +51,8 @@ describe("forge lessons API", () => {
       return { ok: true, output: n === 1 ? "RULE: Rule A" : "RULE: Rule B" };
     };
     try {
-      await harvestLessons(admin.id, { projectId: project.id, ticketTitle: "T1", status: "rejected", reviewFindings: "x" });
-      await harvestLessons(admin.id, { projectId: project.id, ticketTitle: "T2", status: "rejected", reviewFindings: "x" });
+      await harvestLessons(admin.id, { projectId: project.id, ticketTitle: "T1", status: "rejected", reviewer: "agy", reviewFindings: "x" });
+      await harvestLessons(admin.id, { projectId: project.id, ticketTitle: "T2", status: "rejected", reviewer: "agy", reviewFindings: "x" });
     } finally {
       runAgentStub.fn = undefined;
       if (prevCfg === undefined) delete process.env.VIBEOPS_RELAY_CONFIG;

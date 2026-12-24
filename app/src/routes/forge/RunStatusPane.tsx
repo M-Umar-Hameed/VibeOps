@@ -72,16 +72,18 @@ export const RunStatusPane = memo(function RunStatusPane({
                   <span className="text-on-surface font-medium" data-testid="run-elapsed">{elapsedLabel(runStartedAt, nowMs)}</span>
                 </div>
               )}
-              <div>
-                <span className="text-on-surface-variant">Files changed: </span>
-                <span className="text-on-surface font-medium" data-testid="run-file-count">{fileCount}</span>
-                {sandboxActivity && (fileCount > 0) && (
-                  <span className="ml-2 font-code-sm text-xs">
-                    <span className="text-green-400">+{sandboxActivity.totalAdditions ?? 0}</span>{" "}
-                    <span className="text-red-400">-{sandboxActivity.totalDeletions ?? 0}</span>
-                  </span>
-                )}
-              </div>
+              {sandboxActivity && (
+                <div>
+                  <span className="text-on-surface-variant">Files changed: </span>
+                  <span className="text-on-surface font-medium" data-testid="run-file-count">{fileCount}</span>
+                  {fileCount > 0 && (
+                    <span className="ml-2 font-code-sm text-xs">
+                      <span className="text-green-400">+{sandboxActivity.totalAdditions ?? 0}</span>{" "}
+                      <span className="text-red-400">-{sandboxActivity.totalDeletions ?? 0}</span>
+                    </span>
+                  )}
+                </div>
+              )}
             </div>
 
             {(checks.length > 0 || reviewChecksPending) && (

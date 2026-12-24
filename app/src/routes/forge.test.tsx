@@ -929,6 +929,38 @@ test("running work stage: primary view shows stage, elapsed, and file count, no 
   expect(screen.queryByText(/Let me modify startProjectVault/)).not.toBeInTheDocument();
 });
 
+test("a finished run shows its file count only from a sandbox that still exists", async () => {
+  localStorage.setItem("vibeops.forgeSelectedTicketId", "t1");
+  let gone = true;
+  apiFetch.mockImplementation(async (path: string) => {
+    if (path === "/tickets") return [{ id: "t1", title: "My Ticket", status: "review", version: 1, body: "b" }];
+    if (path === "/forge/agents" || path === "/forge/skills" || path === "/actors" || path === "/forge/doctor") return [];
+    if (path.split("?")[0] === "/forge/runs") return [
+      { id: "run1", ticketId: "t1", status: "passed", stage: "review", startedAt: "2026-07-18T00:00:00Z" },
+    ];
+    if (path === "/forge/runs/run1/output?after=0") return { chunk: "done", next: 4, stage: "review", status: "passed" };
+    if (path.includes("/sandbox/activity")) {
+      if (gone) throw new NotFoundError("no sandbox for ticket");
+      return { stage: "review", files: [{ path: "a.ts", status: "M", additions: 1, deletions: 0 }], totalAdditions: 1, totalDeletions: 0, lastChangeAt: "" };
+    }
+    if (path.includes("/sandbox")) return { exists: !gone, branch: "forge/t1", lastVerdict: "pass" };
+    if (path.includes("/comments")) return [];
+    return {};
+  });
+  const asked = () => apiFetch.mock.calls.filter((c) => String(c[0]).includes("/sandbox/activity")).length;
+
+  const first = render(wrap(<ForgeScreen />));
+  await waitFor(() => expect(asked()).toBe(1));
+  await waitFor(() => expect(screen.getByTestId("run-stage-label")).toBeInTheDocument());
+  expect(screen.queryByTestId("run-file-count")).not.toBeInTheDocument();
+  first.unmount();
+
+  gone = false;
+  render(wrap(<ForgeScreen />));
+  await waitFor(() => expect(screen.getByTestId("run-file-count")).toHaveTextContent("1"));
+  expect(asked()).toBe(2);
+});
+
 test("raw output is reachable behind Show details and is complete", async () => {
   localStorage.setItem("vibeops.forgeSelectedTicketId", "t1");
   const RAW = "Let me modify startProjectVault...:Now run typecheck then tests:All 4 tests pass.";

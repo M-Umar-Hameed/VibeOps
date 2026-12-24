@@ -126,7 +126,7 @@ describe("harvestLessons", () => {
     const res = await harvestLessons(actor.id, {
       projectId: project.id,
       ticketTitle: "Fix Claude Code stderr leakage",
-      status: "rejected",
+      status: "rejected", reviewer: "agy",
       reviewFindings: "Critical: filterClaudeStderr was not exported for unit tests",
     });
     const candidates = await getCandidates(project.id);
@@ -160,7 +160,7 @@ describe("harvestLessons", () => {
       const res = await harvestLessons(actor.id, {
         projectId: projA.id,
         ticketTitle: "T",
-        status: "rejected",
+        status: "rejected", reviewer: "agy",
         reviewFindings: "Critical: x",
       });
       expect(res).toBe(uniqueLesson);
@@ -200,7 +200,7 @@ describe("harvestLessons", () => {
       const res = await harvestLessons(actor.id, {
         projectId: project.id,
         ticketTitle: "T",
-        status: "rejected",
+        status: "rejected", reviewer: "agy",
         reviewFindings: "Critical: x",
       });
       expect(res).toBe(liveLesson);
@@ -236,7 +236,7 @@ describe("harvestLessons", () => {
       await harvestLessons(actor.id, {
         projectId: project.id,
         ticketTitle: "T",
-        status: "rejected",
+        status: "rejected", reviewer: "agy",
         reviewFindings: "Critical: x",
       });
       expect((await getCandidates(project.id)).length).toBe(1);
@@ -270,9 +270,9 @@ describe("harvestLessons", () => {
     const rules = ["First rule", "Second rule", "Third rule"];
     runAgentStub.fn = async () => ({ ok: true, output: `RULE: ${rules[n++]}` });
     try {
-      await harvestLessons(actor.id, { projectId: project.id, ticketTitle: "T1", status: "rejected", reviewFindings: "x" });
-      await harvestLessons(actor.id, { projectId: project.id, ticketTitle: "T2", status: "rejected", reviewFindings: "x" });
-      await harvestLessons(actor.id, { projectId: project.id, ticketTitle: "T3", status: "rejected", reviewFindings: "x" });
+      await harvestLessons(actor.id, { projectId: project.id, ticketTitle: "T1", status: "rejected", reviewer: "agy", reviewFindings: "x" });
+      await harvestLessons(actor.id, { projectId: project.id, ticketTitle: "T2", status: "rejected", reviewer: "agy", reviewFindings: "x" });
+      await harvestLessons(actor.id, { projectId: project.id, ticketTitle: "T3", status: "rejected", reviewer: "agy", reviewFindings: "x" });
 
       const result = await promoteCandidate(actor.id, project.id, 1, "- Second rule");
       expect(result.line).toBe("- Second rule");
@@ -305,7 +305,7 @@ describe("harvestLessons", () => {
     const project = await mkProject();
     runAgentStub.fn = async () => ({ ok: true, output: "RULE: Bad rule" });
     try {
-      await harvestLessons(actor.id, { projectId: project.id, ticketTitle: "T", status: "rejected", reviewFindings: "x" });
+      await harvestLessons(actor.id, { projectId: project.id, ticketTitle: "T", status: "rejected", reviewer: "agy", reviewFindings: "x" });
       const result = await rejectCandidate(actor.id, project.id, 0);
       expect(result.line).toBe("- Bad rule");
       expect(await getCandidates(project.id)).toEqual([]);
@@ -337,7 +337,7 @@ describe("harvestLessons", () => {
     const project = await mkProject();
     runAgentStub.fn = async () => ({ ok: true, output: "RULE: Only rule" });
     try {
-      await harvestLessons(actor.id, { projectId: project.id, ticketTitle: "T", status: "rejected", reviewFindings: "x" });
+      await harvestLessons(actor.id, { projectId: project.id, ticketTitle: "T", status: "rejected", reviewer: "agy", reviewFindings: "x" });
       await expect(promoteCandidate(actor.id, project.id, 5)).rejects.toThrow(NotFoundError);
       await expect(rejectCandidate(actor.id, project.id, -1)).rejects.toThrow(NotFoundError);
       await expect(promoteCandidate(actor.id, project.id, 0, "- Wrong rule")).rejects.toThrow(ConflictError);
@@ -447,7 +447,7 @@ describe("harvestLessons endpoint status", () => {
     const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
     const { actor } = await createActor({ name: uniq("lessons-actor"), kind: "human", role: "admin" });
     const project = await mkProject();
-    const ctx = { projectId: project.id, ticketTitle: "T", status: "rejected", reviewFindings: "Critical: missing export" };
+    const ctx = { projectId: project.id, ticketTitle: "T", status: "rejected", reviewer: "agy:gemini-4-hydrogen-low", reviewFindings: "Critical: missing export" };
 
     expect(await harvestLessons(actor.id, ctx)).toBeUndefined();
     expect(await harvestLessons(actor.id, ctx)).toBeUndefined();
@@ -466,7 +466,7 @@ describe("harvestLessons endpoint status", () => {
     vi.spyOn(console, "warn").mockImplementation(() => {});
     const { actor } = await createActor({ name: uniq("lessons-actor"), kind: "human", role: "admin" });
     const project = await mkProject();
-    const ctx = { projectId: project.id, ticketTitle: "T", status: "rejected", reviewFindings: "Critical: x" };
+    const ctx = { projectId: project.id, ticketTitle: "T", status: "rejected", reviewer: "agy", reviewFindings: "Critical: x" };
 
     runAgentStub.fn = async () => { throw new Error("spawn failed"); };
     expect(await harvestLessons(actor.id, ctx)).toBeUndefined();
@@ -480,10 +480,10 @@ describe("harvestLessons endpoint status", () => {
     });
 
     resetLessonsEndpointStatus();
-    await withSetting("forge.lessons.model", "unknown-model", async () => {
+    await withSetting("forge.lessons.agent", "agy", () => withSetting("forge.lessons.model", "unknown-model", async () => {
       expect(await harvestLessons(actor.id, ctx)).toBeUndefined();
       expect(getLessonsEndpointStatus().outcome).toBe("unreachable");
-    });
+    }));
   });
 
   it("returns trimmed lesson and sets outcome ok on success without warning", async () => {
@@ -493,7 +493,7 @@ describe("harvestLessons endpoint status", () => {
     const { actor } = await createActor({ name: uniq("lessons-actor"), kind: "human", role: "admin" });
     const project = await mkProject();
 
-    const res = await harvestLessons(actor.id, { projectId: project.id, ticketTitle: "T", status: "rejected", reviewFindings: "Critical: x" });
+    const res = await harvestLessons(actor.id, { projectId: project.id, ticketTitle: "T", status: "rejected", reviewer: "agy", reviewFindings: "Critical: x" });
     expect(res).toBe(uniqueLesson);
     expect(getLessonsEndpointStatus().outcome).toBe("ok");
     expect(warn).not.toHaveBeenCalledWith(expect.stringContaining("lesson writer agent"));
@@ -504,10 +504,28 @@ describe("harvestLessons endpoint status", () => {
     const { actor } = await createActor({ name: uniq("lessons-actor"), kind: "human", role: "admin" });
     const project = await mkProject();
 
-    const res = await harvestLessons(actor.id, { projectId: project.id, ticketTitle: "T", status: "rejected", reviewFindings: "Critical: x" });
+    const res = await harvestLessons(actor.id, { projectId: project.id, ticketTitle: "T", status: "rejected", reviewer: "agy", reviewFindings: "Critical: x" });
     expect(res).toBeUndefined();
     expect(getLessonsEndpointStatus().outcome).toBe("ok");
     expect(await getCandidates(project.id)).toEqual([]);
+  });
+
+  it("uses the lane that reviewed the run when no lane is set, and skips without one", async () => {
+    const seen: unknown[] = [];
+    runAgentStub.fn = async (agent, _prompt, _cwd, _onData, _onSpawn, _onAbort, model) => {
+      seen.push([agent.cmd[0], model]);
+      return { ok: true, output: "RULE: Review lane rule" };
+    };
+    vi.spyOn(console, "warn").mockImplementation(() => {});
+    const { actor } = await createActor({ name: uniq("lessons-actor"), kind: "human", role: "admin" });
+    const project = await mkProject();
+    const ctx = { projectId: project.id, ticketTitle: "T", status: "rejected", reviewFindings: "Critical: x" };
+
+    expect(await harvestLessons(actor.id, { ...ctx, reviewer: "other:custom-model" })).toBe("Review lane rule");
+    expect(seen).toEqual([["other", "custom-model"]]);
+    expect(await harvestLessons(actor.id, ctx)).toBeUndefined();
+    expect(seen).toHaveLength(1);
+    expect(getLessonsEndpointStatus().outcome).toBe("unreachable");
   });
 
   it("honours forge.lessons.agent and forge.lessons.model settings", async () => {
@@ -523,7 +541,7 @@ describe("harvestLessons endpoint status", () => {
 
     await withSetting("forge.lessons.agent", "other", async () => {
       await withSetting("forge.lessons.model", "custom-model", async () => {
-        const res = await harvestLessons(actor.id, { projectId: project.id, ticketTitle: "T", status: "rejected", reviewFindings: "Critical: x" });
+        const res = await harvestLessons(actor.id, { projectId: project.id, ticketTitle: "T", status: "rejected", reviewer: "agy", reviewFindings: "Critical: x" });
         expect(res).toBe("Custom setting rule");
       });
     });
@@ -549,7 +567,7 @@ describe("harvestLessons endpoint status", () => {
     const res = await harvestLessons(actor.id, {
       projectId: project.id,
       ticketTitle: "My Ticket",
-      status: "rejected",
+      status: "rejected", reviewer: "agy",
       reviewFindings: findings3500,
       checkOutput: checks2000,
       changedFiles: ["src/a.ts", "src/b.ts"],
@@ -575,7 +593,7 @@ describe("harvestLessons endpoint status", () => {
     await harvestLessons(actor.id, {
       projectId: project.id,
       ticketTitle: "T2",
-      status: "rejected",
+      status: "rejected", reviewer: "agy",
       reviewFindings: findings5000,
     });
     expect(capturedPrompt).not.toContain("TAIL_CUT_OFF");

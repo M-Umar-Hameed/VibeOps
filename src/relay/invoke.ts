@@ -3,8 +3,9 @@ import { randomUUID } from "node:crypto";
 import { writeFile, unlink, rm } from "node:fs/promises";
 import { existsSync, mkdirSync, openSync, readSync, fstatSync, closeSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join, dirname } from "node:path";
+import { delimiter, join, dirname } from "node:path";
 import type { RelayAgent, PromptDelivery } from "./config.js";
+import { endsCollector, keepEnds } from "./output.js";
 import { pidAlive } from "../db/lifecycle.js";
 import { winCommand } from "./win-bin.js";
 import { workRoleRefusal } from "./doctor.js";
@@ -248,7 +249,7 @@ async function runAgentInner(
     VIBEOPS_TEST_EMBEDDED: childEnv?.VIBEOPS_TEST_EMBEDDED ?? process.env.VIBEOPS_TEST_EMBEDDED ?? "1",
     // Only the lane's own env may point a worker at a real home, database or port; the server's must never leak in.
     VIBEOPS_HOME: (agent.env?.VIBEOPS_HOME ? childEnv?.VIBEOPS_HOME : undefined) ?? workerTestHome,
-    VIBEOPS_GUARD_HOME: guarded.dir,
+    VIBEOPS_GUARD_HOME: guarded.dirs.join(delimiter),
     VIBEOPS_GUARD_PORT: guarded.port,
   };
   if (!agent.env?.DATABASE_URL) delete childEnv.DATABASE_URL;
@@ -312,7 +313,8 @@ async function runAgentInner(
         child.stdin?.write(prompt);
         child.stdin?.end();
       }
-      let output = "";
+      // exact: the usage JSON must arrive whole to be parsed
+      const output = endsCollector(exact ? OUTPUT_CAP * 4 : OUTPUT_CAP);
       let settled = false;
       let timedOut = false;
       let exitTimer: NodeJS.Timeout | undefined;
@@ -322,7 +324,7 @@ async function runAgentInner(
       let stderrRaw = "";
 
       const push = (s: string) => {
-        if (output.length < (exact ? OUTPUT_CAP * 4 : OUTPUT_CAP)) output += s;
+        output.push(s);
         if (!exact) onData?.(s);
       };
 
@@ -390,16 +392,17 @@ async function runAgentInner(
         if (pollTimer) clearInterval(pollTimer);
         drainTail();
         // ponytail: fd mode merges stderr into the log, so the log tail stands in for stderr.
-        const stderrTail = outFd !== undefined ? output.slice(-2000) : stderrRaw;
+        const stderrTail = outFd !== undefined ? output.text.slice(-2000) : stderrRaw;
         const exitInfo = { exitCode: child.exitCode, signal: child.signalCode, ...(stderrTail && { stderrTail }), ...(timedOut && { timedOut: true }) };
         if (exact) {
           // ponytail: the raw run log file keeps the JSON; only the parsed text reaches onData and output
-          const parsed = parseUsageJson(output);
-          onData?.(parsed ? parsed.text : output);
-          resolve({ ok, output: (parsed ? parsed.text : output).slice(0, OUTPUT_CAP), ...(parsed && { usage: parsed.usage }), ...exitInfo });
+          const parsed = parseUsageJson(output.text);
+          const text = parsed ? parsed.text : output.text;
+          onData?.(text);
+          resolve({ ok, output: keepEnds(text, OUTPUT_CAP), ...(parsed && { usage: parsed.usage }), ...exitInfo });
           return;
         }
-        resolve({ ok, output: output.slice(0, OUTPUT_CAP), ...exitInfo });
+        resolve({ ok, output: output.text, ...exitInfo });
       };
       child.on("close", (code) => finish(code === 0));
       // A spawn failure (binary renamed or missing) used to settle with an empty

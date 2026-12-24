@@ -1,5 +1,5 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
-import { mkdtempSync, writeFileSync, existsSync, rmSync } from "node:fs";
+import { copyFileSync, mkdtempSync, writeFileSync, existsSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -10,6 +10,7 @@ import { diskSpaceReader } from "../src/forge/sandbox.js";
 import { createActor } from "../src/services/actors.js";
 import { createProject } from "../src/services/projects.js";
 import { createTicket } from "../src/services/tickets.js";
+import { onClaudeLogin } from "../src/relay/accounts.js";
 import { setMemoryExtractor } from "../src/services/memory-capture.js";
 import { db } from "../src/db/client.js";
 import { notes } from "../src/db/schema.js";
@@ -126,9 +127,39 @@ describe("forge memory capture", () => {
     expect(await autoNotesFor(marker, ticket.projectId!)).toHaveLength(0);
   });
 
+  it("only a lane on the owner's Claude login counts as one", () => {
+    const lane = (cmd: string[], more: object = {}) => onClaudeLogin({ cmd, ...more });
+    expect(lane(["claude", "-p"])).toBe(true);
+    expect(lane([], { type: "sdk" })).toBe(true);
+    expect(lane(["agy"])).toBe(false);
+    expect(lane([], { type: "http" })).toBe(false);
+    expect(lane(["claude"], { local: true })).toBe(false);
+    expect(lane(["claude"], { env: { ANTHROPIC_BASE_URL: "http://x" } })).toBe(false);
+    expect(lane([], { type: "sdk", env: { ANTHROPIC_API_KEY: "k" } })).toBe(false);
+  });
+
+  it("the report of a Claude lane may go to the Claude account", async () => {
+    const spy = spyExtractor(uniq("claude"));
+    setMemoryExtractor(spy);
+    const { actorId, ticket } = await seedTicket("Claude capture");
+    setScript("plan,work,review-pass");
+    // A program named claude that is really node running the fake agent.
+    const claude = join(counterDir, process.platform === "win32" ? "claude.exe" : "claude");
+    copyFileSync(process.execPath, claude);
+    const config = relayConfig();
+    config.agents.work = { cmd: [claude, FAKE_AGENT, "{prompt}"], roles: ["work"] };
+
+    const { runId } = await startPipeline(actorId, config, {
+      ticketId: ticket.id, planAgent: "fake", workAgent: "work", reviewAgent: "fake",
+    });
+    await awaitRun(runId);
+    await vi.waitFor(() => expect(spy).toHaveBeenCalledWith(expect.any(String), true), { timeout: 20_000 });
+  });
+
   it("a passed run saves its decisions", async () => {
     const marker = uniq("pass");
-    setMemoryExtractor(spyExtractor(marker));
+    const spy = spyExtractor(marker);
+    setMemoryExtractor(spy);
     const { actorId, ticket } = await seedTicket("Passed capture");
     setScript("plan,work,review-pass");
 
@@ -144,6 +175,7 @@ describe("forge memory capture", () => {
       rows = await autoNotesFor(marker, ticket.projectId!);
     }
     expect(rows).toHaveLength(1);
+    expect(spy).toHaveBeenCalledWith(expect.any(String), false);
   });
 
   it("replay projects save nothing", async () => {

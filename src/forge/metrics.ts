@@ -13,7 +13,7 @@
  * - `promoted`: distinct tickets with a `"forge: promoted"` comment that week.
  * - Only weeks with any activity are emitted, sorted ascending by week. Empty project returns `[]`.
  */
-import { and, asc, desc, eq, gte, inArray, isNotNull, ne } from "drizzle-orm";
+import { and, asc, desc, eq, gte, inArray, isNotNull, like, ne } from "drizzle-orm";
 import { db } from "../db/client.js";
 import { actors, comments, forgeRuns, tickets } from "../db/schema.js";
 import { parseVerdict } from "../relay/prompts.js";
@@ -63,7 +63,7 @@ export async function forgeMetrics(opts: {
     .where(and(...runWhere));
 
   const promoWhere = [
-    eq(comments.body, "forge: promoted"),
+    like(comments.body, "forge: promoted%"),
     eq(comments.kind, "comment"),
     gte(comments.createdAt, since),
   ];

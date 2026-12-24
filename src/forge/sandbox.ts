@@ -313,10 +313,26 @@ export async function ensureSandbox(workdir: string, ticketId: string, frontendD
   }
   const branch = branchName(ticketId);
   const attach = await git(workdir, "worktree", "add", path, branch);
-  if (attach.code !== 0) await must(workdir, "worktree", "add", path, "-b", branch);
+  if (attach.code !== 0) {
+    await must(workdir, "worktree", "add", path, "-b", branch);
+    // Promote compares against this; `git branch -D` removes the section.
+    const base = await currentBranch(workdir);
+    if (base) await git(workdir, "config", `branch.${branch}.vibeopsbase`, base);
+  }
   ignoreForgeDir(path);
   linkDeps(workdir, ticketId, frontendDeps, depsDirs);
   return path;
+}
+
+// null on a detached HEAD.
+export async function currentBranch(workdir: string): Promise<string | null> {
+  const { code, out } = await git(workdir, "symbolic-ref", "--short", "-q", "HEAD");
+  return code === 0 ? out.trim() : null;
+}
+
+export async function sandboxBaseBranch(workdir: string, ticketId: string): Promise<string | null> {
+  const { code, out } = await git(workdir, "config", "--get", `branch.${branchName(ticketId)}.vibeopsbase`);
+  return code === 0 ? out.trim() : null;
 }
 
 export type ViewStage = "plan" | "review" | "explain";
@@ -715,6 +731,12 @@ export async function pruneWorktreeRegistrations(workdir: string): Promise<numbe
 export async function listForgeBranches(workdir: string): Promise<string[]> {
   const { out } = await git(workdir, "for-each-ref", "--format=%(refname:short)", "refs/heads/forge/");
   return out.split("\n").map((l) => l.replace(/\r$/, "").trim()).filter(Boolean);
+}
+
+// False also when git cannot answer, so nothing is reopened on a guess.
+export async function branchTipUnmerged(workdir: string, branch: string): Promise<boolean> {
+  const { code, out } = await git(workdir, "for-each-ref", "--contains", branch, "--format=%(refname:short)", "refs/heads");
+  return code === 0 && out.split("\n").every((l) => !l.trim() || l.startsWith("forge/"));
 }
 
 // Delete a forge branch ONLY via the merged-safe path. `git branch -d` refuses

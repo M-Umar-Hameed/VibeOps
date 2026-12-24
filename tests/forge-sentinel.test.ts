@@ -1,8 +1,9 @@
 import { describe, it, expect } from "vitest";
 import { mkdtempSync, writeFileSync, readFileSync, rmSync, existsSync, mkdirSync } from "node:fs";
 import { execFileSync } from "node:child_process";
-import { devNull, tmpdir } from "node:os";
+import { devNull, homedir, tmpdir } from "node:os";
 import { join } from "node:path";
+import { relayConfigPath } from "../src/relay/bootstrap-config.js";
 import { resolveSensitivePaths, snapshotSensitive, detectAndRestore, snapshotGitControl, detectGitControlChange, repoUsesHooks, rememberHooksUse, hooksDisabledArgs } from "../src/forge/sentinel.js";
 
 describe("sentinel resolveSensitivePaths", () => {
@@ -30,6 +31,27 @@ describe("sentinel default sensitive paths", () => {
       if (prev === undefined) delete process.env.VIBEOPS_HOME;
       else process.env.VIBEOPS_HOME = prev;
       rmSync(home, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
+    }
+  });
+});
+
+describe("sentinel default sensitive paths with two homes", () => {
+  it("watches the relay.json in use and both .vibeops folders, without doubles", () => {
+    const prev = process.env.VIBEOPS_HOME;
+    const data = mkdtempSync(join(tmpdir(), "sentinel-data-"));
+    process.env.VIBEOPS_HOME = data;
+    try {
+      const defaults = resolveSensitivePaths(null);
+      for (const home of [data, homedir()]) {
+        expect(defaults).toContain(join(home, ".vibeops", "relay.json"));
+        expect(defaults).toContain(join(home, ".vibeops", "credentials.json"));
+      }
+      expect(defaults).toContain(relayConfigPath());
+      expect(new Set(defaults).size).toBe(defaults.length);
+    } finally {
+      if (prev === undefined) delete process.env.VIBEOPS_HOME;
+      else process.env.VIBEOPS_HOME = prev;
+      rmSync(data, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
     }
   });
 });

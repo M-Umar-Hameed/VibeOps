@@ -37,7 +37,7 @@ export function useForgeRun(
   const initRunStart = () => {
     setIsSubmitting(true); setRunError(""); setRunChunks([]); setOutputUnavailable(false);
     setRunStage(""); setRunStatus("running"); setRunStartedAt(Date.now()); setShowDetails(false);
-    nextOffsetRef.current = 0;
+    setSandboxActivity(null); nextOffsetRef.current = 0;
   };
 
   // Key the guard on the ticket AND its latest run identity, not the ticket alone.
@@ -75,6 +75,12 @@ export function useForgeRun(
       api.get(`/forge/runs/${latest.id}/output?after=0`)
         .then((res: any) => setRunChunks(res.chunk ? [res.chunk] : []))
         .catch(() => setOutputUnavailable(true));
+      // A kept sandbox still knows what the run changed; 404 means there is nothing to show.
+      const key = lastDerivedRunTicketRef.current;
+      const show = (act: SandboxActivityData | null) => { if (lastDerivedRunTicketRef.current === key) setSandboxActivity(act); };
+      api.get(`/forge/tickets/${selectedTicket.id}/sandbox/activity`)
+        .then((act) => show(act as SandboxActivityData))
+        .catch(() => show(null));
     } else {
       setActiveRunId(null); setIsSubmitting(false); setRunChunks([]); setRunStage(""); setRunStatus("");
     }

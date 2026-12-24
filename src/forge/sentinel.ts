@@ -4,6 +4,7 @@ import { execFileSync, spawnSync } from "node:child_process";
 import { devNull, homedir } from "node:os";
 import { join, resolve } from "node:path";
 import { vibeopsHome } from "../runtime/home.js";
+import { relayConfigPath } from "../relay/bootstrap-config.js";
 
 export type Snapshot = { path: string; hash: string; bytes: Buffer };
 
@@ -13,19 +14,19 @@ export type Snapshot = { path: string; hash: string; bytes: Buffer };
 // a clean run as SANDBOX-ESCAPE. config.ts keeps them out of reach instead (a
 // configDir inside the workdir or the sandbox folder is refused).
 // Command-execution config that a later run's argv is read from. Cross-platform,
-// under ~/.vibeops (VIBEOPS_HOME-overridable for tests). snapshotSensitive()
+// under ~/.vibeops, in both homes: VIBEOPS_HOME moves the data but not relay.json. snapshotSensitive()
 // skips any that don't exist, so always-including is harmless on dev/CI.
 // server.mjs is the installed win32 payload from the original incident and stays
 // win32-only. All are best-effort snapshots, never a hard requirement.
 function defaultSensitivePaths(): string[] {
-  const paths = [
-    join(vibeopsHome(), ".vibeops", "relay.json"),
-    join(vibeopsHome(), ".vibeops", "credentials.json"),
-  ];
+  const paths = [relayConfigPath()];
+  for (const home of [vibeopsHome(), homedir()]) {
+    paths.push(join(home, ".vibeops", "relay.json"), join(home, ".vibeops", "credentials.json"));
+  }
   if (process.platform === "win32") {
     paths.push(join(homedir(), "AppData", "Local", "VibeOps", "resources", "server", "server.mjs"));
   }
-  return paths;
+  return [...new Set(paths)];
 }
 
 // forge.sensitivePaths (JSON string array of absolute paths) wins, incl. [] to

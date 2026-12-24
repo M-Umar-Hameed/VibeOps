@@ -8,7 +8,7 @@ import { applyEnvSettings } from "../services/settings.js";
 import { startWatcher, rescanProjectVaults } from "../ingest/watch.js";
 import { startSessionAutoSync } from "../ingest/sessions/auto-sync.js";
 import { reapStaleTickets } from "../services/reaper.js";
-import { markInterruptedRuns, reconcileMergedTickets, sweepStalledRunsWithConfig } from "../forge/runs.js";
+import { markInterruptedRuns, reconcileMergedTickets, reopenLostPromotes, sweepStalledRunsWithConfig } from "../forge/runs.js";
 import { restoreCouncilSessions } from "../council/runs.js";
 import { markInterruptedChats } from "../chat/store.js";
 import { configureExport } from "../services/export-debounce.js";
@@ -108,6 +108,8 @@ async function bootNormally() {
     if (ticketIds.length) console.log(`forge: marked ${ticketIds.length} interrupted run(s) — resume is a manual action`);
     const healed = await reconcileMergedTickets();
     if (healed.length) console.log(`forge: reconciled ${healed.length} already-merged ticket(s) to closed`);
+    const reopened = await reopenLostPromotes();
+    if (reopened.length) console.log(`forge: reopened ${reopened.length} ticket(s) whose promote never merged`);
   }
   void handleInterruptedRuns().catch(() => {});
 
@@ -171,6 +173,9 @@ async function bootNormally() {
   // reap it when the sidecar exits, so it is closed before the DB is, chained
   // ahead of the logical export rather than replacing it.
   const beforeClose = async () => {
+    // A running promote has closed its ticket already; let its merge land.
+    const { promotesIdle } = await import("./forge-routes.js");
+    await Promise.race([promotesIdle(), new Promise((r) => setTimeout(r, 15_000).unref())]);
     (await import("../chat/turns.js")).stopAllTurns();
     oldServer?.close();
     (oldServer as import("node:http").Server | undefined)?.closeAllConnections();

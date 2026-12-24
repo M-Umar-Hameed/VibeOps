@@ -397,10 +397,19 @@ describe("SDK file tools", () => {
     expect(fileToolRefusal(folder, "Read", { file_path: "~/.ssh/id" })).not.toBeNull();
     expect(fileToolRefusal(folder, "Glob", { pattern: "../**" })).not.toBeNull();
     expect(fileToolRefusal(folder, "Write", { file_path: join(folder, "a") })).not.toBeNull();
-    const home = dirname(guard().dir);
-    mkdirSync(guard().dir, { recursive: true });
-    expect(fileToolRefusal(home, "Read", { file_path: join(guard().dir, "relay.json") })).not.toBeNull();
-    expect(fileToolRefusal(home, "Grep", { pattern: "key" })).not.toBeNull();
+    const own = process.env.VIBEOPS_HOME;
+    process.env.VIBEOPS_HOME = mkdtempSync(join(tmpdir(), "chat-data-"));
+    try {
+      expect(guard().dirs).toHaveLength(2);
+      for (const dir of guard().dirs) {
+        const home = dirname(dir);
+        mkdirSync(dir, { recursive: true });
+        expect(fileToolRefusal(home, "Read", { file_path: join(dir, "relay.json") })).not.toBeNull();
+        expect(fileToolRefusal(home, "Grep", { pattern: "key" })).not.toBeNull();
+      }
+    } finally {
+      process.env.VIBEOPS_HOME = own;
+    }
   });
 });
 

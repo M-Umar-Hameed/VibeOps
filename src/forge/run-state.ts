@@ -214,6 +214,7 @@ async function harvestRunLessons(run: Run, status: Status): Promise<void> {
     reviewFindings: reviewBody,
     checkOutput,
     changedFiles,
+    reviewer: run.agents.review,
   });
 }
 

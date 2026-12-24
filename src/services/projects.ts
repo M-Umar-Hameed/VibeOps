@@ -89,15 +89,20 @@ export async function projectExists(projectId: string): Promise<boolean> {
   return !!p;
 }
 
-// Resolution for forge: the project's repoPath if set and still exists on disk, else null
-// (caller falls back to config.workdir).
+// Resolution for forge: the project's repoPath, or null when none is set (caller falls back to
+// config.workdir). A folder that is set but missing is an error: the work must not land elsewhere.
 export async function projectWorkdir(projectId: string): Promise<string | null> {
   const [p] = await db.select().from(projects).where(eq(projects.id, projectId));
   if (!p?.repoPath) return null;
+  if (!isFolder(p.repoPath)) throw new ConflictError(`the folder of project "${p.name}" is missing: ${p.repoPath}`);
+  return p.repoPath;
+}
+
+function isFolder(path: string): boolean {
   try {
-    return existsSync(p.repoPath) ? p.repoPath : null;
+    return statSync(path).isDirectory();
   } catch {
-    return null;
+    return false;
   }
 }
 

@@ -9,7 +9,7 @@ import { pipelineStartWarnings, pipelineStartBlockingError } from "../relay/doct
 import { parseVerdict } from "../relay/prompts.js";
 import { killTree, killPidTree } from "../relay/invoke.js";
 import { availableAccount } from "../relay/accounts.js";
-import { hasCommitsToPromote, discardSandbox, listSandboxTicketIds, sandboxSizeBytes, isLiveWorktree, deleteOrphanIfLinkFree, pruneWorktreeRegistrations, listForgeBranches, deleteMergedBranch, viewsRoot, sandboxExists, checkSandboxDisk, diskFullMessage, DiskFullError } from "./sandbox.js";
+import { hasCommitsToPromote, discardSandbox, listSandboxTicketIds, sandboxSizeBytes, isLiveWorktree, deleteOrphanIfLinkFree, pruneWorktreeRegistrations, listForgeBranches, branchTipUnmerged, deleteMergedBranch, viewsRoot, sandboxExists, checkSandboxDisk, diskFullMessage, DiskFullError } from "./sandbox.js";
 import { pickAgents, escalate, pairsForRole, resolveStrategy, type Pick, type RoutingStrategy } from "./router.js";
 import { updateTicket } from "../services/tickets.js";
 import { addComment, listComments } from "../services/comments.js";
@@ -23,7 +23,7 @@ import { ConflictError, errorReason } from "../services/errors.js";
 import { listActors } from "../services/actors.js";
 import { and, desc, eq, inArray, isNotNull } from "drizzle-orm";
 import { db } from "../db/client.js";
-import { forgeRuns, tickets } from "../db/schema.js";
+import { forgeRuns, projects, tickets } from "../db/schema.js";
 import { type Run, type Stage, type Status, type Effort, runs, append, activeRuns, setCause, settle, bounce, persistRun, trim } from "./run-state.js";
 import { getAgent, composite, parsePair, checkBudget } from "./run-agents.js";
 import { BASE_CONFLICT } from "./review-stage.js";
@@ -123,7 +123,9 @@ export async function cleanupMergedSandboxes(config: RelayConfig): Promise<Sandb
     let ticket;
     try { ticket = await getTicket(ticketId); } catch { orphans.push(ticketId); continue; } // live worktree, ticket row lost
     if (ticket.status !== "closed") continue;
-    const workdir = await resolveWorkdir(ticket.projectId, config);
+    // A project that cannot be resolved (missing folder) keeps its sandbox.
+    const workdir = await resolveWorkdir(ticket.projectId, config).catch(() => null);
+    if (workdir === null) continue;
     workdirs.add(workdir);
     if (await hasCommitsToPromote(workdir, ticketId)) continue; // unmerged work -> keep
     const bytes = await sandboxSizeBytes(ticketId);
@@ -388,7 +390,7 @@ export async function startPipeline(
     }
   }
 
-  if (await projectWorkdir(ticket.projectId)) {
+  if (await projectWorkdir(ticket.projectId).catch(() => null)) {
     if (!(await repoIndexed(ticket.projectId))) {
       indexRepoDocs(ticket.projectId)
         .catch((e) => console.warn(`repo index failed: ${errorReason(e)}`)); // non-blocking
@@ -529,6 +531,34 @@ export async function reconcileMergedTickets(): Promise<string[]> {
     }
   }
   return closed;
+}
+
+const LOST_PROMOTE_COMMENT = "forge: the server ended during the promote, the code is not in any branch yet. Promote again.";
+
+// Boot-time heal for the other half: promote closes the ticket before it merges, so a
+// server that ends between the two leaves a closed ticket whose code is in no branch.
+export async function reopenLostPromotes(): Promise<string[]> {
+  const admin = (await listActors()).find((a) => a.role === "admin");
+  if (!admin) return [];
+  const config = loadRelayConfig(process.env.VIBEOPS_RELAY_CONFIG);
+  const repos = await db.select({ repoPath: projects.repoPath }).from(projects).where(isNotNull(projects.repoPath));
+  const reopened: string[] = [];
+  for (const dir of new Set([config.workdir, ...repos.map((r) => r.repoPath!)])) {
+    for (const branch of await listForgeBranches(dir).catch(() => [])) {
+      try {
+        const ticket = await getTicket(branch.slice("forge/".length));
+        if (ticket.status !== "closed") continue;
+        const last = (await listComments(ticket.id)).filter((c) => c.body.startsWith("forge: promote")).at(-1);
+        if (!last?.body.startsWith("forge: promoted") || !(await branchTipUnmerged(dir, branch))) continue;
+        await addComment(admin.id, ticket.id, LOST_PROMOTE_COMMENT, "comment");
+        await updateTicket(admin.id, ticket.id, ticket.version, { status: "review" });
+        reopened.push(ticket.id);
+      } catch {
+        // boot must never crash on one bad ticket
+      }
+    }
+  }
+  return reopened;
 }
 
 export type RecoveryItem = {

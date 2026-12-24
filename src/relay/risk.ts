@@ -1,5 +1,6 @@
 import { existsSync } from "node:fs";
-import { join } from "node:path";
+import { homedir } from "node:os";
+import { delimiter, join } from "node:path";
 import { vibeopsHome } from "../runtime/home.js";
 import { DEFAULT_PORT } from "../runtime/port.js";
 import { checkCommand, type Dialect, type LiftHit } from "./firewall.js";
@@ -12,13 +13,15 @@ type Rule = {
   globs: string[] | ((drives: readonly string[]) => string[]);
 };
 
-// The folder workers may not read and the port of the API beside it. A hook process gets both from invoke.ts.
+// The folders workers may not read and the port of the API beside them. A hook process gets both from invoke.ts.
+// Two folders: VIBEOPS_HOME moves the data, relay.json and attachments stay in the user's home.
 export function guard() {
-  const dir = process.env.VIBEOPS_GUARD_HOME || join(vibeopsHome(), ".vibeops");
+  const given = process.env.VIBEOPS_GUARD_HOME?.split(delimiter).filter(Boolean) ?? [];
+  const dirs = given.length ? given : [...new Set([join(vibeopsHome(), ".vibeops"), join(homedir(), ".vibeops")])];
   return {
-    dir,
+    dirs,
     port: process.env.VIBEOPS_GUARD_PORT || process.env.PORT || String(DEFAULT_PORT),
-    allow: [process.env.VIBEOPS_ATTACHMENTS_DIR || join(dir, "attachments")],
+    allow: process.env.VIBEOPS_ATTACHMENTS_DIR ? [process.env.VIBEOPS_ATTACHMENTS_DIR] : dirs.map((d) => join(d, "attachments")),
   };
 }
 

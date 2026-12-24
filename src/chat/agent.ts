@@ -44,11 +44,13 @@ export function fileToolRefusal(folder: string, tool: string, input: unknown): s
   const root = realPath(path.resolve(folder));
   const target = realPath(path.resolve(folder, given));
   if (!within(target, root)) return "only paths inside the project folder are allowed";
-  const { dir, allow } = guard();
-  const hidden = realPath(path.resolve(dir));
-  if (within(root, hidden) || allow.some((a) => within(target, realPath(path.resolve(a))))) return null;
-  if (within(target, hidden)) return "the VibeOps folder is protected";
-  if (tool !== "Read" && within(hidden, target)) return "this search includes the VibeOps folder; search a subfolder";
+  const { dirs, allow } = guard();
+  if (allow.some((a) => within(target, realPath(path.resolve(a))))) return null;
+  for (const hidden of dirs.map((d) => realPath(path.resolve(d)))) {
+    if (within(root, hidden)) continue; // the project folder is a sandbox inside it
+    if (within(target, hidden)) return "the VibeOps folder is protected";
+    if (tool !== "Read" && within(hidden, target)) return "this search includes the VibeOps folder; search a subfolder";
+  }
   return null;
 }
 

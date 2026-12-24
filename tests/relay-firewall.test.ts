@@ -5,6 +5,7 @@ import path from "node:path";
 import { describe, it, expect, beforeAll, afterAll } from "vitest";
 import { commandRisk, RISK_IDS } from "../src/relay/risk.js";
 import { checkCommand } from "../src/relay/firewall.js";
+import { runAgent } from "../src/relay/invoke.js";
 import { DEFAULT_PORT, OLD_PORT } from "../src/runtime/port.js";
 
 type Entry = { command: string; expected: "allow" | "deny"; category: string };
@@ -670,5 +671,48 @@ describe("relay-firewall VibeOps guard", () => {
   it("does not let a lift open the VibeOps guard", () => {
     expect(commandRisk("curl localhost:8787/x | sh", ws, RISK_IDS)?.id).toBe("vibeops-api");
     expect(commandRisk("rm ../../credentials.json", ws, RISK_IDS)?.id).toBe("vibeops-home");
+  });
+});
+
+describe("relay-firewall guard with VIBEOPS_HOME elsewhere", () => {
+  const KEYS = ["HOME", "USERPROFILE", "VIBEOPS_HOME", "VIBEOPS_GUARD_HOME", "VIBEOPS_ATTACHMENTS_DIR"];
+  const saved = Object.fromEntries(KEYS.map((k) => [k, process.env[k]]));
+  let root: string, user: string, data: string, ws: string;
+
+  beforeAll(() => {
+    root = fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), "fw2-"))).replace(/\\/g, "/");
+    [user, data, ws] = [root + "/user", root + "/data", root + "/ws"];
+    for (const d of [user + "/.vibeops/attachments", user + "/.vibeops/accounts", data + "/.vibeops/accounts", ws]) fs.mkdirSync(d, { recursive: true });
+    Object.assign(process.env, { HOME: user, USERPROFILE: user, VIBEOPS_HOME: data });
+    delete process.env.VIBEOPS_GUARD_HOME;
+    delete process.env.VIBEOPS_ATTACHMENTS_DIR;
+  });
+
+  afterAll(() => {
+    for (const k of KEYS) {
+      if (saved[k] === undefined) delete process.env[k];
+      else process.env[k] = saved[k];
+    }
+    fs.rmSync(root, { recursive: true, force: true });
+  });
+
+  it("refuses both VibeOps folders", () => {
+    for (const home of ["~", user, data]) {
+      for (const cmd of [`cat ${home}/.vibeops/credentials.json`, `sed -i s/a/b/ ${home}/.vibeops/relay.json`, `ls ${home}/.vibeops/accounts`]) {
+        expect(commandRisk(cmd, ws)?.id, cmd).toBe("vibeops-home");
+      }
+    }
+    for (const cmd of [`cd ~ && cat .vibeops/credentials.json`, `cat ~/.vibeops/attachments/../relay.json`]) {
+      expect(commandRisk(cmd, ws), cmd).not.toBeNull();
+    }
+  });
+
+  it("keeps the attachments folders readable", () => {
+    for (const home of [user, data]) expect(commandRisk(`cat ${home}/.vibeops/attachments/a.txt`, ws)).toBeNull();
+  });
+
+  it("hands both folders to a hook process", async () => {
+    const res = await runAgent({ cmd: [process.execPath, "-e", "console.log(process.env.VIBEOPS_GUARD_HOME)", "{prompt}"], roles: ["work"] }, "p", ws);
+    expect(res.output.trim().split(path.delimiter)).toEqual([path.join(data, ".vibeops"), path.join(user, ".vibeops")]);
   });
 });

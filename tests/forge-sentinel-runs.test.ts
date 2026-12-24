@@ -1,5 +1,5 @@
 import { describe, it, expect, beforeEach, afterEach } from "vitest";
-import { mkdtempSync, writeFileSync, readFileSync, rmSync } from "node:fs";
+import { mkdirSync, mkdtempSync, writeFileSync, readFileSync, rmSync } from "node:fs";
 import { randomUUID } from "node:crypto";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
@@ -139,6 +139,35 @@ describe("forge sandbox-escape sentinel (integration through runs.ts)", () => {
     });
 
     expect(readFileSync(relay, "utf-8")).toBe("GOOD RELAY CONFIG\n"); // reverted
+  });
+
+  it("with VIBEOPS_HOME elsewhere, a changed relay.json in the user's home is restored and fails the run", async () => {
+    const { actorId, ticket } = await seedTicket("sentinel relay.json in the user's home");
+    const keys = ["HOME", "USERPROFILE", "VIBEOPS_HOME", "VIBEOPS_RELAY_CONFIG"];
+    const saved = Object.fromEntries(keys.map((k) => [k, process.env[k]]));
+    const userHome = join(sensitiveDir, "user");
+    const relay = join(userHome, ".vibeops", "relay.json");
+    mkdirSync(join(userHome, ".vibeops"), { recursive: true });
+    writeFileSync(relay, "GOOD RELAY CONFIG\n");
+    Object.assign(process.env, { HOME: userHome, USERPROFILE: userHome, VIBEOPS_HOME: join(sensitiveDir, "data") });
+    delete process.env.VIBEOPS_RELAY_CONFIG;
+    try {
+      const { runId } = await startPipeline(actorId, config({
+        script: "plan,work,review-pass", counterFile: join(sensitiveDir, "ctr.txt"), writeAbs: relay,
+      }), {
+        ticketId: ticket.id, planAgent: "fake", workAgent: "fake", reviewAgent: "fake",
+      });
+      await awaitRun(runId);
+      const out = getRunOutput(runId, 0);
+      expect(out?.status).toBe("failed");
+      expect(out?.chunk).toContain("SANDBOX-ESCAPE");
+    } finally {
+      for (const k of keys) {
+        if (saved[k] === undefined) delete process.env[k];
+        else process.env[k] = saved[k];
+      }
+    }
+    expect(readFileSync(relay, "utf-8")).toBe("GOOD RELAY CONFIG\n");
   });
 
   it("a change made during review fails the run and blocks promote", async () => {

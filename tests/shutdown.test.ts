@@ -90,7 +90,7 @@ test("makeShutdown bounds a hung db close by the deadline and exits anyway", asy
   await p;
 
   expect(closeDb).toHaveBeenCalledTimes(1);
-  expect(exit).toHaveBeenCalledWith(1);
+  expect(exit).toHaveBeenCalledWith(76);
   expect(err).toHaveBeenCalledWith(expect.stringContaining("deadline"));
 
   vi.useRealTimers();
@@ -118,8 +118,8 @@ function waitExit(child: ChildProcess): Promise<number | null> {
   return new Promise((resolve) => child.on("exit", (c) => resolve(c)));
 }
 
-test("stdin EOF triggers a clean shutdown: exit 0, reopens cleanly",
-  { timeout: 60_000 }, async () => {
+test.each(["", "session end"])("stdin EOF after %j triggers a clean shutdown: exit 0, reopens cleanly",
+  { timeout: 60_000 }, async (last) => {
   const dir = mkdtempSync(join(tmpdir(), "vibeops-sd-"));
   const script = fileURLToPath(new URL("./helpers/embedded-shutdown-child.mts", import.meta.url));
   const child = spawn(process.execPath, ["--import", "tsx", script, dir], {
@@ -127,11 +127,14 @@ test("stdin EOF triggers a clean shutdown: exit 0, reopens cleanly",
     env: { ...process.env }
   });
   await waitReady(child);
+  let out = "";
+  child.stdout!.on("data", (b) => { out += b; });
   // Cluster is running - verify a PGlite data dir was created (proves it started)
   const files = readdirSync(dir);
   expect(files.length).toBeGreaterThan(0);
-  child.stdin!.end();                                          // EOF -> graceful
+  child.stdin!.end(last);                                      // EOF -> graceful
   const code = await waitExit(child);
+  expect(out).toContain(`shutting down (${last || "stdin-eof"})`);
   // Exit 0 proves the shutdown handler ran and completed (it calls process.exit(0))
   expect(code).toBe(0);
   // Windows PGlite does NOT remove postmaster.pid on close — verified empirically.
@@ -209,6 +212,25 @@ test("makeShutdown drops a long-lived connection so closeDb and exit are reached
   exit.mockRestore();
 });
 
+test("at the end of a Windows session there is no export and no waiting for connections", { timeout: 10_000 }, async () => {
+  const exit = vi.spyOn(process, "exit").mockImplementation((() => undefined) as never);
+  const server = http.createServer(() => {}); // never answers
+  await new Promise<void>((r) => server.listen(0, "127.0.0.1", () => r()));
+  const req = http.get({ host: "127.0.0.1", port: (server.address() as AddressInfo).port });
+  req.on("error", () => {});
+  await new Promise<void>((r) => server.once("request", () => r()));
+  const closeDb = vi.fn(async () => {}), beforeClose = vi.fn(async () => {});
+
+  const started = Date.now();
+  await makeShutdown(server as never, closeDb, beforeClose)("session end");
+
+  expect(Date.now() - started).toBeLessThan(1000);
+  expect(beforeClose).not.toHaveBeenCalled();
+  expect(closeDb).toHaveBeenCalledTimes(1);
+  expect(exit).toHaveBeenCalledWith(0);
+  exit.mockRestore();
+});
+
 test("makeShutdown bounds a server close that never calls back and still checkpoints", async () => {
   vi.useFakeTimers();
   const exit = vi.spyOn(process, "exit").mockImplementation((() => undefined) as never);
@@ -274,4 +296,15 @@ test("a pre-close export that fails after its deadline is absorbed", async () =>
   vi.useRealTimers();
   exit.mockRestore();
   err.mockRestore();
+});
+
+test("a requested restart exits 75, also when the db close fails", async () => {
+  const exit = vi.spyOn(process, "exit").mockImplementation((() => undefined) as never);
+  vi.spyOn(console, "error").mockImplementation(() => {});
+  for (const closeDb of [async () => {}, async () => { throw new Error("x"); }]) {
+    exit.mockClear();
+    await makeShutdown({ close: (cb: () => void) => cb() } as never, closeDb)("http shutdown", true);
+    expect(exit).toHaveBeenCalledWith(75);
+  }
+  vi.restoreAllMocks();
 });

@@ -1,4 +1,4 @@
-// E2E: the extension against the LIVE sidecar on 127.0.0.1:8787, in real Chrome.
+// E2E: the extension against the LIVE sidecar on 127.0.0.1:41787, in real Chrome.
 // Proves the three things jsdom cannot: the options page links through the real
 // UI, a batch round-trips through a real service worker, and the 30s heartbeat
 // alarm is actually scheduled in the browser. Run: npm run e2e:extension
@@ -12,7 +12,7 @@ import { join, resolve } from "node:path";
 import { createServer } from "node:http";
 import { benchPage } from "./bench-pages.mjs";
 
-const API = "http://127.0.0.1:8787";
+const API = "http://127.0.0.1:41787";
 const { apiKey } = JSON.parse(readFileSync(join(process.env.USERPROFILE || process.env.HOME, ".vibeops/credentials.json"), "utf8"));
 const extPath = resolve(import.meta.dirname, "../extension");
 const H = { Authorization: `Bearer ${apiKey}`, "Content-Type": "application/json" };
@@ -20,7 +20,7 @@ const BENCH = process.argv.includes("--bench");
 const BENCH_ITERATIONS = 20;
 
 const health = await fetch(`${API}/browser/instances`, { headers: H }).catch(() => null);
-if (!health?.ok) { console.error("sidecar not answering on :8787 - start it first"); process.exit(2); }
+if (!health?.ok) { console.error("sidecar not answering on :41787 - start it first"); process.exit(2); }
 
 const ctx = await chromium.launchPersistentContext(mkdtempSync(join(tmpdir(), "vibeops-e2e-")), {
   headless: false,

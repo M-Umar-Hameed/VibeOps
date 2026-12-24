@@ -344,7 +344,7 @@ export function Sidebar({ setIsOpen = (_v: boolean) => {} }) {
           type="button"
           onClick={async () => {
             if (!confirm("Restart VibeOps server? Active Forge runs will be interrupted.")) return;
-            try { await api.post("/system/shutdown"); } catch {}
+            try { await api.post("/system/shutdown", { restart: true }); } catch {}
           }}
           className="w-full flex items-center gap-2 px-2 py-2 text-sm text-on-surface-variant hover:text-error hover:bg-error/10 rounded transition-all"
         >

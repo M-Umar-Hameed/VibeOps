@@ -7,7 +7,7 @@ Self-hosted ticketing engine + knowledge/RAG layer + desktop client, reachable o
 | Component | Path | Run with | Purpose |
 |---|---|---|---|
 | Postgres 16 + pgvector | `docker-compose.yml` | `npm run db:up` | All ticket state, audit trail, and the pgvector knowledge index. Host port **5433**. |
-| REST API | `src/api/` | `npm run dev` | Hono server on **:8787**. Bearer-auth. The service layer all writes route through. |
+| REST API | `src/api/` | `npm run dev` | Hono server on **:41787**. Bearer-auth. The service layer all writes route through. |
 | MCP server | `src/mcp/` | `npm run mcp` | Same service layer as tools for AI agents (Claude Code/Cowork, Gemini, Codex, Cursor). stdio. |
 | Ingest watcher | `src/ingest/` | `npm run ingest:watch` | chokidar watcher: indexes vault `.md` + `.pdf` into pgvector. |
 | Sync CLI | `src/sync/` | `npm run sync:github` | Poll-based inbound sync: GitHub Issues → audited tickets. |
@@ -53,7 +53,7 @@ Graphify is not a server dependency — install it in your AI assistant (Claude 
 | Var | Component | Required | Default / example |
 |---|---|---|---|
 | `DATABASE_URL` | all server | no (fallback) | `postgres://tickets:tickets@localhost:5433/tickets` |
-| `PORT` | API server | no | `8787` |
+| `PORT` | API server | no | `41787` |
 | `EMBED_PROVIDER` | knowledge/ingest | for real embeddings | `voyage` \| `fake`. `fake` = no key, deterministic |
 | `EMBED_MODEL` | knowledge/ingest | no | `voyage-3` (1024-dim) |
 | `VOYAGE_API_KEY` | knowledge/ingest | if `EMBED_PROVIDER=voyage` | — |
@@ -81,7 +81,7 @@ npm run db:push          # create schema
 npm run db:vector:index  # create the hnsw vector index
 
 # 2. run the API (fake embedder = no key needed)
-EMBED_PROVIDER=fake npm run dev      # :8787
+EMBED_PROVIDER=fake npm run dev      # :41787
 
 # 3. bootstrap an actor + project (one-off) to get an API key
 #    (create via the actors/projects services, e.g. a tsx script calling createActor + createProject)
@@ -90,7 +90,7 @@ EMBED_PROVIDER=fake npm run dev      # :8787
 cd app && npm install
 export PATH="$HOME/.cargo/bin:$PATH"   # cargo must be on PATH
 npm run tauri:dev                       # compiles Rust (~2 min first time), opens the window
-#    In the app's Settings: server URL http://localhost:8787 + the API key
+#    In the app's Settings: server URL http://localhost:41787 + the API key
 
 # 5. optional: vault ingestion (needs Java for PDFs)
 VAULT_PATH=/path/to/vault EMBED_PROVIDER=fake npm run ingest:watch
@@ -102,7 +102,7 @@ GITHUB_TOKEN=... SYNC_GITHUB_REPO=owner/repo SYNC_GITHUB_PROJECT=<uuid> npm run 
 ## Ports
 
 - **5433** — Postgres (host; container maps to 5432, remapped because 5432 is often taken)
-- **8787** — REST API
+- **41787** — REST API
 
 ## Data model (tables)
 

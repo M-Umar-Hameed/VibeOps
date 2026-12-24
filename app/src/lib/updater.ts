@@ -15,7 +15,7 @@ export async function checkForUpdate(): Promise<void> {
     );
     if (!ok) return;
     // Cleanly stop the sidecar first: it checkpoints the embedded DB and releases
-    // the node.exe lock so the NSIS installer overwrites it without a force-kill
+    // the vibeops-server.exe lock so the NSIS installer overwrites it without a force-kill
     // (which corrupts the DB) or a file-in-use error. Best-effort — a browser/dev
     // build with no reachable sidecar just falls through to the installer.
     await stopSidecar();
@@ -31,7 +31,7 @@ async function stopSidecar(): Promise<void> {
   try {
     const { apiFetch } = await import("../api/client.js");
     await apiFetch("/system/shutdown", { method: "POST" });
-    // Wait for the port to free so the installer never races a live node.exe.
+    // Wait for the port to free so the installer never races a live vibeops-server.exe.
     // Bounded (~10s) so a wedged server can't block the update forever.
     for (let i = 0; i < 40; i++) {
       try { await apiFetch("/system/metrics"); }

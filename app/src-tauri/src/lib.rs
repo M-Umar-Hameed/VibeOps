@@ -11,9 +11,13 @@ use tauri::path::BaseDirectory;
 use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
 use tauri::Manager;
 use tauri_plugin_autostart::ManagerExt;
+use tauri_plugin_dialog::DialogExt;
 use tauri_plugin_window_state::StateFlags;
 
 struct Sidecar(Mutex<Option<Child>>);
+
+/// Same as DEFAULT_PORT in src/runtime/port.ts.
+const DEFAULT_PORT: &str = "41787";
 
 /// How long app exit waits for the sidecar to export, close the database and exit
 /// before the hard kill. Must stay above the sum of the deadlines in
@@ -54,6 +58,149 @@ pub fn log_line(path: &Path, msg: &str) {
 fn app_sidecar_log_path(app: &tauri::AppHandle) -> Option<PathBuf> {
     let home = app.path().home_dir().ok()?;
     Some(sidecar_log_path(std::env::var_os("VIBEOPS_HOME"), home))
+}
+
+#[derive(Debug, PartialEq)]
+pub enum AfterExit { Restart, Stay, GiveUp }
+
+/// Exit codes of src/api/shutdown.ts: "Restart server", and a requested stop that could not close the database.
+const EXIT_RESTART: i32 = 75;
+const EXIT_UNCLEAN_STOP: i32 = 76;
+
+/// Longer after a restart: after a crash of the window the old server holds the database for up to 30s.
+pub fn watch_delay(recent: usize) -> Duration {
+    Duration::from_secs(if recent == 0 { 2 } else { 15 })
+}
+
+/// The server process has ended while the window program goes on. `recent`: restarts in the last ten minutes.
+pub fn after_exit(code: Option<i32>, recent: usize) -> AfterExit {
+    match code {
+        Some(0) => AfterExit::Stay,           // it was asked to stop: updater or installation script
+        Some(0x4001_0004) => AfterExit::Stay, // Windows shuts down
+        Some(EXIT_UNCLEAN_STOP) => AfterExit::Stay,
+        Some(EXIT_RESTART) => AfterExit::Restart,
+        _ if recent >= 3 => AfterExit::GiveUp,
+        _ => AfterExit::Restart,
+    }
+}
+
+/// Windows ends the programs of a session in the order of their level, high first, and waits for each. The server has the
+/// default 0x280: with a higher one this program closes it before Windows ends it.
+#[cfg(windows)]
+fn end_before_the_server() {
+    #[link(name = "kernel32")]
+    extern "system" {
+        fn SetProcessShutdownParameters(level: u32, flags: u32) -> i32;
+    }
+    unsafe { SetProcessShutdownParameters(0x3ff, 0) };
+}
+
+fn start_sidecar(app: &tauri::AppHandle) -> Option<Child> {
+    let port = std::env::var("PORT").unwrap_or_else(|_| DEFAULT_PORT.to_string());
+    if port_in_use(port.parse().unwrap_or_else(|_| DEFAULT_PORT.parse().unwrap())) {
+        return None; // dev server / other instance already serving
+    }
+    let resources = app.path().resolve("resources", BaseDirectory::Resource).ok()?;
+    // macOS fell into the linux-x64 branch, so a mac bundle looked for a Linux
+    // binary and always took the "sidecar resources missing" path. Runners are
+    // Apple Silicon; an Intel bundle would need darwin-x64 fetched and matched
+    // here too.
+    let node = if cfg!(windows) {
+        resources.join("node").join("win-x64").join("vibeops-server.exe")
+    } else if cfg!(target_os = "macos") {
+        resources.join("node").join("darwin-arm64").join("vibeops-server")
+    } else {
+        resources.join("node").join("linux-x64").join("vibeops-server")
+    };
+    let server = resources.join("server").join("server.mjs");
+    let migrations = resources.join("server").join("drizzle");
+    if !node.exists() || !server.exists() {
+        eprintln!("sidecar resources missing; app will use Settings fallback");
+        return None;
+    }
+    let log_path = app_sidecar_log_path(app);
+    let log_file = log_path.as_deref().and_then(|p| match open_sidecar_log(p, SIDECAR_LOG_CAP) {
+        Ok(f) => Some(f),
+        Err(e) => { eprintln!("sidecar log open failed: {e}"); None }
+    });
+    let mut cmd = Command::new(&node);
+    // V8 sizes its default old-space from total RAM, which on a 16 GB box is
+    // multiple GB of headroom the sidecar never needs - and headroom it will
+    // happily commit under load. Cap it; PGlite's WASM heap and the ONNX
+    // runtime live outside this budget, so it only bounds JS objects.
+    // Raise VIBEOPS_NODE_MAX_OLD_SPACE if a large ingest ever needs more.
+    let max_old_space =
+        std::env::var("VIBEOPS_NODE_MAX_OLD_SPACE").unwrap_or_else(|_| "1024".to_string());
+    cmd.arg(format!("--max-old-space-size={max_old_space}"))
+        .arg(&server)
+        .stdin(Stdio::piped())
+        .env_remove("DATABASE_URL")
+        .env("PORT", &port)
+        .env("VIBEOPS_MIGRATIONS_DIR", &migrations);
+    match log_file.as_ref().map(|f| (f.try_clone(), f.try_clone())) {
+        Some((Ok(out), Ok(err))) => { cmd.stdout(out).stderr(err); }
+        _ => { cmd.stdout(Stdio::null()).stderr(Stdio::null()); }
+    }
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        const CREATE_NO_WINDOW: u32 = 0x08000000;
+        cmd.creation_flags(CREATE_NO_WINDOW);
+    }
+    if let Some(p) = &log_path { log_line(p, &format!("sidecar start: {} {}", node.display(), server.display())); }
+    match cmd.spawn() {
+        Ok(child) => Some(child),
+        Err(e) => {
+            if let Some(p) = &log_path { log_line(p, &format!("sidecar spawn failed: {e}")); }
+            eprintln!("sidecar spawn failed: {e}");
+            None
+        }
+    }
+}
+
+fn watch_sidecar(app: tauri::AppHandle) {
+    std::thread::spawn(move || {
+        let mut restarts: Vec<Instant> = Vec::new();
+        loop {
+            std::thread::sleep(watch_delay(restarts.len()));
+            let state = app.state::<Sidecar>();
+            let mut slot = state.0.lock().unwrap();
+            // Empty: the exit handler took the child, or none was started.
+            let Some(child) = slot.as_mut() else { return };
+            let Ok(Some(status)) = child.try_wait() else { continue };
+            restarts.retain(|t| t.elapsed() < Duration::from_secs(600));
+            let next = after_exit(status.code(), restarts.len());
+            let log_path = app_sidecar_log_path(&app);
+            let log = |msg: String| if let Some(p) = &log_path { log_line(p, &msg) };
+            match next {
+                AfterExit::Restart => {
+                    log(format!("server ended ({status}), starting it again"));
+                    *slot = start_sidecar(&app);
+                    if slot.is_none() {
+                        log("server not started again".to_string());
+                        return;
+                    }
+                    if status.code() != Some(EXIT_RESTART) {
+                        restarts.push(Instant::now());
+                    }
+                }
+                AfterExit::Stay => {
+                    log(format!("server ended ({status})"));
+                    return;
+                }
+                AfterExit::GiveUp => {
+                    log(format!("server ended ({status}) for the fourth time in ten minutes, not started again"));
+                    drop(slot);
+                    let details = log_path.as_ref().map(|p| p.display().to_string()).unwrap_or_default();
+                    app.dialog()
+                        .message(format!("The VibeOps server stopped four times in ten minutes and was not started again. Quit VibeOps in the tray and start it again. Details: {details}"))
+                        .title("VibeOps")
+                        .show(|_| {});
+                    return;
+                }
+            }
+        }
+    });
 }
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
@@ -139,65 +286,11 @@ pub fn run() {
                 let _ = app.autolaunch().enable();
             }
 
-            let port = std::env::var("PORT").unwrap_or_else(|_| "8787".to_string());
-            if port_in_use(port.parse().unwrap_or(8787)) {
-                return Ok(()); // dev server / other instance already serving
-            }
-            let resources = app.path().resolve("resources", BaseDirectory::Resource)?;
-            // macOS fell into the linux-x64 branch, so a mac bundle looked for a Linux
-            // binary and always took the "sidecar resources missing" path. Runners are
-            // Apple Silicon; an Intel bundle would need darwin-x64 fetched and matched
-            // here too.
-            let node = if cfg!(windows) {
-                resources.join("node").join("win-x64").join("node.exe")
-            } else if cfg!(target_os = "macos") {
-                resources.join("node").join("darwin-arm64").join("node")
-            } else {
-                resources.join("node").join("linux-x64").join("node")
-            };
-            let server = resources.join("server").join("server.mjs");
-            let migrations = resources.join("server").join("drizzle");
-            if !node.exists() || !server.exists() {
-                eprintln!("sidecar resources missing; app will use Settings fallback");
-                return Ok(());
-            }
-            let log_path = app_sidecar_log_path(app.handle());
-            let log_file = log_path.as_deref().and_then(|p| match open_sidecar_log(p, SIDECAR_LOG_CAP) {
-                Ok(f) => Some(f),
-                Err(e) => { eprintln!("sidecar log open failed: {e}"); None }
-            });
-            let mut cmd = Command::new(&node);
-            // V8 sizes its default old-space from total RAM, which on a 16 GB box is
-            // multiple GB of headroom the sidecar never needs - and headroom it will
-            // happily commit under load. Cap it; PGlite's WASM heap and the ONNX
-            // runtime live outside this budget, so it only bounds JS objects.
-            // Raise VIBEOPS_NODE_MAX_OLD_SPACE if a large ingest ever needs more.
-            let max_old_space =
-                std::env::var("VIBEOPS_NODE_MAX_OLD_SPACE").unwrap_or_else(|_| "1024".to_string());
-            cmd.arg(format!("--max-old-space-size={max_old_space}"))
-                .arg(&server)
-                .stdin(Stdio::piped())
-                .env_remove("DATABASE_URL")
-                .env("PORT", &port)
-                .env("VIBEOPS_MIGRATIONS_DIR", &migrations);
-            match log_file.as_ref().map(|f| (f.try_clone(), f.try_clone())) {
-                Some((Ok(out), Ok(err))) => { cmd.stdout(out).stderr(err); }
-                _ => { cmd.stdout(Stdio::null()).stderr(Stdio::null()); }
-            }
             #[cfg(windows)]
-            {
-                use std::os::windows::process::CommandExt;
-                const CREATE_NO_WINDOW: u32 = 0x08000000;
-                cmd.creation_flags(CREATE_NO_WINDOW);
-            }
-            if let Some(p) = &log_path { log_line(p, &format!("sidecar start: {} {}", node.display(), server.display())); }
-            match cmd.spawn() {
-                Ok(child) => { *app.state::<Sidecar>().0.lock().unwrap() = Some(child); }
-                Err(e) => {
-                    if let Some(p) = &log_path { log_line(p, &format!("sidecar spawn failed: {e}")); }
-                    eprintln!("sidecar spawn failed: {e}");
-                }
-            }
+            end_before_the_server();
+            let child = start_sidecar(app.handle());
+            *app.state::<Sidecar>().0.lock().unwrap() = child;
+            watch_sidecar(app.handle().clone());
             Ok(())
         })
         .build(tauri::generate_context!())
@@ -209,7 +302,12 @@ pub fn run() {
                     // Drop the sidecar's stdin: EOF tells Node to export, close the
                     // embedded database and exit cleanly. Wait up to SIDECAR_EXIT_WAIT,
                     // then hard-kill only as a last resort.
-                    drop(child.stdin.take());
+                    let mut stdin = child.stdin.take();
+                    // Quitting sends ExitRequested first. Exit alone: Windows ends the session.
+                    if let (tauri::RunEvent::Exit, Some(s)) = (&event, stdin.as_mut()) {
+                        let _ = s.write_all(b"session end");
+                    }
+                    drop(stdin);
                     let deadline = Instant::now() + SIDECAR_EXIT_WAIT;
                     let mut status = None;
                     while Instant::now() < deadline {
@@ -218,8 +316,6 @@ pub fn run() {
                             _ => std::thread::sleep(Duration::from_millis(100)),
                         }
                     }
-                    // ponytail: a child that dies on its own is only noticed here, at
-                    // app exit; seeing it when it happens needs a watcher thread.
                     let line = match status {
                         Some(s) => format!("sidecar exited: {s}"),
                         None => {
@@ -244,6 +340,33 @@ mod tests {
         let d = std::env::temp_dir().join(format!("vibeops-sidecar-log-{}-{name}", std::process::id()));
         let _ = std::fs::remove_dir_all(&d);
         d
+    }
+
+    #[test]
+    fn what_follows_the_end_of_the_server() {
+        assert_eq!(after_exit(Some(0), 0), AfterExit::Stay);
+        assert_eq!(after_exit(Some(0x4001_0004), 0), AfterExit::Stay);
+        assert_eq!(after_exit(Some(1), 0), AfterExit::Restart);
+        assert_eq!(after_exit(Some(1), 2), AfterExit::Restart);
+        assert_eq!(after_exit(Some(1), 3), AfterExit::GiveUp);
+        assert_eq!(after_exit(None, 0), AfterExit::Restart);
+        assert_eq!(after_exit(Some(EXIT_RESTART), 3), AfterExit::Restart);
+        assert_eq!(after_exit(Some(EXIT_UNCLEAN_STOP), 0), AfterExit::Stay);
+        // The tries must outlast the 30s an old server can hold the database (src/api/shutdown.ts).
+        assert!(watch_delay(0) + watch_delay(1) + watch_delay(2) > Duration::from_secs(30));
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn windows_ends_this_program_before_the_server() {
+        #[link(name = "kernel32")]
+        extern "system" {
+            fn GetProcessShutdownParameters(level: *mut u32, flags: *mut u32) -> i32;
+        }
+        end_before_the_server();
+        let (mut level, mut flags) = (0, 0);
+        assert_ne!(unsafe { GetProcessShutdownParameters(&mut level, &mut flags) }, 0);
+        assert!(level > 0x280);
     }
 
     #[test]

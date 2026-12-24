@@ -97,6 +97,17 @@ export function clientEntryCurrent(
   }
 }
 
+export function clientEntryKey(client: InstallableClient, homeDir: string = homedir()): string | undefined {
+  try {
+    const path = join(homeDir, ...CLIENTS[client].rel);
+    const e = (JSON.parse(readFileSync(path, "utf-8")) as { mcpServers?: Record<string, { headers?: { Authorization?: unknown } }> }).mcpServers?.vibeops;
+    const a = e?.headers?.Authorization;
+    return typeof a === "string" ? a.replace(/^Bearer /, "") : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
 // The url the client's existing vibeops entry points at, if any.
 export function clientEntryUrl(client: InstallableClient, homeDir: string = homedir()): string | undefined {
   try {

@@ -5,6 +5,7 @@ import { join } from "node:path";
 import { createServer, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import { ensureMcpWiring, getLaneKey } from "../src/mcp/autowire.js";
+import { DEFAULT_PORT, OLD_PORT } from "../src/runtime/port.js";
 import { installClientConfig } from "../src/mcp/clients.js";
 import { getSetting, setSetting, deleteSetting } from "../src/services/settings.js";
 import { resolveActor } from "../src/services/actors.js";
@@ -79,7 +80,7 @@ test("installs vibeops into an uninstalled agy lane and flags mcp:true", async (
 
   const settingsPath = join(home, ".gemini", "antigravity-cli", "settings.json");
   const written = JSON.parse(readFileSync(settingsPath, "utf-8"));
-  expect(written.mcpServers.vibeops.httpUrl).toBe(`http://127.0.0.1:${process.env.PORT ?? 8787}/mcp`);
+  expect(written.mcpServers.vibeops.httpUrl).toBe(`http://127.0.0.1:${process.env.PORT ?? DEFAULT_PORT}/mcp`);
 
   const relayAfter = JSON.parse(readFileSync(relayPath, "utf-8"));
   expect(relayAfter.agents[name].mcp).toBe(true);
@@ -131,7 +132,7 @@ test("an already-registered agy lane without the mcp flag gets flagged, not rein
   // reads this entry as current, not stale, and the "registered, don't touch it"
   // path below is what's actually under test here.
   await setSetting("mcp.laneKey", "pre-existing");
-  const preSeeded = { mcpServers: { vibeops: { httpUrl: "http://127.0.0.1:8787/mcp", headers: { Authorization: "Bearer pre-existing" } } } };
+  const preSeeded = { mcpServers: { vibeops: { httpUrl: `http://127.0.0.1:${DEFAULT_PORT}/mcp`, headers: { Authorization: "Bearer pre-existing" } } } };
   writeFileSync(settingsPath, JSON.stringify(preSeeded));
   const relayPath = writeRelay({ workdir: tmpdir(), agents: { [name]: { cmd: ["agy"], roles: ["work"] } } });
   process.env.VIBEOPS_RELAY_CONFIG = relayPath;
@@ -197,7 +198,7 @@ test("a rotated lane key self-heals a drifted agy entry", async () => {
   mkdirSync(join(home, ".gemini", "antigravity-cli"), { recursive: true });
   const settingsPath = join(home, ".gemini", "antigravity-cli", "settings.json");
   writeFileSync(settingsPath, JSON.stringify({
-    mcpServers: { vibeops: { httpUrl: `http://127.0.0.1:${process.env.PORT ?? 8787}/mcp`, headers: { Authorization: "Bearer old-key" } } },
+    mcpServers: { vibeops: { httpUrl: `http://127.0.0.1:${process.env.PORT ?? DEFAULT_PORT}/mcp`, headers: { Authorization: "Bearer old-key" } } },
   }));
   const relayPath = writeRelay({ workdir: tmpdir(), agents: { [name]: { cmd: ["agy"], roles: ["work"] } } });
   process.env.VIBEOPS_RELAY_CONFIG = relayPath;
@@ -218,7 +219,7 @@ test("a drifted entry with no stored lane key is left untouched", async () => {
   mkdirSync(join(home, ".gemini", "antigravity-cli"), { recursive: true });
   const settingsPath = join(home, ".gemini", "antigravity-cli", "settings.json");
   writeFileSync(settingsPath, JSON.stringify({
-    mcpServers: { vibeops: { httpUrl: `http://127.0.0.1:${process.env.PORT ?? 8787}/mcp`, headers: { Authorization: "Bearer old-key" } } },
+    mcpServers: { vibeops: { httpUrl: `http://127.0.0.1:${process.env.PORT ?? DEFAULT_PORT}/mcp`, headers: { Authorization: "Bearer old-key" } } },
   }));
   const before = readFileSync(settingsPath, "utf-8");
   const relayPath = writeRelay({ workdir: tmpdir(), agents: { [name]: { cmd: ["agy"], roles: ["work"] } } });
@@ -233,7 +234,7 @@ test("a drifted entry with no stored lane key is left untouched", async () => {
 test("a correct, current entry is left alone and not reinstalled", async () => {
   const home = mkTmp("autowire-home-");
   const name = uniq("agy");
-  const url = `http://127.0.0.1:${process.env.PORT ?? 8787}/mcp`;
+  const url = `http://127.0.0.1:${process.env.PORT ?? DEFAULT_PORT}/mcp`;
   installClientConfig("agy", url, "current-key", home);
   const settingsPath = join(home, ".gemini", "antigravity-cli", "settings.json");
   const before = readFileSync(settingsPath, "utf-8");
@@ -262,7 +263,7 @@ test("the claude lane installs into ~/.claude.json without spawning", async () =
 
   const written = JSON.parse(readFileSync(join(home, ".claude.json"), "utf-8"));
   expect(written.mcpServers.vibeops.type).toBe("http");
-  expect(written.mcpServers.vibeops.url).toBe(`http://127.0.0.1:${process.env.PORT ?? 8787}/mcp`);
+  expect(written.mcpServers.vibeops.url).toBe(`http://127.0.0.1:${process.env.PORT ?? DEFAULT_PORT}/mcp`);
   expect(written.mcpServers.vibeops.headers.Authorization).toMatch(/^Bearer /);
 });
 
@@ -324,11 +325,11 @@ test("an entry pointing at a dead server is rewritten to this server", async () 
   expect(failed).toEqual([]);
   expect(wired).toEqual([name]);
   expect(JSON.parse(readFileSync(settingsPath, "utf-8")).mcpServers.vibeops.httpUrl)
-    .toBe(`http://127.0.0.1:${process.env.PORT ?? 8787}/mcp`);
+    .toBe(`http://127.0.0.1:${process.env.PORT ?? DEFAULT_PORT}/mcp`);
 });
 
 test("an entry with this server's url and a stale key is reinstalled", async () => {
-  const { home, settingsPath } = agyHome(`http://127.0.0.1:${process.env.PORT ?? 8787}/mcp`, "stale-key");
+  const { home, settingsPath } = agyHome(`http://127.0.0.1:${process.env.PORT ?? DEFAULT_PORT}/mcp`, "stale-key");
   const name = useAgyRelay();
   await setSetting("mcp.laneKey", "current-key");
 
@@ -359,4 +360,44 @@ test("a fresh server with no stored key leaves a live foreign claude entry byte-
     mockState.claudeUnregistered = false;
     srv.close();
   }
+});
+
+// fetch is stubbed: the old port answers, and no request leaves the test.
+async function wireOldEntry(host: string, port?: string, entryKey?: string) {
+  await deleteSetting("mcp.laneKey");
+  const ownKey = await getLaneKey();
+  const { home, settingsPath } = agyHome(`http://${host}:${OLD_PORT}/mcp`, entryKey ?? ownKey);
+  const before = readFileSync(settingsPath, "utf-8");
+  const name = useAgyRelay();
+  const saved = process.env.PORT;
+  if (port === undefined) delete process.env.PORT; else process.env.PORT = port;
+  const fetchSpy = vi.spyOn(globalThis, "fetch").mockResolvedValue(new Response("ok"));
+  try {
+    const res = await ensureMcpWiring({ homeDir: home });
+    return { ...res, name, before, after: readFileSync(settingsPath, "utf-8"), url: JSON.parse(readFileSync(settingsPath, "utf-8")).mcpServers.vibeops.httpUrl as string };
+  } finally {
+    fetchSpy.mockRestore();
+    if (saved === undefined) delete process.env.PORT; else process.env.PORT = saved;
+  }
+}
+
+test.each(["127.0.0.1", "localhost"])("an entry with the old port on %s is our own old address and is rewritten", async (host) => {
+  const r = await wireOldEntry(host);
+  expect(r.failed).toEqual([]);
+  expect(r.wired).toEqual([r.name]);
+  expect(r.url).toBe(`http://127.0.0.1:${DEFAULT_PORT}/mcp`);
+});
+
+test("another server's entry on the old port stays byte-identical", async () => {
+  const r = await wireOldEntry("127.0.0.1", undefined, "foreign-key");
+  expect(r.wired).toEqual([]);
+  expect(r.failed).toEqual([{ name: r.name, error: `entry points at another running VibeOps server (http://127.0.0.1:${OLD_PORT}); left unchanged` }]);
+  expect(r.after).toBe(r.before);
+});
+
+test("a server on its own PORT leaves a live entry on the old port alone", async () => {
+  const r = await wireOldEntry("127.0.0.1", "45123");
+  expect(r.wired).toEqual([]);
+  expect(r.failed.length).toBe(1);
+  expect(r.url).toBe(`http://127.0.0.1:${OLD_PORT}/mcp`);
 });

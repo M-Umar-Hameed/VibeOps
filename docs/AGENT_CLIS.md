@@ -125,7 +125,7 @@ Install: `npm install -g @anthropic-ai/claude-code`
 Login Flow: Run `claude login` once in a terminal on this machine. Signs in with your claude.ai account/subscription.
 
 MCP Wiring: Run once to reach VibeOps tools:
-`claude mcp add --transport http vibeops http://127.0.0.1:8787/mcp --header "Authorization: Bearer <key>"`
+`claude mcp add --transport http vibeops http://127.0.0.1:41787/mcp --header "Authorization: Bearer <key>"`
 VibeOps does this for you: `ensureMcpWiring` (src/mcp/autowire.ts) registers the server at startup and records it as `"mcp": true` in `relay.json`. The command above is the manual fallback. Set `"mcp": false` to opt a lane out -- auto-wiring skips it and chat never nags about it.
 
 ```json
@@ -147,7 +147,7 @@ Login Flow: Sign in through the Antigravity CLI/app's own sign-in flow (no singl
 Deny list: claude CLI lanes now run the PreToolUse firewall hook (`src/relay/firewall-hook.ts`) before the deny globs. Lifted ids reach the hook through `VIBEOPS_ALLOW_COMMAND`. If the hook cannot start, the call is blocked. agy lanes receive the deny list (git push, npm publish, vercel, ssh and similar) as per-run `--settings` permission rules, with or without the wall. The `find-delete-outside` and `curl-pipe` rules are not covered on agy, because its token-prefix rules cannot express them. agy work lanes in forge sandboxes get `.agents/hooks.json` (named hook `vibeops-firewall`, `run_command` PreToolUse) running `agy-firewall-hook`. The file is merged into a tracked copy if one exists, restored or removed before every forge commit, and backed up under `.forge/agy-hook-backup.json`. The deny globs stay as a second layer. Plan, work (including the pre-review and missing-files retries) and review stages get the hook; a hook that cannot be installed fails the stage before agy is spawned. Every agy run gets the hook, installed in `runAgent`; concurrent runs in one folder share it by a per-process count, so it is removed only when the last run ends (two VibeOps processes in one folder are not covered). Live verification shows agy blocks denied commands and missing hook scripts, allows safe commands when the hook outputs allow, passes through lifted rule environment variables to the hook, but fails open running the command if the hook script exits 0 and prints nothing. A lane whose cmd already carries its own `--settings` (or `--restricted` for claude) does not receive the deny list. The firewall also refuses commands that name a path in the VibeOps folder (the sandbox and attachments excepted) and local calls to the API port other than `/mcp`; neither can be lifted, and SDK lanes apply the folder rule to Read, Grep and Glob as well.
 
 MCP Wiring: Run once to reach VibeOps tools:
-`agy mcp add --header "Authorization: Bearer <key>" vibeops http://127.0.0.1:8787/mcp`
+`agy mcp add --header "Authorization: Bearer <key>" vibeops http://127.0.0.1:41787/mcp`
 VibeOps does this for you: `ensureMcpWiring` (src/mcp/autowire.ts) registers the server at startup and records it as `"mcp": true` in `relay.json`. The command above is the manual fallback. Set `"mcp": false` to opt a lane out -- auto-wiring skips it and chat never nags about it.
 
 ```json
@@ -183,7 +183,7 @@ Install: `pip install kimi-cli` (or `uv tool install kimi-cli`). Run `kimi` once
 Login Flow: Authenticate this CLI in your terminal the way its provider expects. VibeOps only invokes the binary — it never sees or stores the credentials.
 
 MCP Wiring: Run once to reach VibeOps tools:
-`kimi mcp add --transport http vibeops http://127.0.0.1:8787/mcp --header "Authorization: Bearer <key>"`
+`kimi mcp add --transport http vibeops http://127.0.0.1:41787/mcp --header "Authorization: Bearer <key>"`
 VibeOps does this for you: `ensureMcpWiring` (src/mcp/autowire.ts) registers the server at startup and records it as `"mcp": true` in `relay.json`. The command above is the manual fallback. Set `"mcp": false` to opt a lane out -- auto-wiring skips it and chat never nags about it.
 
 ```json
@@ -329,7 +329,7 @@ Generated agent shape:
   "models": [{ "name": "qwen2.5-coder", "tier": "free", "quality": 1 }],
   "cmd": ["claude", "--model", "{model}", "-p", "--disable-slash-commands", "--system-prompt-file", "<prompts/local-worker-system.md>"],
   "env": {
-    "ANTHROPIC_BASE_URL": "http://127.0.0.1:8787/local-llm/<name>",
+    "ANTHROPIC_BASE_URL": "http://127.0.0.1:41787/local-llm/<name>",
     "ANTHROPIC_API_KEY": "vo-local-<random>",
     "CLAUDE_CODE_MAX_CONTEXT_TOKENS": "65536",
     "CLAUDE_CODE_MAX_OUTPUT_TOKENS": "8192",

@@ -8,7 +8,7 @@ import { dispatchCdp, usesCdp } from "./cdp.js";
 import { withPaintableWindow, needsDebugger, keepPageLive, captureScreenshotVia, wantsPaint, createDebuggerLease } from "./window.js";
 import { createPhaseTimer } from "./timings.js";
 
-const API_BASE = "http://127.0.0.1:8787";
+const API_BASE = "http://127.0.0.1:41787";
 
 // No popup: the toolbar button opens settings (API key entry).
 chrome.action.onClicked.addListener(() => chrome.runtime.openOptionsPage());

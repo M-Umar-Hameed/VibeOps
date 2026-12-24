@@ -1,7 +1,7 @@
 // Options page script — no chrome globals used in pure functions
 // All page-derived and server-derived strings rendered via textContent (never innerHTML)
 
-const API_BASE = "http://127.0.0.1:8787";
+const API_BASE = "http://127.0.0.1:41787";
 
 const apiKeyInput = document.getElementById("apiKey");
 const saveButton = document.getElementById("save");
@@ -71,7 +71,7 @@ saveButton.addEventListener("click", async () => {
     else setReadout("failed", "Link failed", "", "Server is up but the extension did not register within 10s - try reloading the extension.");
   } catch (err) {
     setReadout("failed", "Link failed", "", String(err.message || err)
-      + " - check that the VibeOps server is running on 127.0.0.1:8787.");
+      + " - check that the VibeOps server is running on 127.0.0.1:41787.");
   } finally {
     saveButton.disabled = false;
   }

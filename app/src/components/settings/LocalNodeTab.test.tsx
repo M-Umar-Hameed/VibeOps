@@ -5,6 +5,7 @@ const apiFetch = vi.fn();
 vi.mock("../../api/client.js", () => ({ apiFetch: (...a: any[]) => apiFetch(...a) }));
 vi.mock("../../settings.js", () => ({
   getSettings: async () => ({ baseUrl: "http://localhost:8787", apiKey: "owner-key" }),
+  DEFAULT_BASE_URL: "http://localhost:41787",
   saveSettings: async () => {},
   detectLocalNode: async () => null,
 }));

@@ -37,6 +37,14 @@ test("admin shutdown acks 200 and fires the handler on the next tick", async () 
   vi.useRealTimers();
 });
 
+test("restart in the body reaches the handler", async () => {
+  const handler = vi.fn(async () => {});
+  setShutdownHandler(handler);
+  const h = { ...(await headers("admin")), "content-type": "application/json" };
+  await app.request("/system/shutdown", { method: "POST", headers: h, body: JSON.stringify({ restart: true }) });
+  await vi.waitFor(() => expect(handler).toHaveBeenCalledWith("http shutdown", true));
+});
+
 test("member is forbidden and the handler never fires", async () => {
   const handler = vi.fn(async () => {});
   setShutdownHandler(handler);

@@ -4,7 +4,7 @@
 VibeOps is a self-hosted operations console. It runs your coding agents through a supervised ticket queue. Agents share one memory and one audit trail, so several of them can work on the same tasks. The loop is: plan, sandboxed work, review, then promote.
 
 ## Install
-Grab the Windows installer (or build from source per [README.md#install-one-file](../README.md#install-one-file)). On your first boot, VibeOps self-creates everything it needs: an embedded PGlite database, your vault, and your owner credentials at `~/.vibeops/credentials.json`. The application spawns a local server on `127.0.0.1:8787`. If you ever uninstall the app, the `~/.vibeops` directory is intentionally left untouched so your data remains safe.
+Grab the Windows installer (or build from source per [README.md#install-one-file](../README.md#install-one-file)). On your first boot, VibeOps self-creates everything it needs: an embedded PGlite database, your vault, and your owner credentials at `~/.vibeops/credentials.json`. The application spawns a local server on `127.0.0.1:41787`. If you ever uninstall the app, the `~/.vibeops` directory is intentionally left untouched so your data remains safe.
 
 ## Connect your agents
 VibeOps needs no AI provider API key; a key is optional in Settings. You install and sign in to each agent CLI yourself, once, on your machine, through the vendor's own login. VibeOps only runs those binaries and checks that they work. Your usage and billing stay on your existing subscriptions.
@@ -76,7 +76,8 @@ The original shared vault at `~/.vibeops/vault` still works and is indexed as a 
 - **Empty diff on forge run:** This is often caused by missing agent permission flags (e.g., missing `--sandbox` or dangerously flags).
 - **Where usage is shown:** Open **Usage** in the sidebar, or scroll to the usage section at the bottom of **Settings > AI Models**. It reads token usage from local session logs for all projects.
 - **Slow answers:** Keep the data folder on an SSD. One search reads several hundred small blocks of the search index, and indexing one text chunk reads about 1,800. On a hard disk this can block the server for minutes when Windows has not cached the files.
-- **Desktop server log:** The desktop app writes the embedded server's output (startup, recovery reports, crashes, database aborts) and one line per server start and exit to `~/.vibeops/logs/sidecar.log` (under `$VIBEOPS_HOME` if set). When it passes 10 MB it is moved to `sidecar.log.1` at the next app start; attach both files when reporting a database failure.
+- **Desktop server log:** The desktop app writes the embedded server's output (startup, recovery reports, crashes, database aborts) and one line per server start and exit to `~/.vibeops/logs/sidecar.log` (under `$VIBEOPS_HOME` if set). When it passes 10 MB it is moved to `sidecar.log.1` at the next start of the server; attach both files when reporting a database failure.
+- **Server stopped:** The desktop app starts a server that ended by itself again. After the fourth end within ten minutes it stops trying and shows a message: quit VibeOps in the tray and start it again, and check `sidecar.log`.
 
 ## Backups and restore
 Back up `~/.vibeops` only with the app stopped. Copying the data folder while the app runs can corrupt the original database. **Covered by an export:** the durable tables (projects, actors, tickets, notes, comments, events and settings). **Not covered:** embeddings, which are rebuilt by re-indexing.

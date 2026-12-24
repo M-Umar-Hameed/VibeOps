@@ -3,6 +3,7 @@ import { apiFetch } from "./client.js";
 export type SystemStatus = {
   db: string;
   embedder: string;
+  partsLeft: number;
   watcher: { status: string; indexed: number };
   activeRuns: number;
   uptimeMs: number;

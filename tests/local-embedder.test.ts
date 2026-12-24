@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { FakeEmbedder, LocalEmbedder, getEmbedder, padTo } from "../src/knowledge/embedder.js";
+import { NanoEmbedder, padTo } from "../src/knowledge/embedder.js";
+import { configureNanoForTest, stopNano } from "../src/knowledge/nano.js";
 
 function cosine(a: number[], b: number[]): number {
   let dot = 0, na = 0, nb = 0;
@@ -19,60 +20,30 @@ describe("padTo", () => {
   });
 });
 
-describe("getEmbedder default chain", () => {
-  const saved = { EMBED_PROVIDER: process.env.EMBED_PROVIDER, VOYAGE_API_KEY: process.env.VOYAGE_API_KEY, EMBED_MODEL: process.env.EMBED_MODEL, VOYAGE_MODEL: process.env.VOYAGE_MODEL };
-  const restore = () => {
-    for (const [k, v] of Object.entries(saved)) {
-      if (v === undefined) delete process.env[k]; else process.env[k] = v;
-    }
-  };
-
-  it("defaults to local with no env at all", () => {
-    delete process.env.EMBED_PROVIDER; delete process.env.VOYAGE_API_KEY; delete process.env.EMBED_MODEL;
-    try { expect(getEmbedder()).toBeInstanceOf(LocalEmbedder); } finally { restore(); }
-  });
-
-  it("prefers voyage when only a key is set", () => {
-    delete process.env.EMBED_PROVIDER; delete process.env.EMBED_MODEL; delete process.env.VOYAGE_MODEL; process.env.VOYAGE_API_KEY = "k";
-    try { expect(getEmbedder().model).toBe("voyage-3"); } finally { restore(); }
-  });
-
-  it("explicit provider wins over the key", () => {
-    process.env.EMBED_PROVIDER = "fake"; delete process.env.EMBED_MODEL; process.env.VOYAGE_API_KEY = "k";
-    try { expect(getEmbedder()).toBeInstanceOf(FakeEmbedder); } finally { restore(); }
-  });
-
-  it("saving the Voyage model setting without a Voyage key keeps the local model", async () => {
-    const { setSetting, deleteSetting } = await import("../src/services/settings.js");
-    delete process.env.EMBED_PROVIDER; delete process.env.VOYAGE_API_KEY; delete process.env.EMBED_MODEL; delete process.env.VOYAGE_MODEL;
+// The real worker: model download and inference, so not part of the default (offline) suite.
+describe.skipIf(!process.env.LOCAL_EMBED_TEST)("NanoEmbedder (live, LOCAL_EMBED_TEST=1)", () => {
+  it("puts a question about the Red Planet closer to Mars than to Venus", async () => {
+    // The first load must not run into the wait time on a busy computer.
+    configureNanoForTest({ waitMs: 600_000 });
+    const e = new NanoEmbedder();
+    const timed = async (text: string) => {
+      const start = performance.now();
+      const [v] = await e.embed([text], "query");
+      console.log(`question: ${Math.round(performance.now() - start)} ms`);
+      return v;
+    };
     try {
-      await setSetting("voyage.model", "voyage-3.5");
-      expect(getEmbedder()).toBeInstanceOf(LocalEmbedder);
-      expect(getEmbedder().model).toBe("all-MiniLM-L6-v2");
-      process.env.VOYAGE_API_KEY = "k";
-      expect(getEmbedder().model).toBe("voyage-3.5");
-    } finally { await deleteSetting("voyage.model"); restore(); }
-  });
-
-  it("uses EMBED_MODEL with local provider", () => {
-    process.env.EMBED_PROVIDER = "local"; process.env.EMBED_MODEL = "nomic-embed-text-v1.5";
-    try {
-      const e = getEmbedder();
-      expect(e).toBeInstanceOf(LocalEmbedder);
-      expect(e.model).toBe("nomic-embed-text-v1.5");
-      expect(e.dim).toBe(768);
-    } finally { restore(); }
-  });
-});
-
-// Real model download + inference — excluded from the default (offline) suite.
-describe.skipIf(!process.env.LOCAL_EMBED_TEST)("LocalEmbedder (live, LOCAL_EMBED_TEST=1)", () => {
-  it("embeds to 1024-wide padded vectors with true dim 384", async () => {
-    const e = new LocalEmbedder();
-    const [a, b] = await e.embed(["postgres backup strategy", "postgres backup strategy"]);
-    expect(e.dim).toBe(384);
-    expect(a).toHaveLength(1024);
-    expect(a.slice(384).every((x) => x === 0)).toBe(true);
-    expect(cosine(a, b)).toBeCloseTo(1, 5);
-  }, 120_000);
+      const [mars, venus] = await e.embed([
+        "Mars has a thin atmosphere and its surface is covered in rust-coloured dust.",
+        "Venus is wrapped in thick clouds of sulphuric acid.",
+      ]);
+      const q = await timed("Which world is called the Red Planet?");
+      await timed("Which world is called the Red Planet?");
+      for (const v of [q, mars, venus]) {
+        expect(v).toHaveLength(1024);
+        expect(Math.hypot(...v)).toBeCloseTo(1, 4);
+      }
+      expect(cosine(q, mars)).toBeGreaterThan(cosine(q, venus));
+    } finally { await stopNano(); }
+  }, 600_000);
 });

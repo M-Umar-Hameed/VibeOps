@@ -56,11 +56,13 @@ test("save_decision returns similar active decisions", async () => {
 
 test("only close decisions are similar", async () => {
   const { old, save } = await setup();
-  const near = await old(), far = await old();
+  const near = await old(), far = await old(), other = await old();
   // Cosine 0.8 and 0.6 to the unit vector that the new decision gets below.
   const unit = (cos: number) => `[${cos},${Math.sqrt(1 - cos * cos)}${",0".repeat(1022)}]`;
   await db.execute(sql`update embeddings set embedding = ${unit(0.8)}::vector where source_ref = ${near.id}`);
   await db.execute(sql`update embeddings set embedding = ${unit(0.6)}::vector where source_ref = ${far.id}`);
+  // Closest of all, but of another model.
+  await db.execute(sql`update embeddings set embedding = ${unit(0.9)}::vector, model = 'old-model' where source_ref = ${other.id}`);
   const mine = await save();
   await db.execute(sql`update embeddings set embedding = ${unit(1)}::vector where source_ref = ${mine.id}`);
   const [row] = await db.select().from(notes).where(eq(notes.id, mine.id));

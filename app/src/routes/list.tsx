@@ -251,8 +251,17 @@ export function ListScreen() {
                     <span className="w-2 h-2 rounded-full bg-green-500/80"></span>
                     <span className="text-on-surface">embedder</span>
                   </span>
-                  <span className="text-on-surface-variant/60 text-right truncate max-w-[140px]">{statusQ.data.embedder}</span>
+                  <span className="text-on-surface-variant/60 text-right min-w-0 break-words">{statusQ.data.embedder}</span>
                 </div>
+                {statusQ.data.partsLeft > 0 && (
+                  <div className="flex items-center justify-between text-xs gap-2">
+                    <span className="flex items-center gap-2">
+                      <span className="w-2 h-2 rounded-full bg-white/20"></span>
+                      <span className="text-on-surface">search index</span>
+                    </span>
+                    <span className="text-on-surface-variant/60 text-right min-w-0">{statusQ.data.partsLeft} {statusQ.data.partsLeft === 1 ? "part" : "parts"} left to convert</span>
+                  </div>
+                )}
                 <div className="flex items-center justify-between text-xs gap-2">
                   <span className="flex items-center gap-2">
                     <span className={`w-2 h-2 rounded-full ${statusQ.data.watcher?.status === "running" ? "bg-green-500/80" : "bg-white/20"}`}></span>

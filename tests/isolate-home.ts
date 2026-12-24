@@ -34,6 +34,8 @@ function isolateHome(): void {
   }
   process.env.MEMORY_EXTRACTOR_URL ??= "http://127.0.0.1:9";
   delete process.env.CLAUDE_CODE_OAUTH_TOKEN;
+  // The default embedder starts a model of its own and downloads it.
+  process.env.EMBED_PROVIDER ??= "fake";
 }
 
 isolateHome();

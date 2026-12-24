@@ -34,14 +34,15 @@ export function sweepSinceDays(lastSweepAt: string | null, now = Date.now()): nu
 }
 
 // One sweep; null when another session ingest is already running. lastSweepAt advances only
-// when the sweep finishes uncancelled, and records the sweep START so files touched mid-sweep are re-covered.
+// when the sweep finishes uncancelled and without failures, and records the sweep START so files touched mid-sweep are re-covered.
 export async function sweepOnce(sources: SessionSource[], embedder: Embedder, key = LAST_SWEEP_KEY) {
   const startedAt = new Date().toISOString();
   const sinceDays = sweepSinceDays(await getSetting(key));
   const { job, promise, existing } = startSessionIngestJob(sources, embedder, sinceDays, "auto");
   if (existing) return null;
   const summary = await promise;
-  if (!job.cancelRequested) await setSetting(key, startedAt);
+  // With failed documents the old time stays, so the next sweep looks as far back again.
+  if (!job.cancelRequested && !Object.values(summary).some((s) => s.failed)) await setSetting(key, startedAt);
   return summary;
 }
 

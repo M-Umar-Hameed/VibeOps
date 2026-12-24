@@ -114,8 +114,8 @@ export const embeddings = pgTable("embeddings", {
   uniqChunk: uniqueIndex("embeddings_uniq_chunk").on(t.sourceKind, t.sourceRef, t.chunkIndex),
   projectIdx: index("embeddings_project_idx").on(t.projectId),
   termsIdx: index("embeddings_terms_idx").using("gin", embeddingTerms).where(sql`is_document_kind("source_kind")`),
-  // For repairFallbackRows. On model, not dim: searches filter by dim, and without statistics the planner could take it for them.
-  localRowsIdx: index("embeddings_local_idx").on(t.id).where(sql`"model" = 'all-MiniLM-L6-v2'`),
+  // For convertOldRows and countOldRows.
+  oldSpaceIdx: index("embeddings_old_space_idx").on(t.sourceKind, t.id).where(sql`"dim" <> 2048`),
 }));
 
 export const syncLinks = pgTable("sync_links", {

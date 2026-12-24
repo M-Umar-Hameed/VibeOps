@@ -64,9 +64,7 @@ What: decompose ForgeScreen (1362 lines, ~30 useState at top level — every tic
 
 **F1 — Swap PGlite for embedded-postgres (real postmaster + pgvector).** Trigger: any corruption event after S4 lands, or a real need for concurrent external access / pg_dump-grade online backup. It is the architecturally correct fix (postmaster.pid locking, production WAL, actual pgvector HNSW) and drizzle schema/migrations carry over unchanged — but it costs ~30-50MB/platform, a managed child process, and Windows pgvector verification (https://github.com/leinelissen/embedded-postgres). Don't pay this while S4 holds.
 
-**F2 — Embedding model upgrade: snowflake-arctic-embed-xs.** Trigger: measured retrieval misses on a curated eval set (build it first — §6). Same 384 dims, so padding and dim-discriminator logic (embedder.ts:58-75) are untouched; change model id + revision, background re-embed, verify CLS pooling (https://huggingface.co/Snowflake/snowflake-arctic-embed-xs). ~8-point MTEB retrieval jump at MiniLM cost. Fold in the native-384 column change here (drop the zero-pad — 62.5% of vector storage/CPU wasted today, schema.ts:87) since a re-embed forces a rewrite anyway.
-
-**F3 — EmbeddingGemma-300m.** Trigger: F2 shipped and retrieval quality is still a felt pain, and ~300MB download + slower CPU inference is acceptable (https://huggingface.co/onnx-community/embeddinggemma-300m-ONNX). Matryoshka-256 keeps rows small.
+**F2 and F3, embedding model upgrade.** Replaced in December 2026 by voyage-4-nano as the one local model, which shares its vector space with the Voyage 4 API models.
 
 **F4 — Compile sidecar to a single binary (bun --compile / Node SEA).** Trigger: installer size still a complaint after S1, and PGlite's WASM asset resolution is proven under the compiled runtime (the known risk, https://v2.tauri.app/develop/sidecar/). S1's stock-node middle ground is the pragmatic stop; this is the last ~50MB.
 

@@ -6,7 +6,7 @@ import * as store from "./store.js";
 import type { Actor } from "../db/schema.js";
 import { roleStyle } from "../relay/style.js";
 import { getSetting } from "../services/settings.js";
-import { upsertSourceDoc } from "../services/knowledge.js";
+import { upsertSourceDoc, deleteChatDoc } from "../services/knowledge.js";
 import { getEmbedder } from "../knowledge/embedder.js";
 import { runAgent, killTree } from "../relay/invoke.js";
 import { runHttpTurn } from "./http-lane.js";
@@ -99,6 +99,8 @@ export async function runTurn(
   stops.set(sessionId, ac);
   const onStop = (fn: () => void) =>
     ac.signal.aborted ? fn() : ac.signal.addEventListener("abort", fn, { once: true });
+
+  let answered: { projectId: string | null } | undefined;
 
   try {
     const session = await store.getSession(sessionId);
@@ -289,19 +291,7 @@ export async function runTurn(
       toolCalls: calls,
     });
 
-    // Fold the completed conversation into the knowledge index so later turns and
-    // other sessions can retrieve it. Ref mirrors the vault rule: "<projectId>:<id>"
-    // is project-scoped, a bare "<id>" is global. upsertSourceDoc deletes the ref's
-    // old chunks before inserting, so re-ingesting a session never duplicates.
-    // Best-effort: the turn already succeeded, so an index failure must not surface.
-    try {
-      const msgs = await store.getMessages(sessionId);
-      const transcript = msgs.map((m) => `${m.role}: ${m.body}`).join("\n\n");
-      const ref = session.projectId ? `${session.projectId}:${sessionId}` : sessionId;
-      await upsertSourceDoc("chat", ref, transcript, getEmbedder());
-    } catch (e) {
-      console.warn(`chat transcript ingest failed for ${sessionId}: ${errorReason(e)}`);
-    }
+    answered = session;
   } catch (e) {
     // The route calls runTurn fire-and-forget, so an exception here would
     // otherwise vanish: no assistant message, chat just sits there looking
@@ -316,4 +306,31 @@ export async function runTurn(
     running.delete(sessionId);
     stops.delete(sessionId);
   }
+  // After the session is free: the embedding can take long, and the next message must not wait for it.
+  if (answered) await indexTranscript(sessionId, answered.projectId);
+}
+
+// One after the other: of two writes of one document at once the later one is refused.
+const indexing = new Map<string, Promise<void>>();
+
+// Fold the completed conversation into the knowledge index so later turns and
+// other sessions can retrieve it. Ref mirrors the vault rule: "<projectId>:<id>"
+// is project-scoped, a bare "<id>" is global. upsertSourceDoc deletes the ref's
+// old chunks before inserting, so re-ingesting a session never duplicates.
+// Best-effort: the turn already succeeded, so an index failure must not surface.
+function indexTranscript(sessionId: string, projectId: string | null): Promise<void> {
+  const job = (indexing.get(sessionId) ?? Promise.resolve()).then(async () => {
+    try {
+      const msgs = await store.getMessages(sessionId);
+      const transcript = msgs.map((m) => `${m.role}: ${m.body}`).join("\n\n");
+      const ref = projectId ? `${projectId}:${sessionId}` : sessionId;
+      await upsertSourceDoc("chat", ref, transcript, getEmbedder());
+      // The chat can have been deleted while its text was embedded.
+      if (!await store.getSession(sessionId)) await deleteChatDoc(ref);
+    } catch (e) {
+      console.warn(`chat transcript ingest failed for ${sessionId}: ${errorReason(e)}`);
+    }
+  });
+  indexing.set(sessionId, job);
+  return job;
 }

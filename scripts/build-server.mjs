@@ -40,6 +40,12 @@ await build({
   outfile: join(outDir, "agy-firewall-hook.mjs"), logLevel: "info",
 });
 
+// The local embedding model runs in a process of its own (src/knowledge/nano.ts).
+await build({
+  entryPoints: ["src/knowledge/nano-worker.ts"], bundle: true, platform: "node", format: "esm", target: "node20",
+  outfile: join(outDir, "nano-worker.mjs"), external: ["@huggingface/transformers"], logLevel: "info",
+});
+
 cpSync("node_modules/@electric-sql/pglite", join(outDir, "node_modules", "@electric-sql", "pglite"), { recursive: true });
 cpSync("node_modules/@anthropic-ai/claude-agent-sdk", join(outDir, "node_modules", "@anthropic-ai", "claude-agent-sdk"), { recursive: true });
 // The local-lane check shells out to tsc; resolved via createRequire(server.mjs).

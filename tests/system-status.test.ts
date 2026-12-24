@@ -21,6 +21,7 @@ test("GET /system/status returns 200 with new shape for admin, 403 for member", 
   const body = await res.json();
   expect(body.db).toBeDefined();
   expect(body.embedder).toBeDefined();
+  expect(body.partsLeft).toBeTypeOf("number");
   expect(body.watcher).toBeDefined();
   expect(body.activeRuns).toBeTypeOf("number");
   expect(body.uptimeMs).toBeTypeOf("number");

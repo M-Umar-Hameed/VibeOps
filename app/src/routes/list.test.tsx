@@ -96,6 +96,21 @@ test("renders system status components", async () => {
   render(<TestHarness />);
   await waitFor(() => expect(screen.getByText("database")).toBeInTheDocument());
   expect(screen.getByText("fake-embedder")).toBeInTheDocument();
+  expect(screen.queryByText("search index")).toBeNull();
+});
+
+test.each([[1234, "1234 parts left to convert"], [1, "1 part left to convert"], [0, null]])("search index row with %i parts left", async (partsLeft, text) => {
+  apiFetch.mockImplementation((path: string) => Promise.resolve(path === "/system/status"
+    ? { db: "ok", embedder: "voyage-4-nano (local)", partsLeft, watcher: { status: "running", indexed: 1 }, activeRuns: 0, uptimeMs: 1 }
+    : undefined));
+  render(<TestHarness />);
+  await waitFor(() => expect(screen.getByText("voyage-4-nano (local)")).toBeInTheDocument());
+  if (text) {
+    expect(screen.getByText("search index")).toBeInTheDocument();
+    expect(screen.getByText(text)).toBeInTheDocument();
+  } else {
+    expect(screen.queryByText("search index")).toBeNull();
+  }
 });
 
 

@@ -1,9 +1,10 @@
 import { expect, test, vi } from "vitest";
 import { DrizzleQueryError, eq, sql } from "drizzle-orm";
 import { PgDialect } from "drizzle-orm/pg-core";
-import { FakeEmbedder, padTo } from "../src/knowledge/embedder.js";
+import { FakeEmbedder, HybridEmbedder, padTo } from "../src/knowledge/embedder.js";
+import { recallBlock } from "../src/services/recall.js";
 import { SharedVectorEmbedder, withRef } from "./helpers/shared-vector-embedder.js";
-import { upsertVaultFile, upsertSourceDoc, searchKnowledge, fileHash, termQuery, MIN_SCORE } from "../src/services/knowledge.js";
+import { upsertVaultFile, upsertSourceDoc, searchKnowledge, similarSources, fileHash, termQuery, MIN_SCORE } from "../src/services/knowledge.js";
 import { db } from "../src/db/client.js";
 import { embeddings, knowledgeQueryLogs } from "../src/db/schema.js";
 import { createActor } from "../src/services/actors.js";
@@ -137,17 +138,42 @@ test("searchKnowledge dedupes identical content across refs", async () => {
 });
 
 test("results below MIN_SCORE are dropped", async () => {
-  expect(MIN_SCORE).toBe(0.35);
-  const uniq = `floor-${Date.now()}-${Math.random()}`;
-  const contentA = `Alpha document ${uniq}`;
-  const refA = `floor-ref-${uniq}`;
-  await upsertSourceDoc("session", refA, contentA, emb);
+  expect(MIN_SCORE).toBe(0.3);
+  const uniq = `floor-${Date.now()}`;
+  const p = await createProject({ key: uniq, name: uniq });
+  await seed(p.id, [
+    { ref: `${uniq}-below`, content: "one", vec: axisVec(740, 0.29) },
+    { ref: `${uniq}-above`, content: "two", vec: axisVec(740, 0.31) },
+  ]);
+  const hits = await searchKnowledge("elsewhere", { limit: 20, projectId: p.id }, axisEmbedder(740));
+  expect(hits.map((h) => h.sourceRef)).toEqual([`${uniq}-above`]);
+});
 
-  const unrelated = await searchKnowledge(`Completely unrelated query ${uniq}`, { limit: 20 }, emb);
-  expect(unrelated.filter((h) => h.sourceRef === refA)).toEqual([]);
-
-  const matched = await searchKnowledge(contentA, { limit: 20 }, emb);
-  expect(matched.some((h) => h.sourceRef === refA)).toBe(true);
+test("the rows of a small project are found behind many closer rows of another one", async () => {
+  const uniq = `small-${Date.now()}`;
+  const p = await createProject({ key: uniq, name: uniq });
+  const large = await createProject({ key: `${uniq}-large`, name: uniq });
+  await seed(large.id, closer(`${uniq}-large`, 780, 300));
+  await seed(p.id, [
+    { ref: `${uniq}-mine`, content: "mine", vec: axisVec(780, 0.5) },
+    // To "mine" every row of the large project is closer than this one (cosine 0.57).
+    { ref: `${uniq}-related`, content: "related", vec: axisVec(780, -0.42) },
+  ]);
+  await db.execute(sql`create index small_project_test on embeddings using hnsw (embedding vector_cosine_ops)`);
+  const orig = db.transaction.bind(db);
+  // A table this small would be sorted; a large one is read through the vector index.
+  const spy = vi.spyOn(db, "transaction").mockImplementation(((fn: any) => orig(async (tx: any) => {
+    await tx.execute(sql`set local enable_sort = off`);
+    return fn(tx);
+  })) as any);
+  try {
+    const hits = await searchKnowledge("elsewhere", { limit: 5, projectId: p.id }, axisEmbedder(780));
+    expect(hits.map((h) => h.sourceRef)).toEqual([`${uniq}-mine`]);
+    expect((await similarSources("repo", `${uniq}-mine`, p.id)).map((s) => s.ref)).toEqual([`${uniq}-related`]);
+  } finally {
+    spy.mockRestore();
+    await db.execute(sql`drop index small_project_test`);
+  }
 });
 
 test("owner decision ranks above session chunk with equal raw score", async () => {
@@ -379,4 +405,49 @@ test("a chunk above one megabyte can be stored and searched", async () => {
 
   const hits = await searchKnowledge(name, { limit: 5, projectId: p.id }, axisEmbedder(740));
   expect(hits.map((h) => h.sourceRef)).toEqual([`${uniq}-huge`]);
+});
+
+test("a question that cannot be embedded is answered by exact words alone, with one log line", async () => {
+  const name = `wordsOnly${Date.now()}`;
+  const ref = `words-${name}`;
+  await upsertSourceDoc("repo", ref, `set ${name} before the run`, emb);
+  const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+  const failing = { model: "fake", dim: 1024, embed: async (): Promise<number[][]> => { throw new Error("the local embedding model is not ready"); } };
+
+  const hits = await searchKnowledge(`what is ${name}`, { limit: 20 }, failing);
+
+  expect(hits.map((h) => [h.sourceRef, h.exact, h.score])).toEqual([[ref, true, 0]]);
+  expect(warn.mock.calls).toEqual([["knowledge: the question has no vector: the local embedding model is not ready"]]);
+  warn.mockRestore();
+});
+
+test("a row of another vector space of the same width never appears by meaning", async () => {
+  const name = `otherSpace${Date.now()}`;
+  const ref = `space-${name}`;
+  const content = `set ${name} before the run`;
+  await upsertSourceDoc("repo", ref, content, emb);
+  const other = { model: "other", dim: 2048, embed: (texts: string[]) => emb.embed(texts) };
+  const mine = async (query: string) => (await searchKnowledge(query, { limit: 20 }, other)).filter((h) => h.sourceRef === ref);
+
+  expect(await mine(content.replace(name, "nothing"))).toEqual([]);
+  expect((await mine(name)).map((h) => [h.exact, h.score])).toEqual([[true, 0]]);
+});
+
+test("with a Voyage key a search question stays on this computer", async () => {
+  const local = new FakeEmbedder(1024);
+  const asked = vi.spyOn(local as { embed: (t: string[], as?: "query") => Promise<number[][]> }, "embed");
+  const fetchMock = vi.fn();
+  vi.stubEnv("VOYAGE_API_KEY", "k");
+  vi.stubGlobal("fetch", fetchMock);
+  try {
+    const hybrid = new HybridEmbedder(local);
+    await searchKnowledge("where is it", {}, hybrid);
+    await recallBlock("where is it", {}, hybrid);
+    expect(fetchMock).not.toHaveBeenCalled();
+    expect(asked.mock.calls.length).toBe(2);
+    for (const [, as] of asked.mock.calls) expect(as).toBe("query");
+  } finally {
+    vi.unstubAllEnvs();
+    vi.unstubAllGlobals();
+  }
 });

@@ -32,13 +32,13 @@ function SaveError({ error }: { error: Error | null }) {
   return error ? <p className="text-error text-xs">{error.message}</p> : null;
 }
 
-const VOYAGE_MODELS = ["voyage-3", "voyage-3-lite", "voyage-3.5", "voyage-3.5-lite", "voyage-code-3", "voyage-4-large", "voyage-4", "voyage-4-lite", "voyage-3-large", "voyage-law-2", "voyage-finance-2"];
+const VOYAGE_MODELS = ["voyage-4-large", "voyage-4", "voyage-4-lite"];
 
 function VoyageModelSelect() {
   const queryClient = useQueryClient();
   const { data } = useQuery({
     queryKey: ["settings", "voyage.model"],
-    queryFn: async () => (await api.get("/settings/voyage.model")).value || "voyage-3",
+    queryFn: async () => (await api.get("/settings/voyage.model")).value as string,
   });
   const save = useMutation({
     mutationFn: async (value: string) => { await api.patch("/settings/voyage.model", { value }); },
@@ -49,7 +49,7 @@ function VoyageModelSelect() {
       <label htmlFor="voyageModel" className="text-[11px] text-on-surface-variant/70 font-code-sm">Model</label>
       <select
         id="voyageModel"
-        value={data ?? "voyage-3"}
+        value={data && VOYAGE_MODELS.includes(data) ? data : VOYAGE_MODELS[0]}
         onChange={(e) => save.mutate(e.target.value)}
         className="bg-surface-container-lowest/50 border border-white/10 rounded px-2 py-1 text-xs text-on-surface outline-none focus-visible:ring-1 focus-visible:ring-primary-fixed-dim"
       >
@@ -408,7 +408,7 @@ export function AIModelsTab() {
             <div className="ml-2 pt-2">
               <h3 className="text-xs font-code-sm uppercase tracking-widest text-on-surface-variant/50">Embeddings (used by VibeOps)</h3>
               <p className="text-xs text-on-surface-variant/70 mt-1 max-w-3xl">
-                Unlike the passthrough keys above, VibeOps itself uses this key, for semantic search over your tickets and knowledge. Optional: a local, zero-key embedder is the default. With a key, the text of tickets, notes, documents and indexed sessions is sent to Voyage.
+                Unlike the passthrough keys above, VibeOps itself uses this key, for semantic search over your tickets and knowledge. The key is optional. Without it, everything is embedded on this computer. With it, the text of notes, documents, indexed sessions and chats is sent to Voyage for better vectors. Search questions never leave this computer.
               </p>
             </div>
             <ProviderCard
@@ -417,7 +417,7 @@ export function AIModelsTab() {
               subtitle="Premium Knowledge Embeddings"
               placeholder="pa-..."
               borderColorClass="[#8B5CF6]/40"
-              note="Used only for semantic search embeddings over your tickets/knowledge. Optional — VibeOps falls back to a local, zero-key embedder if this is empty."
+              note="Used only for search vectors of notes, documents, indexed sessions and chats. Optional. Without it, or when Voyage cannot be reached, this computer makes them."
               extra={<VoyageModelSelect />}
               icon={
                 <div className="w-12 h-12 bg-[#8B5CF6]/20 rounded-xl flex items-center justify-center">

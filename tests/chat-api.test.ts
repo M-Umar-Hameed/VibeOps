@@ -1,4 +1,4 @@
-import { describe, it, expect, beforeEach, afterEach } from "vitest";
+import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
 import { mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -307,13 +307,11 @@ describe("chat API", () => {
       body: JSON.stringify({ body: "test" }),
     });
 
-    // Poll a few times
-    await new Promise((r) => setTimeout(r, 100));
-
-    const out1 = await app.request(`/chat/sessions/${id}/output?after=0`, { headers: h });
-    const body1 = await out1.json();
-    expect(body1.chunk).toContain("hello");
-    const next = body1.next;
+    const next = await vi.waitFor(async () => {
+      const out1 = await (await app.request(`/chat/sessions/${id}/output?after=0`, { headers: h })).json();
+      expect(out1.chunk).toContain("hello");
+      return out1.next;
+    }, 5_000);
 
     // Poll after the offset
     const out2 = await app.request(`/chat/sessions/${id}/output?after=${next}`, { headers: h });

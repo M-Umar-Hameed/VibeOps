@@ -59,7 +59,7 @@ export function BrowserGrantsCard() {
         <ul className="flex flex-col gap-2">
           {grants.map((g) => (
             <li key={g.origin} className="flex items-center justify-between text-sm text-on-surface border border-white/10 rounded-lg h-11 px-3">
-              <span className="font-code-sm truncate">{g.origin}{g.mode === "read" ? " · read only" : ""}</span>
+              <span className="font-code-sm truncate">{g.origin}{g.mode === "read" ? ", read only" : ""}</span>
               <button onClick={() => remove(g.origin)} className="text-on-surface-variant text-xs hover:text-on-surface cursor-pointer">Remove</button>
             </li>
           ))}

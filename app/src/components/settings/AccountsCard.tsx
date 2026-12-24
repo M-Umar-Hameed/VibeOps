@@ -76,7 +76,7 @@ function LaneAccounts({ lane, runsActive }: { lane: AccountLane; runsActive: boo
   return (
     <div className="space-y-2">
       <h4 className="text-xs font-semibold text-on-surface-variant">
-        {lane.agent} ({lane.kind}) · {lane.accounts.length}
+        {lane.agent} ({lane.kind}), {lane.accounts.length}
       </h4>
       {lane.accounts.length === 0 && <div className="text-sm text-on-surface-variant ">None</div>}
       {lane.accounts.map((a, i) => (
@@ -87,7 +87,7 @@ function LaneAccounts({ lane, runsActive }: { lane: AccountLane; runsActive: boo
       {reorder.error && <div className="text-error text-xs">{(reorder.error as Error).message}</div>}
       {lane.recent.length > 0 && (
         <div className="text-xs text-on-surface-variant">
-          Last runs: {lane.recent.map((r) => `${r.role} on ${labelOf(r.account)} (${when(r.startedAt)})`).join(" · ")}
+          Last runs: {lane.recent.map((r) => `${r.role} on ${labelOf(r.account)} (${when(r.startedAt)})`).join(", ")}
         </div>
       )}
       <div className="space-y-2">

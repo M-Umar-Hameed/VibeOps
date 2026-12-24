@@ -167,7 +167,7 @@ export function WorkOrderComposer({ createTicket, launchPipeline, onCreated, sub
                 onClick={() => removeAttachment(a.id)}
                 className="absolute -top-1 -right-1 w-4 h-4 rounded-full bg-error text-white text-xs leading-none flex items-center justify-center cursor-pointer"
                 aria-label={`Remove ${a.name}`}
-              >×</button>
+              ><span aria-hidden="true" className="material-symbols-outlined text-[12px]">close</span></button>
             </div>
           ))}
         </div>
@@ -175,7 +175,7 @@ export function WorkOrderComposer({ createTicket, launchPipeline, onCreated, sub
       {warnings.length > 0 && (
         <div className="flex items-start justify-between gap-2 text-amber-400 text-xs border border-amber-500/30 bg-amber-500/10 rounded p-2">
           <span>{warnings.join("; ")}</span>
-          <button onClick={() => setWarnings([])} aria-label="Dismiss warnings" className="cursor-pointer shrink-0">×</button>
+          <button onClick={() => setWarnings([])} aria-label="Dismiss warnings" className="cursor-pointer shrink-0"><span aria-hidden="true" className="material-symbols-outlined text-[16px]">close</span></button>
         </div>
       )}
       {attachError && <div className="text-error text-xs">{attachError}</div>}

@@ -63,7 +63,7 @@ export function ProviderCard({ settingKey, name, subtitle, placeholder, note, ex
             <div className="w-full border border-white/10 rounded-lg px-3 flex justify-between items-center h-9">
               <span className="text-sm text-on-surface-variant flex items-center gap-2 min-w-0">
                 <span className="w-2 h-2 rounded-full bg-green-500 shrink-0"></span>
-                <span className="whitespace-nowrap truncate">Connected (•••• {setting?.slice(-4) || ""})</span>
+                <span className="whitespace-nowrap truncate">Connected, key ends in {setting?.slice(-4) || ""}</span>
               </span>
               <button 
                 onClick={() => setIsEditing(true)}

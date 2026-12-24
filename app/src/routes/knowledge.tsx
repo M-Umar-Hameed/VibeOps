@@ -13,7 +13,7 @@ import type { Hit } from "../api/types.js";
 
 function formatSummary(summary: any) {
   if (!summary || typeof summary !== "object") return "";
-  return Object.entries(summary).map(([source, r]: any) => `${source} ${r?.indexed ?? 0}`).join(" · ");
+  return Object.entries(summary).map(([source, r]: any) => `${source} ${r?.indexed ?? 0}`).join(", ");
 }
 
 const SOURCE_LABEL: Record<string, string> = { vault: "Vault, read only", repo: "Repo doc", chat: "Chat", session: "Session" };
@@ -42,7 +42,7 @@ export function hitTitle(h: Pick<Hit, "sourceKind" | "sourceRef" | "content" | "
   if (h.sourceKind === "session" || h.sourceKind === "chat") {
     const label = h.sourceKind === "session" ? "Session" : "Chat";
     const d = parseDate(h.createdAt);
-    return d ? `${label} · ${d.toLocaleDateString()}` : label;
+    return d ? `${label}, ${d.toLocaleDateString()}` : label;
   }
   return h.sourceRef;
 }
@@ -344,7 +344,7 @@ export function KnowledgeScreen() {
                       <span className="flex flex-wrap gap-x-2 mt-1 text-xs text-outline">
                         <span className="text-on-surface-variant">{hitTitle(h)}</span>
                         <span>{h.sourceKind}</span>
-                        <span>{age && <>{age} · </>}{matchText(h)}</span>
+                        <span>{age && <>{age}, </>}{matchText(h)}</span>
                       </span>
                     </button>
                     );

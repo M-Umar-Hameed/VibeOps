@@ -95,7 +95,7 @@ export function AIUsageTab() {
 
       <h3 className="text-[15px] font-semibold text-on-surface pt-4 border-t border-white/10">Coding agents</h3>
 
-      {/* Coding Agents — real accounts + observed tokens from /system/agents */}
+      {/* Coding agents: real accounts + observed tokens from /system/agents */}
       <div className="divide-y divide-white/5">
         {agentsLoading ? (
           <div className="text-on-surface-variant text-sm">Loading agents</div>
@@ -154,8 +154,8 @@ export function AIUsageTab() {
         <div className="divide-y divide-white/5">
           {accountLanes.flatMap((lane) => lane.accounts.map((a) => (
             <div key={`${lane.agent}-${a.id}`} className="py-2 flex justify-between items-center text-sm">
-              <span className="text-on-surface">{lane.agent} • {a.label || a.id}</span>
-              <span className="font-code-sm text-on-surface-variant">{a.runs} runs · {a.state.limitHits ?? 0} limit hits</span>
+              <span className="text-on-surface">{lane.agent} / {a.label || a.id}</span>
+              <span className="font-code-sm text-on-surface-variant">{a.runs} runs, {a.state.limitHits ?? 0} limit hits</span>
             </div>
           )))}
         </div>
@@ -186,7 +186,7 @@ export function AIUsageTab() {
         ) : (
           usageLogs.map((row: any, i: number) => (
             <div key={`${row.provider}-${row.model}-${i}`} className="py-2 flex justify-between items-center text-sm">
-              <span className="text-on-surface">{row.provider} • {row.model}</span>
+              <span className="text-on-surface">{row.provider} / {row.model}</span>
               <span className="font-code-sm text-on-surface-variant">{formatTokens(Number(row.tokens) || 0)} tokens</span>
             </div>
           ))

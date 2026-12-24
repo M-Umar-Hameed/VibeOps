@@ -165,8 +165,8 @@ test("subscription accounts show runs and limit hits per account", async () => {
     ? Promise.resolve({ runsActive: false, lanes: [{ agent: "claude", kind: "claude", canCheckLogin: true, copiesClaudeSettings: true, recent: [], accounts: [{ id: "main", label: "Main", configDir: "C:/a", priority: 1, state: { limitHits: 1 }, runs: 3, lastRunAt: null }] }] })
     : base(path, opts));
   render(wrap(<AIUsageTab />));
-  await waitFor(() => expect(screen.getByText("claude • Main")).toBeInTheDocument());
-  expect(screen.getByText("3 runs · 1 limit hits")).toBeInTheDocument();
+  await waitFor(() => expect(screen.getByText("claude / Main")).toBeInTheDocument());
+  expect(screen.getByText("3 runs, 1 limit hits")).toBeInTheDocument();
 });
 
 test("a failed usage fetch shows an unavailable state instead of zero tokens", async () => {

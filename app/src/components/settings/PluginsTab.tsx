@@ -165,7 +165,7 @@ export function PluginsTab() {
                       )}
                     </div>
                     <div className="text-xs text-on-surface-variant font-code-sm truncate max-w-[16rem]">
-                      {skill.dir} • {skill.url}
+                      {skill.dir}, {skill.url}
                     </div>
                     <div className="text-xs text-on-surface-variant/70">
                       Installed {new Date(skill.installedAt).toLocaleDateString()}
@@ -247,7 +247,7 @@ export function PluginsTab() {
                 <div className="flex flex-col gap-1 min-w-0 flex-1">
                   <span className="text-sm font-medium text-on-surface">{skill.name}</span>
                   <span className="text-xs text-on-surface-variant font-code-sm truncate">
-                    {skill.source} • {skill.installs.toLocaleString()} installs
+                    {skill.source}, {skill.installs.toLocaleString()} installs
                   </span>
                 </div>
                 <div className="flex flex-col items-end gap-1 flex-shrink-0">

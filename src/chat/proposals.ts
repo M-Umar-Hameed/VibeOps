@@ -9,24 +9,25 @@ import { ConflictError, NotFoundError, ValidationError } from "../services/error
 import * as store from "./store.js";
 
 export type NewProposal = Omit<Proposal, "state" | "ref">;
-export type ChatSink = { projectId?: string; propose: (p: NewProposal) => void; step: ToolHooks["step"] };
+export type ChatSink = { sessionId: string; actorId?: string; projectId?: string; propose: (p: NewProposal) => void; step: ToolHooks["step"] };
 
-// A CLI lane stores through MCP, outside the chat tools: while its turn runs, the turn takes the proposal.
+// A CLI lane stores through MCP, outside the chat tools: while its turn runs, the turn takes the proposal. Keyed by the turn's id.
 export const cliSinks = new Map<string, ChatSink>();
 
-// ponytail: an MCP call does not say which turn it comes from: a running chat of the target project, else the newest one.
-export function chatSink(projectId?: string): ChatSink | undefined {
-  const all = [...cliSinks.values()];
+// ponytail: a program that cannot send the turn's id is known by the actor of its key only, so others with that key count as the chat while it runs.
+export function chatSink(turn: string | undefined, actorId: string, projectId?: string): ChatSink | undefined {
+  if (turn) return cliSinks.get(turn);
+  const all = [...cliSinks.values()].filter((s) => s.actorId === actorId);
   return all.filter((s) => s.projectId === projectId).at(-1) ?? all.at(-1);
 }
 
-export async function proposeInChat(p: NewProposal): Promise<boolean> {
-  if (!cliSinks.size) return false;
+export async function proposeInChat(p: NewProposal, find: (projectId?: string) => ChatSink | undefined): Promise<ChatSink | undefined> {
+  if (!find()) return;
   const target = p.scope === "global" ? undefined
     : p.scope === "ticket" ? (await getTicket(p.refId ?? "").catch(() => undefined))?.projectId
     : p.refId;
-  const sink = chatSink(target);
-  if (!sink) return false;
+  const sink = find(target);
+  if (!sink) return;
   // Say on the card where it will go when that is not the chat's project.
   const elsewhere = p.scope === "global" ? !!sink.projectId : !!target && target !== sink.projectId;
   if (elsewhere) {
@@ -34,7 +35,7 @@ export async function proposeInChat(p: NewProposal): Promise<boolean> {
     p = { ...p, project, ...(p.kind === "ticket" ? {} : { title: `Will be saved for ${project}` }) };
   }
   sink.propose(p);
-  return true;
+  return sink;
 }
 
 const answering = new Set<string>();

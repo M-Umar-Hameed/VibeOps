@@ -1,6 +1,6 @@
 import { useEffect, useLayoutEffect, useRef } from "react";
 import { api } from "../../lib/api.js";
-import { patchDraft, getDraft, useDraft, type Attached } from "./useTurn.js";
+import { patchDraft, getDraft, useDraft, endEdit, type Attached } from "./useTurn.js";
 import { button } from "./ProposalCard.js";
 
 const TEXT_LIMIT = 200 * 1024;
@@ -88,7 +88,7 @@ export function Composer({ chat, later, pending, onSend, onStop, onEditLast, pla
             Send again from here{later ? `, ${later} later ${later === 1 ? "message" : "messages"} will be deleted` : ""}
           </span>
           <button type="button" className="hover:text-on-surface"
-            onClick={() => patchDraft(chat, { replaceFrom: undefined, text: "", files: [] })}>Cancel</button>
+            onClick={() => endEdit(chat)}>Cancel</button>
         </div>
       )}
       {draft.error && <p className="text-error text-xs">{draft.error}</p>}

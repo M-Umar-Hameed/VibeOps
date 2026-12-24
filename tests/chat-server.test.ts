@@ -21,7 +21,6 @@ import { searchKnowledge, upsertSourceDoc } from "../src/services/knowledge.js";
 import { ingestSessions } from "../src/ingest/sessions/ingest.js";
 import { getEmbedder } from "../src/knowledge/embedder.js";
 import { buildServer } from "../src/mcp/server.js";
-import { beginCliTurn, endCliTurn } from "../src/browser/pending-grants.js";
 import { guard } from "../src/relay/risk.js";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
@@ -146,19 +145,17 @@ describe("turn", () => {
   it("an MCP save_rule during a CLI chat turn becomes a proposal", async () => {
     const { cliSinks } = await import("../src/chat/proposals.js");
     const { apiKey } = await createActor({ name: uniq("mcp"), kind: "agent" });
-    const mcp = await buildServer(apiKey);
+    const mcp = await buildServer(apiKey, "s-mcp");
     const [c, s] = InMemoryTransport.createLinkedPair();
     const client = new Client({ name: "t", version: "0" });
     await Promise.all([mcp.connect(s), client.connect(c)]);
     const got: any[] = [];
     const marker = uniq("cli-rule");
-    cliSinks.set("s-mcp", { propose: (p) => got.push(p), step: () => () => {} });
-    beginCliTurn("s-mcp");
+    cliSinks.set("s-mcp", { sessionId: "s", propose: (p) => got.push(p), step: () => () => {} });
     try {
       const res: any = await client.callTool({ name: "save_rule", arguments: { text: marker } });
       expect(res.content[0].text).toContain("not saved yet");
     } finally {
-      endCliTurn("s-mcp");
       cliSinks.delete("s-mcp");
     }
     expect(got).toMatchObject([{ kind: "rule", text: marker }]);
@@ -401,9 +398,9 @@ describe("SDK file tools", () => {
   });
 });
 
-async function mcpClient() {
-  const { apiKey } = await createActor({ name: uniq("mcp"), kind: "agent" });
-  const mcp = await buildServer(apiKey);
+async function mcpClient(turn?: string, key?: string) {
+  const apiKey = key ?? (await createActor({ name: uniq("mcp"), kind: "agent" })).apiKey;
+  const mcp = await buildServer(apiKey, turn);
   const [c, s] = InMemoryTransport.createLinkedPair();
   const client = new Client({ name: "t", version: "0" });
   await Promise.all([mcp.connect(s), client.connect(c)]);
@@ -417,15 +414,14 @@ async function inChatTurn(projectIds: (string | undefined)[], fn: (got: any[][],
   const steps: any[][] = projectIds.map(() => []);
   projectIds.forEach((projectId, i) => {
     cliSinks.set(`t${i}`, {
-      projectId, propose: (p) => got[i].push(p),
+      sessionId: `s${i}`, projectId, propose: (p) => got[i].push(p),
       step: (name) => (done) => { steps[i].push({ name, ...done }); },
     });
-    beginCliTurn(`t${i}`);
   });
   try {
     await fn(got, steps);
   } finally {
-    projectIds.forEach((_p, i) => { endCliTurn(`t${i}`); cliSinks.delete(`t${i}`); });
+    projectIds.forEach((_p, i) => cliSinks.delete(`t${i}`));
   }
 }
 
@@ -448,8 +444,9 @@ describe("review findings", () => {
   it("during a CLI chat turn tickets are proposed, rules and ticket states stay", async () => {
     const p = await createProject({ key: uniq("k"), name: uniq("P") });
     const [t] = await db.insert(tickets).values({ projectId: p.id, title: "mine", body: "" }).returning();
-    const tool = await mcpClient();
-    const note = JSON.parse(await tool("save_note", { body: uniq("n"), scope: "global" }));
+    const tool = await mcpClient("t0");
+    const outside = await mcpClient();
+    const note = JSON.parse(await outside("save_note", { body: uniq("n"), scope: "global" }));
     const title = uniq("made-by-agent");
     await inChatTurn([p.id], async (got, steps) => {
       expect(await tool("create_ticket", { projectId: p.id, title })).toContain("not created yet");
@@ -463,10 +460,61 @@ describe("review findings", () => {
     expect((await db.select().from(notes).where(eq(notes.id, note.id)))[0].kind).toBe("note");
   });
 
+  it("calls without the turn id work as outside a chat, calls of an ended turn are refused", async () => {
+    const p = await createProject({ key: uniq("k"), name: uniq("P") });
+    const [t] = await db.insert(tickets).values({ projectId: p.id, title: "mine", body: "" }).returning();
+    const outside = await mcpClient();
+    const ended = await mcpClient("gone");
+    const title = uniq("outside");
+    await inChatTurn([p.id], async (got, steps) => {
+      expect(await outside("create_ticket", { projectId: p.id, title })).toContain(title);
+      expect(await outside("update_ticket", { id: t.id, expectedVersion: t.version, status: "in_progress" })).toContain("in_progress");
+      expect(JSON.parse(await outside("save_rule", { text: uniq("r") })).scope).toBe("global");
+      expect(got[0]).toEqual([]);
+      expect(steps[0]).toEqual([]);
+    });
+    const marker = uniq("ended");
+    expect(await ended("save_note", { body: marker, scope: "global" })).toContain("chat turn has ended");
+    expect(await db.select().from(notes).where(eq(notes.body, marker))).toHaveLength(0);
+  });
+
+  it("a program that cannot send the turn id is known by the actor of its key", async () => {
+    const { cliSinks } = await import("../src/chat/proposals.js");
+    const lane = await createActor({ name: uniq("lane"), kind: "agent" });
+    const mine = await mcpClient(undefined, lane.apiKey);
+    const other = await mcpClient();
+    const got: any[] = [];
+    cliSinks.set("t-actor", { sessionId: "s", actorId: lane.actor.id, propose: (p) => got.push(p), step: () => () => {} });
+    try {
+      expect(await mine("save_rule", { text: "lane rule" })).toContain("not saved yet");
+      expect(await other("save_rule", { text: uniq("other rule") })).not.toContain("not saved yet");
+    } finally {
+      cliSinks.delete("t-actor");
+    }
+    expect(got).toMatchObject([{ text: "lane rule" }]);
+  });
+
+  it("direct writes of a chat turn show as steps, and it deletes no rule", async () => {
+    const p = await createProject({ key: uniq("k"), name: uniq("P") });
+    const [t] = await db.insert(tickets).values({ projectId: p.id, title: "mine", body: "" }).returning();
+    const outside = await mcpClient();
+    const rule = JSON.parse(await outside("save_rule", { text: uniq("never"), scope: "global" }));
+    const tool = await mcpClient("t0");
+    await inChatTurn([p.id], async (_got, steps) => {
+      expect(await tool("delete_note", { id: rule.id, expectedVersion: rule.version })).toContain("only proposed");
+      const note = JSON.parse(await tool("save_note", { body: uniq("n"), scope: "global" }));
+      await tool("comment", { ticketId: t.id, body: "a plan", kind: "plan" });
+      const edited = JSON.parse(await tool("update_note", { id: note.id, expectedVersion: note.version, body: "changed" }));
+      await tool("delete_note", { id: note.id, expectedVersion: edited.version });
+      expect(steps[0].map((x) => [x.name, x.state])).toEqual([["delete_note", "failed"], ["save_note", "ok"], ["comment", "ok"], ["update_note", "ok"], ["delete_note", "ok"]]);
+    });
+    expect((await db.select().from(notes).where(eq(notes.id, rule.id)))[0]).toBeTruthy();
+  });
+
   it("a proposal goes to the chat of its project and keeps its target", async () => {
     const shop = await createProject({ key: uniq("k"), name: uniq("Shop") });
     const other = await createProject({ key: uniq("k"), name: uniq("Other") });
-    const tool = await mcpClient();
+    const tool = await mcpClient("t0");
     await inChatTurn([shop.id, other.id], async (got) => {
       await tool("save_rule", { text: "of shop", scope: "project", refId: shop.id });
       expect(got[0]).toMatchObject([{ scope: "project", refId: shop.id }]);

@@ -15,7 +15,7 @@ import { Steps } from "../components/chat/Steps.js";
 import { Composer } from "../components/chat/Composer.js";
 import { NewChat } from "../components/chat/NewChat.js";
 import { button, Card, done, ProposalCard } from "../components/chat/ProposalCard.js";
-import { dropDraft, getDraft, nextKey, patchDraft, postMessage, useDraft, useTurn, type Outgoing } from "../components/chat/useTurn.js";
+import { dropDraft, getDraft, nextKey, patchDraft, postMessage, useDraft, useTurn, startEdit, endEdit, type Outgoing } from "../components/chat/useTurn.js";
 
 // The open chat is the address (/chat?s=<id>), so reload, Back and links work.
 function useOpenChat() {
@@ -119,7 +119,9 @@ export function ChatScreen() {
       patchDraft(key, { fileError: `The message is ${body.length} characters long, the limit is ${MESSAGE_MAX}. Shorten it or remove a file.` });
       return;
     }
-    patchDraft(key, { text: "", files: [], replaceFrom: undefined, fileError: undefined });
+    if (d.replaceFrom) endEdit(key);
+    else patchDraft(key, { text: "", files: [] });
+    patchDraft(key, { fileError: undefined });
     send(body, d.replaceFrom);
   };
 
@@ -148,7 +150,7 @@ export function ChatScreen() {
 
   const edit = (m: ChatMessage) => {
     const { text, images } = splitImages(m.body);
-    patchDraft(key, { text, replaceFrom: m.id, files: images.map((i) => ({ id: i.markdown, name: i.name, markdown: i.markdown })) });
+    startEdit(key, m.id, text, images.map((i) => ({ id: i.markdown, name: i.name, markdown: i.markdown })));
   };
   const lastUser = [...messages].reverse().find((m) => m.role === "user" && m.createdAt);
 
@@ -288,7 +290,8 @@ export function ChatScreen() {
           send(n.body, n.replaceFrom);
         }}>Try again</button>
         <button type="button" aria-label="Edit message" className="text-on-surface-variant hover:text-on-surface" onClick={() => {
-          patchDraft(key, (d) => ({ text: [n.body, d.text].filter(Boolean).join("\n\n"), replaceFrom: n.replaceFrom }));
+          if (n.replaceFrom) startEdit(key, n.replaceFrom, n.body, []);
+          else patchDraft(key, (d) => ({ text: [n.body, d.text].filter(Boolean).join("\n\n") }));
           drop(n.key);
         }}>Edit</button>
         <button type="button" aria-label="Remove message" className="text-on-surface-variant hover:text-on-surface" onClick={() => drop(n.key)}>Remove</button>

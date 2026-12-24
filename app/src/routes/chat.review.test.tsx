@@ -136,6 +136,23 @@ test("editing an old message says how many later messages will be deleted", asyn
   expect(screen.getByText("Send again from here")).toBeInTheDocument();
 });
 
+test("edit keeps what stood in the field, for Cancel and for after the send", async () => {
+  detail = { ...detail, messages: [user, reply({ status: "ok" })] };
+  openS1();
+  await screen.findByText("question");
+  type("typed for five minutes");
+  fireEvent.click(screen.getByRole("button", { name: "Edit" }));
+  expect(box().value).toBe("question");
+  fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+  expect(box().value).toBe("typed for five minutes");
+  fireEvent.click(screen.getByRole("button", { name: "Edit" }));
+  fireEvent.click(screen.getByRole("button", { name: "Edit" }));
+  type("better question");
+  enter();
+  await waitFor(() => expect(calls("/chat/sessions/s1/messages")[0]?.[1].body).toMatchObject({ body: "better question", replaceFrom: "u1" }));
+  expect(box().value).toBe("typed for five minutes");
+});
+
 test("a message over the server limit stays in the field", async () => {
   openS1();
   await screen.findByRole("textbox", { name: "Message" });

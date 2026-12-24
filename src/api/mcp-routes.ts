@@ -42,7 +42,7 @@ export function registerMcpRoutes(app: Hono<AppEnv>): void {
 
   app.all("/mcp", async (c) => {
     const { StreamableHTTPServerTransport } = await import("@modelcontextprotocol/sdk/server/streamableHttp.js");
-    const server = await buildServer(bearer(c.req.header("authorization")));
+    const server = await buildServer(bearer(c.req.header("authorization")), c.req.header("x-vibeops-turn"));
     const transport = new StreamableHTTPServerTransport({ sessionIdGenerator: undefined });
     await server.connect(transport);
     // Raw node req/res from @hono/node-server; hono must not write the response itself.

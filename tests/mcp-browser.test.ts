@@ -18,21 +18,24 @@ vi.mock("../src/browser/grants.js", async (orig) => ({
 import { createActor } from "../src/services/actors.js";
 import { buildServer } from "../src/mcp/server.js";
 import { noActGrantReason } from "../src/browser/grants.js";
-import { drainBrowserCalls, beginCliTurn, endCliTurn } from "../src/browser/pending-grants.js";
+import { drainBrowserCalls } from "../src/browser/pending-grants.js";
+import { cliSinks } from "../src/chat/proposals.js";
 import { buildChatTools, type ToolCall } from "../src/chat/tools.js";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 
-async function connectedClient() {
+async function connectedClient(turn?: string) {
   const { actor, apiKey } = await createActor({ name: `mcpbrowser-${Math.random()}`, kind: "agent" });
-  const server = await buildServer(apiKey);
+  const server = await buildServer(apiKey, turn);
   const [c, s] = InMemoryTransport.createLinkedPair();
   const client = new Client({ name: "t", version: "0.0.0" });
   await Promise.all([server.connect(s), client.connect(c)]);
   return { client, actor };
 }
 
-beforeEach(() => { submitBatch.mockReset(); hasActGrant.mockReset(); });
+const chatTurn = (turn: string, sessionId: string) => cliSinks.set(turn, { sessionId, propose: () => {}, step: () => () => {} });
+
+beforeEach(() => { submitBatch.mockReset(); hasActGrant.mockReset(); cliSinks.clear(); });
 
 describe("MCP browser verbs", () => {
   it("lists browser_snapshot, browser_read, browser_act", async () => {
@@ -64,12 +67,13 @@ describe("MCP browser verbs", () => {
 
   it("records the refusal in the pending-grants ledger for the CLI lane to drain", async () => {
     hasActGrant.mockResolvedValue(false);
-    const { client, actor } = await connectedClient();
+    chatTurn("turn-a", "chat-a");
+    const { client } = await connectedClient("turn-a");
     await client.callTool({
       name: "browser_act",
       arguments: { instanceId: "i1", targetOrigin: "https://github.com", steps: [{ verb: "click", ref: "ref1" }] },
     });
-    const drained = drainBrowserCalls({ actorId: actor.id, since: 0 });
+    const drained = drainBrowserCalls("chat-a");
     expect(drained).toHaveLength(1);
     expect(drained[0].name).toBe("browser_act");
     expect(drained[0].grantOrigin).toBe("https://github.com");
@@ -80,13 +84,14 @@ describe("MCP browser verbs", () => {
   it("records a successful snapshot and a refused act in call order", async () => {
     hasActGrant.mockResolvedValue(false);
     submitBatch.mockResolvedValue({ results: [{ ok: true }], snapshot: { origin: "https://github.com", nodes: [] } });
-    const { client, actor } = await connectedClient();
+    chatTurn("turn-b", "chat-b");
+    const { client } = await connectedClient("turn-b");
     await client.callTool({ name: "browser_snapshot", arguments: { instanceId: "i1" } });
     await client.callTool({
       name: "browser_act",
       arguments: { instanceId: "i1", targetOrigin: "https://github.com", steps: [{ verb: "click", ref: "ref1" }] },
     });
-    const drained = drainBrowserCalls({ actorId: actor.id, since: 0 });
+    const drained = drainBrowserCalls("chat-b");
     expect(drained.map((c) => ({ name: c.name, summary: c.summary }))).toEqual([
       { name: "browser_snapshot", summary: "ok" },
       { name: "browser_act", summary: `refused: ${noActGrantReason("https://github.com")}` },
@@ -131,15 +136,16 @@ describe("MCP page text", () => {
 describe("MCP browser_act in a chat turn", () => {
   it("asks for the grant of that chat, so Allow once counts", async () => {
     hasActGrant.mockResolvedValue(false);
-    const { client } = await connectedClient();
-    beginCliTurn("chat-1");
-    try {
-      await client.callTool({ name: "browser_act", arguments: { instanceId: "i1", targetOrigin: "https://x.test", steps: [{ verb: "click", ref: "e1" }] } });
-    } finally {
-      endCliTurn("chat-1");
-    }
-    expect(hasActGrant).toHaveBeenCalledWith("https://x.test", { sessionId: "chat-1" });
-    drainBrowserCalls({ sessionId: "chat-1" });
+    chatTurn("turn-1", "chat-1");
+    const { client } = await connectedClient("turn-1");
+    const { client: other } = await connectedClient();
+    const act = { name: "browser_act", arguments: { instanceId: "i1", targetOrigin: "https://x.test", steps: [{ verb: "click", ref: "e1" }] } };
+    await client.callTool(act);
+    expect(hasActGrant).toHaveBeenLastCalledWith("https://x.test", { sessionId: "chat-1" });
+    await other.callTool(act);
+    expect(hasActGrant).toHaveBeenLastCalledWith("https://x.test", { sessionId: undefined });
+    expect(drainBrowserCalls("chat-1")).toHaveLength(1);
     await client.close();
+    await other.close();
   });
 });

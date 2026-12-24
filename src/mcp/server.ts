@@ -12,8 +12,8 @@ import { exists, list, submitBatch, type ActionStep } from "../browser/channel.j
 import { validateSteps } from "../browser/validate.js";
 import { hasActGrant, noActGrantReason } from "../browser/grants.js";
 import { humanizeBrowserError } from "../browser/refusal.js";
-import { recordBrowserCall, currentCliTurn } from "../browser/pending-grants.js";
-import { proposeInChat, chatSink } from "../chat/proposals.js";
+import { recordBrowserCall } from "../browser/pending-grants.js";
+import { proposeInChat, chatSink, cliSinks } from "../chat/proposals.js";
 import { fenceUntrusted } from "../relay/prompts.js";
 import { runMarks, marksAsText } from "../browser/marks-run.js";
 import { randomUUID } from "node:crypto";
@@ -34,17 +34,23 @@ function toolErrorText(err: unknown): string {
   return `internal error ${errorId}`;
 }
 
-export async function buildServer(apiKey: string) {
+// turn: the id a chat turn's program sends; calls without one are outside a chat.
+export async function buildServer(apiKey: string, turn?: string) {
   const actor = await resolveActor(apiKey);
   const server = new McpServer({ name: "tickets", version: "0.1.0" });
   const register = server.registerTool.bind(server) as (...a: unknown[]) => unknown;
   (server as { registerTool: unknown }).registerTool = (name: string, config: unknown, cb: (...a: unknown[]) => unknown) =>
     register(name, config, async (...args: unknown[]) => {
+      if (turn && !cliSinks.has(turn)) return { isError: true, content: [{ type: "text", text: "this chat turn has ended; nothing was done" }] };
       try { return await cb(...args); } catch (e) { return { isError: true, content: [{ type: "text", text: toolErrorText(e) }] }; }
     });
 
+  const inChat = (projectId?: string) => chatSink(turn, actor.id, projectId);
+  const stepInChat = (name: string, input: unknown, summary: string) => inChat()?.step(name, input)({ state: "ok", summary });
+  const binding = (k?: string | null) => k === "rule" || k === "decision";
+
   const refuseInChat = (name: string, input: unknown, why: string) => {
-    const sink = chatSink();
+    const sink = inChat();
     if (!sink) return;
     sink.step(name, input)({ state: "failed", summary: `refused: ${why}` });
     throw new ConflictError(why);
@@ -54,8 +60,9 @@ export async function buildServer(apiKey: string) {
     { inputSchema: { projectId: z.string(), title, body: z.string().max(1_000_000).optional() } },
     async (a) => {
       // While a chat turn of a command line lane runs, the owner decides.
-      if (await proposeInChat({ kind: "ticket", title: a.title, text: a.body ?? "", scope: "project", refId: a.projectId })) {
-        chatSink(a.projectId)?.step("create_ticket", { title: a.title })({ state: "ok", summary: "proposed" });
+      const sink = await proposeInChat({ kind: "ticket", title: a.title, text: a.body ?? "", scope: "project", refId: a.projectId }, inChat);
+      if (sink) {
+        sink.step("create_ticket", { title: a.title })({ state: "ok", summary: "proposed" });
         return { content: [{ type: "text", text: "shown to the owner, not created yet" }] };
       }
       return { content: [{ type: "text", text: JSON.stringify(await createTicket(actor.id, a)) }] };
@@ -73,13 +80,17 @@ export async function buildServer(apiKey: string) {
         if (await hasActiveRun(id)) throw new ConflictError(`ticket ${id} has an active Forge run; the pipeline owns its status. Post a comment instead, or stop the run in the VibeOps UI.`);
       }
       const updated = await updateTicket(actor.id, id, expectedVersion, patch);
-      chatSink()?.step("update_ticket", { id })({ state: "ok", summary: "ticket updated" });
+      stepInChat("update_ticket", { id }, "ticket updated");
       return { content: [{ type: "text", text: JSON.stringify(updated) }] };
     });
 
   server.registerTool("comment",
     { inputSchema: { ticketId: z.string(), body: text, kind: z.enum(["comment", "plan", "report", "review"]).optional() } },
-    async ({ ticketId, body, kind }) => ({ content: [{ type: "text", text: JSON.stringify(await addComment(actor.id, ticketId, body, kind)) }] }));
+    async ({ ticketId, body, kind }) => {
+      const added = await addComment(actor.id, ticketId, body, kind);
+      stepInChat("comment", { ticketId, kind }, "comment added");
+      return { content: [{ type: "text", text: JSON.stringify(added) }] };
+    });
 
   server.registerTool("search_tickets",
     { description: "Search tickets by title and body. Returns previews only: 300 characters around the first match, or the start of the body for a title match. Title matches come first, then newest update. Returns at most limit tickets (default 20, max 50). total is how many matched; when total is larger than returned, narrow with projectId or status. Use get_ticket for a full body.",
@@ -105,15 +116,17 @@ export async function buildServer(apiKey: string) {
 
   server.registerTool("save_note",
     { inputSchema: { body: text, scope: z.enum(["global", "project", "ticket"]), refId: z.string().optional(), title: z.string().optional() } },
-    async ({ body, scope, refId, title }) => ({
-      content: [{ type: "text", text: JSON.stringify(await saveNote(actor.id, { body, scope, refId, title })) }],
-    }));
+    async ({ body, scope, refId, title }) => {
+      const saved = await saveNote(actor.id, { body, scope, refId, title });
+      stepInChat("save_note", { title, scope }, "note saved");
+      return { content: [{ type: "text", text: JSON.stringify(saved) }] };
+    });
 
   server.registerTool("save_decision",
     { description: "Record a decision with its rationale so it is recalled unasked in matching contexts. Only for choices or constraints the owner stated. Never record a tool limitation, a failure, a missing permission, or your own inability - those are transient. If one of the similarActive decisions is now wrong, save again with supersedesId, or mark it superseded with update_note.",
       inputSchema: { text, rationale: z.string(), domain: z.string().optional(), scope: z.enum(["global", "project", "ticket"]).optional(), refId: z.string().optional(), supersedesId: z.string().optional() } },
     async ({ text, rationale, domain, scope, refId, supersedesId }) => {
-      if (await proposeInChat({ kind: "decision", text, rationale, domain, scope, refId, supersedesId })) return { content: [{ type: "text", text: "shown to the owner, not saved yet" }] };
+      if (await proposeInChat({ kind: "decision", text, rationale, domain, scope, refId, supersedesId }, inChat)) return { content: [{ type: "text", text: "shown to the owner, not saved yet" }] };
       const saved = await saveNote(actor.id, { body: text, rationale, domain, kind: "decision", scope: scope ?? "global", refId, supersedesId });
       // The decision is already saved; a failed lookup must not turn that into an error.
       const similarActive = await similarActiveDecisions(saved).catch(() => []);
@@ -124,7 +137,7 @@ export async function buildServer(apiKey: string) {
     { description: "Record a standing rule for a domain; it fires in every matching context. domain is optional; a rule without a domain is stored with domain null and fires everywhere in its scope. A project-scoped rule fires in its project whatever its domain. Only for choices or constraints the owner stated. Never record a tool limitation, a failure, a missing permission, or your own inability - those are transient.",
       inputSchema: { text, domain: z.string().optional(), scope: z.enum(["global", "project", "ticket"]).optional(), refId: z.string().optional() } },
     async ({ text, domain, scope, refId }) => ({
-      content: [{ type: "text", text: await proposeInChat({ kind: "rule", text, domain, scope, refId })
+      content: [{ type: "text", text: await proposeInChat({ kind: "rule", text, domain, scope, refId }, inChat)
         ? "shown to the owner, not saved yet"
         : JSON.stringify(await saveNote(actor.id, { body: text, domain, kind: "rule", scope: scope ?? "global", refId })) }],
     }));
@@ -136,17 +149,20 @@ export async function buildServer(apiKey: string) {
       domain: z.string().nullable().optional(), rationale: z.string().optional(),
     } },
     async ({ id, expectedVersion, ...patch }) => {
-      const binding = (k?: string | null) => k === "rule" || k === "decision";
-      if (chatSink() && (binding(patch.kind) || binding((await getNote(id)).kind))) {
+      if (inChat() && (binding(patch.kind) || binding((await getNote(id)).kind))) {
         refuseInChat("update_note", { id }, "rules and decisions are only proposed in chat (save_rule, save_decision)");
       }
-      return { content: [{ type: "text", text: JSON.stringify(await updateNote(actor.id, id, expectedVersion, patch)) }] };
+      const updated = await updateNote(actor.id, id, expectedVersion, patch);
+      stepInChat("update_note", { id }, "note updated");
+      return { content: [{ type: "text", text: JSON.stringify(updated) }] };
     });
 
   server.registerTool("delete_note",
     { inputSchema: { id: z.string(), expectedVersion: z.number() } },
     async ({ id, expectedVersion }) => {
+      if (inChat() && binding((await getNote(id)).kind)) refuseInChat("delete_note", { id }, "rules and decisions are only proposed in chat; the owner deletes them");
       await deleteNote(actor.id, id, expectedVersion);
+      stepInChat("delete_note", { id }, "note deleted");
       return { content: [{ type: "text", text: JSON.stringify({ ok: true }) }] };
     });
 
@@ -216,20 +232,21 @@ export async function buildServer(apiKey: string) {
   // reaches a live browser records one ledger entry so a CLI-lane turn (whose
   // MCP client the server never sees inline) can surface the same trace.
   const readOnly = async (name: string, instanceId: string | undefined, ...steps: ActionStep[]): Promise<string> => {
+    const sessionId = inChat()?.sessionId;
     const { id, err } = resolveInstance(instanceId);
     if (!id) return err!;
     const result = await submitBatch(id, id, steps);
     if (!result) {
-      recordBrowserCall(actor.id, { name, summary: "timeout" });
+      recordBrowserCall(sessionId, { name, summary: "timeout" });
       return "browser batch timed out (no extension response in 30s)";
     }
     const failed = result.results.find((r) => !r.ok);
     const s = failed ?? result.results[result.results.length - 1];
     if (!s?.ok) {
-      recordBrowserCall(actor.id, { name, summary: `refused: ${humanizeBrowserError(s?.error, s?.code)}` });
+      recordBrowserCall(sessionId, { name, summary: `refused: ${humanizeBrowserError(s?.error, s?.code)}` });
       return `browser refused: ${humanizeBrowserError(s?.error, s?.code)}`;
     }
-    recordBrowserCall(actor.id, { name, summary: "ok" });
+    recordBrowserCall(sessionId, { name, summary: "ok" });
     return fenceUntrusted("web", typeof s.value === "string" ? s.value : JSON.stringify(result.snapshot ?? s.value ?? "").slice(0, 4000));
   };
 
@@ -257,14 +274,15 @@ export async function buildServer(apiKey: string) {
     { description: "Screenshot the connected browser with numbered boxes over every interactive element; returns the mark table as text plus a file path to the annotated PNG. Choose a target by MARK NUMBER and act on its ref with browser_act. Works without vision: each mark lists its role and name.",
       inputSchema: { instanceId: z.string().optional() } },
     async ({ instanceId }) => {
+      const sessionId = inChat()?.sessionId;
       const { id, err } = resolveInstance(instanceId);
       if (!id) return { content: [{ type: "text", text: err! }] };
       const run = await runMarks(id);
       if (!run.ok) {
-        recordBrowserCall(actor.id, { name: "browser_marks", summary: `refused: ${humanizeBrowserError(run.error)}` });
+        recordBrowserCall(sessionId, { name: "browser_marks", summary: `refused: ${humanizeBrowserError(run.error)}` });
         return { content: [{ type: "text", text: `browser refused: ${humanizeBrowserError(run.error)}` }] };
       }
-      recordBrowserCall(actor.id, { name: "browser_marks", summary: `ok: ${run.marks.length} marks` });
+      recordBrowserCall(sessionId, { name: "browser_marks", summary: `ok: ${run.marks.length} marks` });
       const refs = run.marks.map((m) => `${m.mark}=${m.ref}`).join(" ");
       return { content: [{ type: "text", text: `${fenceUntrusted("web", marksAsText(run.marks, run.imagePath))}
 
@@ -275,6 +293,7 @@ refs: ${refs}` }] };
     { description: "Run mutating steps (click/type/select/press/navigate/newTab/wait) on a browser instance; requires an act grant for targetOrigin. navigate and newTab need an act grant for the DESTINATION origin (http/https only); newTab {url} opens it in a new active tab, and later steps in the same batch run there.",
       inputSchema: { instanceId: z.string().optional(), targetOrigin: z.string(), steps: z.array(z.any()) } },
     async ({ instanceId, targetOrigin, steps }) => {
+      const sessionId = inChat()?.sessionId;
       const { id, err } = resolveInstance(instanceId);
       if (!id) return { content: [{ type: "text", text: err! }] };
       const v = validateSteps(steps);
@@ -282,22 +301,22 @@ refs: ${refs}` }] };
       // SECURITY GATE — identical to src/chat/tools.ts:122-123. Grant decided
       // server-side against browserGrants; the model-supplied targetOrigin is the
       // exact value checked and the value granted, never widened. MUTATION-TEST TARGET.
-      if (!(await hasActGrant(targetOrigin, { sessionId: currentCliTurn() ?? undefined }))) {
+      if (!(await hasActGrant(targetOrigin, { sessionId }))) {
         const reason = noActGrantReason(targetOrigin);
-        recordBrowserCall(actor.id, { name: "browser_act", summary: `refused: ${humanizeBrowserError(reason)}`, grantOrigin: targetOrigin });
+        recordBrowserCall(sessionId, { name: "browser_act", summary: `refused: ${humanizeBrowserError(reason)}`, grantOrigin: targetOrigin });
         return { content: [{ type: "text", text: `browser refused: ${reason}` }] };
       }
       const result = await submitBatch(id, id, v.steps as ActionStep[], { grant: "act", targetOrigin });
       if (!result) {
-        recordBrowserCall(actor.id, { name: "browser_act", summary: "timeout" });
+        recordBrowserCall(sessionId, { name: "browser_act", summary: "timeout" });
         return { content: [{ type: "text", text: "browser batch timed out (no extension response in 30s)" }] };
       }
       const failed = result.results.find((r) => !r.ok);
       if (failed) {
-        recordBrowserCall(actor.id, { name: "browser_act", summary: `refused: ${humanizeBrowserError(failed.error, failed.code)}` });
+        recordBrowserCall(sessionId, { name: "browser_act", summary: `refused: ${humanizeBrowserError(failed.error, failed.code)}` });
         return { content: [{ type: "text", text: `browser refused: ${humanizeBrowserError(failed.error, failed.code)}` }] };
       }
-      recordBrowserCall(actor.id, { name: "browser_act", summary: "ok" });
+      recordBrowserCall(sessionId, { name: "browser_act", summary: "ok" });
       return { content: [{ type: "text", text: fenceUntrusted("web", JSON.stringify(result.snapshot ?? "").slice(0, 4000)) }] };
     });
 

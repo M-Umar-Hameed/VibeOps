@@ -71,6 +71,8 @@ vi.mock("../src/knowledge/embedder.js", () => ({
 
 import { runTurn, CLI_CAPABILITIES, NO_TOOLS_CLAUSE } from "../src/chat/turns.js";
 import { recordBrowserCall } from "../src/browser/pending-grants.js";
+import { cliSinks } from "../src/chat/proposals.js";
+import { existsSync, readFileSync } from "node:fs";
 
 const saved = () => updateMessageMock.mock.calls.at(-1)![1];
 const fakeActor: any = { id: "a1", name: "tester", role: "admin", kind: "human" };
@@ -120,23 +122,57 @@ describe("chat turns CLI lane prompt capability composition", () => {
     expect(promptArg).not.toContain(NO_TOOLS_CLAUSE);
   });
 
+  const during = async (id: string, model: string) => {
+    let seen: any;
+    runAgentMock.mockImplementation(async (agent: any) => {
+      const at = agent.cmd.indexOf("--mcp-config");
+      seen = { agent, sinks: [...cliSinks], file: at < 0 ? undefined : agent.cmd[at + 1] };
+      if (seen.file) seen.config = JSON.parse(readFileSync(seen.file, "utf-8"));
+      return { ok: true, output: "agent reply" };
+    });
+    getSessionMock.mockResolvedValue({ id, model, projectId: null });
+    await runTurn(fakeActor, id, "hello world", model);
+    return seen;
+  };
+
+  it("hands a claude lane the VibeOps entry with the turn's id", async () => {
+    const { agent, sinks, file, config } = await during("c1", "claude-cli::default");
+    const [[turn, sink]] = sinks;
+    expect(sink).toMatchObject({ sessionId: "c1" });
+    expect(sink.actorId).toBeUndefined();
+    expect(config.mcpServers.vibeops).toMatchObject({ type: "http", headers: { "X-VibeOps-Turn": turn } });
+    expect(config.mcpServers.vibeops.headers.Authorization).toMatch(/^Bearer ./);
+    expect(agent.cmd).toContain("--strict-mcp-config");
+    expect(agent.cmd.join(" ")).not.toContain("Bearer");
+    expect(existsSync(file)).toBe(false);
+    expect(cliSinks.size).toBe(0);
+  });
+
+  it("hands a codex lane the entry, the key in its environment", async () => {
+    mcpRegMock.mockResolvedValue(undefined);
+    const { agent, sinks } = await during("c2", "codex::m");
+    expect(sinks).toEqual([]);
+    mcpRegMock.mockResolvedValue({ registered: true, addCommand: "" });
+    const wired = await during("c3", "codex::m");
+    const [[turn]] = wired.sinks;
+    expect(wired.agent.cmd).toContain(`mcp_servers.vibeops.http_headers={'X-VibeOps-Turn'='${turn}'}`);
+    expect(wired.agent.cmd.join(" ")).not.toContain(wired.agent.env.VIBEOPS_CHAT_KEY);
+    expect(agent.cmd[0]).toBe("codex");
+  });
+
+  it("gives a lane without the tools no sink", async () => {
+    mcpRegMock.mockResolvedValue(undefined);
+    expect((await during("c4", "plain-cli::default")).sinks).toEqual([]);
+  });
+
   it("drains every browser call recorded mid-turn into the assistant message's toolCalls", async () => {
     getSessionMock.mockResolvedValue({ id: "s5", model: "claude-cli::default", projectId: null });
-    // The fake CLI agent fixture cannot call back into the MCP server, so
-    // simulate the server recording calls while the turn is in flight: let
-    // runAgent take longer than the recordBrowserCall delay below. Record
-    // under a different actor id than the turn's actor - simulating the
-    // credentials-key MCP caller - to prove the drain now matches on the
-    // running chat turn's session, not the actor.
-    const cliCallerActorId = "b2c3d4e5-f6a7-4890-9bcd-ef1234567890";
-    runAgentMock.mockImplementation(
-      () => new Promise((resolve) => setTimeout(() => resolve({ ok: true, output: "agent reply" }), 150)),
-    );
-    const turnPromise = runTurn(fakeActor, "s5", "hello world", "claude-cli::default");
-    await new Promise((r) => setTimeout(r, 50));
-    recordBrowserCall(cliCallerActorId, { name: "browser_snapshot", summary: "ok" });
-    recordBrowserCall(cliCallerActorId, { name: "browser_act", summary: "refused: reason", grantOrigin: "https://x.test" });
-    await turnPromise;
+    runAgentMock.mockImplementation(async () => {
+      recordBrowserCall("s5", { name: "browser_snapshot", summary: "ok" });
+      recordBrowserCall("s5", { name: "browser_act", summary: "refused: reason", grantOrigin: "https://x.test" });
+      return { ok: true, output: "agent reply" };
+    });
+    await runTurn(fakeActor, "s5", "hello world", "claude-cli::default");
 
     expect(saved().toolCalls).toEqual([
       { name: "browser_snapshot", input: {}, summary: "ok" },

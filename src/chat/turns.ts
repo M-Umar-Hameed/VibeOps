@@ -8,6 +8,7 @@ import { runChatTurn, type ChatTurnResult } from "./agent.js";
 import { extractImageAttachments } from "./attachments.js";
 import { buildChatTools, type ToolCall, type ToolHooks } from "./tools.js";
 import { cliSinks } from "./proposals.js";
+import { chatEntry, laneActor } from "./cli-mcp.js";
 import * as store from "./store.js";
 import type { Actor } from "../db/schema.js";
 import { roleStyle } from "../relay/style.js";
@@ -28,7 +29,7 @@ import { recallBlock } from "../services/recall.js";
 import { fenceUntrusted, UNTRUSTED_CLAUSE } from "../relay/prompts.js";
 import { captureMemory } from "../services/memory-capture.js";
 import { HANDOFF_RE, saveHandoff } from "../services/handoff.js";
-import { beginCliTurn, endCliTurn, drainBrowserCalls } from "../browser/pending-grants.js";
+import { drainBrowserCalls } from "../browser/pending-grants.js";
 import { errorReason } from "../services/errors.js";
 
 // Composed onto the chat voice clause for the tool-capable SDK lane only. States
@@ -462,7 +463,11 @@ export async function runTurn(
       // claude keeps transcripts on disk, which the session sync would take in.
       if (readOnly) cmd = readOnly;
       else if (binBasename(cmd[0]).toLowerCase() === "claude") cmd = [...cmd, "--no-session-persistence"];
-      const cliAgent = { ...agentDef, cmd, write: false, projectId, timeoutMs: limitMs + 5_000 };
+      const turnId = randomUUID();
+      const entry = wired ? await chatEntry(cmd, turnId) : undefined;
+      const cliAgent = { ...agentDef, cmd: entry?.cmd ?? cmd, ...(entry ? { env: { ...agentDef.env, ...entry.env } } : {}), write: false, projectId, timeoutMs: limitMs + 5_000 };
+      // Only a program that has the tools gets a sink. claude has none without the entry.
+      const actorId = !entry && (wired || reg?.registered) && binBasename(cmd[0]).toLowerCase() !== "claude" ? await laneActor(cmd[0]) : undefined;
       omit();
       const transcript = historyText(all);
       const sys = wired ? `${sysBase}${CLI_CAPABILITIES}` : `${sysBase}${NO_TOOLS_CLAUSE}`;
@@ -471,14 +476,13 @@ export async function runTurn(
         hooks.step("mcp", {})({ state: "failed", summary: `lane "${agentName}" has no vibeops MCP server registered for its CLI, so this model has no tools. Register it with the command below.`, result: reg!.addCommand });
       }
       mkdirSync(config!.workdir, { recursive: true });
-      beginCliTurn(sessionId);
-      cliSinks.set(sessionId, { projectId, ...hooks });
+      if (entry || actorId) cliSinks.set(turnId, { sessionId, actorId, projectId, ...hooks });
       let out;
       try {
         out = await runAgent(cliAgent, prompt, readOnly ? folder! : config!.workdir, onData, (child) => onStop(() => void killTree(child)));
       } finally {
-        endCliTurn(sessionId);
-        cliSinks.delete(sessionId);
+        cliSinks.delete(turnId);
+        await entry?.done();
       }
       // The relay's own "[forge: ...]" lines are not the model's reply.
       const said = !out.ok && out.stderrTail ? out.output.split(out.stderrTail).join("") : out.output;
@@ -491,18 +495,11 @@ export async function runTurn(
 
       // The CLI agent reaches MCP tools through its own client, so runAgent never
       // sees the browser calls it made. Drain what the server recorded for this
-      // turn's session - the CLI agent may hit MCP as a different actor (e.g.
-      // its credentials key) than the chat turn's actor, so keying by session
-      // is what makes the drain match. Fall back to the actor/since drain for
-      // calls recorded with no CLI turn active. Surface it the same way the
-      // SDK lane's buildChatTools does, so the owner sees the full trace - and
-      // gets the Allow prompt for a missing grant - here too. De-dupe grant
-      // prompts by origin so retries within one turn produce a single prompt;
-      // other calls are appended as-is, in order.
-      const drained = [
-        ...drainBrowserCalls({ sessionId }),
-        ...drainBrowserCalls({ actorId: actor.id, since: started }),
-      ].sort((a, b) => a.at - b.at);
+      // chat and surface it the same way the SDK lane's buildChatTools does, so
+      // the owner sees the full trace - and gets the Allow prompt for a missing
+      // grant - here too. De-dupe grant prompts by origin so retries within one
+      // turn produce a single prompt; other calls are appended as-is, in order.
+      const drained = drainBrowserCalls(sessionId);
       const seen = new Set<string>();
       for (const c of drained) {
         if (c.grantOrigin) {

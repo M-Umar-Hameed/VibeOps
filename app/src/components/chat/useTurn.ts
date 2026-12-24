@@ -12,6 +12,8 @@ export type Draft = {
   error?: string;
   stopError?: boolean;
   replaceFrom?: string;
+  // What stood in the field when an edit started.
+  kept?: { text: string; files: Attached[] };
   model?: string;
   project?: string;
   queue: Outgoing[];
@@ -42,15 +44,21 @@ function load() {
 }
 load();
 
+const bare = ({ previewUrl: _, ...f }: Attached) => f;
+
 function changed() {
   const kept = [...drafts]
-    .filter(([, d]) => d.text || d.files.length || d.queue.length || d.notSent.length)
-    .map(([id, { text, files, queue, notSent, replaceFrom }]) =>
-      [id, { text, files: files.map(({ previewUrl: _, ...f }) => f), queue, notSent, replaceFrom }]);
+    .filter(([, d]) => d.text || d.files.length || d.queue.length || d.notSent.length || d.kept)
+    .map(([id, { text, files, queue, notSent, replaceFrom, kept }]) =>
+      [id, { text, files: files.map(bare), queue, notSent, replaceFrom, kept: kept && { text: kept.text, files: kept.files.map(bare) } }]);
   try { sessionStorage.setItem(STORE, JSON.stringify(Object.fromEntries(kept))); } catch { /* full: memory only */ }
   listeners.forEach((l) => l());
 }
 
+export const startEdit = (id: string, replaceFrom: string, text: string, files: Attached[]) =>
+  patchDraft(id, (d) => ({ text, files, replaceFrom, kept: d.replaceFrom ? d.kept : { text: d.text, files: d.files } }));
+export const endEdit = (id: string) =>
+  patchDraft(id, (d) => ({ text: "", files: [], ...d.kept, kept: undefined, replaceFrom: undefined }));
 export const nextKey = () => ++lastKey;
 export const getDraft = (id: string) => drafts.get(id) ?? EMPTY;
 export function patchDraft(id: string, change: Partial<Draft> | ((d: Draft) => Partial<Draft>)) {

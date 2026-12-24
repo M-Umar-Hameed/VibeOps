@@ -842,7 +842,7 @@ export async function searchKnowledge(
   };
   const out = best.map(({ row: r, exact }) => ({
       content: r.content, ...(r.title && { title: redactSecrets(r.title) }), sourceKind: r.source_kind, sourceRef: r.source_ref,
-      score: Number(r.score), citation: r.source_ref,
+      score: Number(r.score) || 0, citation: r.source_ref, // NaN when a stored vector is all zeros
       createdAt: new Date(r.created_at).toISOString(),
       ...(exact && { exact }),
       ...partOf(r),

@@ -176,6 +176,7 @@ export function settle(run: Run, status: Status): void {
 
 async function harvestRunLessons(run: Run, status: Status): Promise<void> {
   if (status !== "rejected" && status !== "failed") return;
+  if (run.cause === "base_conflict") return; // another ticket landed first: nothing the worker could learn
   // Lessons are written as the first live admin and only an admin review is harvested,
   // the same trust rule as lastReview in run-pipeline.ts: a member's text must not
   // become a lesson, and a member-authored note would be invisible to the admin-only reader.

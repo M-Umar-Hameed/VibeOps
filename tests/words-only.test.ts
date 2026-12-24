@@ -69,3 +69,13 @@ test("a hook gets the rules in time while the model hangs", async () => {
   expect(Date.now() - started).toBeLessThan(2_500);
   expect(text).toContain(rule);
 });
+
+test("a hit whose stored vector is all zeros has a score, and the search is counted", async () => {
+  const word = `zq${randomUUID().slice(0, 8)}`;
+  const { actor } = await agent();
+  const zeros: Embedder = { model: "fake", dim: 1024, embed: async (texts) => texts.map(() => Array(1024).fill(0)) };
+  await saveNote(actor.id, { body: `about ${word}`, scope: "global" }, zeros);
+  const caller = `test:${word}`;
+  expect((await searchKnowledge(word, { caller })).find((h) => h.content.includes(word))?.score).toBe(0);
+  expect((await listKnowledgeQueries({})).map((q) => q.caller)).toContain(caller);
+});

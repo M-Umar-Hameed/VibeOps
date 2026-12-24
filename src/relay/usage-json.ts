@@ -2,6 +2,9 @@ export type JsonUsage = { text: string; usage: { tokens: number; cost: number } 
 
 const n = (v: unknown) => (typeof v === "number" && Number.isFinite(v) ? v : 0);
 
+// Claude Code prints this when a lane has its own key.
+const CONNECTOR_NOTICE = /^\u26a0 claude\.ai connectors are disabled /;
+
 export function parseUsageJson(raw: string): JsonUsage | undefined {
   const lines = raw.split("\n");
   for (let i = lines.length - 1; i >= 0; i--) {
@@ -23,7 +26,7 @@ export function parseUsageJson(raw: string): JsonUsage | undefined {
     } else {
       return undefined;
     }
-    const prefix = lines.slice(0, i).join("\n").trim();
+    const prefix = lines.slice(0, i).filter((l) => !CONNECTOR_NOTICE.test(l)).join("\n").trim();
     return { text: prefix ? prefix + "\n" + text : text, usage: { tokens, cost } };
   }
   return undefined;

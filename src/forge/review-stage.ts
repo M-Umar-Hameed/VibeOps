@@ -19,9 +19,10 @@ import { type Run, append, enterStage, recordSpawn, recordChecksSpawn, setCause,
 import { track, noteAccount, modelOf, applyVerification } from "./run-agents.js";
 import { getMemorySafe } from "./run-knowledge.js";
 
+// One at a time unless the setting says more: a check suite uses all cores, and several at once ran into the time limit.
 export function resolveMaxConcurrentChecks(setting: string | null): number {
   const n = parseInt(setting ?? "", 10);
-  return Number.isInteger(n) && n >= 1 ? n : Infinity;
+  return Number.isInteger(n) && n >= 1 ? n : 1;
 }
 let checkSlotsHeld = 0;
 const checkSlotQueue: Run[] = [];

@@ -2582,7 +2582,7 @@ const file2 = "run2-output.txt";
     expect(output?.chunk).toContain("Do not change, close or reopen this ticket");
   });
 
-  it("maxConcurrentChecks=1 serialises check suites across runs and the queued run is not stall-killed", async () => {
+  it("without a setting the check suites of two runs go one after the other and the queued run is not stall-killed", async () => {
     const { actorId: a1, ticket: t1 } = await seedTicket("Check concurrency 1");
     const { actorId: a2, ticket: t2 } = await seedTicket("Check concurrency 2");
 
@@ -2627,7 +2627,6 @@ const file2 = "run2-output.txt";
     const release = join(counterDir, "release-checks");
     await withSettings({
       "forge.checks": JSON.stringify([`node "${join(__dirname, "fixtures", "check-slow.mjs")}" "${release}"`]),
-      "forge.maxConcurrentChecks": "1"
     }, async () => {
       const origLogRead = logSizeReader.read;
       const origCpuRead = treeCpuReader.read;

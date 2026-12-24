@@ -107,13 +107,13 @@ function RecentSearches({ projectId, onOpen }: { projectId: string | null; onOpe
         <input type="checkbox" checked={noHits} onChange={(e) => setNoHits(e.target.checked)} />
         No result only
       </label>
-      {searches.isPending && <div role="status" className="text-center text-on-surface-variant font-code-sm ">Loading searches</div>}
+      {searches.isPending && <div role="status" className="text-center text-on-surface-variant text-sm">Loading searches</div>}
       {searches.isError && <div className="text-error text-xs">{searches.error.message}</div>}
-      {searches.data?.length === 0 && <p className=" text-on-surface-variant/70">No searches yet</p>}
+      {searches.data?.length === 0 && <p className="text-on-surface-variant/70">No searches yet</p>}
       {!!searches.data?.length && (
         <table aria-labelledby="recent-searches" className="w-full table-fixed text-left">
           <thead>
-            <tr className="font-code-label text-xs text-on-surface-variant border-b border-white/10">
+            <tr className="text-xs text-on-surface-variant border-b border-white/10">
               <th className="py-2 font-normal">Time</th>
               <th className="py-2 font-normal">Caller</th>
               <th className="py-2 font-normal">Project</th>
@@ -134,15 +134,15 @@ function RecentSearches({ projectId, onOpen }: { projectId: string | null; onOpe
                     >{new Date(r.createdAt).toLocaleString()}</button>
                   </td>
                   <td className="py-1 pr-2 truncate" title={r.caller}>{r.caller}</td>
-                  <td className="py-1 pr-2 truncate">{r.projectName ?? "All projects"}</td>
+                  <td className="py-1 pr-2 truncate font-body-md">{r.projectName ?? "All projects"}</td>
                   <td className="py-1 text-right tabular-nums">{r.hitCount}</td>
                   <td className="py-1 text-right tabular-nums">{r.topScore === null ? "-" : scorePct(r.topScore)}</td>
                 </tr>
                 {openId === r.id && (
                   <tr className="border-b border-white/5">
                     <td colSpan={5} className="py-2 pl-4">
-                      {!r.hits ? <p className=" text-on-surface-variant/70">Not recorded</p>
-                        : r.hits.length === 0 ? <p className=" text-on-surface-variant/70">None</p>
+                      {!r.hits ? <p className="text-on-surface-variant/70">Not recorded</p>
+                        : r.hits.length === 0 ? <p className="text-on-surface-variant/70">None</p>
                         : r.hits.map((h, i) => (
                           <button
                             key={i}
@@ -152,7 +152,7 @@ function RecentSearches({ projectId, onOpen }: { projectId: string | null; onOpe
                             onClick={() => onOpen(h)}
                           >
                             <span className="w-16 font-code-label text-xs text-on-surface-variant">{h.kind}</span>
-                            <span className="flex-1 min-w-0 truncate text-primary">{sourceName(h.kind, h.ref, h.title ?? null, "")}</span>
+                            <span className="flex-1 min-w-0 truncate font-body-md text-primary">{sourceName(h.kind, h.ref, h.title ?? null, "")}</span>
                             <span className="text-xs text-on-surface-variant/70">{matchText(h)}</span>
                           </button>
                         ))}
@@ -383,14 +383,14 @@ export function KnowledgeScreen() {
                     {INDEX_KINDS.map((kind) => <option key={kind} value={kind}>{kind}</option>)}
                   </select>
                 </div>
-                {sourcesQuery.isPending && <div role="status" className="text-center text-on-surface-variant font-code-sm ">Loading sources</div>}
+                {sourcesQuery.isPending && <div role="status" className="text-center text-on-surface-variant text-sm">Loading sources</div>}
                 {sourcesQuery.isError && <div className="text-error text-xs">{sourcesQuery.error.message}</div>}
-                {sourcesQuery.data?.length === 0 && <p className=" text-on-surface-variant/70">No sources yet</p>}
-                {!!sourcesQuery.data?.length && filteredSources.length === 0 && <p className=" text-on-surface-variant/70">No match</p>}
+                {sourcesQuery.data?.length === 0 && <p className="text-on-surface-variant/70">No sources yet</p>}
+                {!!sourcesQuery.data?.length && filteredSources.length === 0 && <p className="text-on-surface-variant/70">No match</p>}
                 {filteredSources.length > 0 && (
                   <table className="w-full table-fixed text-left">
                     <thead>
-                      <tr className="font-code-label text-xs text-on-surface-variant border-b border-white/10">
+                      <tr className="text-xs text-on-surface-variant border-b border-white/10">
                         <th className="py-2 font-normal">Source</th>
                         <th className="py-2 font-normal w-20">Kind</th>
                         <th className="py-2 font-normal w-20 text-right">Chunks</th>
@@ -405,7 +405,7 @@ export function KnowledgeScreen() {
                               <button
                                 type="button"
                                 title={r.ref}
-                                className="block w-full truncate text-left text-primary rounded px-1 py-1 hover:bg-white/5 cursor-pointer focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-primary-fixed-dim"
+                                className="block w-full truncate text-left font-body-md text-primary rounded px-1 py-1 hover:bg-white/5 cursor-pointer focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-primary-fixed-dim"
                                 onClick={() => openSource(r.kind, r.ref, sourceName(r.kind, r.ref, r.title, r.indexedAt))}
                               >{sourceName(r.kind, r.ref, r.title, r.indexedAt)}</button>
                             </td>
@@ -418,11 +418,11 @@ export function KnowledgeScreen() {
                     </tbody>
                   </table>
                 )}
-                {(sourcesQuery.data?.length ?? 0) >= SOURCE_LIST_MAX && <p className=" text-xs text-on-surface-variant/70">Newest {SOURCE_LIST_MAX} sources</p>}
+                {(sourcesQuery.data?.length ?? 0) >= SOURCE_LIST_MAX && <p className="text-xs text-on-surface-variant/70">Newest {SOURCE_LIST_MAX} sources</p>}
                 {pagedSources.pager}
               </div>
-              <p className="font-code-sm text-xs text-on-surface-variant/60 text-center">The index covers all projects. Search counts are not split by project.</p>
-              {usageQuery.isPending && <div className="text-center text-on-surface-variant font-code-sm ">Loading index</div>}
+              <p className="text-xs text-on-surface-variant/60 text-center">The index covers all projects. Search counts are not split by project.</p>
+              {usageQuery.isPending && <div className="text-center text-on-surface-variant text-sm">Loading index</div>}
               {usageQuery.isError && <div className="text-error text-xs">{usageQuery.error.message}</div>}
               {indexEmpty && <div className="text-center text-on-surface-variant ">Nothing indexed yet</div>}
               {usageQuery.data && !indexEmpty && (
@@ -431,7 +431,7 @@ export function KnowledgeScreen() {
                     <h3 className="text-[15px] font-semibold text-on-surface">Indexed</h3>
                     <table className="w-full text-left">
                       <thead>
-                        <tr className="font-code-label text-xs text-on-surface-variant border-b border-white/10">
+                        <tr className="text-xs text-on-surface-variant border-b border-white/10">
                           <th className="py-2 font-normal">Kind</th>
                           <th className="py-2 font-normal text-right">Documents</th>
                           <th className="py-2 font-normal text-right">Chunks</th>
@@ -453,11 +453,11 @@ export function KnowledgeScreen() {
                   <div className="space-y-3">
                     <h3 className="text-[15px] font-semibold text-on-surface">Searches by caller</h3>
                     {typeof usageQuery.data.zeroHitSearches === "number" && (
-                      <p className="font-code-sm text-on-surface">{`Searches with no hits: ${usageQuery.data.zeroHitSearches} of ${usageQuery.data.totalSearches ?? 0}`}</p>
+                      <p className="text-sm text-on-surface tabular-nums">{`Searches with no hits: ${usageQuery.data.zeroHitSearches} of ${usageQuery.data.totalSearches ?? 0}`}</p>
                     )}
                     <table className="w-full text-left">
                       <thead>
-                        <tr className="font-code-label text-xs text-on-surface-variant border-b border-white/10">
+                        <tr className="text-xs text-on-surface-variant border-b border-white/10">
                           <th className="py-2 font-normal">Caller</th>
                           <th className="py-2 font-normal">Scope</th>
                           <th className="py-2 font-normal text-right">Queries</th>
@@ -481,7 +481,7 @@ export function KnowledgeScreen() {
                     <h3 className="text-[15px] font-semibold text-on-surface">Hits by source kind</h3>
                     <table className="w-full text-left">
                       <thead>
-                        <tr className="font-code-label text-xs text-on-surface-variant border-b border-white/10">
+                        <tr className="text-xs text-on-surface-variant border-b border-white/10">
                           <th className="py-2 font-normal">Kind</th>
                           <th className="py-2 font-normal text-right">Hits</th>
                         </tr>
@@ -511,7 +511,7 @@ export function KnowledgeScreen() {
                 />
               </div>
               
-              {sessionsQuery.isPending && <div className="text-center mt-8 text-primary-fixed-dim font-code-sm ">Loading sessions</div>}
+              {sessionsQuery.isPending && <div className="text-center mt-8 text-primary-fixed-dim text-sm">Loading sessions</div>}
               {sessionsQuery.isError && <div className="text-error bg-error/10 p-4 rounded-lg text-center">Error loading sessions</div>}
               
               {sessionsQuery.data && (
@@ -674,7 +674,7 @@ export function KnowledgeScreen() {
                 <h3 className="text-[15px] font-semibold text-on-surface">Similar documents</h3>
                 {similarQuery.isPending && <p role="status" className="text-sm text-on-surface-variant/70">Loading</p>}
                 {similarQuery.isError && <div className="text-error text-xs">{similarQuery.error.message}</div>}
-                {similarQuery.data?.length === 0 && <p className=" text-sm text-on-surface-variant/70">None</p>}
+                {similarQuery.data?.length === 0 && <p className="text-sm text-on-surface-variant/70">None</p>}
                 {similarQuery.data?.map((r) => (
                   <button
                     key={`${r.kind}:${r.ref}`}

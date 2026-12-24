@@ -84,7 +84,7 @@ export function NotesPanel() {
 
       <div className="divide-y divide-white/5">
         {listQ.isError && <div className="text-error text-xs">Failed to load notes</div>}
-        {listQ.isLoading && <div className="font-code-sm text-on-surface-variant/70 text-xs ">Loading notes</div>}
+        {listQ.isLoading && <div className="text-on-surface-variant/70 text-xs">Loading notes</div>}
         {listQ.data?.length === 0 && <div className="font-code-sm text-on-surface-variant/50 text-xs ">No notes yet</div>}
         {listQ.data?.map((n) => (
           <div key={n.id} className="overflow-hidden">

@@ -1,4 +1,4 @@
-import { chmodSync, copyFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { chmodSync, copyFileSync, existsSync, mkdirSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 
@@ -73,8 +73,16 @@ export function installClientConfig(
   existing.mcpServers = servers;
   // These files carry the API key — same trust level as ~/.vibeops/credentials.json.
   mkdirSync(dirname(path), { recursive: true, mode: 0o700 });
-  writeFileSync(path, JSON.stringify(existing, null, 2) + "\n", { mode: 0o600 });
-  try { chmodSync(path, 0o600); } catch { /* fs without POSIX modes */ }
+  // Replaced in one step: the client reads this file at any moment, and Claude Code sets aside a half-written one as corrupted.
+  const target = existsSync(path) ? realpathSync(path) : path;
+  const tmp = `${target}.${process.pid}.tmp`;
+  try {
+    writeFileSync(tmp, JSON.stringify(existing, null, 2) + "\n", { mode: 0o600 });
+    renameSync(tmp, target);
+  } catch (e) {
+    rmSync(tmp, { force: true });
+    throw e;
+  }
   return { path, backedUp };
 }
 

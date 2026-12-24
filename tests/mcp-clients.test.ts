@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { mkdtempSync, mkdirSync, readFileSync, writeFileSync, existsSync } from "node:fs";
+import { mkdtempSync, mkdirSync, readFileSync, readdirSync, statSync, writeFileSync, existsSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { buildMcpConfig, installClientConfig, clientEntryCurrent } from "../src/mcp/clients.js";
@@ -33,6 +33,17 @@ describe("installClientConfig", () => {
     expect(r.backedUp).toBe(false);
     const written = JSON.parse(readFileSync(r.path, "utf-8"));
     expect(written.mcpServers.vibeops.url).toBe(URL);
+  });
+
+  it("replaces the file in one step: another program never reads a half-written one", () => {
+    const home = mkdtempSync(join(tmpdir(), "vibeops-mcp-"));
+    const path = join(home, ".claude.json");
+    writeFileSync(path, JSON.stringify({ numStartups: 3 }));
+    const before = statSync(path, { bigint: true }).ino;
+    installClientConfig("claude", URL, KEY, home);
+    expect(statSync(path, { bigint: true }).ino).not.toBe(before);
+    expect(JSON.parse(readFileSync(path, "utf-8")).numStartups).toBe(3);
+    expect(readdirSync(home).filter((f) => f.endsWith(".tmp"))).toEqual([]);
   });
 
   it("merges into an existing gemini settings file, preserving unrelated keys, and backs up", () => {

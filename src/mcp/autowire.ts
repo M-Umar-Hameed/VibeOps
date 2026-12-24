@@ -92,13 +92,12 @@ export async function ensureMcpWiring(opts: { homeDir?: string } = {}): Promise<
       let needsInstall = !reg.registered;
 
       // File-based clients can be read back and compared against the entry we'd
-      // write. A drifted url/key (rotated, revoked, port moved) means the
-      // name-only "registered" check above is stale -- treat it as unregistered
-      // and fall through to reinstall. No stored key means the lane was
-      // hand-registered (by the user or a different install); leave it alone.
-      if (!needsInstall && (bin === "agy" || bin === "gemini" || bin === "claude")) {
-        const stored = await getSetting("mcp.laneKey");
-        if (stored && !clientEntryCurrent(bin, url, await laneKey(), opts.homeDir)) needsInstall = true;
+      // write, so the file decides: the name-only "registered" check above misses a
+      // drifted url/key, and it reads false when `claude mcp list` times out, which
+      // rewrote the user's settings file at every start of a busy computer. No stored
+      // key means the lane was hand-registered (by the user or a different install).
+      if ((bin === "agy" || bin === "gemini" || bin === "claude") && await getSetting("mcp.laneKey")) {
+        needsInstall = !clientEntryCurrent(bin, url, await laneKey(), opts.homeDir);
       }
 
       // The registration check can read false for a live entry (the claude

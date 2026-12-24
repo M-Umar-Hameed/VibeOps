@@ -1,5 +1,5 @@
 import { afterAll, afterEach, beforeEach, expect, test, vi } from "vitest";
-import { existsSync, mkdtempSync, mkdirSync, readFileSync, writeFileSync, rmSync } from "node:fs";
+import { existsSync, mkdtempSync, mkdirSync, readFileSync, statSync, writeFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createServer, type Server } from "node:http";
@@ -265,6 +265,23 @@ test("the claude lane installs into ~/.claude.json without spawning", async () =
   expect(written.mcpServers.vibeops.type).toBe("http");
   expect(written.mcpServers.vibeops.url).toBe(`http://127.0.0.1:${process.env.PORT ?? DEFAULT_PORT}/mcp`);
   expect(written.mcpServers.vibeops.headers.Authorization).toMatch(/^Bearer /);
+});
+
+test("a current claude entry is not written again when `claude mcp list` does not answer", async () => {
+  const home = mkTmp("autowire-home-");
+  const name = uniq("claude");
+  installClientConfig("claude", `http://127.0.0.1:${process.env.PORT ?? DEFAULT_PORT}/mcp`, "current-key", home);
+  await setSetting("mcp.laneKey", "current-key");
+  const before = statSync(join(home, ".claude.json"), { bigint: true });
+  process.env.VIBEOPS_RELAY_CONFIG = writeRelay({ workdir: tmpdir(), agents: { [name]: { cmd: ["claude"], roles: ["work"] } } });
+  mockState.claudeUnregistered = true;
+  try {
+    expect(await ensureMcpWiring({ homeDir: home })).toEqual({ wired: [], failed: [] });
+  } finally {
+    mockState.claudeUnregistered = false;
+  }
+  const after = statSync(join(home, ".claude.json"), { bigint: true });
+  expect([after.ino, after.mtimeNs]).toEqual([before.ino, before.mtimeNs]);
 });
 
 test("getLaneKey returns the stored key, or mints a member key when none is stored", async () => {

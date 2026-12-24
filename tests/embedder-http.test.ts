@@ -1,3 +1,5 @@
+import { createServer } from "node:http";
+import type { AddressInfo } from "node:net";
 import { afterEach, expect, test, vi } from "vitest";
 import { HttpEmbedder, getEmbedder } from "../src/knowledge/embedder.js";
 
@@ -71,5 +73,20 @@ test("getEmbedder returns an HttpEmbedder for EMBED_PROVIDER=model2vec", () => {
     for (const [k, v] of [["EMBED_PROVIDER", saved.p], ["EMBED_HTTP_URL", saved.u], ["EMBED_DIM", saved.d]] as const) {
       if (v === undefined) delete (process.env as any)[k]; else (process.env as any)[k] = v;
     }
+  }
+});
+
+test("rejects when server never answers within waitMs", async () => {
+  const server = createServer((_req, _res) => {});
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", () => resolve()));
+  const { port } = server.address() as AddressInfo;
+  try {
+    const e = new HttpEmbedder("m", 256, `http://127.0.0.1:${port}`);
+    const start = Date.now();
+    await expect(e.embed(["x"], "query", 200)).rejects.toThrow("http embed: no answer within 200 ms");
+    expect(Date.now() - start).toBeLessThan(2_000);
+  } finally {
+    server.closeAllConnections?.();
+    await new Promise<void>((resolve) => server.close(() => resolve()));
   }
 });

@@ -50,13 +50,28 @@ export class HttpEmbedder implements Embedder {
   ) {
     if (!baseUrl) throw new Error("http embedder requires a base url (EMBED_HTTP_URL)");
   }
-  async embed(texts: string[]): Promise<number[][]> {
+  async embed(texts: string[], as?: "query", waitMs?: number): Promise<number[][]> {
     const url = `${this.baseUrl.replace(/\/$/, "")}/v1/embeddings`;
     const headers: Record<string, string> = { "content-type": "application/json" };
     if (this.apiKey) headers.authorization = `Bearer ${this.apiKey}`;
-    const res = await fetch(url, { method: "POST", headers, body: JSON.stringify({ model: this.model, input: texts }) });
-    if (!res.ok) throw new Error(`http embed failed: ${res.status}`);
-    const body = (await res.json()) as { data?: { embedding: number[] }[] };
+    const ms = as === "query" && waitMs !== undefined ? waitMs : 60_000;
+    let res: Response;
+    let body: { data?: { embedding: number[] }[] };
+    try {
+      res = await fetch(url, {
+        method: "POST",
+        headers,
+        body: JSON.stringify({ model: this.model, input: texts }),
+        signal: AbortSignal.timeout(ms),
+      });
+      if (!res.ok) throw new Error(`http embed failed: ${res.status}`);
+      body = (await res.json()) as { data?: { embedding: number[] }[] };
+    } catch (err) {
+      if ((err as { name?: string } | null)?.name === "TimeoutError") {
+        throw new Error(`http embed: no answer within ${ms} ms`);
+      }
+      throw err;
+    }
     const rows = body.data;
     if (!Array.isArray(rows) || rows.length !== texts.length) {
       throw new Error(`http embed returned ${rows?.length ?? 0} rows for ${texts.length} inputs`);

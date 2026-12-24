@@ -94,6 +94,13 @@ export async function handleUnlink(ref: string): Promise<void> {
   await deleteVaultFile(ref);
 }
 
+// Of two writes of one document at once the later one is refused, and its text would be missing
+// until the file changes again. So each document waits for its last job.
+const lastJob = new Map<string, Promise<void>>();
+function inTurn(ref: string, job: () => Promise<void>): void {
+  lastJob.set(ref, (lastJob.get(ref) ?? Promise.resolve()).then(job).catch(() => {}));
+}
+
 let watcher: import("chokidar").FSWatcher | null = null;
 let starting = false;
 let lastSync: Date | null = null;
@@ -148,12 +155,12 @@ export async function startWatcher(customPath?: string) {
     const debounce = new Map<string, NodeJS.Timeout>();
     const reindex = (path: string) => {
       clearTimeout(debounce.get(path));
-      debounce.set(path, setTimeout(async () => {
+      debounce.set(path, setTimeout(() => inTurn(path, async () => {
         try { await reindexFile(path, embedder); lastSync = new Date(); lastError = null; }
         catch (e) { lastError = errorReason(e); console.error(`ingest failed for ${path}:`, errorReason(e)); }
-      }, 300));
+      }), 300));
     };
-    watcher.on("add", reindex).on("change", reindex).on("unlink", (p) => handleUnlink(p).catch(() => {}));
+    watcher.on("add", reindex).on("change", reindex).on("unlink", (p) => inTurn(p, () => handleUnlink(p)));
   } finally {
     starting = false;
   }
@@ -206,12 +213,12 @@ async function startProjectVault(projectId: string, dir: string, embedder: Embed
   const debounce = new Map<string, NodeJS.Timeout>();
   const reindex = (absPath: string) => {
     clearTimeout(debounce.get(absPath));
-    debounce.set(absPath, setTimeout(async () => {
+    debounce.set(absPath, setTimeout(() => inTurn(refOf(absPath), async () => {
       try { await reindexFile(absPath, embedder, refOf(absPath)); lastSyncByProject.set(projectId, new Date()); lastErrorByProject.set(projectId, null); }
       catch (e) { lastErrorByProject.set(projectId, errorReason(e)); console.error(`ingest failed for ${absPath}:`, errorReason(e)); }
-    }, 300));
+    }), 300));
   };
-  w.on("add", reindex).on("change", reindex).on("unlink", (p) => handleUnlink(refOf(p)).catch(() => {}));
+  w.on("add", reindex).on("change", reindex).on("unlink", (p) => inTurn(refOf(p), () => handleUnlink(refOf(p))));
   projectWatchers.set(projectId, w);
   watchedPath.set(projectId, dir);
 }

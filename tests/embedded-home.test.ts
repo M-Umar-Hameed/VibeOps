@@ -1,6 +1,6 @@
-import { expect, test } from "vitest";
+import { expect, test, vi } from "vitest";
 import { mkdtempSync, rmSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { tmpdir, userInfo } from "node:os";
 import { join } from "node:path";
 import { resolveEmbeddedDataDir } from "../src/runtime/home.js";
 
@@ -23,5 +23,19 @@ test("embedded test mode without VIBEOPS_HOME fails loudly instead of using real
     expect(() => resolveEmbeddedDataDir()).toThrow(/VIBEOPS_HOME/);
   } finally {
     if (prev !== undefined) process.env.VIBEOPS_HOME = prev;
+  }
+});
+
+test("a VIBEOPS_HOME that is not a throwaway folder is replaced before a test can use it", async () => {
+  const prev = process.env.VIBEOPS_HOME;
+  const real = join(userInfo().homedir, "VibeOps");
+  process.env.VIBEOPS_HOME = real;
+  vi.resetModules();
+  try {
+    await import("./isolate-home.js");
+    expect(process.env.VIBEOPS_HOME).toBe(process.env.HOME);
+    expect(process.env.VIBEOPS_HOME).not.toBe(real);
+  } finally {
+    process.env.VIBEOPS_HOME = prev;
   }
 });

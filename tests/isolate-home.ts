@@ -1,5 +1,5 @@
 import { existsSync, mkdirSync, mkdtempSync, symlinkSync } from "node:fs";
-import { userInfo } from "node:os";
+import { tmpdir, userInfo } from "node:os";
 import { join, resolve, sep } from "node:path";
 
 // Every test process runs against a throwaway HOME/USERPROFILE so nothing reads
@@ -28,6 +28,10 @@ function isolateHome(): void {
     process.env.USERPROFILE = home;
   }
   const home = process.env.HOME!;
+  // A VIBEOPS_HOME set for the whole user account is the running app's home: the embedded lane opened its database.
+  const throwaway = [tmpdir(), join(userInfo().homedir, ".cache", "vibeops-test-homes")].map((d) => norm(d) + sep);
+  const own = process.env.VIBEOPS_HOME;
+  if (!own || !throwaway.some((d) => norm(own).startsWith(d))) process.env.VIBEOPS_HOME = home;
   const relay = process.env.VIBEOPS_RELAY_CONFIG;
   if (!relay || norm(relay).startsWith(real + sep)) {
     process.env.VIBEOPS_RELAY_CONFIG = join(home, ".vibeops", "relay.json");

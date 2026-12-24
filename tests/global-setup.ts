@@ -50,21 +50,11 @@ export async function ensureSharedSchema(sql: ReturnType<typeof postgres>): Prom
 
 export default async function setup() {
   if (process.env.VIBEOPS_TEST_EMBEDDED === "1") {
-    // Serial embedded lane: no Postgres. Migrate the throwaway PGlite once and
-    // close it before workers open the same dir (serial => no concurrent open).
-    const { PGlite } = await import("@electric-sql/pglite");
-    const { vector } = await import("@electric-sql/pglite/vector");
-    const { drizzle } = await import("drizzle-orm/pglite");
-    const { migrate } = await import("drizzle-orm/pglite/migrator");
-    const { resolveEmbeddedDataDir } = await import("../src/runtime/home.js");
-    const { closeEmbedded } = await import("../src/db/lifecycle.js");
-    const { mkdirSync } = await import("node:fs");
-    const dir = resolveEmbeddedDataDir();
-    mkdirSync(dir, { recursive: true, mode: 0o700 });
-    const client = new PGlite(dir, { extensions: { vector } });
-    await client.exec("CREATE EXTENSION IF NOT EXISTS vector");
-    await migrate(drizzle(client as never), { migrationsFolder: "drizzle" });
-    await closeEmbedded(client, dir);
+    // Serial embedded lane: no Postgres. The import opens the throwaway folder with its lock and migrates it;
+    // closed again before the workers open it. A folder that a running server holds ends the run here.
+    const { closeDb, embeddedDbError, embeddedDbLockError } = await import("../src/db/client.js");
+    if (embeddedDbError || embeddedDbLockError) throw embeddedDbError ?? embeddedDbLockError;
+    await closeDb();
     return;
   }
   const url = process.env.DATABASE_URL ?? "postgres://tickets:tickets@localhost:5433/tickets";

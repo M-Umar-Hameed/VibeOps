@@ -1,7 +1,7 @@
 import { expect, test, vi } from "vitest";
 import { eq, sql } from "drizzle-orm";
 import { PgDialect } from "drizzle-orm/pg-core";
-import { FakeEmbedder } from "../src/knowledge/embedder.js";
+import { FakeEmbedder, padTo } from "../src/knowledge/embedder.js";
 import { SharedVectorEmbedder, withRef } from "./helpers/shared-vector-embedder.js";
 import { upsertVaultFile, upsertSourceDoc, searchKnowledge, fileHash, termQuery, MIN_SCORE } from "../src/services/knowledge.js";
 import { db } from "../src/db/client.js";
@@ -116,12 +116,13 @@ test("an old repo document keeps its rank over a newer weaker match", async () =
 });
 
 test("dim mismatch rows are excluded", async () => {
-  // Index at 1024 dims, then query with a 512-dim embedder. No 512-dim rows
-  // exist anywhere in the store, and the 1024-dim rows must be filtered out,
-  // so the result is empty (proves the dim filter, not just no-throw).
-  await upsertVaultFile(`dim-${Date.now()}.md`, "# X\nsome indexed content", emb);
-  const small = new FakeEmbedder(512);
-  const hits = await searchKnowledge("some indexed content", { limit: 20 }, small);
+  // The 512 query vector, padded, is close to the stored one (cosine 0.7), so only the dim filter
+  // of the vector part keeps the row out. "elsewhere" is in no document, so no words match.
+  const content = "# X\nsome indexed content";
+  await upsertVaultFile(`dim-${Date.now()}.md`, content, emb);
+  const half = new SharedVectorEmbedder(512);
+  const small = { model: "small", dim: 512, embed: async (texts: string[]) => (await half.embed(texts)).map((v) => padTo(v, 1024)) };
+  const hits = await searchKnowledge(withRef(content, "elsewhere"), { limit: 20 }, small);
   expect(hits.length).toBe(0);
 });
 

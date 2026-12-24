@@ -184,7 +184,7 @@ pie showData
 - **Session memory**: transcripts from Claude Code, claude-mem, Codex, and Antigravity are ingested so what one agent did is retrievable by every other agent. Claude Code and Codex transcripts are read append-only from a per-file cursor, so indexed history survives compaction, `/clear` and the agent's own transcript cleanup.
 - **Chat memory**: every completed Operator Chat turn folds its transcript into the index under the session's project, so conversations become retrievable knowledge without anyone saving anything.
 
-**Zero-key by default.** Embeddings run on a local ONNX model (all-MiniLM, ~23MB one-time download), so knowledge search works out of the box with no API key. If you add a Voyage key, embeddings use Voyage instead. Indexed text and search queries are then sent to Voyage.
+**Zero-key by default.** Embeddings run on a local ONNX model (all-MiniLM, ~23MB one-time download), so knowledge search works out of the box with no API key. If you add a Voyage key, embeddings use Voyage instead. Indexed text and search queries are then sent to Voyage. When Voyage cannot be reached, the local model takes over for five minutes. What the local model indexed, in such minutes or before the key was set, is sent to Voyage in the background, session and chat text included. Until then, search finds it only by its exact words.
 
 **One-click agent connection.** VibeOps serves MCP over streamable HTTP from the same process. The MCP settings card writes Cursor and Gemini configs for you (with a backup of anything it touches) and hands you a ready `claude mcp add` command for Claude Code.
 

@@ -3,14 +3,14 @@ import { statSync, readdirSync, readFileSync, existsSync } from "node:fs";
 import { readFile, realpath } from "node:fs/promises";
 import { isAbsolute, join, relative, sep } from "node:path";
 import { resolveProjectVaultPath } from "../ingest/vault-path.js";
-import { and, eq, isNull, inArray, like, ne, notInArray, or, sql as dsql } from "drizzle-orm";
+import { and, eq, gt, isNull, inArray, like, ne, notInArray, or, sql as dsql } from "drizzle-orm";
 import { db } from "../db/client.js";
 import { embeddings, embeddingTerms, notes, projects, tickets } from "../db/schema.js";
 import { ConflictError, NotFoundError } from "./errors.js";
 
 type Executor = typeof db | Parameters<Parameters<typeof db.transaction>[0]>[0];
 import { CHUNKER_VERSION, chunkMarkdown } from "../knowledge/chunker.js";
-import { getEmbedder, type Embedder } from "../knowledge/embedder.js";
+import { getEmbedder, voyageInFallback, VoyageWithLocalFallback, type Embedder } from "../knowledge/embedder.js";
 import type { JobCtx } from "./jobs.js";
 import { redactSecrets } from "../forge/redact.js";
 import { logKnowledgeQuery } from "./usage.js";
@@ -161,7 +161,7 @@ export async function writeSourceDoc(
     deadIds: string[];
   },
   vecs: number[][],
-  embedder: Embedder,
+  label: Pick<Embedder, "model" | "dim">,
 ): Promise<number> {
   const rows = prep.newChunks.map((c, i) => ({
     sourceKind: prep.kind as "vault" | "note" | "session" | "repo" | "chat",
@@ -169,8 +169,8 @@ export async function writeSourceDoc(
     chunkIndex: c.index,
     content: c.content,
     embedding: vecs[i],
-    model: embedder.model,
-    dim: embedder.dim,
+    model: label.model,
+    dim: label.dim,
     contentHash: prep.hash,
     projectId: prep.scopeId,
   }));
@@ -278,12 +278,13 @@ export async function upsertSourceDocsBatched(
     const allChunks = pending.flatMap((p) => p.prep.newChunks.map((c) => c.content));
     try {
       const allVecs = await embedder.embed(allChunks);
+      const label = { model: embedder.model, dim: embedder.dim };
       let offset = 0;
       for (const { prep, docIndex } of pending) {
         const vecs = allVecs.slice(offset, offset + prep.newChunks.length);
         offset += prep.newChunks.length;
         try {
-          await writeSourceDoc(prep, vecs, embedder);
+          await writeSourceDoc(prep, vecs, label);
           settle(docIndex, { ref: prep.ref, ok: true });
         } catch (e) {
           settle(docIndex, { ref: prep.ref, ok: false, error: (e as Error).message });
@@ -351,6 +352,7 @@ export async function insertNoteEmbedding(noteId: string, body: string, embedder
   const hash = fileHash(body);
   const parts = chunks.length ? chunks : [{ index: 0, content: safe }];
   const vecs = await embedder.embed(parts.map((c) => c.content));
+  const { model, dim } = embedder;
   // All writers (save, update, sweep) route through here with a body they read
   // earlier. Verify it is STILL the note's body inside the write transaction —
   // otherwise a slow sweep clobbers a fresh re-embed with a stale snapshot.
@@ -374,11 +376,63 @@ export async function insertNoteEmbedding(noteId: string, body: string, embedder
     }
     await tx.insert(embeddings).values(parts.map((c, i) => ({
       sourceKind: "note" as const, sourceRef: noteId, chunkIndex: c.index,
-      content: c.content, embedding: vecs[i], model: embedder.model, dim: embedder.dim,
+      content: c.content, embedding: vecs[i], model, dim,
       contentHash: hash, projectId: noteProjectId,
     })));
     return true;
   });
+}
+
+export const FIRST_ID = "00000000-0000-0000-0000-000000000000";
+// Characters in one request of the repair. A Voyage key without a payment method allows 10,000 tokens in a minute.
+const REPAIR_CHARS = 20_000;
+
+// The local model indexes text while Voyage is away and before a Voyage key is set. A search with a Voyage vector does
+// not see those rows. Voyage embeds them again here.
+// `next` belongs to the timer that calls this. A run starts where the last one stopped, so that texts which Voyage never
+// takes do not hide the rows after them. After a 429 each run sends one request, because searches share the limit.
+export async function repairFallbackRows(
+  embedder: Embedder = getEmbedder(),
+  next = { id: FIRST_ID, requests: Infinity },
+): Promise<number> {
+  if (!(embedder instanceof VoyageWithLocalFallback) || voyageInFallback()) return 0;
+  const { primary, local } = embedder;
+  const label = { model: primary.model, dim: primary.dim };
+  // Until 2026-12-24 a Voyage vector could get the label of the local model. It has numbers where the local model has
+  // only padding, and needs nothing but its label.
+  const padded = dsql<boolean>`vector_norm(subvector(${embeddings.embedding}, ${local.dim + 1}, ${1024 - local.dim})) = 0`;
+  // 1,000 characters more than are sent: a secret is masked only when its end is there too.
+  const content = dsql<string>`left(${embeddings.content}, ${REPAIR_CHARS + 1000}::int)`;
+  let done = 0;
+  try {
+    for (let n = 0; n < next.requests; n++) {
+      const page = await db.select({ id: embeddings.id, content, padded }).from(embeddings)
+        .where(and(eq(embeddings.model, local.model), gt(embeddings.id, next.id)))
+        .orderBy(embeddings.id).limit(EMBED_BATCH);
+      let chars = 0;
+      const rows = page.filter((r, i) => (chars += r.padded ? r.content.length : 0) <= REPAIR_CHARS || i === 0);
+      next.id = rows.length ? rows[rows.length - 1].id : FIRST_ID;
+      if (!rows.length) break;
+      const texts = rows.filter((r) => r.padded).map((r) => redactSecrets(r.content).slice(0, REPAIR_CHARS));
+      const vecs = texts.length ? await primary.embed(texts, true) : [];
+      // Several texts and none accepted: the texts are not the reason, so do not send the rest.
+      const stop = vecs.length > 1 && vecs.every((v) => !v.length);
+      // One row per statement: each one writes to the vector index (see WRITE_BATCH).
+      for (const r of rows) {
+        const embedding = r.padded ? vecs.shift()! : null;
+        if (embedding?.length === 0) continue; // refused: only its exact words find it
+        await db.update(embeddings).set(embedding ? { ...label, embedding } : label).where(eq(embeddings.id, r.id));
+        done++;
+      }
+      if (stop) break;
+    }
+  } catch (e) {
+    if ((e as Error).message.endsWith(": 429")) next.requests = 1;
+    throw e;
+  } finally {
+    if (done) console.log(`knowledge: ${done} parts that the local model had indexed now have Voyage vectors`);
+  }
+  return done;
 }
 
 export type GitignoreDirs = { anyDepth: Set<string>; rooted: Set<string> };
@@ -581,6 +635,7 @@ export async function searchKnowledge(
   embedder: Embedder = getEmbedder(),
 ): Promise<{ content: string; sourceKind: string; sourceRef: string; score: number; citation: string; createdAt: string; exact?: true }[]> {
   const [qv] = await embedder.embed([query]);
+  const { dim } = embedder;
   const limit = opts.limit ?? 5;
   const minScore = opts.minScore ?? MIN_SCORE;
   const lit = vecLiteral(qv);
@@ -616,7 +671,7 @@ export async function searchKnowledge(
       select source_kind, source_ref, content, created_at,
              embedding <=> ${lit}::vector as cosine_distance
       from embeddings
-      where dim = ${embedder.dim}
+      where dim = ${dim}
       ${scope}
       order by embedding <=> ${lit}::vector
       limit ${limit * 4}
@@ -627,6 +682,7 @@ export async function searchKnowledge(
     limit ${limit * 2}`);
   });
   // Exact words, which vector search misses for identifiers. No minScore: a row that has them is relevant.
+  // Words do not depend on the model, so rows of every dim count: a row the vector part skips is still found.
   let textRes: unknown = [];
   // ponytail: a phrase whose parts are common but rarely adjacent is rechecked row by row (about 0.35 ms each);
   // a stored tsvector would remove that, at the price of a table rewrite.
@@ -646,12 +702,11 @@ export async function searchKnowledge(
             -- offset 0 keeps the scope out of the scan: without statistics the planner takes the project index
             -- and computes the words of every row of the project.
             select id from (
-              select id, dim, project_id, source_kind from embeddings
+              select id, project_id, source_kind from embeddings
               where ${embeddingTerms} @@ to_tsquery('simple', t.q) and is_document_kind(source_kind)
               offset 0
             ) w
-            where dim = ${embedder.dim}
-            ${scope}
+            where ${readableWhere(opts.projectId)}
             limit ${TEXT_MATCH_CAP + 1}
           ) e
         ), rare as (

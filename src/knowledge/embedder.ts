@@ -3,7 +3,9 @@ import { join } from "node:path";
 import { homedir } from "node:os";
 
 export interface Embedder {
-  embed(texts: string[]): Promise<number[][]>;
+  // background: searches wait in the same queue, so it gives up at the first 429, and a text that Voyage
+  // refuses comes back as an empty vector.
+  embed(texts: string[], background?: boolean): Promise<number[][]>;
   model: string;
   dim: number;
 }
@@ -198,14 +200,37 @@ export class VoyageEmbedder implements Embedder {
     if (!d) throw new Error(`unknown embed model: ${model}`);
     this.dim = d;
   }
-  async embed(texts: string[]): Promise<number[][]> {
+  async embed(texts: string[], background = false): Promise<number[][]> {
     // All Voyage requests serialize through the module chain; the chain holds
     // only the newest promise, so memory stays bounded.
-    const run = voyageQueue.then(() => this.embedWithRetry(texts));
-    voyageQueue = run.catch(() => undefined);
-    return run;
+    const run = voyageQueue.then(async () => {
+      // The request before this one failed while this one waited: do not wait for the same failure again.
+      if (voyageInFallback()) throw new Error("voyage embed failed: paused after a failure");
+      try {
+        return await this.embedWithRetry(texts, background);
+      } catch (e) {
+        // fetch reports a lost connection as a TypeError. One of them must not turn the process local.
+        if (!(e instanceof TypeError)) throw e;
+        await sleep(1_000);
+        return this.embedWithRetry(texts, background);
+      }
+    });
+    // After a failure the next request waits one timer turn, so that the fallback window can start first.
+    voyageQueue = run.catch(() => sleep(0));
+    try {
+      return await run;
+    } catch (e) {
+      if (!(e as Error).message.endsWith(": 400")) throw e;
+      if (texts.length > 1) {
+        // More than 1,000 texts or 120,000 tokens in one request. Each half goes alone.
+        const half = texts.length >> 1;
+        return [...await this.embed(texts.slice(0, half), background), ...await this.embed(texts.slice(half), background)];
+      }
+      if (background) return [[]];
+      throw e;
+    }
   }
-  private async embedWithRetry(texts: string[]): Promise<number[][]> {
+  private async embedWithRetry(texts: string[], background: boolean): Promise<number[][]> {
     for (let attempt = 0; ; attempt++) {
       const wait = lastRequestStart + (forcedIntervalMs() ?? adaptiveIntervalMs) - Date.now();
       if (wait > 0) await sleep(wait);
@@ -217,13 +242,14 @@ export class VoyageEmbedder implements Embedder {
           successRun = 0;
         }
         const data = (await res.json()) as { data: { embedding: number[] }[] };
+        if (data.data.length !== texts.length) throw new Error(`voyage returned ${data.data.length} vectors for ${texts.length} texts`);
         // Pad sub-1024 dims to the vector(1024) column width, same as the local
         // embedder — shared zero padding preserves cosine similarity.
         return data.data.map((d) => padTo(d.embedding, 1024));
       }
       // 5xx/other: single failure -> throw (unchanged behavior). 429: retry up
       // to 3 times, so the sticky fallback only sees truly exhausted 429s.
-      if (res.status !== 429 || attempt >= RETRY_BACKOFF_MS.length) {
+      if (res.status !== 429 || background || attempt >= RETRY_BACKOFF_MS.length) {
         throw new Error(`voyage embed failed: ${res.status}`);
       }
       successRun = 0;
@@ -236,20 +262,18 @@ export class VoyageEmbedder implements Embedder {
     }
   }
   private async request(texts: string[]): Promise<Response> {
-    const body: Record<string, unknown> = { input: texts, model: this.model };
+    // A refused request starts the fallback, and an empty search or note must not be the reason for one.
+    const body: Record<string, unknown> = { input: texts.map((t) => t.trim() ? t : "."), model: this.model };
     if (OUTPUT_DIM_MODELS.has(this.model)) body.output_dimension = this.dim;
     return fetch("https://api.voyageai.com/v1/embeddings", {
       method: "POST",
       headers: { "Content-Type": "application/json", Authorization: `Bearer ${this.apiKey}` },
       body: JSON.stringify(body),
+      signal: AbortSignal.timeout(60_000),
     });
   }
 }
 
-// Sticky process-wide fallback: after the first Voyage embed failure (429, 5xx,
-// network) the whole process embeds locally for the rest of its lifetime, so new
-// rows and queries stay in one vector space. Voyage rows written earlier keep
-// their 1024-dim tag and are simply not queried again (dim discriminator).
 // A Voyage failure used to latch local embeddings for the whole process. With
 // the sidecar now always-on in the tray, one transient 429 could mean days on the
 // local model. Instead, a failure starts a cooldown: local for the window, then
@@ -260,6 +284,7 @@ export class VoyageEmbedder implements Embedder {
 // 1024 column, Voyage is native 1024), so any fallback already mixes spaces in the
 // index. Re-probing does not worsen that - it just makes future docs correct again
 // once Voyage recovers - which is why a bounded cooldown beats a permanent latch.
+// repairFallbackRows then embeds the rows of the window again.
 let voyageFallbackUntil = 0;
 
 // Read per call (like the throttle's forcedIntervalMs) so tests and a live
@@ -269,7 +294,7 @@ function voyageCooldownMs(): number {
   return Number.isFinite(raw) && raw >= 0 ? raw : 300_000;
 }
 
-function voyageInFallback(now = Date.now()): boolean {
+export function voyageInFallback(now = Date.now()): boolean {
   return now < voyageFallbackUntil;
 }
 
@@ -279,17 +304,21 @@ export function resetVoyageFallback(): void {
 }
 
 export class VoyageWithLocalFallback implements Embedder {
-  model: string;
-  dim: number;
-  private local?: Embedder;
-  constructor(private primary: Embedder, private makeLocal: () => Embedder = () => new LocalEmbedder()) {
-    this.model = primary.model;
-    this.dim = primary.dim;
+  readonly local: Embedder;
+  // The embedder that made the last vectors. Read model and dim directly after embed(): they belong to those vectors.
+  private active: Embedder;
+  constructor(readonly primary: Embedder, makeLocal: () => Embedder = () => new LocalEmbedder()) {
+    this.local = makeLocal();
+    this.active = voyageInFallback() ? this.local : primary;
   }
+  get model(): string { return this.active.model; }
+  get dim(): number { return this.active.dim; }
   async embed(texts: string[]): Promise<number[][]> {
     if (!voyageInFallback()) {
       try {
-        return await this.primary.embed(texts);
+        const vecs = await this.primary.embed(texts);
+        this.active = this.primary;
+        return vecs;
       } catch (e) {
         // Sync check-and-set in the catch: at most one warn per transition into
         // fallback even under concurrent in-flight batches (no await between the
@@ -298,14 +327,14 @@ export class VoyageWithLocalFallback implements Embedder {
         if (!voyageInFallback()) {
           const cooldown = voyageCooldownMs();
           voyageFallbackUntil = Date.now() + cooldown;
-          console.warn(`${(e as Error).message}, falling back to local embedder for ${Math.round(cooldown / 1000)}s`);
+          const { message, cause } = e as Error & { cause?: { code?: string } };
+          console.warn(`${message}${cause?.code ? ` (${cause.code})` : ""}, falling back to local embedder for ${Math.round(cooldown / 1000)}s`);
         }
       }
     }
-    const local = (this.local ??= this.makeLocal());
-    this.model = local.model;
-    this.dim = local.dim;
-    return local.embed(texts);
+    const vecs = await this.local.embed(texts);
+    this.active = this.local;
+    return vecs;
   }
 }
 
@@ -326,7 +355,6 @@ export function getEmbedder(): Embedder {
   const model = process.env.VOYAGE_MODEL ?? process.env.EMBED_MODEL ?? "voyage-3";
   if (!MODEL_DIMS[model]) throw new Error(`unknown embed model: ${model}`);
   if (provider === "voyage") {
-    if (voyageInFallback()) return new LocalEmbedder();
     return new VoyageWithLocalFallback(new VoyageEmbedder(model, process.env.VOYAGE_API_KEY ?? ""));
   }
   throw new Error(`unsupported EMBED_PROVIDER: ${provider}`);

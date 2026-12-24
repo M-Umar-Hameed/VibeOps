@@ -60,13 +60,15 @@ test.skipIf(EMBEDDED)("a tracked database behind the migration folder is brought
     // only replays migrations newer than the latest recorded row, so deleting
     // any earlier row proves nothing (that is how this test rotted when 0022
     // landed while it still hardcoded 0021). The columns to drop are read from
-    // the migration's own SQL, so a future column-adding migration needs no
-    // edit here; a migration that does more than ADD COLUMN needs a new fixture.
+    // the migration's own SQL, so a future migration that adds columns or indexes
+    // needs no edit here; one that does more than that needs a new fixture.
     const journal = JSON.parse(readFileSync("drizzle/meta/_journal.json", "utf-8"));
     const last = journal.entries[journal.entries.length - 1];
     const migrationSql = readFileSync(`drizzle/${last.tag}.sql`, "utf-8");
     const added = [...migrationSql.matchAll(/ALTER TABLE "(\w+)" ADD COLUMN "(\w+)"/g)].map((m) => ({ table: m[1], column: m[2] }));
-    expect(added.length).toBeGreaterThan(0);
+    const indexes = [...migrationSql.matchAll(/CREATE INDEX "(\w+)"/g)].map((m) => m[1]);
+    expect(added.length + indexes.length).toBeGreaterThan(0);
+    for (const name of indexes) await sql`DROP INDEX ${sql(name)}`;
     for (const { table, column } of added.slice().reverse()) {
       await sql`ALTER TABLE ${sql(table)} DROP COLUMN ${sql(column)}`;
     }
@@ -78,6 +80,10 @@ test.skipIf(EMBEDDED)("a tracked database behind the migration folder is brought
         WHERE table_name = ${table} AND column_name = ${column}
       ) AS ok`;
       expect(col.ok).toBe(true);
+    }
+    for (const name of indexes) {
+      const [{ ok }] = await sql`SELECT to_regclass(${name}) IS NOT NULL AS ok`;
+      expect(ok).toBe(true);
     }
   } finally {
     await sql.end();

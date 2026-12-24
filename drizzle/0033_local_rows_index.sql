@@ -1,0 +1,1 @@
+CREATE INDEX "embeddings_local_idx" ON "embeddings" USING btree ("id") WHERE "model" = 'all-MiniLM-L6-v2';

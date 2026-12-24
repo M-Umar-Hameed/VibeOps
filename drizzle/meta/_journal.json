@@ -232,6 +232,13 @@
       "when": 1798037037267,
       "tag": "0032_knowledge_query_hits",
       "breakpoints": true
+    },
+    {
+      "idx": 33,
+      "version": "7",
+      "when": 1798073835832,
+      "tag": "0033_local_rows_index",
+      "breakpoints": true
     }
   ]
 }

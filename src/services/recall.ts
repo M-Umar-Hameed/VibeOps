@@ -1,8 +1,9 @@
-import { and, desc, eq, inArray, isNull, or, gte } from "drizzle-orm";
+import { and, desc, eq, inArray, isNull, ne, or, gte, sql } from "drizzle-orm";
 import { db } from "../db/client.js";
 import { notes, projects, type Note } from "../db/schema.js";
-import { searchKnowledge } from "./knowledge.js";
+import { searchKnowledge, titled } from "./knowledge.js";
 import { getEmbedder, type Embedder } from "../knowledge/embedder.js";
+import { fenceUntrusted, UNTRUSTED_CLAUSE } from "../relay/prompts.js";
 
 // Speak-first memory (spec 2026-08-22-memory-design). Rules fire by exact
 // domain match, never similarity; a project-scoped rule fires in its own
@@ -10,7 +11,7 @@ import { getEmbedder, type Embedder } from "../knowledge/embedder.js";
 // knowledge come from the embedding index. One block, fenced as untrusted by every caller.
 
 export type KnowledgeHit = Awaited<ReturnType<typeof searchKnowledge>>[number];
-export type Recall = { rules: Note[]; decisions: Note[]; knowledge: KnowledgeHit[]; domains: string[] };
+export type Recall = { rules: Note[]; rulesLeftOut: number; decisions: Note[]; knowledge: KnowledgeHit[]; domains: string[] };
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const MAX_RULES = 10;
@@ -49,32 +50,46 @@ async function projectName(projectId?: string | null): Promise<string | null> {
   return p?.name ?? null;
 }
 
-export async function recall(
+// What a reader of this project may get: active, not deleted, its own and global notes; an automatic one only when sure.
+export function memoryWhere(projectId?: string | null) {
+  return and(
+    eq(notes.status, "active"),
+    or(eq(notes.source, "manual"), and(eq(notes.source, "auto"), gte(notes.confidence, 0.7))),
+    isNull(notes.deletedAt),
+    projectId
+      ? or(eq(notes.scope, "global"), and(eq(notes.scope, "project"), eq(notes.refId, projectId)))
+      : eq(notes.scope, "global"),
+  );
+}
+
+// Every rule of the owner, then the newest MAX_RULES of the others: what agents save must not push out the owner's.
+export async function rulesFor(
   query: string,
-  opts: { projectId?: string | null; domains?: string[]; limit?: number; runId?: string; excludeChat?: string } = {},
-  embedder: Embedder = getEmbedder(),
-): Promise<Recall> {
+  opts: { projectId?: string | null; domains?: string[] } = {},
+): Promise<{ rules: Note[]; rulesLeftOut: number; domains: string[] }> {
   const domains = opts.domains ?? domainsFor(query, await projectName(opts.projectId));
-  const scope = opts.projectId
-    ? or(eq(notes.scope, "global"), and(eq(notes.scope, "project"), eq(notes.refId, opts.projectId)))
-    : eq(notes.scope, "global");
   const domainMatch = domains.length ? or(isNull(notes.domain), inArray(notes.domain, domains)) : isNull(notes.domain);
   // Project rules fire in their own project whatever their domain, unless the caller passed explicit domains.
   const ownProject = opts.projectId && opts.domains === undefined
     ? and(eq(notes.scope, "project"), eq(notes.refId, opts.projectId))
     : undefined;
-  const ruleDomain = ownProject ? or(ownProject, domainMatch) : domainMatch;
-  const activeStatus = eq(notes.status, "active");
-  const sourceConfidenceFilter = or(
-    eq(notes.source, "manual"),
-    and(eq(notes.source, "auto"), gte(notes.confidence, 0.7)),
-  );
-  const rules = await db.select().from(notes)
-    .where(and(eq(notes.kind, "rule"), activeStatus, sourceConfidenceFilter, isNull(notes.deletedAt), scope, ruleDomain))
-    .orderBy(desc(notes.createdAt)).limit(MAX_RULES);
+  const fires = and(eq(notes.kind, "rule"), memoryWhere(opts.projectId), ownProject ? or(ownProject, domainMatch) : domainMatch);
+  const notOwner = and(fires, or(isNull(notes.provenance), ne(notes.provenance, "owner")));
+  const owners = await db.select().from(notes).where(and(fires, eq(notes.provenance, "owner"))).orderBy(desc(notes.createdAt));
+  const others = await db.select().from(notes).where(notOwner).orderBy(desc(notes.createdAt)).limit(MAX_RULES);
+  const [{ n }] = await db.select({ n: sql<number>`count(*)::int` }).from(notes).where(notOwner);
+  return { rules: [...owners, ...others], rulesLeftOut: n - others.length, domains };
+}
+
+export async function recall(
+  query: string,
+  opts: { projectId?: string | null; domains?: string[]; limit?: number; runId?: string; excludeChat?: string; waitMs?: number } = {},
+  embedder: Embedder = getEmbedder(),
+): Promise<Recall> {
+  const { rules, rulesLeftOut, domains } = await rulesFor(query, opts);
 
   // Recall opts out of the relevance floor on purpose: it bounds output by limit and character budget.
-  const found = await searchKnowledge(query, { limit: opts.limit ?? 10, projectId: opts.projectId ?? undefined, caller: "recall", minScore: -1, runId: opts.runId }, embedder);
+  const found = await searchKnowledge(query, { limit: opts.limit ?? 10, projectId: opts.projectId ?? undefined, caller: "recall", waitMs: opts.waitMs, minScore: -1, runId: opts.runId }, embedder);
   const hits = opts.excludeChat
     ? found.filter((h) => h.sourceKind !== "chat" || !h.sourceRef.endsWith(opts.excludeChat!))
     : found;
@@ -86,7 +101,7 @@ export async function recall(
     : [];
   const byId = new Map(typed.map((n) => [n.id, n]));
   const { decisions, knowledge } = partitionHits(hits, byId);
-  return { rules, decisions, knowledge, domains };
+  return { rules, rulesLeftOut, decisions, knowledge, domains };
 }
 
 // A note that was chunked into multiple embeddings can surface as several
@@ -115,11 +130,13 @@ export function partitionHits(
   return { decisions, knowledge };
 }
 
-function line(prefix: string, body: string): string {
+export const leftOutLine = (n: number) => `- (${n} more rules saved by agents are not shown; list_notes shows them)`;
+
+export function line(prefix: string, body: string): string {
   return `- [${prefix}] ${body.replace(/\r?\n/g, " ").trim()}`;
 }
 
-// Rules are never cut; knowledge is cut first, then decisions, until the block
+// The rules that recall gives are never cut here; knowledge is cut first, then decisions, until the block
 // fits. A truncated rule would be a wrong rule: once knowledge and decisions
 // are both exhausted, an over-long rules section is returned whole, uncut,
 // even past maxChars. Rules and decisions carry an optional (owner) or (auto)
@@ -129,8 +146,9 @@ export function formatRecall(r: Recall, maxChars = RECALL_MAX_CHARS): string {
   const head = `Memory (rules fire for: ${r.domains.length ? r.domains.join(", ") : "global only"}): evidence from prior work, verify against live state before acting;`;
   const tag = (n: Note) => (n.provenance === "owner" || n.provenance === "auto") ? ` (${n.provenance})` : "";
   const rules = r.rules.map((n) => line(n.domain ?? "global", n.body) + tag(n));
+  if (r.rulesLeftOut > 0) rules.push(leftOutLine(r.rulesLeftOut));
   const decisions = r.decisions.map((n) => line(n.domain ?? "global", n.rationale ? `${n.body}. Rationale: ${n.rationale}` : n.body) + tag(n));
-  const knowledge = r.knowledge.map((h) => line(`${h.sourceKind} ${h.exact ? "exact" : h.score.toFixed(2)} ${h.createdAt.slice(0, 10)}`, h.content.slice(0, 400)));
+  const knowledge = r.knowledge.map((h) => line(`${h.sourceKind} ${h.exact ? "exact" : h.score.toFixed(2)} ${h.createdAt.slice(0, 10)}`, titled(h).slice(0, 400)));
   const render = (d: string[], k: string[]) => [
     head,
     rules.length ? ["Rules:", ...rules].join("\n") : "",
@@ -145,9 +163,48 @@ export function formatRecall(r: Recall, maxChars = RECALL_MAX_CHARS): string {
   return out;
 }
 
+export const START_MAX_CHARS = 4000;
+
+export async function newestDecisions(projectId?: string | null): Promise<Note[]> {
+  return db.select().from(notes).where(and(eq(notes.kind, "decision"), memoryWhere(projectId)))
+    .orderBy(desc(notes.createdAt)).limit(MAX_DECISIONS);
+}
+
+// What a session gets before its first prompt: the handoff, the rules and the newest decisions. Cut by whole lines:
+// decisions first, then the handoff, rules last. lead is the handoff, fenced by the caller.
+export function startBlock(
+  p: { lead: string; rules: Note[]; rulesLeftOut: number; decisions: Note[] },
+  maxChars = START_MAX_CHARS,
+): string {
+  const tag = (n: Note) => (n.provenance === "owner" || n.provenance === "auto") ? ` (${n.provenance})` : "";
+  const rules = p.rules.map((n) => line(n.domain ?? "global", n.body) + tag(n));
+  const decisions = p.decisions.map((n) =>
+    line(n.domain ?? "global", `${n.title ? `${n.title}: ` : ""}${n.body.slice(0, 300)}`) + tag(n));
+  let lead = p.lead, cut = 0;
+  const render = () => {
+    const r = [...rules];
+    if (p.rulesLeftOut > 0) r.push(leftOutLine(p.rulesLeftOut));
+    if (cut) r.push(`- (${cut} rules did not fit; list_notes shows them)`);
+    const body = [
+      r.length ? ["Rules:", ...r].join("\n") : "",
+      decisions.length ? ["Decisions:", ...decisions].join("\n") : "",
+    ].filter(Boolean).join("\n");
+    const memory = body ? `${fenceUntrusted("memory", body)}\n` : "";
+    return lead || memory ? `${lead}${memory}${UNTRUSTED_CLAUSE}` : "";
+  };
+  let out = render();
+  while (out.length > maxChars && (decisions.length || lead || rules.length)) {
+    if (decisions.length) decisions.pop();
+    else if (lead) lead = "";
+    else { rules.pop(); cut++; }
+    out = render();
+  }
+  return out;
+}
+
 export async function recallBlock(
   query: string,
-  opts: { projectId?: string | null; domains?: string[]; limit?: number; maxChars?: number; runId?: string; excludeChat?: string } = {},
+  opts: { projectId?: string | null; domains?: string[]; limit?: number; maxChars?: number; runId?: string; excludeChat?: string; waitMs?: number } = {},
   embedder: Embedder = getEmbedder(),
 ): Promise<string> {
   return formatRecall(await recall(query, opts, embedder), opts.maxChars);

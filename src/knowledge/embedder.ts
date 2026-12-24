@@ -2,8 +2,8 @@ import { createHash } from "node:crypto";
 import { embedNano } from "./nano.js";
 
 export interface Embedder {
-  // as "query": a question. Without it the texts are documents.
-  embed(texts: string[], as?: "query"): Promise<number[][]>;
+  // as "query": a question. Without it the texts are documents. waitMs: how long a question waits for the local model.
+  embed(texts: string[], as?: "query", waitMs?: number): Promise<number[][]>;
   model: string;
   // True size of the model and the mark of its vector space: a search compares only rows with the same dim.
   dim: number;
@@ -74,9 +74,9 @@ export class NanoEmbedder implements Embedder {
   model = VOYAGE_4.model;
   dim = VOYAGE_4.dim;
   // One after the other: the parts of a long document must not fill the queue before the notes and chats of others.
-  async embed(texts: string[], as?: "query"): Promise<number[][]> {
+  async embed(texts: string[], as?: "query", waitMs?: number): Promise<number[][]> {
     const vectors: number[][] = [];
-    for (const t of texts) vectors.push(await embedNano(t, as ?? "document"));
+    for (const t of texts) vectors.push(await embedNano(t, as ?? "document", waitMs));
     return vectors;
   }
 }
@@ -119,8 +119,8 @@ export class HybridEmbedder implements Embedder {
     const model = process.env.VOYAGE_MODEL ?? process.env.EMBED_MODEL ?? "";
     return VOYAGE_MODELS.includes(model) ? model : VOYAGE_MODELS[0];
   }
-  async embed(texts: string[], as?: "query"): Promise<number[][]> {
-    if (as) return this.local.embed(texts, as);
+  async embed(texts: string[], as?: "query", waitMs?: number): Promise<number[][]> {
+    if (as) return this.local.embed(texts, as, waitMs);
     const vectors: number[][] = [];
     for (let i = 0; i < texts.length; i += VOYAGE_SLICE) {
       const key = process.env.VOYAGE_API_KEY;

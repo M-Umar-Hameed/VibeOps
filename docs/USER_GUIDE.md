@@ -56,7 +56,9 @@ Click **Knowledge** in the sidebar. It has three tabs: **Search**, **Sessions** 
 - **Index** lists the indexed sources of the active project, with global notes and the shared vault, and you can filter them by text or kind. The list holds the newest 5000. Open one to read it and to see similar documents. Below the list, counts for all projects show what is indexed per kind, who searches, and how many searches found nothing.
 - The note editor, titled **Write a note**, saves a note to the index. Pick a **Scope**: **Global**, **Project** or **Ticket**, and click **Save note**.
 
-To index a project's repo docs, right-click the project in the sidebar and choose **Index docs**.
+To index a project's repo docs, right-click the project in the sidebar and choose **Index docs**. After that the server reads its changed documents again by itself, 10 minutes after each start and then daily, and not while a Forge run is active.
+
+Agents get your memory unasked: at each prompt, and at the start of a session, when the hooks are installed (see [README.md#auto-priming](../README.md#auto-priming)). All your rules are included; of the rules that agents saved, the 10 newest.
 
 ## Projects & workspaces
 VibeOps organizes work into projects. Click **Add project** in the sidebar to create a new one (the project key is optional), or **Import from folder...** to batch-import existing directories. The sidebar shows the folder name next to a project that has a folder. When you add a project whose folder is not a git repository, **Initialize git** creates one.

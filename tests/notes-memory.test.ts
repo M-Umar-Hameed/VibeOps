@@ -1,10 +1,12 @@
 import { expect, test } from "vitest";
-import { eq } from "drizzle-orm";
+import { eq, sql } from "drizzle-orm";
+import { readFileSync } from "node:fs";
 import { db } from "../src/db/client.js";
-import { notes, embeddings } from "../src/db/schema.js";
+import { notes, embeddings, chatSessions } from "../src/db/schema.js";
 import { createActor } from "../src/services/actors.js";
 import { createProject } from "../src/services/projects.js";
-import { saveNote, updateNote, noteIndexText } from "../src/services/notes.js";
+import { saveNote, updateNote, noteIndexText, sweepUnindexedNotes } from "../src/services/notes.js";
+import { searchKnowledge, upsertSourceDoc } from "../src/services/knowledge.js";
 import { FakeEmbedder } from "../src/knowledge/embedder.js";
 
 const emb = new FakeEmbedder(1024);
@@ -73,4 +75,37 @@ test("patching rationale on a decision re-embeds body+rationale", async () => {
   const embs = await db.select().from(embeddings).where(eq(embeddings.sourceRef, note.id));
   expect(embs.length).toBeGreaterThan(0);
   expect(embs.some((e) => e.content.includes("second reason"))).toBe(true);
+});
+
+test("a note is found by its title, the hit carries it, and a changed title is found", async () => {
+  const { actor } = await createActor({ name: uniq("mem-title"), kind: "agent" });
+  const words = () => `zq${Math.random().toString(36).slice(2, 10)}`;
+  const word = words(), other = words(), fresh = words();
+  const title = `${word} ${other} runbook`;
+  const note = await saveNote(actor.id, { title, body: "restart it by hand", scope: "global" }, emb);
+  for (const q of [word, title]) {
+    const hit = (await searchKnowledge(q, {}, emb)).find((h) => h.sourceRef === note.id);
+    expect(hit).toMatchObject({ title, exact: true });
+  }
+  await updateNote(actor.id, note.id, note.version, { title: fresh }, emb);
+  expect((await searchKnowledge(fresh, {}, emb)).find((h) => h.sourceRef === note.id)).toMatchObject({ title: fresh });
+  expect(noteIndexText({ title: "Use X", body: "Use X now", kind: "note", rationale: null })).toBe("Use X now");
+});
+
+test("a chat hit carries the title of its chat", async () => {
+  const [s] = await db.insert(chatSessions).values({ title: "Release talk" }).returning();
+  const word = `zq${Math.random().toString(36).slice(2, 10)}`;
+  await upsertSourceDoc("chat", s.id, `we talked about ${word}`, emb);
+  expect((await searchKnowledge(word, {}, emb)).find((h) => h.sourceRef === s.id)).toMatchObject({ title: "Release talk" });
+});
+
+test("migration 0037 marks only the notes with a title, for the sweep to write them anew", async () => {
+  const { actor } = await createActor({ name: uniq("mem-mig"), kind: "agent" });
+  const titled = await saveNote(actor.id, { title: "t", body: uniq("b"), scope: "global" }, emb);
+  const plain = await saveNote(actor.id, { body: uniq("b"), scope: "global" }, emb);
+  await db.execute(sql.raw(readFileSync(new URL("../drizzle/0037_note_titles.sql", import.meta.url), "utf8")));
+  const indexed = async (id: string) => (await db.select({ indexed: notes.indexed }).from(notes).where(eq(notes.id, id)))[0].indexed;
+  expect([await indexed(titled.id), await indexed(plain.id)]).toEqual([false, true]);
+  await sweepUnindexedNotes(emb);
+  expect(await indexed(titled.id)).toBe(true);
 });

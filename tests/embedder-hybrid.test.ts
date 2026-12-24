@@ -31,8 +31,8 @@ function setup(key = "key-123", model = "voyage-4-large") {
 
 test("a question goes to the local model and never to Voyage", async () => {
   const { hybrid, localEmbed } = setup();
-  await hybrid.embed(["where is it"], "query");
-  expect(localEmbed).toHaveBeenCalledWith(["where is it"], "query");
+  await hybrid.embed(["where is it"], "query", 1_500);
+  expect(localEmbed).toHaveBeenCalledWith(["where is it"], "query", 1_500);
   expect(fetchMock).not.toHaveBeenCalled();
 });
 

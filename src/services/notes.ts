@@ -120,10 +120,12 @@ export async function similarActiveDecisions(note: Note, limit = 3): Promise<{ i
 }
 
 export async function sweepUnindexedNotes(embedder: Embedder = getEmbedder()): Promise<number> {
-  const pending = await db.select().from(notes).where(and(eq(notes.indexed, false), isNull(notes.deletedAt)));
+  // The ids first: the bodies of many notes in one result pass embedded PGlite's ~16 MiB limit.
+  const pending = await db.select({ id: notes.id }).from(notes).where(and(eq(notes.indexed, false), isNull(notes.deletedAt)));
   let done = 0;
-  for (const n of pending) {
+  for (const { id } of pending) {
     try {
+      const [n] = await db.select().from(notes).where(eq(notes.id, id));
       // Flip only when the embedding actually wrote — a stale-body no-op must
       // leave indexed=false so a later sweep retries with fresh data.
       if (await insertNoteEmbedding(n.id, noteIndexText(n), embedder)) {
@@ -139,7 +141,7 @@ export async function updateNote(
   actorId: string,
   id: string,
   expectedVersion: number,
-  patch: { title?: string; body?: string; kind?: NoteKind; domain?: string | null; rationale?: string },
+  patch: { title?: string; body?: string; kind?: NoteKind; domain?: string | null; rationale?: string; status?: NoteStatus },
   embedder: Embedder = getEmbedder(),
 ): Promise<Note> {
   assertNoteSize(patch.body, patch.title);

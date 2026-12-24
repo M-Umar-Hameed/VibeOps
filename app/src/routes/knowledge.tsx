@@ -184,7 +184,7 @@ export function KnowledgeScreen() {
   // Another source opened from inside the panel.
   useEffect(() => { if (activeSource) headingRef.current?.focus(); }, [activeSource]);
 
-  const sq = useQuery({ queryKey: ["knowledge", "search", submitted, activeProjectId], queryFn: () => knowledge.search(submitted, undefined, activeProjectId), enabled: !!submitted });
+  const sq = useQuery({ queryKey: ["knowledge", "search", submitted, activeProjectId], queryFn: () => knowledge.search(submitted, undefined, activeProjectId), enabled: !!submitted, structuralSharing: false });
   const statusQ = useQuery({ queryKey: ["systemStatus"], queryFn: system.getStatus, enabled: sq.data?.length === 0 });
   const sessionsQuery = useQuery({ queryKey: ["sessions", activeProjectId], queryFn: () => apiFetch("/knowledge/sessions", activeProjectId ? { query: { project: activeProjectId } } : undefined) as Promise<{ref: string, chunkCount: number, created_at: string, excerpt: string}[]>, enabled: tab === "Sessions" });
   const sourcesQuery = useQuery({ queryKey: ["knowledge", "sources", activeProjectId], queryFn: () => apiFetch("/knowledge/sources", activeProjectId ? { query: { project: activeProjectId } } : undefined) as Promise<SourceRow[]>, enabled: tab === "Index" });
@@ -352,8 +352,8 @@ export function KnowledgeScreen() {
               )}
               {sq.data && sq.data.length === 0 && (
                 <p className="text-sm text-outline">
-                  {statusQ.data?.search === "loading" ? "The search model is not ready yet, so only exact words are found. The first start downloads it (243 MB)."
-                    : statusQ.data?.search === "failed" ? `The search model could not be loaded, so only exact words are found: ${statusQ.data.searchError ?? ""}`
+                  {statusQ.data?.search === "failed" ? `The search model could not be loaded, so only exact words are found: ${statusQ.data.searchError ?? ""}`
+                    : statusQ.data?.search === "loading" || sq.data.wordsOnly ? "The search model is not ready yet, so only exact words are found. The first start downloads it (243 MB)."
                     : `No results for "${submitted}" in this project. Add markdown or PDF files to the project vault, or write a note, then search again.`}
                 </p>
               )}

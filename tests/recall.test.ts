@@ -1,4 +1,6 @@
-import { expect, test } from "vitest";
+import { expect, test, vi } from "vitest";
+import { randomUUID } from "node:crypto";
+import { app } from "../src/api/app.js";
 import { createActor } from "../src/services/actors.js";
 import { createProject } from "../src/services/projects.js";
 import { saveNote, noteIndexText } from "../src/services/notes.js";
@@ -270,4 +272,26 @@ test("formatRecall appends (owner) and (auto) tags to rules and decisions, omitt
   expect(out).toContain("- [ops] Auto dec (auto)\n");
   expect(out).toContain("- [ops] Agent dec\n");
   expect(out.endsWith("- [ops] Null dec")).toBe(true);
+});
+
+test("the owner's rule comes first and newer agent rules do not push it out; the rest is counted", async () => {
+  const { actor, apiKey } = await createActor({ name: `rules-${randomUUID()}`, kind: "agent" });
+  const project = await createProject({ key: `rl-${randomUUID()}`, name: `Rl ${randomUUID()}` });
+  const rule = (body: string, provenance: "owner" | "agent") =>
+    saveNote(actor.id, { body, scope: "project", refId: project.id, kind: "rule", provenance }, emb);
+  vi.stubEnv("EMBED_PROVIDER", "fake");
+  // Other tests in this file leave global rules; they count among the others.
+  const before = await recall("anything", { projectId: project.id, domains: [] }, emb);
+  const earlier = before.rules.filter((n) => n.provenance !== "owner").length + before.rulesLeftOut;
+  const owners = await rule("owner rule", "owner");
+  for (let i = 0; i < 15; i++) await rule(`agent rule ${i}`, "agent");
+  const r = await recall("anything", { projectId: project.id, domains: [] }, emb);
+  expect(r.rules[0].id).toBe(owners.id);
+  expect(r.rules.filter((n) => n.provenance !== "owner")).toHaveLength(10);
+  expect(r.rulesLeftOut).toBe(earlier + 5);
+  const line = `- (${r.rulesLeftOut} more rules saved by agents are not shown; list_notes shows them)`;
+  expect(await recallBlock("anything", { projectId: project.id, domains: [] }, emb)).toContain(line);
+  const res = await app.request(`/recall?q=anything&project=${project.id}`, { headers: { Authorization: `Bearer ${apiKey}` } });
+  expect(await res.text()).toContain("more rules saved by agents are not shown");
+  vi.unstubAllEnvs();
 });

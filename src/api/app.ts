@@ -8,8 +8,8 @@ import { addComment, listComments } from "../services/comments.js";
 import { getTicket, getTicketHistory, listTickets, searchTickets } from "../services/history.js";
 import { assertTicketId, sandboxExists } from "../forge/sandbox.js";
 import { saveNote, updateNote, deleteNote, listNotes, getNote } from "../services/notes.js";
-import { searchKnowledge, getKnowledgeSource, upsertSourceDoc, listSessionDocs, listSources, similarSources, indexRepoDocs } from "../services/knowledge.js";
-import { recallBlock } from "../services/recall.js";
+import { searchKnowledge, getKnowledgeSource, upsertSourceDoc, listSessionDocs, listSources, similarSources, indexRepoDocs, titled, searchCaveat } from "../services/knowledge.js";
+import { newestDecisions, recallBlock, rulesFor, startBlock } from "../services/recall.js";
 import { listKnowledgeQueries } from "../services/usage.js";
 import { fenceUntrusted, UNTRUSTED_CLAUSE } from "../relay/prompts.js";
 import { latestHandoff } from "../services/handoff.js";
@@ -107,7 +107,7 @@ app.use("*", cors({
   },
   allowHeaders: ["Authorization", "Content-Type"],
   allowMethods: ["GET", "POST", "PATCH", "PUT", "DELETE"],
-  exposeHeaders: ["X-Brief-Parts", "Content-Disposition"],
+  exposeHeaders: ["X-Brief-Parts", "Content-Disposition", "X-Words-Only"],
 }));
 
 app.use("*", async (c, next) => {
@@ -453,7 +453,9 @@ app.get("/knowledge", async (c) => {
   const n = Number(c.req.query("limit"));
   const limit = Number.isFinite(n) && n > 0 ? n : undefined;
   const projectId = c.req.query("project") || undefined;
-  return c.json(await searchKnowledge(q, { limit, projectId, caller: "route:knowledge" }));
+  const hits = await searchKnowledge(q, { limit, projectId, caller: "route:knowledge" });
+  if (hits.wordsOnly) c.header("X-Words-Only", "1");
+  return c.json(hits);
 });
 
 app.get("/knowledge/sessions", async (c) => {
@@ -554,16 +556,22 @@ app.get("/prime", async (c) => {
   const lead = handoff
     ? `${fenceUntrusted("handoff", `Handoff (${handoff.createdAt.toISOString().slice(0, 10)}): ${handoff.body.replace(/\r?\n/g, " ").slice(0, 600)}`)}\n`
     : "";
-  const hits = await searchKnowledge(q, { limit, projectId, caller: "route:prime" });
+  // A session start has no question yet: a search for nothing, or for a folder name, would only add noise.
+  if (!q.trim()) {
+    const { rules, rulesLeftOut } = await rulesFor("", { projectId });
+    return c.text(startBlock({ lead, rules, rulesLeftOut, decisions: await newestDecisions(projectId) }));
+  }
+  const hits = await searchKnowledge(q, { limit, projectId, caller: "route:prime", waitMs: 1_500 });
+  const caveat = searchCaveat(hits) ? `\n${searchCaveat(hits)}` : "";
   if (!hits.length) {
-    let text = lead + `VibeOps primer: no relevant knowledge for "${q}".`;
+    let text = lead + `VibeOps primer: no relevant knowledge for "${q}".` + caveat;
     text = text.slice(0, 4000);
     if (lead) text += UNTRUSTED_CLAUSE;
     return c.text(text);
   }
-  const header = `VibeOps primer for "${q}" (${hits.length} hits):`;
+  const header = `VibeOps primer for "${q}" (${hits.length} hits):${caveat}`;
   let hitLines = hits.map((h) => {
-    const content = h.content.replace(/\r?\n/g, " ").slice(0, 400);
+    const content = titled(h).replace(/\r?\n/g, " ").slice(0, 400);
     return `- [${h.sourceKind} ${h.exact ? "exact" : h.score.toFixed(2)} ${h.createdAt.slice(0, 10)}] ${content}`;
   });
   // Cap total length by trimming whole hit lines from the end (never slicing
@@ -578,12 +586,12 @@ app.get("/prime", async (c) => {
 });
 
 // Prompt-time memory for agent hooks (UserPromptSubmit): the block recall
-// builds for this prompt. Member-level like /prime.
+// builds for this prompt. Member-level like /prime. The hook gives up after 3 s and must still get the rules.
 app.get("/recall", async (c) => {
   const q = c.req.query("q") ?? "";
   const projectId = (await resolveHookProject(c)) ?? undefined;
   try {
-    const block = await recallBlock(q, { projectId, maxChars: 3600 });
+    const block = await recallBlock(q, { projectId, maxChars: 3600, waitMs: 1_500 });
     return c.text(block ? `${fenceUntrusted("memory", block)}\n${UNTRUSTED_CLAUSE}` : "");
   } catch (e) {
     console.warn(`recall route failed: ${errorReason(e)}`);

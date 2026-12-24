@@ -30,8 +30,8 @@ describe("notes workspace", () => {
     // Semantic retrieval itself is covered by tests/e2e-memory.test.ts.
     const rows = await db.select({ content: embeddings.content }).from(embeddings)
       .where(and(eq(embeddings.sourceKind, "note"), eq(embeddings.sourceRef, note.id)));
-    expect(rows.some((r) => r.content === newBody)).toBe(true);
-    expect(rows.some((r) => r.content === oldBody)).toBe(false);
+    expect(rows.some((r) => r.content === `Runbook\n${newBody}`)).toBe(true);
+    expect(rows.some((r) => r.content === `Runbook\n${oldBody}`)).toBe(false);
   });
 
   it("stale update and stale delete throw StaleVersionError", async () => {

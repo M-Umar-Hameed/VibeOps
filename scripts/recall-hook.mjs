@@ -1,4 +1,4 @@
-import { readFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 
@@ -9,7 +9,12 @@ try {
   // On a TTY there is no piped prompt to read, so reading stdin would block
   // forever; without a prompt there is nothing to recall, so exit quietly.
   if (process.stdin.isTTY) process.exit(0);
-  const credsPath = process.env.VIBEOPS_CREDENTIALS ?? join(homedir(), ".vibeops", "credentials.json");
+  const vibeopsHome = process.env.VIBEOPS_HOME;
+  const credsPath = [
+    process.env.VIBEOPS_CREDENTIALS,
+    vibeopsHome && join(vibeopsHome, ".vibeops", "credentials.json"),
+    join(homedir(), ".vibeops", "credentials.json"),
+  ].find((p) => p && existsSync(p));
   const { baseUrl, apiKey } = JSON.parse(readFileSync(credsPath, "utf-8"));
   const input = JSON.parse(readFileSync(0, "utf-8"));
   const prompt = typeof input.prompt === "string" ? input.prompt : "";

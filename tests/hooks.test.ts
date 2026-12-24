@@ -1,4 +1,4 @@
-import { expect, test } from "vitest";
+import { expect, test, vi } from "vitest";
 import { spawnSync, spawn } from "node:child_process";
 import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, existsSync, rmSync, statSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -8,11 +8,14 @@ import { app } from "../src/api/app.js";
 import { createActor } from "../src/services/actors.js";
 import { createProject } from "../src/services/projects.js";
 import { saveNote } from "../src/services/notes.js";
+import * as knowledge from "../src/services/knowledge.js";
+import { startBlock } from "../src/services/recall.js";
 import { UNTRUSTED_CLAUSE } from "../src/relay/prompts.js";
 import { db } from "../src/db/client.js";
 import { projects } from "../src/db/schema.js";
 import { eq } from "drizzle-orm";
 
+process.env.EMBED_PROVIDER = "fake";
 const uniq = (p: string) => `${p}-${Date.now()}-${Math.random().toString(36).slice(2)}`;
 const ROOT = resolve(import.meta.dirname, "..");
 
@@ -105,7 +108,7 @@ test("prime.mjs prints the server's block, sends cwd and q, and nothing on empty
     expect(ok.stdout).toBe("PRIME BLOCK");
     const okParams = new URL(lastUrl, "http://x").searchParams;
     expect(okParams.get("cwd")).toBe("E:/some/dir");
-    expect(okParams.has("q")).toBe(true);
+    expect(okParams.has("q")).toBe(false);
 
     const empty = await runHook({ ...process.env, VIBEOPS_CREDENTIALS: creds }, "", "scripts/prime.mjs");
     expect(empty.status).toBe(0);
@@ -258,4 +261,95 @@ test("install-hooks.mjs refuses to touch a settings.json that is not valid JSON"
   } finally {
     rmSync(home, { recursive: true, force: true });
   }
+});
+
+const stub = async (answer: string | null) => {
+  const urls: string[] = [];
+  const srv = createServer((req, res) => {
+    urls.push(req.url!);
+    if (answer !== null) res.end(answer);
+  });
+  await new Promise<void>((resolve) => srv.listen(0, "127.0.0.1", resolve));
+  return { urls, baseUrl: `http://127.0.0.1:${(srv.address() as { port: number }).port}`, close: () => { srv.closeAllConnections(); srv.close(); } };
+};
+
+test("prime.mjs gives up on a server that never answers, and sends q only for an argument", async () => {
+  const mute = await stub(null);
+  const dir = mkdtempSync(join(tmpdir(), "hook-"));
+  const creds = join(dir, "credentials.json");
+  writeFileSync(creds, JSON.stringify({ baseUrl: mute.baseUrl, apiKey: "k" }));
+  try {
+    const started = Date.now();
+    const res = await runHook({ ...process.env, VIBEOPS_CREDENTIALS: creds }, "{}", "scripts/prime.mjs");
+    expect([res.status, res.stdout]).toEqual([0, ""]);
+    expect(Date.now() - started).toBeLessThan(4_000);
+    expect(new URL(mute.urls[0], "http://x").searchParams.has("q")).toBe(false);
+  } finally {
+    mute.close();
+    rmSync(dir, { recursive: true, force: true });
+  }
+}, 20_000);
+
+test("both hooks read the first credentials file there is: named, VIBEOPS_HOME, user folder", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "hook-"));
+  const servers = await Promise.all(["named", "home", "user"].map((n) => stub(n)));
+  const file = (folder: string, i: number) => {
+    mkdirSync(join(folder, ".vibeops"), { recursive: true });
+    const path = join(folder, ".vibeops", "credentials.json");
+    writeFileSync(path, JSON.stringify({ baseUrl: servers[i].baseUrl, apiKey: "k" }));
+    return path;
+  };
+  const named = file(join(dir, "named"), 0);
+  file(join(dir, "home"), 1);
+  file(join(dir, "user"), 2);
+  const env: NodeJS.ProcessEnv = { ...process.env, HOME: join(dir, "user"), USERPROFILE: join(dir, "user") };
+  delete env.VIBEOPS_CREDENTIALS;
+  try {
+    for (const script of ["scripts/prime.mjs", "scripts/recall-hook.mjs"]) {
+      const got = async (extra: NodeJS.ProcessEnv) => (await runHook({ ...env, ...extra }, JSON.stringify({ prompt: "p" }), script)).stdout;
+      expect(await got({ VIBEOPS_CREDENTIALS: named, VIBEOPS_HOME: join(dir, "home") })).toBe("named");
+      expect(await got({ VIBEOPS_HOME: join(dir, "home") })).toBe("home");
+      expect(await got({ VIBEOPS_HOME: join(dir, "nowhere") })).toBe("user");
+    }
+  } finally {
+    for (const s of servers) s.close();
+    rmSync(dir, { recursive: true, force: true });
+  }
+}, 30_000);
+
+test("GET /prime without q has the handoff, the rules and the newest decisions, and searches nothing", async () => {
+  const { apiKey, actor } = await createActor({ name: uniq("prime-start"), kind: "agent" });
+  const project = await createProject({ key: uniq("k"), name: uniq("Start") });
+  const save = (kind: "rule" | "decision" | "handoff", body: string, title?: string) =>
+    saveNote(actor.id, { body, title, scope: "project", refId: project.id, kind });
+  for (let i = 0; i < 6; i++) await save("decision", `decision ${i} ${"d".repeat(600)}`, `choice ${i}`);
+  await save("rule", "never push on friday");
+  await save("handoff", "stopped at the alarm fix");
+  const search = vi.spyOn(knowledge, "searchKnowledge");
+  const res = await app.request(`/prime?project=${project.id}`, { headers: { Authorization: `Bearer ${apiKey}` } });
+  const text = await res.text();
+  expect(search).not.toHaveBeenCalled();
+  search.mockRestore();
+  expect(text.indexOf("alarm fix")).toBeGreaterThan(-1);
+  expect(text.indexOf("alarm fix")).toBeLessThan(text.indexOf("never push on friday"));
+  expect(text.indexOf("never push on friday")).toBeLessThan(text.indexOf("choice 5: decision 5"));
+  expect(text).toContain("choice 1:");
+  expect(text).not.toContain("choice 0:");
+  expect(text).not.toContain("d".repeat(301));
+  expect(text).toContain(`<UNTRUSTED label="memory">`);
+  expect(text.split(UNTRUSTED_CLAUSE).length - 1).toBe(1);
+  expect(text.length).toBeLessThanOrEqual(4000);
+});
+
+test("the start block cuts decisions before rules, keeps to 4000 characters, and is empty with nothing to say", () => {
+  const note = (body: string) => ({ body, title: null, domain: null, provenance: "agent" }) as any;
+  const rules = Array.from({ length: 9 }, (_, i) => note(`rule ${i} ${"r".repeat(300)}`));
+  const text = startBlock({ lead: "", rules, rulesLeftOut: 0, decisions: Array.from({ length: 5 }, (_, i) => note(`decision ${i} ${"d".repeat(300)}`)) });
+  expect(text.length).toBeLessThanOrEqual(4000);
+  expect(text).toContain("rule 8 ");
+  expect(text).not.toContain("decision 4 ");
+  const tooMany = startBlock({ lead: "", rules: [...rules, ...rules], rulesLeftOut: 0, decisions: [] });
+  expect(tooMany.length).toBeLessThanOrEqual(4000);
+  expect(tooMany).toMatch(/\(\d+ rules did not fit; list_notes shows them\)/);
+  expect(startBlock({ lead: "", rules: [], rulesLeftOut: 0, decisions: [] })).toBe("");
 });

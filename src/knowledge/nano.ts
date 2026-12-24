@@ -131,7 +131,7 @@ function kill(): void {
   c?.kill();
 }
 
-export function embedNano(text: string, as: Kind): Promise<number[]> {
+export function embedNano(text: string, as: Kind, ms = waitMs): Promise<number[]> {
   return new Promise((resolve, reject) => {
     if (stopped) return reject(new Error("local embedding stopped"));
     const job: Job = {
@@ -145,7 +145,7 @@ export function embedNano(text: string, as: Kind): Promise<number[]> {
       const i = jobs.indexOf(job);
       if (i >= 0) jobs.splice(i, 1);
       job.reject(new Error("the local embedding model is not ready"));
-    }, waitMs).unref();
+    }, ms).unref();
     jobs.push(job);
     if (as === "query") setUrgent(true);
     void next();

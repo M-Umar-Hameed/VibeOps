@@ -52,3 +52,8 @@ test("hands an abort signal to fetch", async () => {
   await api.get("/x", signal);
   expect(spy).toHaveBeenCalledWith("http://x/x", expect.objectContaining({ signal }));
 });
+
+test("a list that was made without a vector of the question is marked", async () => {
+  setFetchImpl((async () => Object.assign(mockRes(200, []), { headers: new Headers({ "X-Words-Only": "1" }) })) as any);
+  expect((await apiFetch("/knowledge", {})).wordsOnly).toBe(true);
+});

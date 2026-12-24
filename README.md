@@ -37,7 +37,7 @@ flowchart LR
 | Who did what | Scattered terminal history | Append-only audit trail; one key per actor, CLI lanes share one key |
 | Cost | Every token on your best model | Best model plans and reviews, cheap model writes; budget caps; real token usage per account |
 
-**Memory every agent shares.** One `search_knowledge` tool, over MCP or REST, covers your markdown and PDF vault (open it in Obsidian if you like), the decision notes agents write as they work, and transcripts of past Claude Code, Codex, Antigravity and claude-mem sessions. What one agent worked out on Monday, the next agent finds on Tuesday. That memory outlives the agent's own: Claude Code and Codex transcripts are indexed append-only, so a long or compacted session never pushes its earlier work out of the index, and nothing indexed is removed when Claude Code clears or deletes its transcripts. If VibeOps was off for a few days, the next sync catches up on everything since the last one, up to 30 days. A `SessionStart` hook primes every new session with the most relevant of it before the agent types a word. Embeddings run locally by default: no API key. Text leaves your machine only if you select Voyage.
+**Memory every agent shares.** One `search_knowledge` tool, over MCP or REST, covers your markdown and PDF vault (open it in Obsidian if you like), the decision notes agents write as they work, and transcripts of past Claude Code, Codex, Antigravity and claude-mem sessions. What one agent worked out on Monday, the next agent finds on Tuesday. That memory outlives the agent's own: Claude Code and Codex transcripts are indexed append-only, so a long or compacted session never pushes its earlier work out of the index, and nothing indexed is removed when Claude Code clears or deletes its transcripts. If VibeOps was off for a few days, the next sync catches up on everything since the last one, up to 30 days. A `SessionStart` hook gives every new session the handoff, the rules and the newest decisions before the agent types a word. Vectors are made on this computer unless a Voyage key is saved: no API key is needed. An agent sends what it reads to its own provider. After a passed run on a Claude lane, the worker's report goes to Claude Haiku to find decisions worth keeping, and lessons of rejected runs go to the lane that reviewed them (`forge.lessons.agent` changes that).
 
 **Work that is checked before it lands.** The best model writes the plan. A cheap or local model does the work inside an isolated git worktree. Shell commands are parsed and checked before they run, so pushes, deletes outside the workspace and piped downloads are refused. Typecheck and tests run, scope and secret gates run, a second model reviews the diff cold, and a sentinel restores a short list of sensitive files if a run changes them. A failing check forces `VERDICT: FAIL`. Nothing merges until you promote it.
 
@@ -354,15 +354,18 @@ This repo doubles as a Claude Code skills marketplace: `vibeops-pack/` packages 
 
 ## Auto-priming
 
-Give a fresh agent session a head start instead of starting cold: `scripts/prime.mjs` calls `GET /prime?q=<query>` and prints a compact plain-text digest of the most relevant knowledge (vault, notes, sessions) for that query. It reads `~/.vibeops/credentials.json` itself, with no config needed, and defaults the query to the current directory name if you don't pass one.
+Give a fresh agent session a head start instead of starting cold. Two hook scripts do it:
 
-Wire it into Claude Code as a `SessionStart` hook so every new session opens with relevant context already injected:
+- `scripts/prime.mjs`, at the start of a session, calls `GET /prime` and prints the newest handoff of the project, its rules and the five newest decisions, at most 4,000 characters. With an argument (`node scripts/prime.mjs "payment retries"`) it prints the most relevant knowledge for that query instead.
+- `scripts/recall-hook.mjs`, at each prompt, calls `GET /recall` and prints the rules, decisions and knowledge for that prompt.
 
-```json
-{ "hooks": { "SessionStart": [ { "hooks": [ { "type": "command", "command": "node D:/Github/tickets/scripts/prime.mjs" } ] } ] } }
+Both scripts are in the source folder, not in the installed app. From a clone of this repository, put them into Claude Code (`SessionStart` and `UserPromptSubmit` in `~/.claude/settings.json`) with:
+
+```bash
+node scripts/install-hooks.mjs
 ```
 
-Any agent with its own hook system (or a shell alias run before starting a session) can call the same script. `/prime` is member-level and read-only, so no admin key is required.
+They read the credentials from `VIBEOPS_CREDENTIALS`, else `VIBEOPS_HOME/.vibeops/credentials.json`, else `~/.vibeops/credentials.json`. The project is the one whose folder holds the session's working directory; set `VIBEOPS_PROJECT` to force one. When the server does not answer within 3 seconds they print nothing. Any agent with its own hook system can call the same scripts. `/prime` and `/recall` are member-level and read-only, so no admin key is required.
 
 ## Cross-model pipeline (relay)
 

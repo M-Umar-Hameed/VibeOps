@@ -890,3 +890,12 @@ test.each([
   fireEvent.click(screen.getByRole("button", { name: "Run search" }));
   expect(await screen.findByText(text)).toBeInTheDocument();
 });
+
+test("an empty result of a question without a vector says that the model is not ready", async () => {
+  knowledgeSearch.mockResolvedValue(Object.assign([], { wordsOnly: true }));
+  apiFetch.mockImplementation(async (url: string) => (url === "/system/status" ? { search: "ready" } : []));
+  render(wrap(<KnowledgeScreen />));
+  fireEvent.change(screen.getByPlaceholderText(/Search knowledge/i), { target: { value: "zzz" } });
+  fireEvent.click(screen.getByRole("button", { name: "Run search" }));
+  expect(await screen.findByText(/The search model is not ready yet/)).toBeInTheDocument();
+});

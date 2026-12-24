@@ -1,6 +1,6 @@
 import { tool } from "@anthropic-ai/claude-agent-sdk";
 import { z } from "zod";
-import { searchCaveat, searchKnowledge } from "../services/knowledge.js";
+import { searchCaveat, searchKnowledge, titled } from "../services/knowledge.js";
 import { listTickets, getTicket } from "../services/history.js";
 import { exists, list, submitBatch, type ActionStep } from "../browser/channel.js";
 import { validateSteps } from "../browser/validate.js";
@@ -121,10 +121,10 @@ export function buildChatTools(actor: Actor, calls: ToolCall[], projectId?: stri
       async ({ query }) => {
         const hits = await searchKnowledge(query, { limit: 5, projectId, caller: `chat:${actor.id}` });
         const body = hits.length
-          ? hits.map((h) => `- [${h.citation}] (${h.exact ? "exact" : h.score.toFixed(2)}) ${h.content.slice(0, 300)}`).join("\n")
-          : ["no matches", searchCaveat()].filter(Boolean).join(". ");
+          ? hits.map((h) => `- [${h.citation}] (${h.exact ? "exact" : h.score.toFixed(2)}${h.part ? `, part ${h.part}` : ""}) ${titled(h).slice(0, 300)}`).join("\n")
+          : ["no matches", searchCaveat(hits)].filter(Boolean).join(". ");
         rec("knowledge_search", { query }, `${hits.length} hit(s)`);
-        return text(hits.length ? fenceUntrusted("knowledge", body) : body);
+        return text(hits.length ? [fenceUntrusted("knowledge", body), searchCaveat(hits)].filter(Boolean).join("\n") : body);
       },
     ),
     tool(

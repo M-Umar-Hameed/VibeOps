@@ -6,6 +6,8 @@ import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { createActor } from "../src/services/actors.js";
 import { createProject } from "../src/services/projects.js";
 import { deleteNote, saveNote, similarActiveDecisions } from "../src/services/notes.js";
+import { createTicket } from "../src/services/tickets.js";
+import { app } from "../src/api/app.js";
 import { buildServer } from "../src/mcp/server.js";
 import { db } from "../src/db/client.js";
 import { embeddings, notes } from "../src/db/schema.js";
@@ -88,4 +90,63 @@ test("a failed similarity search still saves the decision", async () => {
   vi.restoreAllMocks();
   const [row] = await db.select().from(notes).where(eq(notes.id, saved.id));
   expect(row.body).toBe(decision.text);
+});
+
+async function client() {
+  const { actor, apiKey } = await createActor({ name: `mcp-${randomUUID()}`, kind: "agent" });
+  const [a, b] = InMemoryTransport.createLinkedPair();
+  const c = new Client({ name: "t", version: "0.0.0" });
+  await Promise.all([(await buildServer(apiKey)).connect(b), c.connect(a)]);
+  const call = async (name: string, args: Record<string, unknown>) => {
+    const res = await c.callTool({ name, arguments: args });
+    const content = res.content as { text: string }[];
+    return { error: !!res.isError, text: content.map((x) => x.text).join("\n") };
+  };
+  return { actor, apiKey, c, call };
+}
+
+test("an unknown argument is refused by its name", async () => {
+  const { call } = await client();
+  for (const [name, args] of [["save_note", { body: "x", scope: "global", tag: "a" }], ["list_notes", { project: "a" }]] as const) {
+    const res = await call(name, args);
+    expect(res.error).toBe(true);
+    expect(res.text).toContain(name === "save_note" ? '"tag"' : '"project"');
+  }
+});
+
+test("a decision that update_note marks superseded leaves /recall", async () => {
+  const { actor, apiKey, call } = await client();
+  const body = `we use tabs ${randomUUID()}`;
+  const note = await saveNote(actor.id, { body, scope: "global", kind: "decision" });
+  const recalled = async () => (await app.request(`/recall?q=${encodeURIComponent(body)}`, { headers: { Authorization: `Bearer ${apiKey}` } })).text();
+  expect(await recalled()).toContain(body);
+  expect((await call("update_note", { id: note.id, expectedVersion: note.version, status: "superseded" })).error).toBe(false);
+  expect(await recalled()).not.toContain(body);
+});
+
+test("search_knowledge takes projectId for project, and an unknown project is an error", async () => {
+  const { actor, call } = await client();
+  const project = await createProject({ key: `pid-${randomUUID()}`, name: "Pid" });
+  const body = `only here ${randomUUID()}`;
+  await saveNote(actor.id, { body, scope: "project", refId: project.id });
+  expect((await call("search_knowledge", { query: body, projectId: project.id })).text).toContain(body);
+  for (const [name, args] of [
+    ["search_knowledge", { query: body, projectId: randomUUID() }],
+    ["search_knowledge", { query: body, project: "nothing" }],
+    ["search_tickets", { q: "x", projectId: randomUUID() }],
+    ["list_notes", { scope: "project", refId: randomUUID() }],
+  ] as const) {
+    const res = await call(name, args);
+    expect([name, res.error]).toEqual([name, true]);
+    expect(res.text).toContain("project not found: ");
+  }
+});
+
+test("update_ticket changes the body", async () => {
+  const { actor, call } = await client();
+  const project = await createProject({ key: `body-${randomUUID()}`, name: "Body" });
+  const ticket = await createTicket(actor.id, { projectId: project.id, title: "t", body: "old" });
+  const res = await call("update_ticket", { id: ticket.id, expectedVersion: ticket.version, body: "new" });
+  expect(res.error).toBe(false);
+  expect(JSON.parse(res.text).body).toBe("new");
 });

@@ -31,7 +31,12 @@ export async function apiFetch(
   } catch (e) {
     throw new ApiError(`cannot reach server: ${(e as Error).message}`, 0, true);
   }
-  if (res.ok) return res.status === 204 ? null : res.json();
+  if (res.ok) {
+    if (res.status === 204) return null;
+    const data = await res.json();
+    // The server's mark of a search that compared words only: the list itself stays the same.
+    return res.headers?.get("X-Words-Only") ? Object.assign(data, { wordsOnly: true }) : data;
+  }
   const body = await res.json().catch(() => null);
   const msg = body?.error ?? res.statusText;
   if (res.status === 401) throw new AuthError(msg);

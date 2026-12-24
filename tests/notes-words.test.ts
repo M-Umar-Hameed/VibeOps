@@ -31,7 +31,7 @@ test("a changed note is found by its new words at once, an unchanged one keeps i
   void updateNote(actor, note.id, note.version, { body: `about ${fresh}` }, notReady).catch(() => {});
   await vi.waitFor(async () => expect((await rows(note.id)).map((r) => [r.dim, r.content])).toEqual([[0, `about ${fresh}`]]), { timeout: 5_000 });
   const same = await saveNote(actor, { body: `about ${uniq()}`, scope: "global" }, new FakeEmbedder());
-  void updateNote(actor, same.id, same.version, { title: "only the title" }, notReady).catch(() => {});
+  void updateNote(actor, same.id, same.version, { domain: "only-the-domain" }, notReady).catch(() => {});
   await new Promise((r) => setTimeout(r, 300));
   expect((await rows(same.id)).map((r) => r.dim)).toEqual([1024]);
 });

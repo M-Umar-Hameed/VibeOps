@@ -363,7 +363,7 @@ export async function runTurn(
     // to remember to search for. Fail-open: a dead index must not block a turn.
     let memory = "";
     try {
-      memory = await recallBlock(userBody, { projectId, excludeChat: sessionId });
+      memory = await recallBlock(userBody, { projectId, excludeChat: sessionId, waitMs: 3_000 });
     } catch (e) {
       console.warn(`chat: recall failed for ${sessionId}: ${errorReason(e)}`);
     }

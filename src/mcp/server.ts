@@ -5,7 +5,7 @@ import { createTicket, updateTicket } from "../services/tickets.js";
 import { addComment } from "../services/comments.js";
 import { getTicket, getTicketHistory, searchTicketsPreview } from "../services/history.js";
 import { saveNote, updateNote, deleteNote, listNotes, similarActiveDecisions, getNote } from "../services/notes.js";
-import { searchCaveat, searchKnowledge } from "../services/knowledge.js";
+import { getKnowledgeSource, searchCaveat, searchKnowledge } from "../services/knowledge.js";
 import { listProjects } from "../services/projects.js";
 import { fetchDocs } from "../knowledge/docs.js";
 import { exists, list, submitBatch, type ActionStep } from "../browser/channel.js";
@@ -17,10 +17,11 @@ import { proposeInChat, chatSink, cliSinks } from "../chat/proposals.js";
 import { fenceUntrusted } from "../relay/prompts.js";
 import { runMarks, marksAsText } from "../browser/marks-run.js";
 import { randomUUID } from "node:crypto";
-import { ConflictError, clientError, errorStack } from "../services/errors.js";
+import { ConflictError, NotFoundError, clientError, errorStack } from "../services/errors.js";
 import { redactSecrets } from "../forge/redact.js";
 const title = z.string().max(1000).refine((s) => s.trim().length > 0, "title required");
 const text = z.string().refine((s) => s.trim().length > 0, "text required");
+const SOURCE_MAX = 100_000;
 
 // A thrown tool error reaches the client as its message. A database failure's
 // message is the SQL and params, so it is logged under an id instead.
@@ -39,12 +40,20 @@ export async function buildServer(apiKey: string, turn?: string) {
   const actor = await resolveActor(apiKey);
   const server = new McpServer({ name: "tickets", version: "0.1.0" });
   const register = server.registerTool.bind(server) as (...a: unknown[]) => unknown;
+  // A plain shape drops an argument it does not know, so the agent never learns that it was ignored.
+  const strict = (config: unknown) => {
+    const { inputSchema } = config as { inputSchema?: z.ZodRawShape };
+    return inputSchema ? { ...(config as object), inputSchema: z.strictObject(inputSchema) } : config;
+  };
   (server as { registerTool: unknown }).registerTool = (name: string, config: unknown, cb: (...a: unknown[]) => unknown) =>
-    register(name, config, async (...args: unknown[]) => {
+    register(name, strict(config), async (...args: unknown[]) => {
       if (turn && !cliSinks.has(turn)) return { isError: true, content: [{ type: "text", text: "this chat turn has ended; nothing was done" }] };
       try { return await cb(...args); } catch (e) { return { isError: true, content: [{ type: "text", text: toolErrorText(e) }] }; }
     });
 
+  const knownProject = async (id?: string) => {
+    if (id !== undefined && !(await listProjects()).some((p) => p.id === id)) throw new NotFoundError(`project not found: ${id}`);
+  };
   const inChat = (projectId?: string) => chatSink(turn, actor.id, projectId);
   const stepInChat = (name: string, input: unknown, summary: string) => inChat()?.step(name, input)({ state: "ok", summary });
   const binding = (k?: string | null) => k === "rule" || k === "decision";
@@ -69,11 +78,13 @@ export async function buildServer(apiKey: string, turn?: string) {
     });
 
   server.registerTool("update_ticket",
-    { inputSchema: { id: z.string(), expectedVersion: z.number(), status: z.enum(["open", "in_progress", "closed", "planned", "review"]).optional(), title: title.optional() } },
+    { inputSchema: { id: z.string(), expectedVersion: z.number(), status: z.enum(["open", "in_progress", "closed", "planned", "review"]).optional(), title: title.optional(), body: z.string().max(1_000_000).optional() } },
     async ({ id, expectedVersion, ...patch }) => {
       // A Forge pipeline owns its ticket's status while a run is live (incident:
       // agy closed its own ticket mid-run, failing a passing work stage). Humans
       // change status through the REST/UI path, which still stops the run.
+      // The body is what a Forge run is told to do; a chat gets new tickets only by proposal, so it rewrites none.
+      if (patch.body !== undefined) refuseInChat("update_ticket", { id }, "a chat cannot change a ticket's body; the owner does that");
       if (patch.status !== undefined) {
         refuseInChat("update_ticket", { id }, "a chat cannot change a ticket's status; the owner does that");
         const { hasActiveRun } = await import("../forge/runs.js");
@@ -101,6 +112,7 @@ export async function buildServer(apiKey: string, turn?: string) {
         status: z.enum(["open", "in_progress", "closed", "planned", "review"]).optional(),
       } },
     async ({ q, limit, projectId, status }) => {
+      await knownProject(projectId);
       const { total, tickets } = await searchTicketsPreview(q, { limit, projectId, status });
       return { content: [{ type: "text", text: JSON.stringify({ total, returned: tickets.length, tickets }) }] };
     });
@@ -147,6 +159,7 @@ export async function buildServer(apiKey: string, turn?: string) {
       id: z.string(), expectedVersion: z.number(), title: z.string().optional(), body: z.string().optional(),
       kind: z.enum(["note", "decision", "rule", "handoff"]).optional(),
       domain: z.string().nullable().optional(), rationale: z.string().optional(),
+      status: z.enum(["active", "superseded"]).optional(),
     } },
     async ({ id, expectedVersion, ...patch }) => {
       if (inChat() && (binding(patch.kind) || binding((await getNote(id)).kind))) {
@@ -168,7 +181,10 @@ export async function buildServer(apiKey: string, turn?: string) {
 
   server.registerTool("list_notes",
     { inputSchema: { scope: z.enum(["global", "project", "ticket"]).optional(), refId: z.string().optional(), limit: z.number().optional() } },
-    async (f) => ({ content: [{ type: "text", text: JSON.stringify(await listNotes(f)) }] }));
+    async (f) => {
+      if (f.scope === "project") await knownProject(f.refId);
+      return { content: [{ type: "text", text: JSON.stringify(await listNotes(f)) }] };
+    });
 
   server.registerTool("laya_decide",
     { description: "Answer a structured decision with a local model in one forward pass: no text generation, so no hallucination. The schema's properties must be booleans, enums, or integers with an integer minimum/maximum; free strings, arrays and nested objects are rejected. Returns decided values plus per-field confidence, or an unavailable error when the local model is not configured. Use for choice, score and yes/no decisions, never for open questions, summarisation or code.",
@@ -191,12 +207,27 @@ export async function buildServer(apiKey: string, turn?: string) {
   server.registerTool("search_knowledge",
     {
       description: "Semantic search over VibeOps knowledge (notes, rules, decisions, vault, repo docs, sessions, chats). Pass project = the projectId from list_projects to search that project plus global knowledge. Omitting project searches ALL projects.",
-      inputSchema: { query: z.string(), limit: z.number().optional(), project: z.string().optional() },
+      inputSchema: { query: z.string(), limit: z.number().optional(), project: z.string().optional(), projectId: z.string().optional() },
     },
-    async ({ query, limit, project }) => {
-      const hits = JSON.stringify(await searchKnowledge(query, { limit, projectId: project, caller: "mcp:search_knowledge" }));
-      const caveat = searchCaveat();
-      return { content: [{ type: "text", text: hits }, ...(caveat ? [{ type: "text" as const, text: caveat }] : [])] };
+    async ({ query, limit, project, projectId }) => {
+      const scope = project || projectId || undefined;
+      await knownProject(scope);
+      const hits = await searchKnowledge(query, { limit, projectId: scope, caller: "mcp:search_knowledge" });
+      const caveat = searchCaveat(hits);
+      return { content: [{ type: "text", text: JSON.stringify(hits) }, ...(caveat ? [{ type: "text" as const, text: caveat }] : [])] };
+    });
+
+  server.registerTool("read_source",
+    { description: "Read the whole source behind a hit of search_knowledge: kind is its sourceKind, ref its sourceRef.",
+      inputSchema: { kind: z.enum(["vault", "note", "session", "repo", "chat"]), ref: z.string() } },
+    async ({ kind, ref }) => {
+      const source = await getKnowledgeSource(kind, ref);
+      // Its refusals are texts that begin with "Error:" and name the ref.
+      if (source.startsWith("Error: ") && source.includes(ref)) throw new NotFoundError(`not found: ${kind} ${ref}`);
+      // A file is read from disk as it is, so keys are masked here as they are in the index.
+      const safe = redactSecrets(source);
+      const cut = safe.length > SOURCE_MAX ? `\n(cut after ${SOURCE_MAX} characters of ${safe.length})` : "";
+      return { content: [{ type: "text", text: `${fenceUntrusted("knowledge", safe.slice(0, SOURCE_MAX))}${cut}` }] };
     });
 
   server.registerTool("fetch_docs",

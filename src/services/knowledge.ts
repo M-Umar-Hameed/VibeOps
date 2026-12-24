@@ -11,7 +11,6 @@ import { ConflictError, NotFoundError, errorReason } from "./errors.js";
 type Executor = typeof db | Parameters<Parameters<typeof db.transaction>[0]>[0];
 import { CHUNKER_VERSION, chunkMarkdown } from "../knowledge/chunker.js";
 import { getEmbedder, VOYAGE_4, VOYAGE_MODELS, type Embedder } from "../knowledge/embedder.js";
-import { nanoState } from "../knowledge/nano.js";
 import type { JobCtx } from "./jobs.js";
 import { redactSecrets } from "../forge/redact.js";
 import { logKnowledgeQuery } from "./usage.js";
@@ -403,7 +402,7 @@ async function putNoteParts(noteId: string, body: string, done?: { vecs: number[
   // otherwise a slow sweep clobbers a fresh re-embed with a stale snapshot.
   return db.transaction(async (tx) => {
     const [current] = await tx.select({
-      body: notes.body, kind: notes.kind, rationale: notes.rationale,
+      title: notes.title, body: notes.body, kind: notes.kind, rationale: notes.rationale,
       deletedAt: notes.deletedAt, scope: notes.scope, refId: notes.refId,
     }).from(notes).where(eq(notes.id, noteId)).limit(1);
     // Compare against noteIndexText's output (decisions embed body+rationale),
@@ -691,20 +690,27 @@ export function termQuery(query: string): string | null {
   return terms.length ? terms.join(ids.length ? " | " : " & ") : null;
 }
 
-// For an agent: an empty answer proves nothing while questions get no vector.
-export function searchCaveat(): string | undefined {
-  if (getEmbedder().dim !== VOYAGE_4.dim || nanoState().search === "ready") return;
-  return "The search model is not ready, only exact words were compared: a missing hit does not mean that nothing is stored";
+// A hit as one text: its title first. A note's first part begins with the title already.
+export function titled({ title, content }: { title?: string; content: string }): string {
+  if (!title) return content;
+  if (content.startsWith(`${title}\n`)) return `${title}: ${content.slice(title.length + 1)}`;
+  return content.startsWith(title) ? content : `${title}: ${content}`;
+}
+
+// For an agent: an empty answer proves nothing when the question got no vector.
+export function searchCaveat(hits: { wordsOnly?: true }): string | undefined {
+  if (!hits.wordsOnly) return;
+  return "The question got no vector (the search model is loading or the computer is busy): only exact words were compared, a missing hit does not mean that nothing is stored";
 }
 
 export async function searchKnowledge(
   query: string,
-  opts: { limit?: number; projectId?: string; caller?: string; minScore?: number; runId?: string } = {},
+  opts: { limit?: number; projectId?: string; caller?: string; minScore?: number; runId?: string; waitMs?: number } = {},
   embedder: Embedder = getEmbedder(),
-): Promise<{ content: string; sourceKind: string; sourceRef: string; score: number; citation: string; createdAt: string; exact?: true }[]> {
+): Promise<{ content: string; title?: string; sourceKind: string; sourceRef: string; score: number; citation: string; createdAt: string; exact?: true; part?: string }[] & { wordsOnly?: true }> {
   let qv: number[] | undefined;
   try {
-    [qv] = await embedder.embed([query], "query");
+    [qv] = await embedder.embed([query], "query", opts.waitMs ?? 10_000);
   } catch (e) {
     console.warn(`knowledge: the question has no vector: ${errorReason(e)}`);
   }
@@ -728,6 +734,9 @@ export async function searchKnowledge(
                   else ${PROVENANCE_WEIGHT.agent}::float8 end)
                 else 1.0::float8 end)`;
   const score = dsql`(1 - c.cosine_distance) * ${weight}`;
+  const titleJoins = dsql`left join notes n on c.source_kind = 'note' and n.id::text = c.source_ref
+    left join chat_sessions s on c.source_kind = 'chat' and s.id::text = right(c.source_ref, 36)`;
+  const hitTitle = dsql`coalesce(nullif(n.title, ''), nullif(s.title, ''))`;
   // Cosine distance; filter to active dim so mixed-dim rows never compare.
   // SET LOCAL needs the same connection as the query, hence the transaction.
   // ef_search 200 (default 40): the dim and scope filters run AFTER the ANN scan, so
@@ -742,10 +751,10 @@ export async function searchKnowledge(
     await tx.execute(dsql`set local hnsw.ef_search = 200`);
     await tx.execute(dsql`set local hnsw.iterative_scan = 'relaxed_order'`);
     return tx.execute(dsql`
-    select c.source_kind, c.source_ref, c.content, c.created_at,
-           ${score} as score
+    select c.source_kind, c.source_ref, c.chunk_index, c.content, c.created_at,
+           ${hitTitle} as title, ${score} as score
     from (
-      select source_kind, source_ref, content, created_at,
+      select source_kind, source_ref, chunk_index, content, created_at,
              embedding <=> ${lit}::vector as cosine_distance
       from embeddings
       where dim = ${dim}
@@ -753,7 +762,7 @@ export async function searchKnowledge(
       order by embedding <=> ${lit}::vector
       limit ${limit * 4}
     ) c
-    left join notes n on c.source_kind = 'note' and n.id::text = c.source_ref
+    ${titleJoins}
     where 1 - c.cosine_distance >= ${minScore}
     order by score desc
     limit ${limit * 2}`);
@@ -789,14 +798,14 @@ export async function searchKnowledge(
         ), rare as (
           select q, id from hit where q in (select q from hit group by q having count(*) <= ${TEXT_MATCH_CAP})
         )
-        select c.source_kind, c.source_ref, c.content, c.created_at, ${score} as score
+        select c.source_kind, c.source_ref, c.chunk_index, c.content, c.created_at, ${hitTitle} as title, ${score} as score
         from (
-          select source_kind, source_ref, content, created_at,
+          select source_kind, source_ref, chunk_index, content, created_at,
                  ${distance} as cosine_distance
           from embeddings
           where id in (select id from rare)
         ) c
-        left join notes n on c.source_kind = 'note' and n.id::text = c.source_ref
+        ${titleJoins}
         order by ts_rank_cd(${embeddingTerms}, to_tsquery('simple', (select string_agg(distinct q, ' | ') from rare)), 1) * ${weight} desc
         limit ${limit * 2}`);
       });
@@ -818,16 +827,28 @@ export async function searchKnowledge(
       merged.set(h, m);
     }
   }
-  const out = [...merged.values()]
+  const best = [...merged.values()]
     .sort((a, b) => b.points - a.points)
-    .slice(0, limit)
-    .map(({ row: r, exact }) => ({
-      content: r.content, sourceKind: r.source_kind, sourceRef: r.source_ref,
+    .slice(0, limit);
+  // How many parts the documents of the hits have: a hit can be one of many.
+  const counts = best.length ? await db.select({ kind: embeddings.sourceKind, ref: embeddings.sourceRef, n: dsql<number>`count(*)::int` })
+    .from(embeddings)
+    .where(or(...best.map(({ row }) => and(eq(embeddings.sourceKind, row.source_kind), eq(embeddings.sourceRef, row.source_ref)))))
+    .groupBy(embeddings.sourceKind, embeddings.sourceRef) : [];
+  const parts = new Map(counts.map((c) => [`${c.kind} ${c.ref}`, c.n]));
+  const partOf = (r: any) => {
+    const n = parts.get(`${r.source_kind} ${r.source_ref}`) ?? 1;
+    return n > 1 ? { part: `${Number(r.chunk_index) + 1} of ${n}` } : {};
+  };
+  const out = best.map(({ row: r, exact }) => ({
+      content: r.content, ...(r.title && { title: redactSecrets(r.title) }), sourceKind: r.source_kind, sourceRef: r.source_ref,
       score: Number(r.score), citation: r.source_ref,
       createdAt: new Date(r.created_at).toISOString(),
       ...(exact && { exact }),
+      ...partOf(r),
     }));
-  await logKnowledgeQuery({
+  // Nothing found without a vector is no proof of a gap in what is stored.
+  if (qv || out.length) await logKnowledgeQuery({
     caller: opts.caller ?? "unknown",
     projectId: opts.projectId,
     hitKinds: out.map((h) => h.sourceKind),
@@ -836,7 +857,7 @@ export async function searchKnowledge(
     hits: out.map((h) => ({ kind: h.sourceKind, ref: h.sourceRef, score: h.score, exact: h.exact })),
     runId: opts.runId,
   });
-  return out;
+  return qv ? out : Object.assign(out, { wordsOnly: true as const });
 }
 
 // Removes exactly the project's indexed chunks — repo docs, project-vault files,

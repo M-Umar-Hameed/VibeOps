@@ -1911,12 +1911,14 @@ it("reopens a ticket closed by a promote whose merge never landed, and no other"
   git("merge", "--no-ff", `forge/${merged}`, "-m", "promote");
   git("branch", "release", `forge/${elsewhere}`);
 
-  const reopened = await reopenLostPromotes();
+  expect(await reopenLostPromotes()).not.toContain(lost); // promoted since this start: may still be at work
+  const later = Date.now() + 60_000;
+  const reopened = await reopenLostPromotes(later);
   expect(reopened).toContain(lost);
   for (const id of [merged, elsewhere, byHand]) expect((await getTicket(id)).status).toBe("closed");
   expect((await getTicket(lost)).status).toBe("review");
   expect((await listComments(lost)).map((c) => c.body)).toContain("forge: the server ended during the promote, the code is not in any branch yet. Promote again.");
-  expect(await reopenLostPromotes()).not.toContain(lost);
+  expect(await reopenLostPromotes(later)).not.toContain(lost);
 }, 180_000);
 
 it("promotesIdle waits for a held promote lock", async () => {

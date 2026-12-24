@@ -537,7 +537,8 @@ const LOST_PROMOTE_COMMENT = "forge: the server ended during the promote, the co
 
 // Boot-time heal for the other half: promote closes the ticket before it merges, so a
 // server that ends between the two leaves a closed ticket whose code is in no branch.
-export async function reopenLostPromotes(): Promise<string[]> {
+// Only promotes from before this start: a newer one is still at work.
+export async function reopenLostPromotes(before = Date.now() - process.uptime() * 1000): Promise<string[]> {
   const admin = (await listActors()).find((a) => a.role === "admin");
   if (!admin) return [];
   const config = loadRelayConfig(process.env.VIBEOPS_RELAY_CONFIG);
@@ -549,7 +550,7 @@ export async function reopenLostPromotes(): Promise<string[]> {
         const ticket = await getTicket(branch.slice("forge/".length));
         if (ticket.status !== "closed") continue;
         const last = (await listComments(ticket.id)).filter((c) => c.body.startsWith("forge: promote")).at(-1);
-        if (!last?.body.startsWith("forge: promoted") || !(await branchTipUnmerged(dir, branch))) continue;
+        if (!last?.body.startsWith("forge: promoted") || last.createdAt.getTime() > before || !(await branchTipUnmerged(dir, branch))) continue;
         await addComment(admin.id, ticket.id, LOST_PROMOTE_COMMENT, "comment");
         await updateTicket(admin.id, ticket.id, ticket.version, { status: "review" });
         reopened.push(ticket.id);

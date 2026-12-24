@@ -1,6 +1,6 @@
 import { spawn } from "node:child_process";
 import { mkdtempSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { constants, tmpdir } from "node:os";
 import { join } from "node:path";
 import { createRequire } from "node:module";
 import { fileURLToPath, pathToFileURL } from "node:url";
@@ -22,7 +22,7 @@ vi.mock("node:child_process", async (original) => {
 const worker = fileURLToPath(new URL("./fixtures/nano-worker-fake.mjs", import.meta.url));
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 const alive = (pid: number) => { try { process.kill(pid, 0); return true; } catch { return false; } };
-const configure = (opts: { waitMs?: number; idleMs?: number } = {}) => configureNanoForTest({ worker, ...opts });
+const configure = (opts: { waitMs?: number; idleMs?: number; patienceMs?: number } = {}) => configureNanoForTest({ worker, ...opts });
 const order = async (p: Promise<number[]>) => (await p)[0];
 const pidOf = async (p: Promise<number[]>) => (await p)[1];
 
@@ -53,6 +53,26 @@ test("a question overtakes waiting documents", async () => {
   const second = order(embedNano("second", "document"));
   const question = order(embedNano("question", "query"));
   expect(await Promise.all([first, question, second])).toEqual([2, 3, 4]);
+});
+
+// Elsewhere a process cannot get its normal priority back.
+test.runIf(process.platform === "win32")("a question and a document in its way have normal priority, other documents a lower one", async () => {
+  configure({ patienceMs: 60_000, waitMs: 60_000 });
+  const priority = async (p: Promise<number[]>) => (await p)[4];
+  const { PRIORITY_NORMAL, PRIORITY_BELOW_NORMAL } = constants.priority;
+  expect(await priority(embedNano("a", "document"))).toBe(PRIORITY_BELOW_NORMAL);
+  expect(await priority(embedNano("b", "query"))).toBe(PRIORITY_NORMAL);
+  expect(await priority(embedNano("c", "document"))).toBe(PRIORITY_BELOW_NORMAL);
+  const inTheWay = priority(embedNano("wait:500", "document"));
+  await sleep(100);
+  await embedNano("d", "query");
+  expect(await inTheWay).toBe(PRIORITY_NORMAL);
+});
+
+test.runIf(process.platform === "win32")("a document that a busy computer holds up gets normal priority", async () => {
+  configure({ patienceMs: 100 });
+  expect((await embedNano("wait:400", "document"))[4]).toBe(constants.priority.PRIORITY_NORMAL);
+  expect((await embedNano("a", "document"))[4]).toBe(constants.priority.PRIORITY_BELOW_NORMAL);
 });
 
 test("an error of the worker rejects only its job", async () => {

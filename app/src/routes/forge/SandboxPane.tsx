@@ -1,6 +1,7 @@
 import { useState, useEffect } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { api } from "../../lib/api.js";
+import { BTN } from "../../lib/ui.js";
 import { NotFoundError } from "../../api/errors.js";
 import { parseUnifiedDiff, type DiffFile } from "../../lib/diff-parse.js";
 import { SandboxDiffViewer } from "./SandboxDiffViewer.js";
@@ -160,9 +161,7 @@ export function SandboxPane({
       <h3 className="text-[15px] font-semibold text-on-surface">Sandbox</h3>
       {(sandboxQError || sandboxError) && <div className="text-error text-sm">{sandboxQError || sandboxError}</div>}
       {otherBranch && (
-        <button type="button" onClick={() => handlePromote(otherBranch)} className="self-start px-3 py-1.5 rounded-lg border border-white/10 text-sm text-on-surface hover:bg-white/5 cursor-pointer focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-primary-fixed-dim">
-          Merge into {otherBranch} instead
-        </button>
+        <button type="button" onClick={() => handlePromote(otherBranch)} className={`self-start ${BTN}`}>Merge into {otherBranch} instead</button>
       )}
       {promoted && (
         <div className="text-sm text-green-400" data-testid="promote-done">Promoted. The sandbox was merged into the project repository and the ticket is closed.</div>

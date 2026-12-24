@@ -4,6 +4,8 @@ import { db } from "../db/client.js";
 import { chatSessions, chatMessages, projects, settings, type ChatSession, type ChatMessage, type Meta } from "../db/schema.js";
 import { noZeroBytes } from "../services/knowledge.js";
 import { setSetting } from "../services/settings.js";
+import { endLeftOver } from "../runtime/proc-start.js";
+import { errorReason } from "../services/errors.js";
 
 // Where a chat stands in the knowledge index.
 export const chatRef = (projectId: string | null, id: string) => (projectId ? `${projectId}:${id}` : id);
@@ -171,7 +173,17 @@ export async function markInterruptedChats(): Promise<number> {
   const marked = await db.update(chatMessages)
     .set({ meta: sql`jsonb_set(${chatMessages.meta}, '{error}', ${JSON.stringify(error)}::jsonb)` })
     .where(and(sql`${chatMessages.meta}->>'status' = 'interrupted'`, isNull(sql`${chatMessages.meta}->>'error'`)))
-    .returning({ id: chatMessages.id });
+    .returning({ id: chatMessages.id, meta: chatMessages.meta });
+  for (const { id, meta } of marked) {
+    if (!meta?.proc) continue;
+    try {
+      const ended = await endLeftOver(meta.proc.pid, meta.proc.at);
+      if (ended) console.log(`chat: ended ${ended} program(s) left over from an interrupted answer`);
+    } catch (e) {
+      console.warn(`chat: could not look for the program of an interrupted answer: ${errorReason(e)}`);
+    }
+    await db.update(chatMessages).set({ meta: sql`${chatMessages.meta} - 'proc'` }).where(eq(chatMessages.id, id));
+  }
   const later = alias(chatMessages, "later");
   const cut = await db.selectDistinct({ sessionId: chatMessages.sessionId }).from(chatMessages).where(and(
     eq(chatMessages.role, "user"),

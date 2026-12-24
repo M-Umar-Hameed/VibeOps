@@ -114,6 +114,7 @@ export async function prepareSourceDoc(
   scopeId: string | null;
   newChunks: { index: number; content: string; oldId?: string }[];
   reuseIds: string[];
+  staleIds: string[];
   deadIds: string[];
 }> {
   const chunks = chunkMarkdown(noZeroBytes(text));
@@ -128,19 +129,19 @@ export async function prepareSourceDoc(
   // reorder-heavy docs ever dominate.
   // Compare md5 digests, not content: a large session's chunks read back in one
   // SELECT pass embedded PGlite's ~16 MiB result limit and fault the database.
-  const existing = await db.select({ id: embeddings.id, chunkIndex: embeddings.chunkIndex, digest: dsql<string>`md5(${embeddings.content})` })
+  const existing = await db.select({ id: embeddings.id, chunkIndex: embeddings.chunkIndex, digest: dsql<string>`md5(${embeddings.content})`, hash: embeddings.contentHash, projectId: embeddings.projectId })
     .from(embeddings)
     .where(and(eq(embeddings.sourceKind, kind), eq(embeddings.sourceRef, ref)));
   const existingByIndex = new Map(existing.map((r) => [r.chunkIndex, r]));
   const md5 = (s: string) => createHash("md5").update(s, "utf8").digest("hex");
 
   const incoming = chunks.map((c) => ({ index: c.index, content: redactSecrets(c.content) }));
-  const reuseIds: string[] = [];
+  const reused: typeof existing = [];
   const newChunks: { index: number; content: string; oldId?: string }[] = [];
   for (const c of incoming) {
     const prev = existingByIndex.get(c.index);
     existingByIndex.delete(c.index);
-    if (prev && prev.digest === md5(c.content)) reuseIds.push(prev.id);
+    if (prev && prev.digest === md5(c.content)) reused.push(prev);
     else newChunks.push({ ...c, oldId: prev?.id });
   }
   // What is left lies past the new end.
@@ -153,7 +154,14 @@ export async function prepareSourceDoc(
   // note indexed through this generic path lands unscoped and survives clearProjectKnowledge.
   const scopeId = projectId !== undefined ? projectId : (kind === "note" ? await noteScopeProjectId(ref) : refProjectId(ref));
 
-  return { kind, ref, hash, scopeId, newChunks, reuseIds, deadIds };
+  // Reused rows that must be written. Only chunk 0 carries the current hash (the "already indexed" checks
+  // read it), because each rewritten row puts its vector into the HNSW index again and leaves a dead entry.
+  const reuseIds = reused.map((r) => r.id);
+  const staleIds = reused
+    .filter((r) => r.projectId !== scopeId || (r.chunkIndex === 0 && (r.hash !== hash || newChunks.length > 0)))
+    .map((r) => r.id);
+
+  return { kind, ref, hash, scopeId, newChunks, reuseIds, staleIds, deadIds };
 }
 
 // Rows per write statement. Each row written costs an HNSW insert, and embedded
@@ -169,12 +177,14 @@ export async function writeSourceDoc(
     scopeId: string | null;
     newChunks: { index: number; content: string; oldId?: string }[];
     reuseIds: string[];
+    staleIds: string[];
     deadIds: string[];
   },
   vecs: number[][],
   label: Pick<Embedder, "model" | "dim">,
 ): Promise<number> {
   const rows = prep.newChunks.map((c, i) => ({
+    id: randomUUID(),
     sourceKind: prep.kind as "vault" | "note" | "session" | "repo" | "chat",
     sourceRef: prep.ref,
     chunkIndex: c.index,
@@ -202,15 +212,14 @@ export async function writeSourceDoc(
     await tx.delete(embeddings).where(inArray(embeddings.id, oldIds[i].flatMap((id) => id ?? [])));
     await tx.insert(embeddings).values(slice);
   });
-  // Reused rows get this hash and scope. Those that already carry both are skipped by the
-  // guard: rewriting an unchanged row re-inserts its vector into the HNSW index.
-  const updates = slices(prep.reuseIds).map((ids) => async (tx: Executor) => {
+  // The guard skips a row that already carries both, so that its vector is not inserted again.
+  const updates = slices(prep.staleIds).map((ids) => async (tx: Executor) => {
     await tx.update(embeddings).set({ contentHash: prep.hash, projectId: prep.scopeId }).where(and(
       inArray(embeddings.id, ids),
-      or(ne(embeddings.contentHash, prep.hash), dsql`${embeddings.projectId} is distinct from ${prep.scopeId}`),
+      or(and(eq(embeddings.chunkIndex, 0), ne(embeddings.contentHash, prep.hash)), dsql`${embeddings.projectId} is distinct from ${prep.scopeId}`),
     ));
   });
-  // newChunks and reuseIds are in chunk order, so chunk 0 is in the first slice of whichever list holds it.
+  // newChunks and staleIds are in chunk order, so chunk 0 is in the first slice of whichever list holds it.
   const steps = prep.newChunks[0]?.index === 0 ? [...updates, ...inserts.reverse()] : [...inserts, ...updates.reverse()];
   const last = steps.pop();
   const ofDoc = and(eq(embeddings.sourceKind, prep.kind as any), eq(embeddings.sourceRef, prep.ref));
@@ -219,9 +228,10 @@ export async function writeSourceDoc(
   await db.transaction(async (tx) => {
     await tx.delete(embeddings).where(inArray(embeddings.id, prep.deadIds));
     await last?.(tx);
-    // When another write has replaced a reused row meanwhile, its update has changed nothing.
-    const stored = await tx.select({ hash: embeddings.contentHash }).from(embeddings).where(ofDoc);
-    if (stored.length !== rows.length + prep.reuseIds.length || stored.some((r) => r.hash !== prep.hash))
+    // Another write has added or replaced rows meanwhile, or chunk 0 carries another text's hash.
+    const stored = await tx.select({ id: embeddings.id, chunkIndex: embeddings.chunkIndex, hash: embeddings.contentHash }).from(embeddings).where(ofDoc);
+    const mine = new Set([...prep.reuseIds, ...rows.map((r) => r.id)]);
+    if (stored.length !== mine.size || stored.some((r) => !mine.has(r.id) || (r.chunkIndex === 0 && r.hash !== prep.hash)))
       throw new ConflictError("another write has changed this document");
   });
   bump("embed.chunks", vecs.length);

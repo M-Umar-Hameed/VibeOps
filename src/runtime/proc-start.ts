@@ -1,5 +1,6 @@
 import { readFileSync } from "node:fs";
-import { spawnSync } from "node:child_process";
+import { execFile, spawnSync } from "node:child_process";
+import { promisify } from "node:util";
 
 // Reads a LIVE process's OS start time to confirm the pid is still OUR agent
 // child and not an unrelated, recycled pid (which necessarily has a different
@@ -33,6 +34,26 @@ function readProcStartTimeDefault(pid: number): string | null {
   if (process.platform === "linux") return readLinuxStart(pid);
   if (process.platform === "win32") return readWinStart(pid);
   return readPsLstart(pid);
+}
+
+const run = promisify(execFile);
+
+// Windows only: a program behind a .cmd file goes on when the server dies (elsewhere it ends with the pipe).
+// Ends the noted process and its programs, each only when its start fits the noted time: a pid is used again.
+export async function endLeftOver(pid: number, at: number): Promise<number> {
+  if (process.platform !== "win32" || !Number.isInteger(pid) || pid <= 0) return 0;
+  const list = `Get-CimInstance Win32_Process -Filter "ProcessId=${pid} OR ParentProcessId=${pid}" | ForEach-Object { "$($_.ProcessId) $(([DateTimeOffset]$_.CreationDate).ToUnixTimeMilliseconds())" }`;
+  const { stdout } = await run("powershell", ["-NoProfile", "-Command", list], { windowsHide: true, timeout: 30_000 });
+  const found = stdout.split(/\r?\n/).filter(Boolean).map((l) => l.split(" ").map(Number))
+    .filter(([id, born]) => (id === pid ? Math.abs(born - at) <= 10_000 : born - at >= -2_000 && born - at <= 30_000))
+    // The process itself first: its tree goes with it.
+    .sort(([a], [b]) => Number(b === pid) - Number(a === pid));
+  let ended = 0;
+  for (const [id] of found) {
+    // Fails for one that went with the tree of an earlier one.
+    try { await run("taskkill", ["/pid", String(id), "/T", "/F"], { windowsHide: true }); ended++; } catch { /* gone */ }
+  }
+  return ended;
 }
 
 // Injectable start-time reader for testing; production reads the real OS start

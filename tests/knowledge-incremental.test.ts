@@ -100,16 +100,16 @@ test("re-ingest identical doc rewrites no rows", async () => {
   expect(await rowVersions("repo", ref)).toEqual(before);
 });
 
-test("changed doc spanning several write batches: every row carries the new hash", async () => {
+test("changed doc spanning several write batches: chunk 0 carries the new hash", async () => {
   const ref = uniqRef("inc-batches");
   const parts = Array.from({ length: 25 }, (_, i) => `part ${i} body`);
   await upsertSourceDoc("repo", ref, doc(parts), emb, "hash-1");
   const n = await upsertSourceDoc("repo", ref, doc([...parts, "appended tail"]), emb, "hash-2");
   expect(n).toBe(1);
-  const stored = await db.select({ h: embeddings.contentHash }).from(embeddings)
+  const stored = await db.select({ h: embeddings.contentHash, i: embeddings.chunkIndex }).from(embeddings)
     .where(and(eq(embeddings.sourceKind, "repo"), eq(embeddings.sourceRef, ref)));
   expect(stored.length).toBe(26);
-  expect(new Set(stored.map((r) => r.h))).toEqual(new Set(["hash-2"]));
+  expect(stored.find((r) => r.i === 0)!.h).toBe("hash-2");
 });
 
 test("other queries run while a large document is written", async () => {
@@ -313,4 +313,44 @@ test("a failed append keeps the rows that another append wrote to the same ref",
   };
   await expect(appendSourceDoc("session", ref, doc(["mine"]), slow)).rejects.toThrow();
   expect((await rows("session", ref)).map((r) => r.content).sort()).toEqual(["# H0\nfirst", "# H0\nother"]);
+});
+
+test("adding to a document leaves its unchanged parts alone", async () => {
+  const ref = uniqRef("inc-grow");
+  const parts = Array.from({ length: 30 }, (_, i) => `part ${i} body`);
+  await upsertSourceDoc("repo", ref, doc(parts), emb);
+  const before = await rowVersions("repo", ref);
+  await upsertSourceDoc("repo", ref, `${doc(parts)}\nand more\n\n# H30\nnew part`, emb);
+  const after = new Map((await rowVersions("repo", ref)).map((r) => [r.id, r.xmin]));
+  expect(after.size).toBe(31);
+  // Part 0 gets the new hash; part 29 is replaced; all others keep their row version.
+  expect(before.slice(1, 29).filter((r) => after.get(r.id) !== r.xmin)).toEqual([]);
+});
+
+test("a document that moves to another project takes all its rows along", async () => {
+  const ref = uniqRef("inc-move");
+  const parts = Array.from({ length: 15 }, (_, i) => `part ${i} body`);
+  const [from, to] = ["11111111-1111-4111-8111-111111111111", "22222222-2222-4222-8222-222222222222"];
+  await upsertSourceDoc("repo", ref, doc(parts), emb, undefined, from);
+  await upsertSourceDoc("repo", ref, doc(parts), emb, undefined, to);
+  const stored = await db.select({ p: embeddings.projectId }).from(embeddings)
+    .where(and(eq(embeddings.sourceKind, "repo"), eq(embeddings.sourceRef, ref)));
+  expect(stored.map((r) => r.p)).toEqual(Array(15).fill(to));
+});
+
+test("of two writers at the same time one gets a conflict and the document is whole", async () => {
+  const ref = uniqRef("inc-two");
+  const base = Array.from({ length: 15 }, (_, i) => `part ${i} body`);
+  await upsertSourceDoc("repo", ref, doc(base), emb);
+  const slow = {
+    model: "fake",
+    dim: 1024,
+    embed: async (texts: string[]) => {
+      await upsertSourceDoc("repo", ref, doc([...base, "theirs"]), emb);
+      return emb.embed(texts);
+    },
+  };
+  await expect(upsertSourceDoc("repo", ref, doc(base.map((b, i) => (i === 0 ? "mine" : b))), slow)).rejects.toThrow("another write has changed this document");
+  expect((await rows("repo", ref)).sort((a, b) => a.chunkIndex - b.chunkIndex).map((r) => r.content))
+    .toEqual([...base, "theirs"].map((s, i) => `# H${i}\n${s}`));
 });

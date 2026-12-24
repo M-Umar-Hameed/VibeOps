@@ -255,7 +255,9 @@ export type Proposal = { kind: "rule" | "decision" | "ticket"; text: string; tit
 export type Meta = { status: "ok" | "failed" | "stopped" | "timeout" | "interrupted"; agent?: string; model?: string; ms?: number; tokens?: number; cost?: number;
   error?: string; omitted?: number; memory?: number; steps?: Step[]; proposals?: Proposal[];
   // server only: the lane and project of this answer, for the SDK resume rule
-  lane?: "sdk" | "http" | "cli"; project?: string | null };
+  lane?: "sdk" | "http" | "cli"; project?: string | null;
+  // server only: the running program of a command line turn
+  proc?: { pid: number; at: number } };
 
 export const chatSessions = pgTable("chat_sessions", {
   id: uuid("id").primaryKey().defaultRandom(),

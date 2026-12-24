@@ -12,52 +12,44 @@ A plan names one acceptance test as `ACCEPTANCE-TEST: <path>::<test name>`. If t
 Forge checks and acceptance tests run without the secrets of the server. `DATABASE_URL` and every variable whose name ends in `_PASSWORD`, `_TOKEN`, `_SECRET` or `_KEY` are removed (`src/forge/checks.ts`). If a check needs such a variable, set it in the check command.
 
 ## Backups and offsite copy
-**Covered:** the durable tables: projects, actors, tickets, notes, comments, events, settings.
+**Covered:** projects, actors, tickets, notes, comments, events, settings, project settings, chats, and the links to GitHub issues.
 
-**Not covered:** embeddings are excluded (rebuildable by re-indexing). The indexed text of sessions exists only in the database and in snapshots.
+**Not covered:** the search index. It is rebuilt: after a restore notes and chats come back into the search by themselves within minutes, sessions from the transcripts of the last 30 days that are still on the disk, and repository documents with "Index docs" or the first Forge run. Indexed text of sessions whose transcripts are gone exists only in the database and in snapshots.
+
+With `VIBEOPS_HOME` set, the vault folders and `relay.json` stay in `~/.vibeops` of the user folder, so back up both folders.
 
 **Offsite copy:** set `backup.offsiteDir` with `PATCH /settings/backup.offsiteDir` and body `{"value":"H:\\VibeOps-backup"}`. This is an admin route. The value must be an absolute path outside `~/.vibeops`; an empty value turns the copy off (`src/services/offsite.ts:54-60`). After each export it is copied to `<dir>\exports` (24 recent, 30 daily, 26 weekly kept). The newest known-good snapshot is copied to `<dir>\snapshots` (newest 3 kept). Check `GET /system/backup` (admin) for errors and `sameVolume`. A folder on the same drive as the data gives no protection against a disk failure.
 
-**Pruning guard:** old exports are not deleted when the new export looks wrong. That is the case when it holds no tickets, notes and comments, or when any of these three counts is below half of the previous export. The server logs `pruning skipped, suspicious export` with both sets of counts. If you deleted the rows on purpose, no action is needed: the next export compares with the smaller one and pruning continues.
+**Pruning guard:** old exports are not deleted when the new export looks wrong. That is the case when it holds no tickets, notes, comments and chat messages at all, or when its tickets, notes or comments are fewer than half of those in the previous export. The server logs `pruning skipped, suspicious export` with both sets of counts. If you deleted the rows on purpose, no action is needed: the next export compares with the smaller one and pruning continues.
 
-**Restore from an export:** stop the server, then `npm run restore <file>`. The restore runs in one transaction. If any row fails, nothing is changed. Rows whose ticket, note, project or author is not in the export are left out, tickets of a missing assignee become unassigned, and the command prints how many. Keep the export file then: it is the only record of those rows. Projects are matched by key and actors by name, so rows that already exist are reused.
+**Restore from an export:** stop the server, then `npm run restore <file>`. The restore runs in one transaction. If any row fails, nothing is changed. Rows whose ticket, note, project or author is not in the export are left out, tickets of a missing assignee become unassigned, and the command prints how many. Keep the export file then: it is the only record of those rows. Projects are matched by key and actors by name, so rows that already exist are reused. An export from an older version holds no links to GitHub issues, and the restore says so: a sync would then create every ticket again, so remove the binding of the project or link the issues first.
 
 **Restore from a snapshot:** stop the app, rename `~/.vibeops/data` aside, copy the snapshot folder to `~/.vibeops/data`, then start the app.
 
 ## Database recovery
 
-**Normal operation:** Hard kills (kill -9, taskkill /F, power loss) are survivable. PGlite
-0.2.17+ replays the write-ahead log on restart, recovering all committed transactions. A clean
-shutdown is preferred (quit or Ctrl+C) but not required for data safety.
+**What a crash costs.** A killed or crashed process loses nothing: the write-ahead log is read again at the next start. A power cut or a crash of Windows is different. The embedded database does not ask the system to write its files to the disk, so the last seconds can be lost, and in a bad case the database is damaged. Exports are flushed to the disk. An offsite copy helps most.
 
-**The real danger is concurrent access.** PGlite is a single-process embedded database. If two
-processes open the same data directory simultaneously (e.g. running `npm run backup` while the
-server is live), the WAL becomes corrupted and recovery fails with `Aborted()`. The backup CLI
-now refuses to run if the server is live; never open `~/.vibeops/data` from another tool while
-the app is running.
+**One process only.** The embedded database must not be opened by two processes. VibeOps locks the data folder, and `npm run backup` refuses while VibeOps runs. Never open `~/.vibeops/data` with another tool while the app is running.
 
-Periodic checkpoints run every 2 minutes by default (tunable via `VIBEOPS_CHECKPOINT_MS`).
-These reduce WAL replay time on startup, not data loss (WAL replay already recovers all
-committed transactions).
+**A stopped database.** If the database engine stops and cannot be opened again, every request is answered with 503 `database_down` and the server ends, so that the app starts it again.
 
-One known-good snapshot (`~/.vibeops/data.good-<ts>`) is taken at boot, unless the last shutdown was
-clean and the newest snapshot is recent. The server keeps running during the copy, but requests that
-need the database wait until it ends. With a database of several GB that can take minutes. Logical JSON exports
-run at boot, every 6 hours, a few minutes after writes, and on clean shutdown, into
-`~/.vibeops/backups/`. Retention: the newest 10, plus the newest per day for 7 days, plus the
-newest per ISO week for 4 weeks. Use `npm run backup` and `npm run restore <file>` for
-logical export/restore (only when the server is stopped).
+**A full disk.** The server answers 503 with `cause: "disk_full"` and says that the disk with the VibeOps data is full. The data is not damaged. Free some space: the server tests again every 30 seconds and restarts by itself.
 
-If the app starts in recovery mode (503 "embedded_db_open_failed"), the database was
-corrupted by concurrent access or an older PGlite version. To recover using `pg_resetwal`:
+**Copies of the database.** They are folders beside the data folder, `~/.vibeops/data.good-<ts>`. A copy is made at a start, unless the last end was clean and the newest copy is less than a day old, and before every upgrade of the database. VibeOps keeps the two newest copies from clean ends and, when it is newer than both, one made after a crash (`-after-crash`). The copy before an upgrade is one of these and is removed by later ones in the same way. Each copy is as large as the data folder, and a new one is made only when the data folder plus 1 GB is free. When space is short, older copies are removed first. Requests that need the database wait while a copy is made.
 
-1. Stop the app.
-2. Copy `~/.vibeops/data` into a Postgres 16 container (`pgvector/pgvector:pg16`).
-3. Run `pg_resetwal -f /path/to/data` inside the container against the copy.
-4. Copy the repaired directory back to `~/.vibeops/data`.
-5. Restart the app.
+**Exports.** JSON exports run at start, every 6 hours, a few minutes after writes and on a clean shutdown, into `~/.vibeops/backups/`. Retention: the newest 10, plus the newest per day for 7 days, plus the newest per ISO week for 4 weeks. Use `npm run backup` and `npm run restore <file>` only while VibeOps is not running.
 
-After a manual `pg_resetwal` + restart, the server logs a `recovery:` line quantifying
-discarded rows vs the newest logical export.
+**The clean-up.** Once a day the database is cleaned, after 10 minutes without work. It waits while a Forge run is active. If 14 days have passed it runs without waiting for a quiet time. Requests wait while it runs, from seconds to minutes, and the app shows it.
+
+**Checkpoints** run every 2 minutes (`VIBEOPS_CHECKPOINT_MS`). They shorten the next start.
+
+**Recovery steps**, in this order, when the server says `embedded_db_open_failed`:
+
+1. Free space on the disk with the VibeOps data.
+2. Restart the server once.
+3. Put back the last good copy: quit VibeOps (tray icon, Quit VibeOps), rename `~/.vibeops/data` to `data.damaged`, copy the newest `data.good-<ts>` folder to `~/.vibeops/data`, start VibeOps.
+4. Without a usable copy, restore the newest export: quit VibeOps, rename `~/.vibeops/data` aside, run `npm run restore <file>`, start VibeOps.
+5. Only as the last step, and only on a copy of the data folder: run `pg_resetwal -f` on it in a Postgres 16 container (`pgvector/pgvector:pg16`) and put the result back as `~/.vibeops/data`. It throws away what the write-ahead log still holds. After the next start the server logs a `recovery:` line that compares the row counts with the newest export.
 
 The app never deletes or reinitialises your data directory on its own.

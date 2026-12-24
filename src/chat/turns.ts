@@ -1,7 +1,7 @@
 import { mkdirSync, statSync } from "node:fs";
 import path from "node:path";
 import { randomUUID } from "node:crypto";
-import { eq } from "drizzle-orm";
+import { eq, sql } from "drizzle-orm";
 import { db } from "../db/client.js";
 import { projects, type Meta, type Step, type Proposal } from "../db/schema.js";
 import { runChatTurn, type ChatTurnResult } from "./agent.js";
@@ -209,6 +209,30 @@ function scheduleIndex(sessionId: string) {
     } while (state.again);
     indexing.delete(sessionId);
   })();
+}
+
+// Chats whose newest answer is not in the index: indexing failed, the server stopped first, or after a restore.
+export async function sweepUnindexedChats(): Promise<number> {
+  const res: any = await db.execute(sql`
+    select a.session_id as id from (
+      select session_id, max(created_at) as at from chat_messages
+      where role = 'assistant' and body <> '' and (meta is null or meta->>'status' = 'ok')
+      group by session_id
+    ) a
+    left join (
+      select right(source_ref, 36) as chat, max(created_at) as at from embeddings where source_kind = 'chat' group by 1
+    ) e on e.chat = a.session_id::text
+    where e.at is null or a.at > e.at`);
+  // postgres-js returns the rows themselves, the embedded database an object around them.
+  const rows: { id: string }[] = res.rows ?? res;
+  let done = 0;
+  for (const { id } of rows) {
+    if (running.has(id)) continue;
+    scheduleIndex(id);
+    await chatIdle(id);
+    done++;
+  }
+  return done;
 }
 
 function titleFrom(body: string): string {
@@ -487,7 +511,11 @@ export async function runTurn(
       if (entry || actorId) cliSinks.set(turnId, { sessionId, actorId, projectId, ...hooks });
       let out;
       try {
-        out = await runAgent(cliAgent, prompt, readOnly && folder ? folder : config!.workdir, onData, (child) => onStop(() => void killTree(child)));
+        out = await runAgent(cliAgent, prompt, readOnly && folder ? folder : config!.workdir, onData, (child) => {
+          // Noted on the answer: the next start ends what a crash of the server leaves running.
+          if (child.pid) { meta.proc = { pid: child.pid, at: Date.now() }; void save(); }
+          onStop(() => void killTree(child));
+        });
       } finally {
         cliSinks.delete(turnId);
         await entry?.done();
@@ -548,6 +576,7 @@ export async function runTurn(
       meta.status = ac.signal.reason === "timeout" ? "timeout" : ac.signal.reason === "shutdown" ? "interrupted" : "stopped";
     }
     meta.ms = Date.now() - started;
+    delete meta.proc;
     for (const step of steps) if (step.state === "running") Object.assign(step, { state: "failed", summary: "did not finish" });
     await save();
     // The failure came before the answer's row existed.

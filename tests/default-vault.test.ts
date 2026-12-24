@@ -9,15 +9,15 @@ import { db } from "../src/db/client.js";
 import { settings } from "../src/db/schema.js";
 import { eq } from "drizzle-orm";
 
-test("bootstrap creates the vault dir with a starter note and never clobbers it", async () => {
+test("bootstrap creates the vault dir in the user folder with a starter note and never clobbers it", async () => {
   const home = mkdtempSync(join(tmpdir(), "vibeops-vault-"));
-  await runBootstrap(18999, home);
-  const starter = join(home, "vault", "README.md");
+  await runBootstrap(18999, join(home, "other"), home);
+  const starter = join(home, ".vibeops", "vault", "README.md");
   expect(existsSync(starter)).toBe(true);
   expect(readFileSync(starter, "utf8")).toContain("VibeOps");
 
   writeFileSync(starter, "my edited note");
-  await runBootstrap(18999, home); // second run: idempotent, no clobber
+  await runBootstrap(18999, join(home, "other"), home); // second run: idempotent, no clobber
   expect(readFileSync(starter, "utf8")).toBe("my edited note");
 });
 

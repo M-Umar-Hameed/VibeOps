@@ -1,6 +1,6 @@
 import { expect, test } from "vitest";
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 import { runBootstrap } from "../src/bootstrap.js";
 
@@ -10,10 +10,11 @@ test("bootstrap default dir honours VIBEOPS_HOME, not the real home", async () =
   process.env.VIBEOPS_HOME = home;
   try {
     await runBootstrap(9999); // no dir arg: exercises the default resolver
-    // The vault is created under `dir` on every boot, before the actors
+    // The vault that is read lies in the user folder, not in VIBEOPS_HOME. Before the actors
     // early-return, so this holds on every lane regardless of whether a
     // credential was written.
-    expect(existsSync(join(home, ".vibeops", "vault", "README.md"))).toBe(true);
+    expect(existsSync(join(homedir(), ".vibeops", "vault"))).toBe(true);
+    expect(existsSync(join(home, ".vibeops", "vault"))).toBe(false);
   } finally {
     if (prev === undefined) delete process.env.VIBEOPS_HOME;
     else process.env.VIBEOPS_HOME = prev;
@@ -55,6 +56,7 @@ test("no src module resolves .vibeops/credentials.json via raw homedir()", () =>
     }
     return out;
   };
-  const hits = walk("src").filter((f) => offender.test(readFileSync(f, "utf8")));
+  // The sentinel lists the file in both homes to protect it; it does not read it.
+  const hits = walk("src").filter((f) => !f.endsWith("sentinel.ts") && offender.test(readFileSync(f, "utf8")));
   expect(hits).toEqual([]);
 });

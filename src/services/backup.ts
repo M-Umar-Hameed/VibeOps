@@ -1,22 +1,21 @@
-import { mkdirSync, readFileSync, writeFileSync, readdirSync, rmSync } from "node:fs";
+import { closeSync, fsyncSync, mkdirSync, openSync, readFileSync, renameSync, statSync, writeFileSync, readdirSync, rmSync } from "node:fs";
 import { join } from "node:path";
-import { gt, sql } from "drizzle-orm";
+import { gt, inArray, sql } from "drizzle-orm";
 import type { PgDatabase } from "drizzle-orm/pg-core";
 import { db } from "../db/client.js";
-import { PAGE } from "../db/page-all.js";
+import { PAGE, pageAll, rowsPerPage } from "../db/page-all.js";
 import { vibeopsHome } from "../runtime/home.js";
 import * as schema from "../db/schema.js";
-import { projects, actors, tickets, notes, comments, events, settings, chatSessions, chatMessages } from "../db/schema.js";
+import { projects, actors, tickets, notes, comments, events, settings, chatSessions, chatMessages, syncLinks, syncCommentLinks, projectSettings } from "../db/schema.js";
 
 // Cross-driver handle: app db is PostgresJs, embedded/tests are PGlite; both
 // extend PgDatabase. Any-typed so either assigns without `as never` at callsites.
 export type Db = PgDatabase<any, typeof schema, any>;
 
 // Durable tables only. Embeddings are EXCLUDED on purpose: derived, rebuildable
-// by re-indexing, and ~99% of the bytes. The other non-listed tables (sync_*,
-// forge_runs, ai_usage_logs, agent_sessions, project_settings) are out of scope
-// for this backup by ticket definition.
-export const DURABLE = ["projects", "actors", "tickets", "notes", "comments", "events", "settings", "chatSessions", "chatMessages"] as const;
+// by re-indexing, and ~99% of the bytes. The other non-listed tables (forge_runs,
+// ai_usage_logs, agent_sessions) are out of scope for this backup by ticket definition.
+export const DURABLE = ["projects", "actors", "tickets", "notes", "comments", "events", "settings", "chatSessions", "chatMessages", "syncLinks", "syncCommentLinks", "projectSettings"] as const;
 export type Counts = Record<(typeof DURABLE)[number], number>;
 
 export type Dump = {
@@ -30,6 +29,10 @@ export type Dump = {
   // absent in exports written before chats were included
   chatSessions?: (typeof chatSessions.$inferSelect)[];
   chatMessages?: (typeof chatMessages.$inferSelect)[];
+  // absent in exports written before the links to GitHub were included
+  syncLinks?: (typeof syncLinks.$inferSelect)[];
+  syncCommentLinks?: (typeof syncCommentLinks.$inferSelect)[];
+  projectSettings?: (typeof projectSettings.$inferSelect)[];
 };
 
 // Whole tables outgrow one PGlite result (see page-all.ts). Keyset pages on the
@@ -51,10 +54,10 @@ export async function dumpDurable(source: Db = db): Promise<Dump> {
   return {
     projects: await readAll(source, projects, "id"),
     actors: await readAll(source, actors, "id"),
-    tickets: await readAll(source, tickets, "id"),
-    notes: await readAll(source, notes, "id"),
-    comments: await readAll(source, comments, "id"),
-    events: await readAll(source, events, "id"),
+    tickets: await readAll(source, tickets, "id", await rowsPerPage(source, tickets, tickets.body)),
+    notes: await readAll(source, notes, "id", await rowsPerPage(source, notes, notes.body)),
+    comments: await readAll(source, comments, "id", await rowsPerPage(source, comments, comments.body)),
+    events: await readAll(source, events, "id", await rowsPerPage(source, events, events.changes)),
     settings: await readAll(source, settings, "key"),
     chatSessions: await readAll(source, chatSessions, "id"),
     // one reply can be 300,000 characters: see page-all.ts
@@ -64,6 +67,10 @@ export async function dumpDurable(source: Db = db): Promise<Dump> {
       toolCalls: null,
       meta: m.meta?.steps ? { ...m.meta, steps: m.meta.steps.map(({ result: _result, ...step }) => step) } : m.meta,
     })),
+    syncLinks: await readAll(source, syncLinks, "id"),
+    syncCommentLinks: await readAll(source, syncCommentLinks, "id"),
+    projectSettings: await pageAll(source, (tx, limit, offset) => tx.select().from(projectSettings)
+      .orderBy(projectSettings.projectId, projectSettings.key).limit(limit).offset(offset)),
   };
 }
 
@@ -73,6 +80,8 @@ export function countDump(d: Dump): Counts {
     notes: d.notes.length, comments: d.comments.length, events: d.events.length,
     settings: d.settings.length,
     chatSessions: d.chatSessions?.length ?? 0, chatMessages: d.chatMessages?.length ?? 0,
+    syncLinks: d.syncLinks?.length ?? 0, syncCommentLinks: d.syncCommentLinks?.length ?? 0,
+    projectSettings: d.projectSettings?.length ?? 0,
   };
 }
 
@@ -86,6 +95,8 @@ export async function countTables(d: Db = db): Promise<Counts> {
     notes: await one(notes), comments: await one(comments), events: await one(events),
     settings: await one(settings),
     chatSessions: await one(chatSessions), chatMessages: await one(chatMessages),
+    syncLinks: await one(syncLinks), syncCommentLinks: await one(syncCommentLinks),
+    projectSettings: await one(projectSettings),
   };
 }
 
@@ -95,9 +106,15 @@ export async function countTables(d: Db = db): Promise<Counts> {
 // PGlite rejects one statement above 32,767 bind parameters; 500 rows keeps the widest table well under it.
 const BATCH = 500;
 
-async function insertBatched(tx: Db, table: any, rows: any[], size = BATCH): Promise<void> {
-  for (let i = 0; i < rows.length; i += size) await tx.insert(table).values(rows.slice(i, i + size));
+async function insertBatched(tx: Db, table: any, rows: any[], size = BATCH, skipExisting = false): Promise<void> {
+  for (let i = 0; i < rows.length; i += size) {
+    const insert = tx.insert(table).values(rows.slice(i, i + size));
+    await (skipExisting ? insert.onConflictDoNothing() : insert);
+  }
 }
+
+// They describe the old database: what was swept and cleaned in it, and a process that ran beside it.
+const NOT_RESTORED = new Set(["sessions.lastSweepAt", "db.lastCleanup", "local-engine-pid"]);
 
 // A damaged database, or a row written while the export ran, leaves rows whose parent is not in the export.
 // They are left out and reported, because one of them would otherwise stop the whole restore.
@@ -161,6 +178,8 @@ export async function restoreDurable(target: Db, dump: Dump): Promise<Counts> {
       ...n,
       actorId: mapActor(n.actorId),
       refId: n.scope === "project" && n.refId ? mapProject(n.refId) : n.refId,
+      // The index is not in the export: the sweep builds it.
+      indexed: false,
       createdAt: new Date(n.createdAt),
       deletedAt: n.deletedAt ? new Date(n.deletedAt) : null,
     }));
@@ -178,7 +197,7 @@ export async function restoreDurable(target: Db, dump: Dump): Promise<Counts> {
     await insertBatched(tx as unknown as Db, events, withParents("events", eventRows, (e) =>
       actorIds.has(e.actorId) && (!e.ticketId || ticketIds.has(e.ticketId)) && (!e.noteId || noteIds.has(e.noteId))));
 
-    for (const s of dump.settings) {
+    for (const s of dump.settings.filter((s) => !NOT_RESTORED.has(s.key))) {
       await tx.insert(settings).values(s).onConflictDoNothing();
     }
 
@@ -192,6 +211,25 @@ export async function restoreDurable(target: Db, dump: Dump): Promise<Counts> {
     const sessionIds = await idsOf(chatSessions);
     const messageRows = (dump.chatMessages ?? []).map((m) => ({ ...m, createdAt: new Date(m.createdAt) }));
     await insertBatched(tx as unknown as Db, chatMessages, withParents("chat messages", messageRows, (m) => sessionIds.has(m.sessionId)), 10);
+
+    const own = (dump.projectSettings ?? []).map((s) => ({ ...s, projectId: mapProject(s.projectId) }));
+    await insertBatched(tx as unknown as Db, projectSettings, withParents("project settings", own, (s) => projectIds.has(s.projectId)), BATCH, true);
+    const links = (dump.syncLinks ?? []).map((l) => ({
+      ...l, createdAt: new Date(l.createdAt), externalUpdatedAt: l.externalUpdatedAt ? new Date(l.externalUpdatedAt) : null,
+    }));
+    await insertBatched(tx as unknown as Db, syncLinks, withParents("issue links", links, (l) => ticketIds.has(l.ticketId)), BATCH, true);
+    const commentIds = await idsOf(comments);
+    const commentLinks = (dump.syncCommentLinks ?? []).map((l) => ({ ...l, createdAt: new Date(l.createdAt) }));
+    await insertBatched(tx as unknown as Db, syncCommentLinks, withParents("comment links", commentLinks, (l) => commentIds.has(l.commentId)), BATCH, true);
+
+    if (!dump.syncLinks) {
+      const github = ["github.repo", "github.token"];
+      const bound = await tx.select({ key: settings.key }).from(settings).where(inArray(settings.key, github)).limit(1);
+      const boundProject = await tx.select({ key: projectSettings.key }).from(projectSettings).where(inArray(projectSettings.key, github)).limit(1);
+      if (bound.length || boundProject.length) {
+        console.warn("restore: this export holds no links to GitHub issues: the next sync would create every ticket again. Remove the binding of the project or link the issues first.");
+      }
+    }
 
     return countTables(tx as unknown as Db);
   });
@@ -271,28 +309,55 @@ function newestEarlierCounts(dir: string, name: string): Guarded | null {
 export async function writeBackup(
   now: string, source: Db = db, dir = backupDir(), tiers: Tiers = LOCAL_TIERS,
 ): Promise<{ path: string; counts: Counts; offsite: import("./offsite.js").OffsiteExportResult }> {
-  mkdirSync(dir, { recursive: true, mode: 0o700 });
-  const dump = await dumpDurable(source);
-  const counts = countDump(dump);
+  const { afterLocalExport, updateBackupStatus } = await import("./offsite.js");
   const name = `export-${now}.json`;
   const path = join(dir, name);
-  const prev = newestEarlierCounts(dir, name);
-  writeFileSync(path, JSON.stringify(dump), { mode: 0o600 });
-  const empty = GUARDED.every((k) => counts[k] === 0);
+  const tmp = `${path}.tmp`;
+  let counts: Counts;
+  let prev: Guarded | null;
+  try {
+    mkdirSync(dir, { recursive: true, mode: 0o700 });
+    const dump = await dumpDurable(source);
+    counts = countDump(dump);
+    prev = newestEarlierCounts(dir, name);
+    // Never a half written file under an export's name.
+    const fd = openSync(tmp, "w", 0o600);
+    try {
+      writeFileSync(fd, JSON.stringify(dump));
+      fsyncSync(fd);
+    } finally {
+      closeSync(fd);
+    }
+    renameSync(tmp, path);
+  } catch (e) {
+    try { rmSync(tmp, { force: true }); } catch { /* the failure below is the one to report */ }
+    updateBackupStatus({ lastExportError: { at: new Date().toISOString(), error: e instanceof Error ? e.message : String(e) } });
+    throw e;
+  }
+  updateBackupStatus({ lastExportError: null });
+  // A chat is content too.
+  const empty = GUARDED.every((k) => counts[k] === 0) && counts.chatMessages === 0;
   const shrunk = prev !== null && GUARDED.some((k) => counts[k] < prev[k] / 2);
   const suspicious = empty || shrunk;
   if (suspicious) {
     console.warn(`backup ${name}: pruning skipped, suspicious export. new tickets/notes/comments=${counts.tickets}/${counts.notes}/${counts.comments}; earlier=${prev ? `${prev.tickets}/${prev.notes}/${prev.comments}` : "none"}`);
   } else pruneBackups(dir, tiers);
   // Never throws: offsite failures are recorded in backup-status.json, not raised.
-  const { afterLocalExport } = await import("./offsite.js");
   const offsite = await afterLocalExport(path, !suspicious);
   return { path, counts, offsite };
 }
 
 // Deletes only files matching EXPORT_RE and not selected by the tiers.
 export function pruneBackups(dir: string, tiers: Tiers, now = Date.now()): void {
-  const names = readdirSync(dir).filter((f) => EXPORT_RE.test(f));
+  // An empty file is no export: it must not be the one that is kept for its day.
+  const names = readdirSync(dir).filter((f) => {
+    // Left by a server that was killed while it wrote.
+    if (/^export-.*\.json\.tmp$/.test(f) && now - statSync(join(dir, f)).mtimeMs > 3_600_000) rmSync(join(dir, f));
+    if (!EXPORT_RE.test(f)) return false;
+    if (statSync(join(dir, f)).size > 0) return true;
+    rmSync(join(dir, f));
+    return false;
+  });
   const keep = new Set(selectExportsToKeep(names, now, tiers));
   for (const f of names) if (!keep.has(f)) rmSync(join(dir, f));
 }

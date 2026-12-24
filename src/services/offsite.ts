@@ -12,6 +12,7 @@ export type BackupStatus = {
   lastLocalExport: { at: string; path: string } | null;
   lastOffsiteExport: { at: string; ok: boolean; error?: string } | null;
   lastOffsiteSnapshot: { name: string; at: string; ok: boolean; error?: string } | null;
+  lastExportError?: { at: string; error: string } | null;
 };
 export const OFFSITE_SNAPSHOT_KEEP = 3;
 
@@ -34,7 +35,7 @@ export function readBackupStatus(): BackupStatus {
   }
 }
 
-function updateBackupStatus(patch: Partial<BackupStatus>): void {
+export function updateBackupStatus(patch: Partial<BackupStatus>): void {
   try {
     const p = backupStatusPath();
     mkdirSync(dirname(p), { recursive: true });

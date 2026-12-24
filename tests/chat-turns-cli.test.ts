@@ -304,3 +304,17 @@ describe("chat turns CLI lane prompt capability composition", () => {
     expect(saved().body).not.toContain("[chat:");
   });
 });
+
+it("notes the program of a running command line turn on the answer, and removes the note at its end", async () => {
+  const metas: any[] = [];
+  updateMessageMock.mockImplementation(async (_id: string, patch: any) => { metas.push(structuredClone(patch.meta)); });
+  runAgentMock.mockImplementation(async (_a: unknown, _p: unknown, _w: unknown, _d: unknown, onSpawn: (c: unknown) => void) => {
+    onSpawn({ pid: 4242 });
+    await new Promise((r) => setTimeout(r, 0));
+    return { ok: true, output: "agent reply" };
+  });
+  getSessionMock.mockResolvedValue({ id: "p1", model: "claude-cli::default", projectId: null });
+  await runTurn(fakeActor, "p1", "hello world", "claude-cli::default");
+  expect(metas[0].proc).toEqual({ pid: 4242, at: expect.any(Number) });
+  expect(metas.at(-1).proc).toBeUndefined();
+});

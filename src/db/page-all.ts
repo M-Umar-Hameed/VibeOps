@@ -1,4 +1,5 @@
 import { sql } from "drizzle-orm";
+import type { PgColumn, PgTable } from "drizzle-orm/pg-core";
 import type { Db } from "../services/backup.js";
 
 // Embedded PGlite 0.2 overruns its WASM memory when one result passes ~16 MiB:
@@ -7,6 +8,12 @@ import type { Db } from "../services/backup.js";
 // ponytail: fixed row count per page. The largest live row is ~75 KB, so a page
 // stays under ~8 MB; page by bytes if rows ever average over ~160 KB.
 export const PAGE = 100;
+
+// The page size for a column whose values can be large: one page stays near 8 MB.
+export async function rowsPerPage(source: Db, table: PgTable, column: PgColumn): Promise<number> {
+  const [{ max }] = await source.select({ max: sql<number>`coalesce(max(octet_length(${column}::text)), 0)::int` }).from(table);
+  return Math.max(1, Math.min(PAGE, Math.floor(8_000_000 / (max + 1000))));
+}
 
 // fetchPage must use a total ORDER BY. All pages read one repeatable-read snapshot,
 // so a write landing between pages cannot shift offsets into a skipped or doubled row.

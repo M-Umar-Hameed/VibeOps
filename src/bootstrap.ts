@@ -1,4 +1,5 @@
 import { chmodSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { homedir } from "node:os";
 import { join } from "node:path";
 import { vibeopsHome } from "./runtime/home.js";
 import { db } from "./db/client.js";
@@ -10,7 +11,7 @@ import { DEFAULT_PORT, OLD_PORT } from "./runtime/port.js";
 // First-run self-setup for the embedded database. Idempotent: any existing
 // actor means the system is already initialized.
 export async function runBootstrap(
-  port: number, dir = join(vibeopsHome(), ".vibeops"),
+  port: number, dir = join(vibeopsHome(), ".vibeops"), home = homedir(),
 ): Promise<{ bootstrapped: boolean }> {
   // Owner-only permissions (like ~/.ssh). Effective on POSIX; on Windows the
   // file inherits the user-profile ACL, which is already user-scoped. Must
@@ -18,15 +19,13 @@ export async function runBootstrap(
   // without `mode` would create `dir` first and make this a no-op.
   mkdirSync(dir, { recursive: true, mode: 0o700 });
 
-  // The default vault (human markdown, auto-indexed) lives inside the backup
-  // unit. Created every boot so pre-vault installs pick it up; the starter
-  // note is seeded once and never overwritten.
+  // The default vault (human markdown, auto-indexed). The one that is read lies in the user folder, also when
+  // VIBEOPS_HOME is elsewhere (defaultVaultPath in ingest/watch.ts). An existing folder is never touched.
   try {
-    const vaultDir = join(dir, "vault");
-    mkdirSync(vaultDir, { recursive: true });
-    const starter = join(vaultDir, "README.md");
-    if (!existsSync(starter)) {
-      writeFileSync(starter,
+    const vaultDir = join(home, ".vibeops", "vault");
+    if (!existsSync(vaultDir)) {
+      mkdirSync(vaultDir, { recursive: true });
+      writeFileSync(join(vaultDir, "README.md"),
         "# VibeOps Vault\n\nDrop markdown files here — VibeOps indexes them into knowledge search automatically.\n" +
         "Open this folder as an Obsidian vault if you use Obsidian; any editor works.\n");
     }

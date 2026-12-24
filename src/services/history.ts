@@ -1,6 +1,6 @@
 import { and, asc, count, desc, eq, getTableColumns, ilike, or, sql, type SQL } from "drizzle-orm";
 import { db } from "../db/client.js";
-import { pageAll } from "../db/page-all.js";
+import { PAGE, pageAll, rowsPerPage } from "../db/page-all.js";
 import type { Db } from "./backup.js";
 import { tickets, events, type Ticket, type Event } from "../db/schema.js";
 import { NotFoundError } from "./errors.js";
@@ -28,15 +28,17 @@ export async function listTickets(
     : getTableColumns(tickets);
   const query = (source: Db) => source.select(cols).from(tickets).where(and(...conds))
     .orderBy(desc(tickets.updatedAt), tickets.id).$dynamic();
-  if (filter.limit) return query(db).limit(filter.limit);
-  return pageAll(db, (tx, limit, offset) => query(tx).limit(limit).offset(offset));
+  const size = filter.bodyPreview ? PAGE : await rowsPerPage(db, tickets, tickets.body);
+  if (filter.limit && filter.limit <= size) return query(db).limit(filter.limit);
+  const max = filter.limit || Infinity;
+  return pageAll(db, (tx, limit, offset) => query(tx).limit(Math.min(limit, max - offset)).offset(offset), size);
 }
 
 export async function searchTickets(term: string): Promise<Ticket[]> {
   const pattern = `%${term}%`;
   return pageAll(db, (tx, limit, offset) => tx.select().from(tickets)
     .where(or(ilike(tickets.title, pattern), ilike(tickets.body, pattern)))
-    .orderBy(tickets.id).limit(limit).offset(offset));
+    .orderBy(tickets.id).limit(limit).offset(offset), await rowsPerPage(db, tickets, tickets.body));
 }
 
 export type TicketHit = {

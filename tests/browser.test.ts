@@ -624,6 +624,56 @@ test("cdp: dispatchCdp sends commands for click, type, press, scroll and rejects
   await expect(dispatchCdp(send, { verb: "unknown" } as any)).rejects.toThrow();
 });
 
+test("cdp: dispatchCdp handles key combinations and plain plus", async () => {
+  const send = vi.fn().mockResolvedValue({});
+
+  await dispatchCdp(send, { verb: "press", key: "Control+Enter" });
+  expect(send).toHaveBeenCalledTimes(2);
+  expect(send).toHaveBeenNthCalledWith(1, "Input.dispatchKeyEvent", {
+    type: "rawKeyDown",
+    key: "Enter",
+    code: "Enter",
+    windowsVirtualKeyCode: 13,
+    nativeVirtualKeyCode: 13,
+    modifiers: 2,
+  });
+  expect(send).toHaveBeenNthCalledWith(2, "Input.dispatchKeyEvent", {
+    type: "keyUp",
+    key: "Enter",
+    code: "Enter",
+    windowsVirtualKeyCode: 13,
+    nativeVirtualKeyCode: 13,
+    modifiers: 2,
+  });
+  send.mockClear();
+
+  await dispatchCdp(send, { verb: "press", key: "+" });
+  expect(send).toHaveBeenCalledTimes(3);
+  expect(send).toHaveBeenNthCalledWith(1, "Input.dispatchKeyEvent", {
+    type: "rawKeyDown",
+    key: "+",
+    code: "+",
+    windowsVirtualKeyCode: 43,
+    nativeVirtualKeyCode: 43,
+  });
+  expect(send).toHaveBeenNthCalledWith(2, "Input.dispatchKeyEvent", {
+    type: "char",
+    key: "+",
+    code: "+",
+    windowsVirtualKeyCode: 43,
+    nativeVirtualKeyCode: 43,
+    text: "+",
+    unmodifiedText: "+",
+  });
+  expect(send).toHaveBeenNthCalledWith(3, "Input.dispatchKeyEvent", {
+    type: "keyUp",
+    key: "+",
+    code: "+",
+    windowsVirtualKeyCode: 43,
+    nativeVirtualKeyCode: 43,
+  });
+});
+
 test("cdp: usesCdp identifies steps eligible for CDP", () => {
   expect(usesCdp({ verb: "click", ref: "ref1" })).toBe(true);
   expect(usesCdp({ verb: "clickAt", x: 10, y: 10 })).toBe(true);

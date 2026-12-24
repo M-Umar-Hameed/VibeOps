@@ -250,6 +250,23 @@ describe("rich editors and real key events", () => {
     await executeSteps(doc, [{ verb: "press", key: "Enter" }], "act", "https://github.com");
     expect(submitted).toBe(0);
   });
+
+  it("press Control Enter in a form input dispatches keydown with ctrlKey true and key Enter without submitting", async () => {
+    const doc = domAt('<form id="f"><input id="q" type="text" /></form>', "https://github.com");
+    const form = doc.getElementById("f") as any;
+    let submitted = 0;
+    form.requestSubmit = () => { submitted++; };
+    const q = doc.getElementById("q") as any;
+    const seen: any[] = [];
+    q.addEventListener("keydown", (e: any) => {
+      seen.push({ key: e.key, ctrlKey: e.ctrlKey, altKey: e.altKey, metaKey: e.metaKey, shiftKey: e.shiftKey });
+    });
+    q.focus();
+    const result = (await executeSteps(doc, [{ verb: "press", key: "Control+Enter" }], "act", "https://github.com")) as any;
+    expect(result.results[0]).toEqual({ ok: true });
+    expect(seen).toEqual([{ key: "Enter", ctrlKey: true, altKey: false, metaKey: false, shiftKey: false }]);
+    expect(submitted).toBe(0);
+  });
   it("failures carry stable codes", async () => {
     const doc = domAt("<button>X</button>", "https://github.com/");
     const stale = (await executeSteps(doc, [{ verb: "read", ref: "BOGUS" }])) as any;

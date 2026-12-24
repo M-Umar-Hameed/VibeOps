@@ -2,7 +2,7 @@
 // Pure functions operating on a passed document node; no chrome globals.
 
 import { collectInteractive, buildSnapshot } from "./snapshot.js";
-import { keyCodeName, keyCodeNumber, usesCdp, centrePoint, frameOffset } from "./cdp.js";
+import { keyCodeName, keyCodeNumber, parseKeyCombo, usesCdp, centrePoint, frameOffset } from "./cdp.js";
 
 const MUTATING_VERBS = new Set(["click", "type", "select", "press", "clickAt"]);
 
@@ -238,12 +238,25 @@ function runMutation(doc, refMap, step) {
     // and a bare keydown with only key set is ignored by rich editors (Gemini
     // never submitted). Enter on a plain form field also submits the form
     // unless a handler took the default.
-    const init = { key: step.key, code: keyCodeName(step.key), keyCode: keyCodeNumber(step.key), which: keyCodeNumber(step.key), bubbles: true, cancelable: true };
+    const { key, modifiers } = parseKeyCombo(step.key);
+    const vk = keyCodeNumber(key);
+    const init = {
+      key,
+      code: keyCodeName(key),
+      keyCode: vk,
+      which: vk,
+      altKey: (modifiers & 1) !== 0,
+      ctrlKey: (modifiers & 2) !== 0,
+      metaKey: (modifiers & 4) !== 0,
+      shiftKey: (modifiers & 8) !== 0,
+      bubbles: true,
+      cancelable: true,
+    };
     const down = new view.KeyboardEvent("keydown", init);
     const notPrevented = el.dispatchEvent(down);
     el.dispatchEvent(new view.KeyboardEvent("keypress", init));
     el.dispatchEvent(new view.KeyboardEvent("keyup", init));
-    if (notPrevented && step.key === "Enter" && el.form && typeof el.form.requestSubmit === "function" && el.tagName === "INPUT") {
+    if (notPrevented && key === "Enter" && modifiers === 0 && el.form && typeof el.form.requestSubmit === "function" && el.tagName === "INPUT") {
       el.form.requestSubmit();
     }
     return { ok: true };

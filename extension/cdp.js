@@ -19,11 +19,27 @@ export function usesCdp(step) {
   return false;
 }
 
+export const MODIFIER_BITS = { Alt: 1, Control: 2, Meta: 4, Shift: 8 };
+
+export function parseKeyCombo(keySpec) {
+  if (keySpec === "+" || !keySpec.includes("+")) {
+    return { key: keySpec, modifiers: 0 };
+  }
+  const parts = keySpec.split("+");
+  const key = parts.pop();
+  let modifiers = 0;
+  for (const m of parts) {
+    modifiers |= MODIFIER_BITS[m] ?? 0;
+  }
+  return { key, modifiers };
+}
+
 /**
- * @param {string} key
- * @returns {{ key: string, code: string, windowsVirtualKeyCode: number, nativeVirtualKeyCode: number, text?: string }}
+ * @param {string} keySpec
+ * @returns {{ key: string, code: string, windowsVirtualKeyCode: number, nativeVirtualKeyCode: number, modifiers?: number, text?: string }}
  */
-export function keyEventParams(key) {
+export function keyEventParams(keySpec) {
+  const { key, modifiers } = parseKeyCombo(keySpec);
   const code = keyCodeName(key);
   const vk = keyCodeNumber(key);
   const res = {
@@ -32,16 +48,22 @@ export function keyEventParams(key) {
     windowsVirtualKeyCode: vk,
     nativeVirtualKeyCode: vk,
   };
-  if (key === "Enter") {
-    res.text = "\r";
-  } else if (key.length === 1) {
-    res.text = key;
+  if (modifiers !== 0) {
+    res.modifiers = modifiers;
+  }
+  if ((modifiers & 7) === 0) {
+    if (key === "Enter") {
+      res.text = "\r";
+    } else if (key.length === 1) {
+      res.text = key;
+    }
   }
   return res;
 }
 
-export function keySequence(key) {
-  const p = keyEventParams(key);
+export function keySequence(keySpec) {
+  const p = keyEventParams(keySpec);
+  const mod = p.modifiers ? { modifiers: p.modifiers } : {};
   const seq = [
     {
       type: "rawKeyDown",
@@ -49,6 +71,7 @@ export function keySequence(key) {
       code: p.code,
       windowsVirtualKeyCode: p.windowsVirtualKeyCode,
       nativeVirtualKeyCode: p.nativeVirtualKeyCode,
+      ...mod,
     },
   ];
   if (p.text !== undefined) {
@@ -58,6 +81,7 @@ export function keySequence(key) {
       code: p.code,
       windowsVirtualKeyCode: p.windowsVirtualKeyCode,
       nativeVirtualKeyCode: p.nativeVirtualKeyCode,
+      ...mod,
       text: p.text,
       unmodifiedText: p.text,
     });
@@ -68,6 +92,7 @@ export function keySequence(key) {
     code: p.code,
     windowsVirtualKeyCode: p.windowsVirtualKeyCode,
     nativeVirtualKeyCode: p.nativeVirtualKeyCode,
+    ...mod,
   });
   return seq;
 }

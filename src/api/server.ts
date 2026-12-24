@@ -99,7 +99,7 @@ async function bootNormally() {
     // PGlite has no autovacuum.
     setInterval(() => void import("../db/cleanup.js")
       .then((m) => m.cleanupIfDue())
-      .catch((e) => console.warn(`database clean-up failed: ${errorReason(e)}`)), 30 * 60_000).unref();
+      .catch((e) => console.warn(`database clean-up failed: ${errorReason(e)}`)), 5 * 60_000).unref();
   }
 
   // Mark interrupted runs but do NOT auto-resume: resume is a human action.

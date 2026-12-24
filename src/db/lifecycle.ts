@@ -1,10 +1,11 @@
-import { existsSync, unlinkSync } from "node:fs";
+import { existsSync, mkdirSync, realpathSync, unlinkSync } from "node:fs";
 import net from "node:net";
 import { createHash } from "node:crypto";
 import { join, resolve } from "node:path";
 import { tmpdir } from "node:os";
 import type { PGlite } from "@electric-sql/pglite";
 import { latestGoodSnapshot } from "./snapshots.js";
+import { DatabaseDownError } from "../services/errors.js";
 
 // Thrown when the embedded cluster cannot be opened (typically a corrupt WAL
 // after an unclean shutdown). Carries the data dir and the pre-recovery backup
@@ -57,7 +58,9 @@ const held = new Map<string, net.Server>();
 // Lock = exclusive local listener named after the data dir. The OS owns it and
 // frees it when the process dies (even taskkill /F / SIGKILL): no stale state, no reclaim race.
 export function lockAddress(dataDir: string): string {
-  const abs = resolve(dataDir);
+  let abs = resolve(dataDir);
+  // A junction or link to the folder is the same database.
+  try { abs = realpathSync.native(abs); } catch { /* not there yet */ }
   const hash = createHash("sha256")
     .update(process.platform === "win32" ? abs.toLowerCase() : abs)
     .digest("hex").slice(0, 32);
@@ -97,6 +100,8 @@ function staleSocketFile(addr: string): Promise<boolean> {
 }
 
 async function acquireLock(dataDir: string): Promise<void> {
+  // The address must not change once the folder exists, or the release misses the lock.
+  mkdirSync(dataDir, { recursive: true, mode: 0o700 });
   const addr = lockAddress(dataDir);
   if (held.has(addr)) throw new EmbeddedDbLockedError(dataDir, process.pid);
   let server: net.Server;
@@ -201,25 +206,46 @@ function corruptIndex(e: unknown): string | null {
   return code && name ? name : null;
 }
 
-export function reopenOnWasmFault(first: PGlite, reopen: () => Promise<PGlite>): PGlite {
+export function reopenOnWasmFault(
+  first: PGlite,
+  reopen: () => Promise<PGlite>,
+  giveUp: () => void = () => { setTimeout(() => process.exit(1), 1000); },
+): PGlite {
   let current = first;
+  let down: DatabaseDownError | null = null;
+  // An engine that has faulted returns empty results to the calls that were queued on it.
+  const faulted = new WeakSet<PGlite>();
   let reopening: Promise<void> | null = null;
   const healedAt = new Map<string, number>();
   const guarded = (name: "query" | "exec" | "transaction") => async (...args: unknown[]) => {
     if (reopening) await reopening;
+    if (down) throw down;
     const inst = current;
+    const run = async () => {
+      const out = await (inst[name] as (...a: unknown[]) => Promise<unknown>)(...args);
+      if (faulted.has(inst)) throw down ?? new Error("the database was opened again during this call");
+      return out;
+    };
     try {
-      return await (inst[name] as (...a: unknown[]) => Promise<unknown>)(...args);
+      return await run();
     } catch (e) {
       // Calls queued on the faulted instance fail too; only the first one reopens.
       if (wasmFault(e) && inst === current) {
-        console.error(`embedded db fault (${(e as Error).message}); reopening the database`);
-        reopening ??= reopen()
-          .then((c) => { current = c; })
-          .catch((r) => console.error(`embedded db reopen failed: ${(r as Error).message}`))
-          .finally(() => { reopening = null; });
+        if (!faulted.has(inst)) {
+          faulted.add(inst);
+          console.error(`embedded db fault (${(e as Error).message}); reopening the database`);
+          reopening = reopen()
+            .then((c) => { current = c; })
+            .catch((r) => {
+              down = new DatabaseDownError(`the database has stopped and could not be opened again: ${(r as Error).message}`);
+              console.error(down.message);
+              giveUp();
+            })
+            .finally(() => { reopening = null; });
+        }
         await reopening;
       }
+      if (down) throw down;
       const idx = wasmFault(e) ? null : corruptIndex(e);
       if (idx && Date.now() - (healedAt.get(idx) ?? -Infinity) >= HEAL_WINDOW_MS) {
         healedAt.set(idx, Date.now());
@@ -230,7 +256,7 @@ export function reopenOnWasmFault(first: PGlite, reopen: () => Promise<PGlite>):
           console.error(`embedded db: REINDEX INDEX "${idx}" failed: ${(r as Error).message}`);
           throw e;
         }
-        if (name !== "transaction") return await (inst[name] as (...a: unknown[]) => Promise<unknown>)(...args);
+        if (name !== "transaction") return await run();
       }
       throw e;
     }
@@ -240,6 +266,9 @@ export function reopenOnWasmFault(first: PGlite, reopen: () => Promise<PGlite>):
   return new Proxy(Object.create(Object.getPrototypeOf(first)) as PGlite, {
     get: (_t, p) => {
       if (typeof p === "string" && Object.hasOwn(methods, p)) return methods[p];
+      // close must fail, so that closeEmbedded keeps postmaster.pid and the next start knows the end was not clean.
+      if (down && p === "close") return () => Promise.reject(down);
+      if (down && p === "closed") return false;
       const v = Reflect.get(current, p, current);
       return typeof v === "function" ? v.bind(current) : v;
     },

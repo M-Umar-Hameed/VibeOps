@@ -4,6 +4,7 @@ import { mkdtempSync, mkdirSync, writeFileSync, cpSync, existsSync, readFileSync
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { closeEmbedded, openEmbedded } from "../src/db/lifecycle.js";
 
 const root = fileURLToPath(new URL("../", import.meta.url));
 
@@ -60,4 +61,19 @@ test("backup on a healthy embedded DB still writes an export and exits 0", async
   expect(existsSync(out.path)).toBe(true);
   expect(out.counts).toBeTruthy();
   JSON.parse(readFileSync(out.path, "utf-8"));
+}, 60_000);
+
+test("backup while VibeOps holds the database says to quit it first", async () => {
+  const home = mkdtempSync(join(tmpdir(), "vibeops-cli-held-"));
+  const dataDir = join(home, ".vibeops", "data");
+  const held = { closed: false, exec: async () => {}, async close() { this.closed = true; } };
+  const { client } = await openEmbedded(dataDir, { makeClient: () => held as never, now: () => "x" });
+  try {
+    const res = runCli(home, ["backup"]);
+    expect(res.status).toBe(1);
+    expect(res.stderr).toContain("VibeOps is running and holds the database. Quit it first (tray icon, Quit VibeOps), then run this again.");
+    expect(res.stderr).not.toContain("TypeError");
+  } finally {
+    await closeEmbedded(client, dataDir);
+  }
 }, 60_000);

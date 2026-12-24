@@ -1,8 +1,9 @@
 import { expect, test } from "vitest";
-import { mkdtempSync, rmSync, existsSync, writeFileSync, readFileSync, mkdirSync } from "node:fs";
+import { mkdtempSync, rmSync, existsSync, writeFileSync, readFileSync, mkdirSync, symlinkSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { openEmbedded, EmbeddedDbOpenError, EmbeddedDbLockedError, closeEmbedded, lockAddress, yieldBetweenStatements, reopenOnWasmFault } from "../src/db/lifecycle.js";
+import { DatabaseDownError } from "../src/services/errors.js";
 
 test("openEmbedded happy path returns a usable client", { timeout: 60_000 }, async () => {
   const { PGlite } = await import("@electric-sql/pglite");
@@ -255,4 +256,63 @@ test("reopenOnWasmFault index heal handles cause-wrapped errors, exec, transacti
 
   reindexFails = true;
   await expect(client.query("select 1")).rejects.toThrow(/bad_idx/);
+});
+
+function fakeEngine(query: () => Promise<unknown>) {
+  return { closed: false, query, exec: async () => [], transaction: async () => undefined, close: async () => {} };
+}
+
+test("reopenOnWasmFault: when the reopen fails, the stopped engine never answers again", async () => {
+  let faulted = false;
+  const fake = fakeEngine(async () => {
+    if (faulted) return { rows: [] }; // what a stopped engine really does
+    faulted = true;
+    throw new WebAssembly.RuntimeError("Aborted()");
+  });
+  let gaveUp = 0;
+  const client = reopenOnWasmFault(fake as never, async () => { throw new Error("no space left"); }, () => { gaveUp++; });
+
+  await expect(client.query("select 1")).rejects.toBeInstanceOf(DatabaseDownError);
+  await expect(client.query("select 1")).rejects.toThrow(/could not be opened again: no space left/);
+  await expect(client.exec("select 1")).rejects.toBeInstanceOf(DatabaseDownError);
+  await expect(client.transaction(async () => 1)).rejects.toBeInstanceOf(DatabaseDownError);
+  await expect(client.close()).rejects.toBeInstanceOf(DatabaseDownError);
+  expect(client.closed).toBe(false);
+  expect(gaveUp).toBe(1);
+});
+
+test("reopenOnWasmFault: a call that was running on the faulted instance is refused although it came back", async () => {
+  let release!: () => void;
+  const slow = new Promise<void>((r) => (release = r));
+  let n = 0;
+  const first = fakeEngine(async () => {
+    if (n++ === 0) { await slow; return { rows: [] }; }
+    throw new WebAssembly.RuntimeError("Aborted()");
+  });
+  const second = fakeEngine(async () => ({ rows: [{ ok: 1 }] }));
+  const client = reopenOnWasmFault(first as never, async () => second as never, () => {});
+
+  const running = client.query("select 1");
+  const fault = client.query("select 2");
+  await expect(fault).rejects.toThrow(/Aborted/);
+  release();
+  await expect(running).rejects.toThrow(/opened again during this call/);
+  await expect(client.query("select 3")).resolves.toEqual({ rows: [{ ok: 1 }] });
+});
+
+test("a link to the data folder is the same lock, also for a folder that did not exist yet", { timeout: 60_000 }, async () => {
+  const root = mkdtempSync(join(tmpdir(), "vibeops-link-"));
+  const dir = join(root, "data");
+  const link = join(root, "link");
+  const good = { closed: false, exec: async () => {}, async close() { this.closed = true; } };
+  const open = (d: string) => openEmbedded(d, { makeClient: () => good as never, now: () => "x" });
+
+  const first = await open(dir);
+  symlinkSync(dir, link, "junction");
+  expect(lockAddress(link)).toBe(lockAddress(dir));
+  await expect(open(link)).rejects.toBeInstanceOf(EmbeddedDbLockedError);
+  await closeEmbedded(first.client, dir);
+  good.closed = false;
+  await closeEmbedded((await open(link)).client, link);
+  rmSync(root, { recursive: true, force: true });
 });

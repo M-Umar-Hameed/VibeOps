@@ -53,7 +53,9 @@ export const auth = createMiddleware<{ Variables: { actor: Actor } }>(async (c, 
   let actor: Actor;
   try {
     actor = await resolveActorCached(bucket, key);
-  } catch {
+  } catch (e) {
+    // A database that cannot answer says nothing about the key.
+    if (!(e instanceof AuthError)) throw e;
     recordFailure();
     throw new AuthError("unauthorized");
   }

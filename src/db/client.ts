@@ -1,5 +1,5 @@
 import { resolveEmbeddedDataDir } from "../runtime/home.js";
-import { mkdirSync, existsSync } from "node:fs";
+import { mkdirSync, existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import postgres from "postgres";
@@ -78,8 +78,39 @@ async function makeDb(): Promise<void> {
   // (server.mjs in resources/) MUST set VIBEOPS_MIGRATIONS_DIR (the launcher does).
   const migrationsDir = process.env.VIBEOPS_MIGRATIONS_DIR
     ?? fileURLToPath(new URL("../../drizzle", import.meta.url));
-  await migrate(d as never, { migrationsFolder: migrationsDir });
+  // The copy of a start is made after the upgrade has run, too late to go back from it.
+  try {
+    if (await migrationsPending(client, migrationsDir)) {
+      await runBootSnapshot(client, dataDir, embeddedPrevShutdownClean, Date.now(), true);
+      copiedBeforeUpgrade = true;
+    }
+  } catch (e) {
+    console.warn(`copy before the upgrade failed: ${(e as Error).message}`);
+  }
+  try {
+    await migrate(d as never, { migrationsFolder: migrationsDir });
+  } catch (e) {
+    // Shown like a database that does not open: the upgrade was rolled back, the copy is from before it.
+    embeddedClient = null;
+    await closeEmbedded(client, dataDir).catch(() => {});
+    const { latestGoodSnapshot } = await import("./snapshots.js");
+    embeddedDbError = new EmbeddedDbOpenError(dataDir, latestGoodSnapshot(dataDir), new Error(`the upgrade failed: ${((e as Error).cause as Error | undefined)?.message ?? (e as Error).message}`));
+    return;
+  }
   db = d as never;
+}
+
+let copiedBeforeUpgrade = false;
+
+// True when an existing database is older than the migrations; a new one has nothing to lose.
+export async function migrationsPending(client: import("@electric-sql/pglite").PGlite, migrationsDir: string): Promise<boolean> {
+  const table = await client.query<{ t: string | null }>("select to_regclass('drizzle.__drizzle_migrations') as t");
+  if (!table.rows[0].t) return false;
+  const applied = await client.query<{ at: string | null }>("select max(created_at) as at from drizzle.__drizzle_migrations");
+  const at = applied.rows[0].at;
+  if (at === null) return false;
+  const journal = JSON.parse(readFileSync(join(migrationsDir, "meta", "_journal.json"), "utf-8")) as { entries: { when: number }[] };
+  return (journal.entries.at(-1)?.when ?? 0) > Number(at);
 }
 
 // Statement gate for the boot copy. While held, new statements queue and the hold
@@ -125,22 +156,26 @@ export async function runBootSnapshot(
   dataDir: string,
   prevShutdownClean: boolean,
   now: number,
+  beforeUpgrade = false,
 ): Promise<{ path: string | null; taken: boolean; reason: string }> {
-  const { shouldSnapshot, snapshotGood, removeTempSnapshots } = await import("./snapshots.js");
+  const { shouldSnapshot, snapshotGood, removeTempSnapshots, AFTER_CRASH } = await import("./snapshots.js");
   await removeTempSnapshots(dataDir);
-  const { take, reason } = shouldSnapshot(dataDir, prevShutdownClean, now);
+  const { take, reason } = beforeUpgrade
+    ? { take: true, reason: "before an upgrade of the database" }
+    : shouldSnapshot(dataDir, prevShutdownClean, now);
   if (!take) {
     console.log(`boot snapshot skipped: ${reason}`);
     return { path: null, taken: false, reason };
   }
   await client.exec("CHECKPOINT");
-  const path = await snapshotGood(dataDir, new Date(now).toISOString().replace(/[:.]/g, "-"), undefined, { hold: holdStatements });
+  const ts = new Date(now).toISOString().replace(/[:.]/g, "-") + (prevShutdownClean ? "" : AFTER_CRASH);
+  const path = await snapshotGood(dataDir, ts, undefined, { hold: holdStatements });
   console.log(`boot snapshot taken: ${reason} -> ${path}`);
   return { path, taken: true, reason };
 }
 
 export async function snapshotKnownGood(): Promise<string | null> {
-  if (!embeddedClient || !embeddedDataDir) return null;
+  if (!embeddedClient || !embeddedDataDir || copiedBeforeUpgrade) return null;
   const { path } = await runBootSnapshot(
     embeddedClient, embeddedDataDir, embeddedPrevShutdownClean, Date.now());
   return path;

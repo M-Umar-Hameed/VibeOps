@@ -128,3 +128,38 @@ test("shouldSnapshot: clean + stale snapshot takes (age check)", async () => {
   expect(reason).toContain("stale");
   rmSync(root, { recursive: true, force: true });
 });
+
+import { pruneSnapshots } from "../src/db/snapshots.js";
+
+const day = (n: number, crash = false) => `data.good-2026-02-0${n}T00-00-00-000Z${crash ? "-after-crash" : ""}`;
+
+test("prune keeps the two newest clean copies, and a crash copy only when it is newer than them", () => {
+  const root = mkdtempSync(join(tmpdir(), "vibeops-prune-"));
+  const dataDir = join(root, "data");
+  const after = (...names: string[]) => {
+    for (const n of names) mkdirSync(join(root, n), { recursive: true });
+    pruneSnapshots(dataDir, 2);
+    return readdirSync(root).sort();
+  };
+  expect(after(day(1), day(2), day(3, true))).toEqual([day(1), day(2), day(3, true)]);
+  expect(after(day(4, true))).toEqual([day(1), day(2), day(4, true)]);
+  expect(after(day(5))).toEqual([day(2), day(5)]);
+  rmSync(root, { recursive: true, force: true });
+});
+
+test("not enough space: older copies go first, then no copy and an error that says how much is missing", async () => {
+  const root = mkdtempSync(join(tmpdir(), "vibeops-space-"));
+  const dataDir = join(root, "data");
+  mkdirSync(dataDir);
+  writeFileSync(join(dataDir, "marker"), "x");
+  for (const n of [day(1), day(2), day(3, true)]) mkdirSync(join(root, n));
+
+  await expect(snapshotGood(dataDir, "2026-02-04T00-00-00-000Z", 2, { freeBytes: () => 1024 ** 3 - 10 * 1024 ** 2 }))
+    .rejects.toThrow(/not enough free space.*11 MB more/);
+  expect(readdirSync(root).sort()).toEqual(["data", day(2)]);
+
+  let asked = 0;
+  await snapshotGood(dataDir, "2026-02-04T00-00-00-000Z", 2, { freeBytes: () => (asked++ ? 2 * 1024 ** 3 : 0) });
+  expect(readdirSync(root).sort()).toEqual(["data", day(2), day(4)]);
+  rmSync(root, { recursive: true, force: true });
+});

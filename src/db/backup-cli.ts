@@ -36,7 +36,12 @@ function ensureServerStopped(): void {
 if (import.meta.url === pathToFileURL(process.argv[1]).href) {
   const [cmd, arg] = process.argv.slice(2);
   ensureServerStopped();
-  const { db, closeDb, embeddedDbError } = await import("./client.js");
+  const { db, closeDb, embeddedDbError, embeddedDbLockError } = await import("./client.js");
+
+  if (embeddedDbLockError) {
+    console.error("VibeOps is running and holds the database. Quit it first (tray icon, Quit VibeOps), then run this again.");
+    process.exit(1);
+  }
 
   if (embeddedDbError) {
     console.error(embeddedDbError.message);

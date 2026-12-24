@@ -13,7 +13,7 @@ import { newestDecisions, recallBlock, rulesFor, startBlock } from "../services/
 import { listKnowledgeQueries } from "../services/usage.js";
 import { fenceUntrusted, UNTRUSTED_CLAUSE } from "../relay/prompts.js";
 import { latestHandoff } from "../services/handoff.js";
-import { ConflictError, ForbiddenError, NotFoundError, clientError, publicMessage, errorReason, errorStack } from "../services/errors.js";
+import { ConflictError, ForbiddenError, NotFoundError, clientError, publicMessage, errorReason, errorStack, databaseDown } from "../services/errors.js";
 import { listProjects, addProject, updateProjectRepo, gitInitProject, getProjectSettings, setProjectSetting, scanFolder, importProjects, deleteProject, normalizePath } from "../services/projects.js";
 import { clearProjectKnowledge } from "../services/knowledge.js";
 import { activeRunForProject, activeRunForTicket } from "../forge/runs.js";
@@ -37,6 +37,7 @@ import { projects, type Actor } from "../db/schema.js";
 import { registerMcpRoutes } from "./mcp-routes.js";
 import { registerForgeRoutes, lastVerdicts } from "./forge-routes.js";
 import { requestShutdown, isShutdownWired } from "./shutdown.js";
+import { noteWork } from "./activity.js";
 import { registerSkillsRoutes } from "./skills-routes.js";
 import { registerCouncilRoutes } from "./council-routes.js";
 import { registerExportRoutes } from "./export-routes.js";
@@ -52,6 +53,8 @@ import { registerEngineRoutes } from "./engine-routes.js";
 export const app = new Hono<{ Variables: { actor: Actor } }>();
 
 app.onError((err, c) => {
+  const down = databaseDown(err);
+  if (down) return c.json({ error: "database_down", code: "database_down", message: down.message }, 503);
   const known = clientError(err);
   if (known) return c.json({ error: known.message }, known.status);
   const errorId = randomUUID().slice(0, 8);
@@ -87,7 +90,7 @@ async function jsonBody(c: Context): Promise<unknown> {
 
 // The desktop window on Windows, macOS and Linux. Its event stream is a request of the page, so without this every new
 // installation said "Cannot reach the VibeOps server" and never showed the first-run wizard.
-const WINDOW_ORIGINS = ["http://tauri.localhost", "https://tauri.localhost", "tauri://localhost"];
+export const WINDOW_ORIGINS = ["http://tauri.localhost", "https://tauri.localhost", "tauri://localhost"];
 
 // CORS for every other page: opt-in exact-origin allowlist from the `cors.origins`
 // setting (comma-separated). Empty/unset => no Access-Control-Allow-Origin is
@@ -116,6 +119,11 @@ app.use("*", async (c, next) => {
 });
 
 app.use("*", (c, next) => (c.req.path.startsWith("/local-llm/") ? next() : auth(c, next)));
+
+app.use("*", (c, next) => {
+  noteWork(c.req.method, c.req.path);
+  return next();
+});
 
 // Arm a debounced logical export after any successful durable mutation. The
 // boot / 6h / clean-shutdown exports miss writes made in the hours before an

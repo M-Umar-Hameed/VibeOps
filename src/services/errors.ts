@@ -10,6 +10,13 @@ export class StaleVersionError extends Error {
 }
 export class ConflictError extends Error {}
 export class ValidationError extends Error {}
+// The embedded database has stopped and could not be opened again: no answer could be trusted, so none is given.
+export class DatabaseDownError extends Error {}
+// drizzle wraps the error of the driver as `cause`.
+export function databaseDown(e: unknown): DatabaseDownError | null {
+  const layers = [e, (e as { cause?: unknown } | null)?.cause];
+  return (layers.find((l) => l instanceof DatabaseDownError) as DatabaseDownError | undefined) ?? null;
+}
 
 // Errors whose message is safe to show a client, with their HTTP status. Client
 // input the database rejects (malformed uuid/enum, NUL byte, missing required

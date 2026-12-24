@@ -1,12 +1,12 @@
 import { useState, useEffect } from "react";
-import { getSettings, saveSettings, detectLocalNode } from "../../settings.js";
+import { getSettings, saveSettings, detectLocalNode, DEFAULT_BASE_URL } from "../../settings.js";
 import { projects } from "../../api/projects.js";
 import { apiFetch } from "../../api/client.js";
 import { BrowserGrantsCard } from "./BrowserGrantsCard.js";
 import { ActorsCard } from "./ActorsCard.js";
 
 export function LocalNodeTab({ rejected }: { rejected: boolean }) {
-  const [baseUrl, setBaseUrl] = useState("http://localhost:8787");
+  const [baseUrl, setBaseUrl] = useState(DEFAULT_BASE_URL);
   const [apiKey, setApiKey] = useState("");
   const [status, setStatus] = useState<string | null>(null);
   const [testing, setTesting] = useState(false);
@@ -142,7 +142,7 @@ export function LocalNodeTab({ rejected }: { rejected: boolean }) {
                   id="local-node-url"
                   type="text"
                   className="w-full bg-surface-container-lowest/80 border border-white/10 rounded-lg px-4 py-3 text-sm text-on-surface focus:border-secondary focus:ring-1 focus:ring-secondary/50 outline-none transition-all shadow-inner font-code-sm"
-                  placeholder="http://localhost:8787"
+                  placeholder={DEFAULT_BASE_URL}
                   value={baseUrl}
                   onChange={(e) => setBaseUrl(e.target.value)}
                 />

@@ -3,9 +3,10 @@ import { join } from "node:path";
 import { vibeopsHome } from "../runtime/home.js";
 import type { RelayConfig } from "./config.js";
 import type { Ticket, Comment } from "../db/schema.js";
+import { DEFAULT_PORT } from "../runtime/port.js";
 
 function baseUrlFor(config: RelayConfig): string {
-  return config.baseUrl ?? "http://127.0.0.1:8787";
+  return config.baseUrl ?? `http://127.0.0.1:${DEFAULT_PORT}`;
 }
 
 function apiKeyFor(config: RelayConfig): string {

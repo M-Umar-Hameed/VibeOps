@@ -43,7 +43,7 @@ export type DeliveredBatch = {
 };
 
 // Transport: HTTP long-poll on the existing Hono server — zero new deps, same
-// 127.0.0.1:8787 origin + bearer auth as every route, batches are request/
+// 127.0.0.1 origin + bearer auth as every route, batches are request/
 // response with no streaming need. WS upgrade path: replace nextBatch() and
 // submitResult() with a per-instance WebSocket push; the queue/correlation core
 // below is unchanged. Do NOT build WS in this slice.

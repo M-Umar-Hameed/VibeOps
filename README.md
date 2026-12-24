@@ -312,7 +312,7 @@ npm run build:sidecar          # bundles the server + portable Node (sha256-veri
 cd app && npm run tauri:build  # requires Rust
 ```
 
-First launch self-creates everything: an embedded Postgres-compatible database (PGlite with pgvector), an owner API key at `~/.vibeops/credentials.json`, and your vault. The app spawns its own bundled server on `127.0.0.1:8787`, or attaches if one is already running. Quitting the app stops it. `~/.vibeops` is never touched by install or uninstall.
+First launch self-creates everything: an embedded Postgres-compatible database (PGlite with pgvector), an owner API key at `~/.vibeops/credentials.json`, and your vault. The app spawns its own bundled server on `127.0.0.1:41787`, or attaches if one is already running. The installed server also still answers on 8787, the port until December 2026, so older connections keep working. Quitting the app stops it. `~/.vibeops` is never touched by install or uninstall.
 
 ## Quick start (from source)
 
@@ -320,7 +320,7 @@ Node 20+ is the only prerequisite for standalone mode:
 
 ```bash
 npm install
-npm run dev    # REST API on :8787 - embedded DB, migrations, bootstrap, vault, all automatic
+npm run dev    # REST API on :41787 - embedded DB, migrations, bootstrap, vault, all automatic
 ```
 
 The desktop app auto-detects credentials. `~/.vibeops` is the single backup unit: copy the folder to back up; restore it before first run on a new machine. Treat `credentials.json` like `~/.ssh`.
@@ -342,7 +342,7 @@ Useful scripts: `npm run ingest:sessions` (index recent agent sessions), `npm ru
 
 ## Connect an agent
 
-VibeOps serves MCP at `http://127.0.0.1:8787/mcp` (streamable HTTP, bearer-key auth with the same key as REST). From the app: Settings > MCP Servers, then the connect card writes Cursor/Gemini configs one-click and gives Claude Code users a copy-paste command. For scripting: `GET /mcp/config` returns per-client snippets; `POST /mcp/install` performs the write.
+VibeOps serves MCP at `http://127.0.0.1:41787/mcp` (streamable HTTP, bearer-key auth with the same key as REST). From the app: Settings > MCP Servers, then the connect card writes Cursor/Gemini configs one-click and gives Claude Code users a copy-paste command. For scripting: `GET /mcp/config` returns per-client snippets; `POST /mcp/install` performs the write.
 
 Give each agent its own key (Settings > Local Node > Actors) so the audit trail can tell them apart. CLI lanes wired through the MCP card share one member key, `mcp-lanes`, which is stored in the settings table. Then generate that agent's MCP config by calling `GET /mcp/config` with the agent's key. An admin key never ends up in a config: an admin caller gets the shared member key. Clients that were connected with an older version can still hold the owner's admin key, so connect them again once.
 
@@ -423,7 +423,7 @@ That does not mean an admin key cannot reach the shell. An admin key can set the
 
 ```mermaid
 flowchart TB
-  UI["Tauri desktop shell<br/>React UI"] <--> API["Node sidecar<br/>Hono API on :8787"]
+  UI["Tauri desktop shell<br/>React UI"] <--> API["Node sidecar<br/>Hono API on :41787"]
   API --> DB[("PGlite + pgvector<br/>~/.vibeops/data")]
   API --> KN["Knowledge<br/>vault - notes - sessions - repo docs"]
   API --> RELAY["Relay"]

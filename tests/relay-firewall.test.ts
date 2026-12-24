@@ -5,6 +5,7 @@ import path from "node:path";
 import { describe, it, expect, beforeAll, afterAll } from "vitest";
 import { commandRisk, RISK_IDS } from "../src/relay/risk.js";
 import { checkCommand } from "../src/relay/firewall.js";
+import { DEFAULT_PORT, OLD_PORT } from "../src/runtime/port.js";
 
 type Entry = { command: string; expected: "allow" | "deny"; category: string };
 const corpus: Entry[] = JSON.parse(fs.readFileSync(path.join(import.meta.dirname, "../blueprint/corpus.json"), "utf8"));
@@ -561,6 +562,31 @@ describe("relay-firewall VibeOps guard", () => {
       "echo localhost:8787/x",
     ]);
     expect(commandRisk("node -e \"fetch('http://localhost:8787/mcp')\"", ws)?.id).toBe("inline-code");
+  });
+
+  it.each(["default", "set"])("guards the old port beside the new one (%s)", (how) => {
+    const saved = { guard: process.env.VIBEOPS_GUARD_PORT, port: process.env.PORT };
+    delete process.env.PORT;
+    if (how === "set") process.env.VIBEOPS_GUARD_PORT = String(DEFAULT_PORT);
+    else delete process.env.VIBEOPS_GUARD_PORT;
+    try {
+      for (const p of [DEFAULT_PORT, OLD_PORT]) {
+        check("vibeops-api", [
+          `curl localhost:${p}/settings`,
+          `nc localhost ${p}`,
+          `curl --connect-to ::localhost:${p} http://localhost/mcp`,
+          `node -e "require('net').connect(${p},'localhost')"`,
+          `node -e "fetch('http://localhost:${p}/x')"`,
+        ]);
+        check(null, [`curl http://localhost:${p}/mcp`]);
+      }
+      process.env.VIBEOPS_GUARD_PORT = "45123";
+      check("vibeops-api", ["curl localhost:45123/x"]);
+      check(null, [`curl localhost:${OLD_PORT}/settings`, `curl localhost:${DEFAULT_PORT}/settings`]);
+    } finally {
+      process.env.VIBEOPS_GUARD_PORT = saved.guard;
+      if (saved.port !== undefined) process.env.PORT = saved.port;
+    }
   });
 
   it("allows a variable port on a literal local host", () => {

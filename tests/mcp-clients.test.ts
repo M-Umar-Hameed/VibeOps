@@ -3,6 +3,7 @@ import { mkdtempSync, mkdirSync, readFileSync, writeFileSync, existsSync } from 
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { buildMcpConfig, installClientConfig, clientEntryCurrent } from "../src/mcp/clients.js";
+import { DEFAULT_PORT, OLD_PORT } from "../src/runtime/port.js";
 
 const URL = "http://127.0.0.1:8787/mcp";
 const KEY = "test-key-123";
@@ -147,5 +148,13 @@ describe("clientEntryCurrent", () => {
     installClientConfig("claude", URL, KEY, home);
     expect(clientEntryCurrent("claude", URL, KEY, home)).toBe(true);
     expect(clientEntryCurrent("claude", URL, "rotated-key", home)).toBe(false);
+  });
+});
+
+describe("an entry with the old port", () => {
+  it("is connected but outdated", () => {
+    const home = mkdtempSync(join(tmpdir(), "vibeops-mcp-"));
+    installClientConfig("claude", `http://127.0.0.1:${OLD_PORT}/mcp`, KEY, home);
+    expect(clientEntryCurrent("claude", `http://127.0.0.1:${DEFAULT_PORT}/mcp`, KEY, home)).toBe(false);
   });
 });

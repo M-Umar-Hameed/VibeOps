@@ -9,7 +9,7 @@ import { assertTicketId, sandboxPathIn } from "../forge/sandbox.js";
 // One allocation primitive. A run asks for a slice and receives an isolated
 // port (held until release), a home dir (VIBEOPS_HOME), its sandbox path, and a
 // dedicated test database. Everything downstream reads from the slice instead
-// of hardcoding 8787 / homedir() / the shared :5433 test DB.
+// of hardcoding the default port / homedir() / the shared :5433 test DB.
 
 // ponytail: the per-run DB lives in the test Postgres only -- the concurrency
 // problem is suite-vs-suite contention on :5433. Override the instance via

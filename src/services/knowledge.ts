@@ -430,6 +430,7 @@ export function walkRepoDocs(
   depth = 0,
   files: string[] = [],
   ignore: GitignoreDirs = readGitignoreDirs(root),
+  unlisted: string[] = [],
 ): string[] {
   if (depth > 4) return files;
   try {
@@ -441,7 +442,7 @@ export function walkRepoDocs(
         if (existsSync(join(currentDir, name, ".git"))) continue; // nested worktree, submodule or clone
         if (ignore.anyDepth.has(name)) continue;
         if (ignore.rooted.size && ignore.rooted.has(relative(root, join(currentDir, name)).split(sep).join("/"))) continue;
-        walkRepoDocs(root, join(currentDir, name), depth + 1, files, ignore);
+        walkRepoDocs(root, join(currentDir, name), depth + 1, files, ignore, unlisted);
       } else {
         if (/\.md$/i.test(name) || /^readme/i.test(name) || name === "CLAUDE.md" || name === "AGENTS.md") {
           files.push(join(currentDir, name));
@@ -449,7 +450,10 @@ export function walkRepoDocs(
       }
     }
   } catch (e) {
-    // skip unreadable
+    const why = (e as Error).message;
+    if (depth === 0) throw new ConflictError(`repository folder cannot be read: ${why}`);
+    console.warn(`repo index: ${why}`);
+    unlisted.push(currentDir);
   }
   return files;
 }
@@ -462,10 +466,10 @@ export async function indexRepoDocs(
   if (!p) throw new NotFoundError(`project not found: ${projectId}`);
   if (!p.repoPath) throw new ConflictError("project has no repoPath set");
   const root = p.repoPath;
-  // The walk finds nothing in a folder that is not there (unplugged drive), which would remove every row.
-  if (!existsSync(root)) throw new ConflictError(`repoPath does not exist: ${root}`);
   const embedder = getEmbedder();
-  const files = walkRepoDocs(root);
+  const unlisted: string[] = [];
+  const files = walkRepoDocs(root, root, 0, [], undefined, unlisted);
+  const refOf = (path: string) => `${projectId}:${relative(root, path).split(sep).join("/")}`;
   ctx?.progress({ phase: "reading docs", done: 0, total: files.length });
   let skipped = 0;
   const items: { ref: string; text: string }[] = [];
@@ -474,21 +478,23 @@ export async function indexRepoDocs(
   for (let i = 0; i < files.length; i++) {
     if (ctx?.cancelled) break;
     const file = files[i];
-    const ref = `${projectId}:${relative(root, file).split(sep).join("/")}`;
+    const ref = refOf(file);
     try {
       const stat = statSync(file);
       if (stat.size > 200 * 1024) {
         skipped++;
         continue;
       }
-      const buf = await readFile(file);
-      // A zero byte means a binary file (readme.png), unless it is UTF-16 text as PowerShell writes it.
-      if (buf.includes(0) && (buf[0] !== 0xff || buf[1] !== 0xfe)) {
+      const text = decodeText(await readFile(file));
+      // The walk takes readme.png for its name. A zero byte means that it is not text.
+      if (text.includes("\0") && !/\.md$/i.test(file)) {
         skipped++;
         continue;
       }
-      items.push({ ref, text: decodeText(buf) });
+      items.push({ ref, text });
     } catch (e) {
+      // Deleted since the walk, or a link without a target. Without the repository folder nothing is known.
+      if ((e as NodeJS.ErrnoException).code === "ENOENT" && existsSync(root)) continue;
       results.push({ ref, ok: false, error: errorReason(e) });
     } finally {
       ctx?.progress({ done: i + 1 });
@@ -501,7 +507,7 @@ export async function indexRepoDocs(
     isCancelled: () => !!ctx?.cancelled,
   }));
   const indexed = results.filter((r) => r.ok).length;
-  // A document that could not be read or saved keeps its old rows.
+  // A document that could not be read or saved still exists: its rows are not stale.
   const kept = results.map((r) => r.ref);
   for (const r of results) if (!r.ok) console.warn(`doc ${r.ref} failed: ${r.error}`);
 
@@ -515,7 +521,9 @@ export async function indexRepoDocs(
     .where(and(
       eq(embeddings.sourceKind, "repo"),
       like(embeddings.sourceRef, `${projectId}:%`),
-      kept.length ? notInArray(embeddings.sourceRef, kept) : undefined
+      kept.length ? notInArray(embeddings.sourceRef, kept) : undefined,
+      // What is below a folder that could not be listed is not known, so its rows stay.
+      ...unlisted.map((dir) => dsql`not starts_with(${embeddings.sourceRef}, ${`${refOf(dir)}/`}::text)`),
     ))
     .returning({ ref: embeddings.sourceRef });
   const removed = new Set(removedRows.map(r => r.ref)).size;

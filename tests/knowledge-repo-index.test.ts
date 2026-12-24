@@ -1,6 +1,7 @@
 import { test, expect, vi } from "vitest";
 process.env.EMBED_PROVIDER = "fake";
-import { mkdtempSync, mkdirSync, writeFileSync, rmSync } from "node:fs";
+import fs, { mkdtempSync, mkdirSync, writeFileSync, rmSync, symlinkSync } from "node:fs";
+import { syncBuiltinESMExports } from "node:module";
 import { tmpdir } from "node:os";
 import { join, relative, sep, dirname } from "node:path";
 import { createProject } from "../src/services/projects.js";
@@ -266,18 +267,22 @@ test("a document that could not be saved keeps its old rows, and the reason is l
   }
 });
 
-test("a binary readme is skipped, a UTF-16 one is indexed", async () => {
+test("a binary readme is skipped, UTF-16 text is indexed", async () => {
   const root = mkdtempSync(join(tmpdir(), "repo-index-bin-"));
   try {
     writeFileSync(join(root, "readme-banner.png"), Buffer.from("89504e470d0a1a0a0000000d49484452", "hex"));
     writeFileSync(join(root, "README.md"), Buffer.from("\ufeff# Title\r\nwritten by PowerShell", "utf16le"));
+    // What PowerShell 5.1 leaves when it appends with >> to a UTF-8 file.
+    writeFileSync(join(root, "notes.md"), Buffer.concat([Buffer.from("# Notes\n"), Buffer.from("added by PowerShell", "utf16le")]));
     const p = await createProject({ key: `ri-bin-${Date.now()}-${Math.random().toString(36).slice(2)}`, name: "RI Bin" });
     await db.update(projects).set({ repoPath: root }).where(eq(projects.id, p.id));
-    expect(await indexRepoDocs(p.id)).toEqual({ indexed: 1, skipped: 1, removed: 0 });
+    expect(await indexRepoDocs(p.id)).toEqual({ indexed: 2, skipped: 1, removed: 0 });
     const rows = await db.select({ ref: embeddings.sourceRef, content: embeddings.content }).from(embeddings)
       .where(and(eq(embeddings.sourceKind, "repo"), like(embeddings.sourceRef, `${p.id}:%`)));
-    expect(rows.map((r) => r.ref)).toEqual([`${p.id}:README.md`]);
-    expect(rows[0].content).toBe("# Title\nwritten by PowerShell");
+    expect(rows.sort((a, b) => (a.ref < b.ref ? -1 : 1))).toEqual([
+      { ref: `${p.id}:README.md`, content: "# Title\nwritten by PowerShell" },
+      { ref: `${p.id}:notes.md`, content: "# Notes\nadded by PowerShell" },
+    ]);
     expect(await getKnowledgeSource("repo", `${p.id}:README.md`)).toBe("# Title\r\nwritten by PowerShell");
   } finally {
     rmSync(root, { recursive: true, force: true });
@@ -311,19 +316,78 @@ test("a document that cannot be read keeps its old rows, and the reason is logge
   }
 });
 
-test("a repository folder that is not there is an error, and no rows are removed", async () => {
+test("a repository folder that is gone or cannot be read keeps its rows", async () => {
   const root = mkdtempSync(join(tmpdir(), "repo-index-gone-"));
+  const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
   try {
     writeFileSync(join(root, "a.md"), "# A\nalpha");
     const p = await createProject({ key: `ri-gone-${Date.now()}-${Math.random().toString(36).slice(2)}`, name: "RI Gone" });
     await db.update(projects).set({ repoPath: root }).where(eq(projects.id, p.id));
     expect((await indexRepoDocs(p.id)).indexed).toBe(1);
 
-    rmSync(root, { recursive: true, force: true });
-    await expect(indexRepoDocs(p.id)).rejects.toThrow("repoPath does not exist");
+    // The drive is unplugged after the walk.
+    const progress = (u: { phase?: string }) => { if (u.phase === "reading docs") rmSync(root, { recursive: true, force: true }); };
+    expect(await indexRepoDocs(p.id, { cancelled: false, progress })).toEqual({ indexed: 0, skipped: 0, removed: 0 });
+    expect(warn.mock.calls).toEqual([[expect.stringMatching(`^doc ${p.id}:a.md failed: ENOENT`)]]);
+
+    await expect(indexRepoDocs(p.id)).rejects.toThrow("repository folder cannot be read: ENOENT");
+    writeFileSync(root, "a file has taken the name");
+    await expect(indexRepoDocs(p.id)).rejects.toThrow("repository folder cannot be read: ENOTDIR");
     const rows = await db.select({ content: embeddings.content }).from(embeddings)
       .where(and(eq(embeddings.sourceKind, "repo"), eq(embeddings.sourceRef, `${p.id}:a.md`)));
     expect(rows).toEqual([{ content: "# A\nalpha" }]);
+  } finally {
+    warn.mockRestore();
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("a folder that cannot be listed keeps the rows below it, and only those", async () => {
+  const root = mkdtempSync(join(tmpdir(), "repo-index-list-"));
+  const real = fs.readdirSync;
+  const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+  try {
+    for (const f of ["a.md", "docs/b.md", "docs-old/c.md"]) {
+      mkdirSync(dirname(join(root, f)), { recursive: true });
+      writeFileSync(join(root, f), `# ${f}`);
+    }
+    const p = await createProject({ key: `ri-list-${Date.now()}-${Math.random().toString(36).slice(2)}`, name: "RI List" });
+    await db.update(projects).set({ repoPath: root }).where(eq(projects.id, p.id));
+    expect((await indexRepoDocs(p.id)).indexed).toBe(3);
+
+    rmSync(join(root, "a.md"));
+    rmSync(join(root, "docs-old/c.md"));
+    fs.readdirSync = ((dir: string, opts: any) => {
+      if (dir === join(root, "docs")) throw new Error("EPERM: operation not permitted, scandir 'docs'");
+      return real(dir, opts);
+    }) as any;
+    syncBuiltinESMExports();
+    expect(await indexRepoDocs(p.id)).toEqual({ indexed: 0, skipped: 0, removed: 2 });
+    const rows = await db.select({ ref: embeddings.sourceRef }).from(embeddings)
+      .where(and(eq(embeddings.sourceKind, "repo"), like(embeddings.sourceRef, `${p.id}:%`)));
+    expect(rows).toEqual([{ ref: `${p.id}:docs/b.md` }]);
+    expect(warn.mock.calls).toEqual([["repo index: EPERM: operation not permitted, scandir 'docs'"]]);
+  } finally {
+    fs.readdirSync = real;
+    syncBuiltinESMExports();
+    warn.mockRestore();
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("a link whose target is gone loses its rows", async () => {
+  const root = mkdtempSync(join(tmpdir(), "repo-index-link-"));
+  try {
+    writeFileSync(join(root, "a.md"), "# A\nalpha");
+    writeFileSync(join(root, "b.md"), "# B\nbravo");
+    const p = await createProject({ key: `ri-link-${Date.now()}-${Math.random().toString(36).slice(2)}`, name: "RI Link" });
+    await db.update(projects).set({ repoPath: root }).where(eq(projects.id, p.id));
+    expect((await indexRepoDocs(p.id)).indexed).toBe(2);
+
+    rmSync(join(root, "b.md"));
+    // A junction needs no special right on Windows; elsewhere the type is ignored.
+    symlinkSync(join(root, "missing"), join(root, "b.md"), "junction");
+    expect(await indexRepoDocs(p.id)).toEqual({ indexed: 1, skipped: 0, removed: 1 });
   } finally {
     rmSync(root, { recursive: true, force: true });
   }

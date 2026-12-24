@@ -214,7 +214,8 @@ export function toOpenAI(req: AnthropicRequest, model: string, opts?: { maxToken
 
   const maxTokens = clampMaxTokens(req.max_tokens, opts?.maxTokens);
   if (maxTokens !== undefined) body.max_tokens = maxTokens;
-  if (req.temperature !== undefined) body.temperature = req.temperature;
+  // Claude Code sends none. Model servers then take 0.8, which is for conversation: workers wrote wrong file names with it.
+  body.temperature = req.temperature ?? 0.2;
   if (req.top_p !== undefined) body.top_p = req.top_p;
   if (req.stop_sequences && req.stop_sequences.length > 0) body.stop = req.stop_sequences;
 

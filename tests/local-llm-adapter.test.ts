@@ -529,6 +529,12 @@ describe("local-llm adapter", () => {
       expect(findRepeat(span200 + "y".repeat(250) + span200)).toBe(false);
     });
 
+    it("a request without a temperature gets a low one, a given one stays", () => {
+      const req = { model: "m1", max_tokens: 10, messages: [{ role: "user" as const, content: "hi" }] };
+      expect(toOpenAI(req, "m1").temperature).toBe(0.2);
+      expect(toOpenAI({ ...req, temperature: 1 }, "m1").temperature).toBe(1);
+    });
+
     it("clampMaxTokens clamps to cap and toOpenAI without opts leaves max_tokens untouched", () => {
       expect(clampMaxTokens(32000, DEFAULT_MAX_TURN_TOKENS)).toBe(8192);
       expect(clampMaxTokens(512, DEFAULT_MAX_TURN_TOKENS)).toBe(512);

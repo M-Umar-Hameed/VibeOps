@@ -63,3 +63,17 @@ test("a failed vault write logs the database's reason, not the file's text", asy
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test("a UTF-16 vault file is indexed once, as readable text with its secrets masked", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "vault-"));
+  const file = join(dir, "doc.md");
+  const key = ["sk", "abcdefghij0123456789"].join("-");
+  writeFileSync(file, Buffer.from(`\ufeff# Caf\u00e9\r\nthe key \u662f${key}`, "utf16le"));
+  try {
+    expect(await indexVaultOnce(dir, emb)).toEqual({ indexed: 1, skipped: 0 });
+    expect((await rows(file)).map((r) => r.content)).toEqual(["# Caf\u00e9\nthe key \u662f[redacted]"]);
+    expect(await indexVaultOnce(dir, emb)).toEqual({ indexed: 0, skipped: 1 });
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});

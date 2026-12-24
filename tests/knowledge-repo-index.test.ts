@@ -4,7 +4,7 @@ import { mkdtempSync, mkdirSync, writeFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, relative, sep, dirname } from "node:path";
 import { createProject } from "../src/services/projects.js";
-import { indexRepoDocs, walkRepoDocs, parseGitignoreDirs } from "../src/services/knowledge.js";
+import { indexRepoDocs, walkRepoDocs, parseGitignoreDirs, getKnowledgeSource } from "../src/services/knowledge.js";
 import { FakeEmbedder } from "../src/knowledge/embedder.js";
 import { db } from "../src/db/client.js";
 import { projects, embeddings } from "../src/db/schema.js";
@@ -277,7 +277,8 @@ test("a binary readme is skipped, a UTF-16 one is indexed", async () => {
     const rows = await db.select({ ref: embeddings.sourceRef, content: embeddings.content }).from(embeddings)
       .where(and(eq(embeddings.sourceKind, "repo"), like(embeddings.sourceRef, `${p.id}:%`)));
     expect(rows.map((r) => r.ref)).toEqual([`${p.id}:README.md`]);
-    expect(rows[0].content).toContain("# Title\nwritten by PowerShell");
+    expect(rows[0].content).toBe("# Title\nwritten by PowerShell");
+    expect(await getKnowledgeSource("repo", `${p.id}:README.md`)).toBe("# Title\r\nwritten by PowerShell");
   } finally {
     rmSync(root, { recursive: true, force: true });
   }

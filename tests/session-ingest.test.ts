@@ -221,6 +221,27 @@ test("a document with zero bytes is indexed without them, and the next sync skip
   expect(embed.mock.calls).toEqual([[[clean]]]);
 });
 
+test("zero bytes between words become spaces, so a secret after one is still masked", async () => {
+  const { db } = await import("../src/db/client.js");
+  const { embeddings } = await import("../src/db/schema.js");
+  const { eq } = await import("drizzle-orm");
+  const uniq = randomUUID();
+  const key = ["sk", "abcdefghij0123456789"].join("-");
+  const password = ["DB_PASSWORD", "hunter2hunter2"].join("=");
+  // The form of /proc/self/environ and /proc/self/cmdline.
+  const text = `USER=root\0${password}\0HOME=/home/app\0-n\x001\0${key}\0${uniq}`;
+  const doc = { ref: `zero-list#${uniq}`, text, hash: `h-${uniq}` };
+  const src: SessionSource = { source: "zero", listSessionDocs: async () => [doc] };
+  const own = new FakeEmbedder(1024);
+  const embed = vi.spyOn(own, "embed");
+  const clean = `USER=root DB_PASSWORD=[redacted] HOME=/home/app -n1 [redacted] ${uniq}`;
+
+  expect(await ingestSessions([src], own, 30)).toEqual({ zero: { indexed: 1, skipped: 0, failed: 0 } });
+  expect(embed.mock.calls).toEqual([[[clean]]]);
+  const rows = await db.select({ content: embeddings.content }).from(embeddings).where(eq(embeddings.sourceRef, doc.ref));
+  expect(rows).toEqual([{ content: clean }]);
+});
+
 test("an appended text with a zero byte is indexed and its cursor is saved", async () => {
   const { db } = await import("../src/db/client.js");
   const { embeddings, sessionCursors } = await import("../src/db/schema.js");
@@ -231,7 +252,7 @@ test("an appended text with a zero byte is indexed and its cursor is saved", asy
 
   expect(await ingestSessions([src], emb, 30)).toEqual({ zero: { indexed: 1, skipped: 0, failed: 0 } });
   const rows = await db.select({ content: embeddings.content }).from(embeddings).where(eq(embeddings.sourceRef, doc.ref));
-  expect(rows).toEqual([{ content: `tool output ab ${uniq}` }]);
+  expect(rows).toEqual([{ content: `tool output a b ${uniq}` }]);
   const [cursor] = await db.select({ offset: sessionCursors.byteOffset }).from(sessionCursors).where(eq(sessionCursors.sourceRef, doc.ref));
   expect(cursor.offset).toBe(10);
 });

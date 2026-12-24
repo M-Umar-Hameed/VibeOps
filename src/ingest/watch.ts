@@ -10,6 +10,7 @@ import { sweepUnindexedNotes } from "../services/notes.js";
 import { sql } from "drizzle-orm";
 import { getEmbedder, type Embedder } from "../knowledge/embedder.js";
 import { convertPdf } from "./pdf.js";
+import { decodeText } from "./sessions/tail.js";
 import { getSetting } from "../services/settings.js";
 import { listProjects } from "../services/projects.js";
 import { defaultProjectVaultPath, resolveProjectVaultPath, vaultFolderProject, vaultProjectMap } from "./vault-path.js";
@@ -31,11 +32,11 @@ function walkDocs(dir: string): string[] {
 
 export async function reindexFile(absPath: string, embedder: Embedder, ref: string = absPath): Promise<boolean> {
   const isPdf = absPath.toLowerCase().endsWith(".pdf");
-  const hash = isPdf ? fileHashBytes(readFileSync(absPath)) : fileHash(readFileSync(absPath, "utf8"));
+  const hash = isPdf ? fileHashBytes(readFileSync(absPath)) : fileHash(decodeText(readFileSync(absPath)));
   const [existing] = await db.select({ h: embeddings.contentHash }).from(embeddings)
     .where(and(eq(embeddings.sourceKind, "vault"), eq(embeddings.sourceRef, ref), eq(embeddings.chunkIndex, 0))).limit(1);
   if (existing && existing.h === hash) return false;
-  const text = isPdf ? await pdfConverter(absPath) : readFileSync(absPath, "utf8");
+  const text = isPdf ? await pdfConverter(absPath) : decodeText(readFileSync(absPath));
   // Legacy global refs (ref === absPath) take their project from the folder map; project-vault
   // refs keep their uuid scope. ponytail: root is the configured vault path, so a startWatcher(customPath)
   // override that differs from it gets no folder mapping; one map read + project lookup per file.

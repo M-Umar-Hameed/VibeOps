@@ -16,6 +16,7 @@ import { redactSecrets } from "../forge/redact.js";
 import { logKnowledgeQuery } from "./usage.js";
 import { bump } from "../services/metrics.js";
 import { noteIndexText } from "./note-index-text.js";
+import { decodeText } from "../ingest/sessions/tail.js";
 
 // vault sourceRef is either a legacy absolute path (global vault) or
 // "<projectId>:<relPosix>" for a project vault; map the latter back to disk.
@@ -91,10 +92,11 @@ function vecLiteral(v: number[]): string {
   return `[${v.join(",")}]`;
 }
 
-// Postgres text cannot hold a zero byte, and UTF-16 text read as UTF-8 has one next to every
-// ASCII letter. Removed before chunking, so that redactSecrets sees whole words.
-// ponytail: other letters of UTF-16 text stay garbled; decode the file in tail.ts if they matter.
-const noZeroBytes = (text: string) => text.replaceAll("\0", "");
+// Postgres text cannot hold a zero byte. With one character between two of them it is UTF-16 read as
+// UTF-8, and they go. Any other separates words (environ, find -print0) and becomes a space, because
+// redactSecrets needs the word boundary. Before chunking, so that it sees whole words.
+// ponytail: UTF-16 without a byte order mark keeps a key unmasked that directly follows a Chinese character.
+const noZeroBytes = (text: string) => text.replace(/\0(?=[^\0]\0)/g, "").replaceAll("\0", " ");
 
 export async function prepareSourceDoc(
   kind: "vault" | "note" | "session" | "repo" | "chat",
@@ -485,7 +487,7 @@ export async function indexRepoDocs(
         skipped++;
         continue;
       }
-      items.push({ ref, text: buf.toString("utf-8") });
+      items.push({ ref, text: decodeText(buf) });
     } catch (e) {
       results.push({ ref, ok: false, error: errorReason(e) });
     } finally {
@@ -784,7 +786,7 @@ export async function getKnowledgeSource(kind: string, ref: string): Promise<str
       .where(and(eq(embeddings.sourceKind, "vault"), eq(embeddings.sourceRef, ref))).limit(1);
     if (!indexed) return `Error: ${ref} is not an indexed vault source.`;
     try {
-      return await readFile(await resolveVaultRefPath(ref), "utf-8");
+      return decodeText(await readFile(await resolveVaultRefPath(ref)));
     } catch (e) {
       return `Error: Could not read vault file ${ref}.`;
     }
@@ -821,7 +823,7 @@ export async function getKnowledgeSource(kind: string, ref: string): Promise<str
     // Symlinks/junctions: compare canonical paths (repoPath itself may be a junction).
     if (!inside(realRoot, realFile)) return `Error: ${ref} resolves outside the project repo.`;
     try {
-      return await readFile(realFile, "utf-8");
+      return decodeText(await readFile(realFile));
     } catch {
       return chunks;
     }

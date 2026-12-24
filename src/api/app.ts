@@ -85,10 +85,13 @@ async function jsonBody(c: Context): Promise<unknown> {
   }
 }
 
-// CORS: opt-in exact-origin allowlist from the `cors.origins` setting
-// (comma-separated). Empty/unset => no Access-Control-Allow-Origin is emitted,
-// so a fresh install behaves exactly as before and any non-allowlisted origin
-// is refused by the browser. Exact match only; never `*`, never blind Origin
+// The desktop window on Windows, macOS and Linux. Its event stream is a request of the page, so without this every new
+// installation said "Cannot reach the VibeOps server" and never showed the first-run wizard.
+const WINDOW_ORIGINS = ["http://tauri.localhost", "https://tauri.localhost", "tauri://localhost"];
+
+// CORS for every other page: opt-in exact-origin allowlist from the `cors.origins`
+// setting (comma-separated). Empty/unset => no Access-Control-Allow-Origin is
+// emitted and any non-allowlisted origin is refused by the browser. Exact match only; never `*`, never blind Origin
 // reflection. Registered before `auth` so the credential-less OPTIONS preflight
 // is answered here (204) instead of being 401'd by auth.
 // Cached (settings-cache.ts, 10s TTL) and invalidated on setSetting/setOverride;
@@ -96,6 +99,7 @@ async function jsonBody(c: Context): Promise<unknown> {
 app.use("*", cors({
   origin: async (origin) => {
     if (!origin) return null;
+    if (WINDOW_ORIGINS.includes(origin)) return origin;
     const raw = await getCorsOrigins();
     if (!raw) return null;
     const allowed = raw.split(",").map((o) => o.trim()).filter(Boolean);

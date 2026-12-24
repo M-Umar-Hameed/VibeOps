@@ -65,3 +65,15 @@ test("CORS non-allowlisted origin refused while allowlist is non-empty", { timeo
     expect(res.headers.get("access-control-allow-origin")).toBeNull();
   });
 });
+
+test("the desktop window may read the server without any setting", async () => {
+  await clearSetting("cors.origins");
+  for (const origin of ["http://tauri.localhost", "https://tauri.localhost", "tauri://localhost"]) {
+    const res = await app.request("/events", { headers: { Origin: origin } });
+    expect(res.headers.get("access-control-allow-origin")).toBe(origin);
+  }
+  for (const origin of ["http://tauri.localhost.evil.example", "http://localhost", "null"]) {
+    const res = await app.request("/events", { headers: { Origin: origin } });
+    expect(res.headers.get("access-control-allow-origin")).toBeNull();
+  }
+});

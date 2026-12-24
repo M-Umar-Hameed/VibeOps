@@ -4,6 +4,8 @@ export type SystemStatus = {
   db: string;
   embedder: string;
   partsLeft: number;
+  search?: "ready" | "loading" | "failed";
+  searchError?: string;
   watcher: { status: string; indexed: number };
   activeRuns: number;
   uptimeMs: number;

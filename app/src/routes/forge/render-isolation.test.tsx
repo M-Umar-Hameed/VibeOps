@@ -162,3 +162,11 @@ test("TicketListPane badge keeps the old text when activeRun.agent is absent", (
   expect(screen.getByText("work running")).toBeInTheDocument();
   expect(screen.queryByText(/ - /)).toBeNull();
 });
+
+test("TicketListPane shows a load error and does not call the groups empty", () => {
+  const tickets: Ticket[] = [{ id: "t1", title: "Old row", status: "open", version: 1, body: null }];
+  render(wrap(<TicketListPane {...listProps} tickets={tickets} ticketsError="server is down" />));
+  expect(screen.getByRole("alert")).toHaveTextContent("server is down");
+  expect(screen.queryByText("None")).toBeNull();
+  expect(screen.getByText("Old row")).toBeInTheDocument();
+});

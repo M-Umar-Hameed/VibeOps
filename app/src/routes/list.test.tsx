@@ -81,19 +81,10 @@ test("renders tickets and handles project switching & creation", async () => {
   fireEvent.change(nameInput, { target: { value: "New Proj" } });
   fireEvent.change(pathInput, { target: { value: "/tmp/new" } });
   
-  apiFetch.mockResolvedValue({ isGit: true });
-  
   fireEvent.click(screen.getByRole("button", { name: "Add" }));
   
   await waitFor(() => {
-    expect(projects.create).toHaveBeenCalledWith({ key: "new-proj", name: "New Proj" });
-  });
-  
-  await waitFor(() => {
-    expect(apiFetch).toHaveBeenCalledWith("/projects/p2", {
-      method: "PATCH",
-      body: { repoPath: "/tmp/new" }
-    });
+    expect(projects.create).toHaveBeenCalledWith({ name: "New Proj", key: undefined, repoPath: "/tmp/new" });
   });
   
   await waitFor(() => {
@@ -279,4 +270,33 @@ test("a click on a stop of the board track filters the table, a second click cle
   fireEvent.click(screen.getByRole("button", { name: /^Promote/ }));
   expect(screen.getByText("Is open")).toBeInTheDocument();
   expect(screen.queryByText("Closed now")).toBeNull();
+});
+
+test.each([
+  [{ search: "loading" }, "fake-embedder, loading", "bg-outline-variant", null],
+  [{ search: "failed", searchError: "no disk space" }, "fake-embedder, not available", "bg-red-500", "no disk space"],
+  [{}, "fake-embedder", "bg-green-500", null],
+])("the Embedder row with %j", async (extra, value, dot, title) => {
+  apiFetch.mockImplementation((path: string) => Promise.resolve(path === "/system/status"
+    ? { db: "ok", embedder: "fake-embedder", watcher: { status: "running", indexed: 1 }, activeRuns: 0, ...extra }
+    : undefined));
+  render(<TestHarness />);
+  const cell = await screen.findByText(value);
+  expect(cell.parentElement!.querySelector(".rounded-full")).toHaveClass(dot);
+  expect(cell.getAttribute("title")).toBe(title);
+});
+
+test("a failed load is not shown as an empty board", async () => {
+  vi.mocked(tickets.list).mockRejectedValue(new Error("down"));
+  render(<TestHarness queryClient={new QueryClient({ defaultOptions: { queries: { retry: false } } })} />);
+  expect(await screen.findByText("Failed to load tickets")).toBeInTheDocument();
+  expect(screen.queryByText("No tickets yet")).toBeNull();
+  expect(screen.queryByText("No tickets match")).toBeNull();
+});
+
+test("a loading board does not say it is empty", async () => {
+  vi.mocked(tickets.list).mockReturnValue(new Promise(() => {}) as any);
+  render(<TestHarness />);
+  expect(await screen.findByText("Loading tickets")).toBeInTheDocument();
+  expect(screen.queryByText("No tickets yet")).toBeNull();
 });

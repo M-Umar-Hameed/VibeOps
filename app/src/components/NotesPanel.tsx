@@ -1,5 +1,6 @@
 import { statusLabel } from "../lib/status.js";
 import { BTN } from "../lib/ui.js";
+import { ConfirmButton } from "./ConfirmButton.js";
 import { useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { notes } from "../api/notes.js";
@@ -72,7 +73,7 @@ export function NotesPanel() {
 
   function deleteNote() {
     if (!current) { setActionError("note no longer exists"); return; }
-    if (window.confirm("Delete this note?")) remove.mutate();
+    remove.mutate();
   }
 
   return (
@@ -82,6 +83,7 @@ export function NotesPanel() {
       </div>
 
       <div className="divide-y divide-white/5">
+        {listQ.isError && <div className="text-error text-xs">Failed to load notes</div>}
         {listQ.isLoading && <div className="font-code-sm text-on-surface-variant/70 text-xs ">Loading notes</div>}
         {listQ.data?.length === 0 && <div className="font-code-sm text-on-surface-variant/50 text-xs ">No notes yet</div>}
         {listQ.data?.map((n) => (
@@ -112,13 +114,10 @@ export function NotesPanel() {
                   aria-label="Note text" value={draftBody}
                   onChange={(e) => setDraftBody(e.target.value)}
                 />
-                <div className="flex gap-2 justify-end">
-                  <button
-                    className={`${BTN} text-error`}
-                    onClick={deleteNote}
-                  >
+                <div className="flex flex-wrap gap-2 justify-end">
+                  <ConfirmButton question="Delete this note?" confirmLabel="Delete note" onConfirm={deleteNote} className={`${BTN} text-error`}>
                     Delete
-                  </button>
+                  </ConfirmButton>
                   <button
                     className={BTN}
                     disabled={!draftBody.trim() || save.isPending}

@@ -1,5 +1,5 @@
 import { expect, test, vi } from "vitest";
-import { render, screen, within } from "@testing-library/react";
+import { render, screen, within, fireEvent, waitFor } from "@testing-library/react";
 
 vi.mock("../../lib/api.js", () => ({ 
   api: { get: vi.fn(async () => ({})), post: vi.fn(async () => ({})), patch: vi.fn(async () => ({})) } 
@@ -24,6 +24,8 @@ vi.mock("@tanstack/react-router", () => ({
 }));
 
 import { Sidebar } from "./Sidebar.js";
+import { api } from "../../lib/api.js";
+import { projects } from "../../api/projects.js";
 
 test("Knowledge is visible in the menu without opening a group", () => {
   render(<Sidebar />);
@@ -44,4 +46,42 @@ test("Knowledge is visible in the menu without opening a group", () => {
   expect(screen.queryByText("Library")).not.toBeInTheDocument();
   expect(screen.queryByText("New Work Order")).not.toBeInTheDocument();
   expect(screen.queryByText("Terminal Access")).not.toBeInTheDocument();
+});
+
+test("Restart server asks first", async () => {
+  const realConfirm = window.confirm;
+  window.confirm = (() => Promise.resolve(false)) as any;
+  render(<Sidebar />);
+  fireEvent.click(screen.getByRole("button", { name: /Restart server/ }));
+  expect(screen.getByRole("group", { name: "Restart the server? Running Forge runs are interrupted." })).toBeInTheDocument();
+  expect(api.post).not.toHaveBeenCalled();
+  fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+  expect(api.post).not.toHaveBeenCalled();
+  fireEvent.click(screen.getByRole("button", { name: /Restart server/ }));
+  fireEvent.click(screen.getByRole("button", { name: "Restart" }));
+  expect(api.post).toHaveBeenCalledWith("/system/shutdown", { restart: true });
+  window.confirm = realConfirm;
+});
+
+test("Add project makes one call and needs no key", async () => {
+  vi.mocked(projects.create).mockResolvedValue({ id: "p9", isGit: true } as any);
+  render(<Sidebar />);
+  fireEvent.click(screen.getByRole("button", { name: /Add project/ }));
+  expect(screen.getByPlaceholderText("Project key (optional)")).not.toBeRequired();
+  fireEvent.change(screen.getByPlaceholderText("Project name"), { target: { value: "New Proj" } });
+  fireEvent.change(screen.getByPlaceholderText("Folder"), { target: { value: "/tmp/new" } });
+  fireEvent.change(screen.getByPlaceholderText("Project key (optional)"), { target: { value: "" } });
+  fireEvent.click(screen.getByRole("button", { name: "Add" }));
+  await waitFor(() => expect(projects.create).toHaveBeenCalledWith({ name: "New Proj", key: undefined, repoPath: "/tmp/new" }));
+  expect(api.patch).not.toHaveBeenCalled();
+});
+
+test("Add project offers git init when the folder is not a repository", async () => {
+  vi.mocked(projects.create).mockResolvedValue({ id: "p9", isGit: false } as any);
+  render(<Sidebar />);
+  fireEvent.click(screen.getByRole("button", { name: /Add project/ }));
+  fireEvent.change(screen.getByPlaceholderText("Project name"), { target: { value: "Plain" } });
+  fireEvent.change(screen.getByPlaceholderText("Folder"), { target: { value: "/tmp/plain" } });
+  fireEvent.click(screen.getByRole("button", { name: "Add" }));
+  expect(await screen.findByRole("button", { name: "Initialize git" })).toBeInTheDocument();
 });

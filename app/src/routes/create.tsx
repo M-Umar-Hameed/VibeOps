@@ -1,6 +1,6 @@
 import { BTN, BTN_MAIN, FIELD } from "../lib/ui.js";
 import { statusLabel } from "../lib/status.js";
-import { useState, useEffect, useRef } from "react";
+import { useState, useEffect, useLayoutEffect, useRef } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useNavigate } from "@tanstack/react-router";
 import { projects } from "../api/projects.js";
@@ -102,7 +102,6 @@ export function CreateScreen() {
                   <option className="bg-surface" value="low">Low</option>
                   <option className="bg-surface" value="normal">Normal priority</option>
                   <option className="bg-surface" value="high">High</option>
-                  <option className="bg-surface" value="critical">Critical</option>
                 </select>
               </>
             }
@@ -809,8 +808,16 @@ function PersonaCard({ name, text, onExpand }: { name: string; text?: string; on
 }
 
 function ReadingOverlay({ title, text, onClose }: { title: string; text: string; onClose: () => void }) {
+  const ref = useRef<HTMLDialogElement>(null);
+  // close() before the element goes gives the focus back.
+  useLayoutEffect(() => {
+    const d = ref.current!;
+    d.showModal();
+    return () => d.close();
+  }, []);
   return (
-    <div role="dialog" aria-modal="true" aria-label={title} className="fixed inset-0 z-50 bg-background/95 overflow-y-auto">
+    <dialog ref={ref} aria-label={title} onCancel={(e) => { e.preventDefault(); onClose(); }}
+      className="fixed inset-0 z-50 m-0 h-full w-full max-h-none max-w-none bg-background/95 text-on-surface overflow-y-auto backdrop:bg-transparent">
       <div className="max-w-[72ch] mx-auto p-8 space-y-4">
         <div className="flex items-center justify-between">
           <div className=" text-sm text-on-surface-variant">{title}</div>
@@ -825,7 +832,7 @@ function ReadingOverlay({ title, text, onClose }: { title: string; text: string;
         </div>
         <Markdown text={text} className="text-base text-on-surface space-y-3 leading-relaxed text-left" />
       </div>
-    </div>
+    </dialog>
   );
 }
 

@@ -85,3 +85,9 @@ test("quick composer supports image paste and attachment markdown lands in body"
   expect(callArgs.body).toContain(ABS);
   expect(callArgs.title).toBe("With Image");
 });
+
+test("quick create offers only the priorities the server takes", async () => {
+  await openQuick();
+  const select = screen.getByLabelText("Priority") as HTMLSelectElement;
+  expect(Array.from(select.options).map((o) => o.value)).toEqual(["low", "normal", "high"]);
+});

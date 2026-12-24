@@ -16,11 +16,11 @@ VibeOps needs no AI provider API key; a key is optional in Settings. You install
 | codex | `npm install -g @openai/codex` | `codex login` |
 | kimi | `pip install kimi-cli` (or `uv tool install kimi-cli`) | run `kimi` once; the setup wizard stores your Moonshot key locally |
 
-Once logged in, open **Settings > AI Models**. The agent doctor card has a **Run checks** button. Click it to confirm each connection. The **Accounts** card lists your signed-in accounts, and **Add account** adds one. See [docs/AGENT_CLIS.md](AGENT_CLIS.md) for detailed relay wiring instructions.
+Once logged in, open **Settings > AI models**. The **Agent logins** card has a **Run checks** button. Click it to confirm each connection. The **Accounts** card lists your signed-in accounts, and **Add account** adds one. See [docs/AGENT_CLIS.md](AGENT_CLIS.md) for detailed relay wiring instructions.
 
-Optional: **Settings > AI Models** also has provider API-key fields under *Optional provider API keys*. These are a fallback that VibeOps passes through to a CLI that is not signed in above. The normal path needs none of them, and they can stay empty. The Voyage key is the one key VibeOps itself uses, for embeddings. It is optional. Without it, everything is embedded on this computer by the local model voyage-4-nano. It is downloaded once (about 243 MB), runs in its own process with low priority and uses about 700 MB of memory while it works. With a key saved in the **Embeddings (used by VibeOps)** section, the text of notes, documents, indexed sessions and chats is sent to Voyage for better vectors. Search questions never leave this computer. When Voyage fails, the local model does the work.
+Optional: **Settings > AI models** also has provider API-key fields under *Optional provider API keys*. These are a fallback that VibeOps passes through to a CLI that is not signed in above. The normal path needs none of them, and they can stay empty. The Voyage key is the one key VibeOps itself uses, for embeddings. It is optional. Without it, everything is embedded on this computer by the local model voyage-4-nano. It is downloaded once (about 243 MB), runs in its own process with low priority and uses about 700 MB of memory while it works. With a key saved in the **Embeddings (used by VibeOps)** section, the text of notes, documents, indexed sessions and chats is sent to Voyage for better vectors. Search questions never leave this computer. When Voyage fails, the local model does the work.
 
-After an update from an older version, old parts of the search index are converted in the background, with a key through Voyage. The **System Status** card shows how many parts are left. Until then only exact words find notes and documents of that time, and nothing finds old session text.
+After an update from an older version, old parts of the search index are converted in the background, with a key through Voyage. The **System status** list on the **Board** shows how many parts are left. Until then only exact words find notes and documents of that time, and nothing finds old session text.
 
 ## Your first ticket
 1. Click **New ticket** in the sidebar, then choose **Quick create**. The Forge screen has the same composer.
@@ -28,7 +28,7 @@ After an update from an older version, old parts of the search index are convert
 3. To attach an image, click **Attach**.
 4. Click **Run it** to start the pipeline. Click **Save as draft** to keep the ticket without starting it.
 
-The pipeline runs plan, work and review. When the run settles, open the Forge screen and review the proposed diff. **Promote** merges it, and it unlocks after a passing review. If the base branch moved since the review, promote first merges it into the sandbox and runs the project checks there. Failed checks leave your branch untouched, and the ticket stays in review with the check output as a comment. If the review rejected the run, click **Continue** to rework the same sandbox against the review findings. To send feedback without a rework, type it in the comment box and click **Request changes**. That posts your text as a `CHANGE REQUEST:` comment and moves a review ticket back to planned.
+The pipeline runs plan, work and review. When the run settles, open the Forge screen, select the ticket and click **View diff** to review the proposed changes. **Promote** merges it, and it unlocks after a passing review. If the base branch moved since the review, promote first merges it into the sandbox and runs the project checks there. Failed checks leave your branch untouched, and the ticket stays in review with the check output as a comment. If the review rejected the run, click **Continue** to rework the same sandbox against the review findings. To send feedback without a rework, type it in the comment box and click **Request changes**. That posts your text as a `CHANGE REQUEST:` comment and moves a review ticket back to planned.
 
 For a full walkthrough, see [docs/QUICKSTART.md](QUICKSTART.md). For API details such as run events and listing parameters, see [docs/DEVELOPER.md](DEVELOPER.md).
 
@@ -51,18 +51,18 @@ Right-click a session in the council list to stop it, resume it, retry it or dis
 
 ## Knowledge
 Click **Knowledge** in the sidebar. It has three tabs: **Search**, **Sessions** and **Index**.
-- **Search** runs a search over your indexed knowledge. It matches by meaning and also by exact words, so a name in code such as `checkTimeoutMs` is found in documents and notes (not in session transcripts). A result found by its words shows **exact words** in place of the match percentage. Type a query and click **Search**. If a search returns nothing, **Write a note** opens the note editor.
+- **Search** runs a search over your indexed knowledge. It matches by meaning and also by exact words, so a name in code such as `checkTimeoutMs` is found in documents and notes (not in session transcripts). A result found by its words shows **exact words** in place of the match percentage. Type a query and click **Search**. **Write a note** at the top of the page opens the note editor.
 - **Sessions** lists indexed agent sessions. Click **Sync sessions** to index new ones.
 - **Index** lists the indexed sources of the active project, with global notes and the shared vault, and you can filter them by text or kind. The list holds the newest 5000. Open one to read it and to see similar documents. Below the list, counts for all projects show what is indexed per kind, who searches, and how many searches found nothing.
-- The note editor, titled **Save Knowledge Node**, saves a note to the index. Pick a scope: **Global Space**, **Project Local** or **Ticket Context**.
+- The note editor, titled **Write a note**, saves a note to the index. Pick a **Scope**: **Global**, **Project** or **Ticket**, and click **Save note**.
 
 To index a project's repo docs, right-click the project in the sidebar and choose **Index docs**.
 
 ## Projects & workspaces
-VibeOps organizes work into projects. Click **Add project** in the sidebar to create a new one, or **Import from folder...** to batch-import existing directories. A local git repository badge appears in the Sidebar for projects bound to a repository. For an empty project, click **Initialize git** to create a new repository.
+VibeOps organizes work into projects. Click **Add project** in the sidebar to create a new one (the project key is optional), or **Import from folder...** to batch-import existing directories. The sidebar shows the folder name next to a project that has a folder. When you add a project whose folder is not a git repository, **Initialize git** creates one.
 
 ## Connect GitHub issues
-In the **Integrations** tab of **Settings**, open the active project. Enter a **Personal Access Token**, and set **Repository (e.g. owner/repo)** to the `owner/repo` format. Click **Sync now** to pull issues into your VibeOps queue.
+The token is shared by all projects. Select **All projects** in the sidebar, open **Settings > Integrations**, enter a **Personal access token** in the **GitHub** card and click **Connect GitHub**. Then select your project, set **Repository (e.g. owner/repo)** in the `owner/repo` format and click **Save**, which also syncs. **Sync now** pulls the issues into your VibeOps queue again later.
 
 The sync also pushes. It creates GitHub issues for tickets that have no link yet. When you close a linked ticket here, the next **Sync now** closes its GitHub issue.
 
@@ -74,11 +74,11 @@ Each project has its own vault, so knowledge stays separate per repo. Drop markd
 The original shared vault at `~/.vibeops/vault` still works and is indexed as a legacy shared source visible to every project. New content should go to per-project vaults. To limit a top-level folder of that shared vault to one project, set `obsidian.vault_projects` to a JSON map from folder to project key: `PATCH /settings/obsidian.vault_projects` with the body `{"value":"{\"Handbook\":\"vibeops\"}"}`. Files of a mapped folder are found only in that project and in a search without a project. Other folders stay visible everywhere. Saving the map moves the indexed files at once, without new embeddings, and answers with the number of moved files. A project key that does not exist is ignored. Search uses the local embedder unless a Voyage key is set. If Voyage fails, search falls back to the local embedder for a cooldown, so knowledge search keeps working without a key.
 
 ## Troubleshooting
-- **Too Many Requests (429):** The same key failed 20 times within one minute, so the server blocks it for up to a minute. If the key is stale, restart the app to reload its key.
-- **Red dot in Agent Doctor:** The CLI is either not installed or not authenticated. Run the vendor login command again, then click **Run checks**.
-- **Lane is paused:** When the last two runs of a lane failed less than an hour ago with the same planner or worker error, a new run on that lane is refused. Choose another lane or fix the cause; the pause ends one hour after the last failure, and an admin can start with `force` through the API.
+- **Too Many Requests (429):** The same key failed 20 times within one minute, so the server blocks it for up to a minute. A key stored in the app wins over `credentials.json`, so a restart does not replace a stale one: open **Settings > Local node**, enter the current key or click **Find the local server**, and click **Save**.
+- **Red dot under Agent logins:** The CLI is either not installed or not authenticated. Run the vendor login command again, then click **Run checks**.
+- **Lane is paused:** When the last two runs of a lane failed less than an hour ago with the same planner or worker error, a new run on that lane is refused. Choose another lane or fix the cause; the pause ends one hour after the last failure, and **Run anyway (force)** in the Forge starts it all the same.
 - **Empty diff on forge run:** This is often caused by missing agent permission flags (e.g., missing `--sandbox` or dangerously flags).
-- **Where usage is shown:** Open **Usage** in the sidebar, or scroll to the usage section at the bottom of **Settings > AI Models**. It reads token usage from local session logs for all projects.
+- **Where usage is shown:** Open **Usage** in the sidebar, or the **Token usage** tab under **Settings > AI models**. It reads token usage from local session logs for all projects.
 - **Slow answers:** Keep the data folder on an SSD. One search reads several hundred small blocks of the search index, and indexing one text chunk reads about 1,800. On a hard disk this can block the server for minutes when Windows has not cached the files.
 - **Desktop server log:** The desktop app writes the embedded server's output (startup, recovery reports, crashes, database aborts) and one line per server start and exit to `~/.vibeops/logs/sidecar.log` (under `$VIBEOPS_HOME` if set). When it passes 10 MB it is moved to `sidecar.log.1` at the next start of the server; attach both files when reporting a database failure.
 - **Server stopped:** The desktop app starts a server that ended by itself again. After the fourth end within ten minutes it stops trying and shows a message: quit VibeOps in the tray and start it again, and check `sidecar.log`.

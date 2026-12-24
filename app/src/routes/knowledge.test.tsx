@@ -85,22 +85,22 @@ test("a stale version conflict keeps the draft and refetches the note", async ()
 
 test("delete asks for confirmation then removes the note", async () => {
   notesList.mockResolvedValue([note]);
-  vi.spyOn(window, "confirm").mockReturnValue(true);
   render(wrap(<KnowledgeScreen />));
   await waitFor(() => screen.getByText("First line"));
   fireEvent.click(screen.getByText("First line"));
   fireEvent.click(await screen.findByText("Delete"));
+  fireEvent.click(screen.getByRole("button", { name: "Delete note" }));
   await waitFor(() => expect(notesRemove).toHaveBeenCalledWith("n1", 1));
 });
 
 test("a failing delete shows the error message inline", async () => {
   notesList.mockResolvedValue([note]);
   notesRemove.mockRejectedValueOnce(new Error("network unreachable"));
-  vi.spyOn(window, "confirm").mockReturnValue(true);
   render(wrap(<KnowledgeScreen />));
   await waitFor(() => screen.getByText("First line"));
   fireEvent.click(screen.getByText("First line"));
   fireEvent.click(await screen.findByText("Delete"));
+  fireEvent.click(screen.getByRole("button", { name: "Delete note" }));
   await waitFor(() => expect(screen.getByText("network unreachable")).toBeInTheDocument());
 });
 
@@ -788,9 +788,9 @@ test.each([
     fireEvent.click(screen.getByText("Save"));
   }],
   ["deleting a note", async () => {
-    vi.spyOn(window, "confirm").mockReturnValue(true);
     fireEvent.click(await screen.findByText("First line"));
     fireEvent.click(screen.getByText("Delete"));
+    fireEvent.click(screen.getByRole("button", { name: "Delete note" }));
   }],
 ] as const)("%s refetches the source list", async (_name, act) => {
   notesList.mockResolvedValue([note]);
@@ -837,4 +837,56 @@ test.each([
   ["aaaaaaaa-1111-4222-8333-444455556666", "aaaaaaaa"],
 ])("the name of session %s ends with %s", (ref, id) => {
   expect(sourceName("session", ref, null, "2026-12-01T10:00:00Z").endsWith(`, ${id}`)).toBe(true);
+});
+
+test("Write a note takes the focus, closes on Esc and gives it back", async () => {
+  render(wrap(<KnowledgeScreen />));
+  const opener = screen.getByRole("button", { name: "Write a note" });
+  opener.focus();
+  fireEvent.click(opener);
+  await waitFor(() => expect(document.activeElement).toBe(screen.getByPlaceholderText("Markdown")));
+  fireEvent.keyDown(document.activeElement!, { key: "Escape" });
+  expect(opener).toHaveAttribute("aria-expanded", "false");
+  expect(opener).toHaveFocus();
+});
+
+test("the source panel closes on Esc and gives the focus back", async () => {
+  mockSources([source({ kind: "vault", ref: "a.md" })]);
+  render(wrap(<KnowledgeScreen />));
+  openIndex();
+  const opener = await screen.findByRole("button", { name: "a.md" });
+  opener.focus();
+  fireEvent.click(opener);
+  const heading = await screen.findByRole("heading", { name: "a.md" });
+  expect(heading).toHaveAttribute("data-autofocus");
+  fireEvent.keyDown(heading, { key: "Escape" });
+  await waitFor(() => expect(screen.queryByRole("heading", { name: "a.md" })).toBeNull());
+  expect(opener).toHaveFocus();
+});
+
+test("a chat with a title is named by it, in the list and in the panel", async () => {
+  mockSources([source({ kind: "chat", ref: "11112222-3333-4444-8555-666677778888", title: "Backup plan" })],
+    [{ kind: "chat", ref: "99990000-3333-4444-8555-666677778888", title: null, score: 0.8, indexedAt: "2026-12-01T10:00:00Z" }]);
+  render(wrap(<KnowledgeScreen />));
+  openIndex();
+  fireEvent.click(await screen.findByRole("button", { name: "Backup plan" }));
+  expect(await screen.findByRole("heading", { name: "Backup plan" })).toBeInTheDocument();
+  const near = await screen.findByRole("button", { name: /99990000/ });
+  const name = sourceName("chat", "99990000-3333-4444-8555-666677778888", null, "2026-12-01T10:00:00Z");
+  fireEvent.click(near);
+  expect(await screen.findByRole("heading", { name })).toBeInTheDocument();
+});
+
+test.each([
+  [{ search: "loading" }, "The search model is not ready yet, so only exact words are found. The first start downloads it (243 MB)."],
+  [{ search: "failed", searchError: "no disk space" }, "The search model could not be loaded, so only exact words are found: no disk space"],
+  [{}, 'No results for "zzz" in this project. Add markdown or PDF files to the project vault, or write a note, then search again.'],
+])("an empty result with the status %j", async (status, text) => {
+  knowledgeSearch.mockResolvedValue([]);
+  apiFetch.mockImplementation(async (url: string) => (url === "/system/status" ? status : []));
+  render(wrap(<KnowledgeScreen />));
+  expect(apiFetch.mock.calls.some((c) => c[0] === "/system/status")).toBe(false);
+  fireEvent.change(screen.getByPlaceholderText(/Search knowledge/i), { target: { value: "zzz" } });
+  fireEvent.click(screen.getByRole("button", { name: "Run search" }));
+  expect(await screen.findByText(text)).toBeInTheDocument();
 });

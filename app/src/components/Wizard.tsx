@@ -1,5 +1,5 @@
 import { BTN, BTN_MAIN, FIELD } from "../lib/ui.js";
-import { useState, useEffect } from "react";
+import { useState, useEffect, useRef } from "react";
 import { useNavigate } from "@tanstack/react-router";
 import { useQuery } from "@tanstack/react-query";
 import { api } from "../lib/api.js";
@@ -18,6 +18,7 @@ export function Wizard({ onComplete }: { onComplete: () => void }) {
 
   const [name, setName] = useState("");
   const [path, setPath] = useState("");
+  const [projectId, setProjectId] = useState("");
   const [createErr, setCreateErr] = useState("");
   const [isSubmitting, setIsSubmitting] = useState(false);
 
@@ -28,15 +29,20 @@ export function Wizard({ onComplete }: { onComplete: () => void }) {
   const [body, setBody] = useState("Add a simple hello world endpoint.");
   const [ticketErr, setTicketErr] = useState("");
 
+  const dialogRef = useRef<HTMLDialogElement>(null);
+  const agents = ((docQ.data as DoctorStatus[]) || []).filter((s) => s.probe.ok);
+  const noAgent = step === 2 && !docQ.isLoading && agents.length === 0;
+
   useEffect(() => { dialogAvailable().then(setCanBrowse); }, []);
+  useEffect(() => { if (!dialogRef.current?.open) dialogRef.current?.showModal(); }, []);
 
   const handleCreateProject = async (e: React.FormEvent) => {
     e.preventDefault();
     setCreateErr("");
     setIsSubmitting(true);
     try {
-      const p = await projects.create({ name, key: name.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "") });
-      if (path) await api.patch(`/projects/${p.id}`, { repoPath: path });
+      const p = await projects.create({ name, repoPath: path || undefined });
+      setProjectId(p.id);
       await refreshProjects();
       setActiveProject(p.id);
       setStep(2);
@@ -65,9 +71,7 @@ export function Wizard({ onComplete }: { onComplete: () => void }) {
     setTicketErr("");
     setIsSubmitting(true);
     try {
-      const projs = await projects.list();
-      const project = projs[0];
-      await tickets.create({ projectId: project.id, title, body, priority: "high" });
+      await tickets.create({ projectId, title, body, priority: "high" });
       onComplete();
       navigate({ to: "/forge" });
     } catch (err: any) {
@@ -78,9 +82,11 @@ export function Wizard({ onComplete }: { onComplete: () => void }) {
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/80">
-      <div className="card p-8 max-w-lg w-full flex flex-col gap-6">
-        <h2 className="text-[20px] font-semibold text-on-surface">Welcome to VibeOps</h2>
+    // Preventing keydown too: the browser closes on a second Esc even when cancel was prevented.
+    <dialog ref={dialogRef} aria-labelledby="wizard-title" onCancel={(e) => e.preventDefault()}
+      onKeyDown={(e) => { if (e.key === "Escape") e.preventDefault(); }}
+      className="card rounded-xl m-auto p-8 max-w-lg w-full flex flex-col gap-6 text-on-surface backdrop:bg-black/80">
+        <h2 id="wizard-title" className="text-[20px] font-semibold text-on-surface">Welcome to VibeOps</h2>
         {step === 1 && (
           <form onSubmit={handleCreateProject} className="flex flex-col gap-4">
             <p className="text-on-surface-variant">Step 1 of 3: name your first project</p>
@@ -100,7 +106,8 @@ export function Wizard({ onComplete }: { onComplete: () => void }) {
               <div className="text-sm text-on-surface-variant">Looking for agents</div>
             ) : (
               <div className="flex flex-col gap-2">
-                {((docQ.data as DoctorStatus[]) || []).map((s: DoctorStatus) => (
+                {noAgent && <p className="text-sm text-on-surface-variant">No agent found on this computer. Install Claude Code, Codex, Gemini or Antigravity and sign in there. You can do this later: Settings, AI models.</p>}
+                {!noAgent && ((docQ.data as DoctorStatus[]) || []).map((s: DoctorStatus) => (
                   <div key={s.name} className="flex items-center gap-2">
                     <span className={`w-2 h-2 rounded-full ${s.probe.ok ? "bg-green-500" : "bg-red-500"}`}></span>
                     <span className="text-on-surface">{s.name} ({s.binary})</span>
@@ -109,7 +116,7 @@ export function Wizard({ onComplete }: { onComplete: () => void }) {
               </div>
             )}
             {bootstrapErr && <p className="text-error">{bootstrapErr}</p>}
-            <button onClick={handleBootstrap} disabled={isSubmitting || docQ.isLoading} className={BTN_MAIN}>Set up agents</button>
+            <button onClick={handleBootstrap} disabled={isSubmitting || docQ.isLoading} className={BTN_MAIN}>{noAgent ? "Continue without agents" : "Set up agents"}</button>
           </div>
         )}
         {step === 3 && (
@@ -121,7 +128,6 @@ export function Wizard({ onComplete }: { onComplete: () => void }) {
             <button type="submit" disabled={!title || !body || isSubmitting} className={BTN_MAIN}>Start</button>
           </form>
         )}
-      </div>
-    </div>
+    </dialog>
   );
 }

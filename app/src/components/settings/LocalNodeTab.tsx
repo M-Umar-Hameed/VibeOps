@@ -4,6 +4,7 @@ import { getSettings, saveSettings, detectLocalNode, DEFAULT_BASE_URL } from "..
 import { projects } from "../../api/projects.js";
 import { apiFetch } from "../../api/client.js";
 import { AuthError } from "../../api/errors.js";
+import { refetchFailed } from "../../lib/queryClient.js";
 import { BrowserGrantsCard } from "./BrowserGrantsCard.js";
 import { ActorsCard } from "./ActorsCard.js";
 
@@ -31,6 +32,7 @@ export function LocalNodeTab({ rejected }: { rejected: boolean }) {
     setTesting(true);
     setStatus(null);
     await saveSettings({ baseUrl, apiKey });
+    refetchFailed();
     try {
       await projects.list();
       setStatus("ok");
@@ -57,6 +59,7 @@ export function LocalNodeTab({ rejected }: { rejected: boolean }) {
     setSaving(true);
     try {
       await saveSettings({ baseUrl, apiKey });
+      refetchFailed();
       setSaved(true);
       setTimeout(() => setSaved(false), 2000);
     } finally {

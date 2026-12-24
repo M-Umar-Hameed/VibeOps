@@ -102,6 +102,7 @@ test("Send is enabled with only an attachment and no typed text", async () => {
 async function uploading() {
   let settle!: { ok: (v: unknown) => void; fail: (e: Error) => void };
   const upload = new Promise((ok, fail) => { settle = { ok, fail }; });
+  upload.catch(() => {}); // refused before the page has asked for it
   apiFetch.mockImplementation(async (path: string) => {
     if (path.replace("?projectId=p1", "") === "/chat/sessions") return { sessions: [sess], more: false };
     if (path === "/chat/models") return [];

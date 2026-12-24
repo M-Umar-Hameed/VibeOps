@@ -160,3 +160,13 @@ test("shows a per-item spinner while a slow onSelect runs, then the notice", asy
   await waitFor(() => expect(screen.queryByTestId("menu-item-spinner")).not.toBeInTheDocument());
   expect(screen.getByRole("status")).toHaveTextContent("indexed 3");
 });
+
+test("closing gives the focus back to the element that had it", () => {
+  const opener = document.body.appendChild(document.createElement("button"));
+  opener.focus();
+  const { unmount } = render(<ContextMenu items={[{ key: "a", label: "A" }]} x={0} y={0} label="M" onClose={vi.fn()} />);
+  expect(screen.getByRole("menuitem", { name: "A" })).toHaveFocus();
+  unmount();
+  expect(opener).toHaveFocus();
+  opener.remove();
+});

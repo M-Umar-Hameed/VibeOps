@@ -295,6 +295,12 @@ test("expand opens wide reading view for a card and collapse returns to grid", a
   expect(dialog).toHaveAttribute("aria-label", "Believer");
   expect(dialog.textContent).toContain("believer body");
 
+  expect(dialog.tagName).toBe("DIALOG");
+  expect(dialog).toHaveAttribute("open");
+  // Esc in the browser fires cancel on a modal dialog.
+  fireEvent(dialog, new Event("cancel", { cancelable: true }));
+  expect(screen.queryByRole("dialog")).toBeNull();
+  fireEvent.click(screen.getByLabelText("Expand Believer"));
   fireEvent.click(screen.getByLabelText("Collapse"));
   expect(screen.queryByRole("dialog")).toBeNull();
   expect(screen.getByText("believer body")).toBeInTheDocument();

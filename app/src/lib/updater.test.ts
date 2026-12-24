@@ -1,4 +1,5 @@
 import { expect, test, vi, beforeEach } from "vitest";
+import { readFileSync } from "node:fs";
 
 const { check, ask, downloadAndInstall, apiFetch } = vi.hoisted(() => ({
   check: vi.fn(),
@@ -72,3 +73,9 @@ test("declining stops nothing and installs nothing", async () => {
   expect(downloadAndInstall).not.toHaveBeenCalled();
 });
 
+
+// ask() is a message dialog: without the permission the question is refused and no update is offered.
+test("the desktop window may show the question", () => {
+  const caps = JSON.parse(readFileSync("src-tauri/capabilities/default.json", "utf8"));
+  expect(caps.permissions).toContain("dialog:allow-message");
+});

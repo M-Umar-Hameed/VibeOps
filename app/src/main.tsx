@@ -29,7 +29,7 @@ const rootRoute = createRootRoute({
       if ((await getSettings()).apiKey) return;
       await new Promise((r) => setTimeout(r, 500));
     }
-    throw redirect({ to: "/settings" });
+    throw redirect({ to: "/settings", search: { tab: "node" } as never });
   },
 });
 
@@ -46,7 +46,8 @@ const detailRoute = createRoute({
 
 const createRouteDef = createRoute({ getParentRoute: () => rootRoute, path: "/create", component: CreateScreen });
 const knowledgeRoute = createRoute({ getParentRoute: () => rootRoute, path: "/knowledge", component: KnowledgeScreen });
-const settingsRoute = createRoute({ getParentRoute: () => rootRoute, path: "/settings", component: SettingsScreen });
+// The key: a refused key can ask for its tab while Settings is open on another one.
+const settingsRoute = createRoute({ getParentRoute: () => rootRoute, path: "/settings", component: () => <SettingsScreen key={JSON.stringify(settingsRoute.useSearch())} /> });
 const forgeRoute = createRoute({ getParentRoute: () => rootRoute, path: "/forge", component: ForgeScreen });
 const chatRoute = createRoute({ getParentRoute: () => rootRoute, path: "/chat", component: ChatScreen });
 const usageRoute = createRoute({ getParentRoute: () => rootRoute, path: "/usage", component: UsageScreen });
@@ -55,8 +56,8 @@ const routeTree = rootRoute.addChildren([listRoute, detailRoute, createRouteDef,
 
 const router = createRouter({ routeTree });
 
-// On any 401, send the user to Settings to fix the key.
-setAuthErrorHandler(() => { router.navigate({ to: "/settings" }); });
+// On any 401, send the user to the key in Settings.
+setAuthErrorHandler(() => { router.navigate({ to: "/settings", search: { tab: "node" } as never }); });
 
 declare module "@tanstack/react-router" {
   interface Register {

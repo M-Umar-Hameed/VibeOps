@@ -75,13 +75,13 @@ export function ListScreen() {
 
   const select = `${FIELD} appearance-none pr-8 cursor-pointer w-full`;
   const chevron = <span aria-hidden="true" className="absolute right-2 top-1/2 -translate-y-1/2 material-symbols-outlined text-[18px] text-outline pointer-events-none">expand_more</span>;
-  const statusRow = (label: string, value: React.ReactNode, dot: string) => (
+  const statusRow = (label: string, value: React.ReactNode, dot: string, title?: string) => (
     <div className="flex items-center justify-between gap-4 h-8 text-sm">
       <span className="flex items-center gap-2 shrink-0">
         <span className={`w-2 h-2 rounded-full ${dot}`} />
         <span className="text-on-surface">{label}</span>
       </span>
-      <span className="text-xs text-on-surface-variant text-right min-w-0 truncate tabular-nums">{value}</span>
+      <span title={title} className="text-xs text-on-surface-variant text-right min-w-0 truncate tabular-nums">{value}</span>
     </div>
   );
   const ok = "bg-green-500", off = "bg-outline-variant";
@@ -153,8 +153,8 @@ export function ListScreen() {
               {listQ.isLoading && (
                 <tr><td colSpan={5} className="px-3 py-8 text-center text-outline">Loading tickets</td></tr>
               )}
-              {rows?.length === 0 && (
-                <tr><td colSpan={5} className="px-3 py-12 text-center text-outline">{board.length === 0 ? "No tickets yet" : "No tickets match"}</td></tr>
+              {listQ.isSuccess && rows?.length === 0 && (
+                <tr><td colSpan={5} className="px-3 py-12 text-center text-outline">{boardQ.isSuccess && board.length === 0 ? "No tickets yet" : "No tickets match"}</td></tr>
               )}
               {pagedTickets.rows.map((t) => (
                 <tr key={t.id} className="h-11 hover:bg-white/[0.03] transition-colors duration-150">
@@ -200,7 +200,9 @@ export function ListScreen() {
           {away ? statusRow("Server", "Not reachable", "bg-red-500") : statusQ.data && (
             <>
               {statusRow("Database", statusQ.data.db, statusQ.data.db === "ok" ? ok : "bg-red-500")}
-              {statusRow("Embedder", statusQ.data.embedder, ok)}
+              {statusQ.data.search === "loading" ? statusRow("Embedder", `${statusQ.data.embedder}, loading`, off, statusQ.data.searchError)
+                : statusQ.data.search === "failed" ? statusRow("Embedder", `${statusQ.data.embedder}, not available`, "bg-red-500", statusQ.data.searchError)
+                : statusRow("Embedder", statusQ.data.embedder, ok)}
               {statusQ.data.partsLeft > 0 && statusRow("Search index", `${statusQ.data.partsLeft} ${statusQ.data.partsLeft === 1 ? "part" : "parts"} left to convert`, off)}
               {statusRow("Watcher", `${statusLabel(statusQ.data.watcher?.status ?? "")} (${statusQ.data.watcher?.indexed} indexed)`, statusQ.data.watcher?.status === "running" ? ok : off)}
               {statusRow("Forge", `${statusQ.data.activeRuns} active runs`, ok)}

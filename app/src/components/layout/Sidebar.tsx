@@ -6,6 +6,7 @@ import { api } from "../../lib/api.js";
 import { BTN, FIELD } from "../../lib/ui.js";
 import { pickFolder, dialogAvailable } from "../../lib/native-dialog.js";
 import { ImportFromFolder } from "../projects/ImportFromFolder.js";
+import { ConfirmButton } from "../ConfirmButton.js";
 import { ProjectContextMenu } from "./ProjectContextMenu.js";
 import type { Project } from "../../api/types.js";
 
@@ -35,7 +36,6 @@ export function Sidebar({ setIsOpen = (_v: boolean) => {} }) {
   const [isAdding, setIsAdding] = useState(false);
   const [addName, setAddName] = useState("");
   const [addKey, setAddKey] = useState("");
-  const [keyTouched, setKeyTouched] = useState(false);
   const [addPath, setAddPath] = useState("");
   const [addError, setAddError] = useState("");
   const [needsGitInitFor, setNeedsGitInitFor] = useState<string | null>(null);
@@ -47,19 +47,10 @@ export function Sidebar({ setIsOpen = (_v: boolean) => {} }) {
     dialogAvailable().then(setCanBrowse);
   }, []);
 
-  const handleNameChange = (e: React.ChangeEvent<HTMLInputElement>) => {
-    const v = e.target.value;
-    setAddName(v);
-    if (!keyTouched) {
-      setAddKey(v.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, ""));
-    }
-  };
-
   const resetForm = () => {
     setAddName("");
     setAddKey("");
     setAddPath("");
-    setKeyTouched(false);
     setAddError("");
     setNeedsGitInitFor(null);
     setIsAdding(false);
@@ -72,17 +63,13 @@ export function Sidebar({ setIsOpen = (_v: boolean) => {} }) {
     try {
       const newProject = await projectsApi.create({
         name: addName,
-        key: addKey || addName.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, ""),
+        key: addKey || undefined,
+        repoPath: addPath || undefined,
       });
-      let isGit = newProject.isGit;
-      if (addPath) {
-        const patched = await api.patch(`/projects/${newProject.id}`, { repoPath: addPath }) as any;
-        isGit = patched.isGit;
-      }
       await refreshProjects();
       setActiveProject(newProject.id);
 
-      if (addPath && isGit === false) {
+      if (addPath && newProject.isGit === false) {
         setNeedsGitInitFor(newProject.id);
       } else {
         resetForm();
@@ -182,18 +169,17 @@ export function Sidebar({ setIsOpen = (_v: boolean) => {} }) {
                   type="text"
                   placeholder="Project name"
                   value={addName}
-                  onChange={handleNameChange}
+                  onChange={(e) => setAddName(e.target.value)}
                   disabled={isSubmitting || !!needsGitInitFor}
                   required
                   className={`${FIELD} w-full shrink-0`}
                 />
                 <input
                   type="text"
-                  placeholder="Project key"
+                  placeholder="Project key (optional)"
                   value={addKey}
-                  onChange={(e) => { setAddKey(e.target.value); setKeyTouched(true); }}
+                  onChange={(e) => setAddKey(e.target.value)}
                   disabled={isSubmitting || !!needsGitInitFor}
-                  required
                   className={`${FIELD} w-full shrink-0 font-code-sm`}
                 />
                 <div className="flex gap-2">
@@ -245,7 +231,7 @@ export function Sidebar({ setIsOpen = (_v: boolean) => {} }) {
                   <div className="flex gap-2">
                     <button
                       type="submit"
-                      disabled={isSubmitting || !addName || !addKey}
+                      disabled={isSubmitting || !addName}
                       className={`${BTN} flex-1`}
                     >
                       Add
@@ -266,17 +252,15 @@ export function Sidebar({ setIsOpen = (_v: boolean) => {} }) {
         </div>
       </div>
       <div className="shrink-0 border-t border-white/10 px-2 py-2">
-        <button
-          type="button"
-          onClick={async () => {
-            if (!confirm("Restart VibeOps server? Active Forge runs will be interrupted.")) return;
-            try { await api.post("/system/shutdown", { restart: true }); } catch {}
-          }}
+        <ConfirmButton
+          question="Restart the server? Running Forge runs are interrupted."
+          confirmLabel="Restart"
+          onConfirm={async () => { try { await api.post("/system/shutdown", { restart: true }); } catch {} }}
           className={`w-full ${row(false)}`}
         >
           <span className={ICON}>restart_alt</span>
           Restart server
-        </button>
+        </ConfirmButton>
       </div>
       {menu && (
         <ProjectContextMenu

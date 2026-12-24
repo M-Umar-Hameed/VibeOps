@@ -7,6 +7,8 @@ import { notes } from "../api/notes.js";
 import { apiFetch } from "../api/client.js";
 import { NotesPanel } from "../components/NotesPanel.js";
 import { useProject } from "../context/project.js";
+import { usePanelFocus } from "../lib/panel-focus.js";
+import { system } from "../api/system.js";
 import { usePaged } from "../components/Pager.js";
 import { useJobs, isActive, JobProgress } from "../components/JobProgress.js";
 import type { Hit } from "../api/types.js";
@@ -77,6 +79,7 @@ export const matchText = (h: { score: number; exact?: boolean }) => (h.exact ? "
 export type SearchRow = { id: string; createdAt: string; caller: string; projectName: string | null; hitCount: number; topScore: number | null; hits: SearchHit[] | null };
 
 export const sourceName = (kind: string, ref: string, title: string | null, createdAt: string) => {
+  if (kind === "chat" && title) return title;
   const name = hitTitle({ sourceKind: kind, sourceRef: ref, content: title ?? "", createdAt });
   // Sessions and chats of one day share a title; the first 8 characters behind the fixed start of the ref differ.
   const id = ref.replace(/^([0-9a-f-]{36}:|rollout-[\dT-]{19}-|claude-mem#|(brain|conversations)\/)/, "").slice(0, 8);
@@ -176,22 +179,13 @@ export function KnowledgeScreen() {
   const [sessionFilter, setSessionFilter] = useState("");
   const [sourceFilter, setSourceFilter] = useState("");
   const [kindFilter, setKindFilter] = useState("");
-  const panelRef = useRef<HTMLDivElement>(null);
   const headingRef = useRef<HTMLHeadingElement>(null);
-  const openerRef = useRef<HTMLElement | null>(null);
-
-  useEffect(() => {
-    if (activeSource) {
-      const el = document.activeElement as HTMLElement | null;
-      if (el && el !== document.body && !panelRef.current?.contains(el)) openerRef.current = el;
-      headingRef.current?.focus();
-    } else {
-      if (openerRef.current?.isConnected) openerRef.current.focus();
-      openerRef.current = null;
-    }
-  }, [activeSource]);
+  const panelRef = usePanelFocus(!!activeSource, () => setActiveSource(null));
+  // Another source opened from inside the panel.
+  useEffect(() => { if (activeSource) headingRef.current?.focus(); }, [activeSource]);
 
   const sq = useQuery({ queryKey: ["knowledge", "search", submitted, activeProjectId], queryFn: () => knowledge.search(submitted, undefined, activeProjectId), enabled: !!submitted });
+  const statusQ = useQuery({ queryKey: ["systemStatus"], queryFn: system.getStatus, enabled: sq.data?.length === 0 });
   const sessionsQuery = useQuery({ queryKey: ["sessions", activeProjectId], queryFn: () => apiFetch("/knowledge/sessions", activeProjectId ? { query: { project: activeProjectId } } : undefined) as Promise<{ref: string, chunkCount: number, created_at: string, excerpt: string}[]>, enabled: tab === "Sessions" });
   const sourcesQuery = useQuery({ queryKey: ["knowledge", "sources", activeProjectId], queryFn: () => apiFetch("/knowledge/sources", activeProjectId ? { query: { project: activeProjectId } } : undefined) as Promise<SourceRow[]>, enabled: tab === "Index" });
   const usageQuery = useQuery({ queryKey: ["knowledge", "usage"], queryFn: () => apiFetch("/system/knowledge-usage") as Promise<KnowledgeUsage>, enabled: tab === "Index" });
@@ -214,6 +208,7 @@ export function KnowledgeScreen() {
   const [refId, setRefId] = useState("");
   const [saved, setSaved] = useState(false);
   const [terminalOpen, setTerminalOpen] = useState(false);
+  const notePanelRef = usePanelFocus(terminalOpen, () => setTerminalOpen(false));
 
   const save = useMutation({
     mutationFn: () => notes.save({ body, scope, refId: scope === "global" ? undefined : refId }),
@@ -253,11 +248,15 @@ export function KnowledgeScreen() {
     },
   });
 
-  const openHit = (h: Pick<Hit, "sourceKind" | "sourceRef" | "citation">) => {
+  // The panel is headed by the name of the row that was clicked, for sessions and chats.
+  const openSource = (kind: string, ref: string, name: string, citation = ref) =>
+    setActiveSource({ kind, ref, citation: kind === "session" || kind === "chat" ? name : citation });
+
+  const openHit = (h: Pick<Hit, "sourceKind" | "sourceRef" | "citation">, name: string) => {
     if (h.sourceKind === "ticket") {
       nav({ to: "/tickets/$id", params: { id: h.sourceRef } });
     } else {
-      setActiveSource({ kind: h.sourceKind, ref: h.sourceRef, citation: h.citation });
+      openSource(h.sourceKind, h.sourceRef, name, h.citation);
     }
   };
 
@@ -335,9 +334,9 @@ export function KnowledgeScreen() {
                       aria-label={hitTitle(h)}
                       title={h.citation}
                       className="flex flex-col w-full text-left px-3 py-3 rounded-lg transition-colors duration-150 cursor-pointer hover:bg-white/5"
-                      onClick={() => openHit(h)}
+                      onClick={() => openHit(h, hitTitle(h))}
                       onKeyDown={(e) => {
-                        if (e.key === "Enter") { e.preventDefault(); openHit(h); }
+                        if (e.key === "Enter") { e.preventDefault(); openHit(h, hitTitle(h)); }
                       }}
                     >
                       <span className="block text-sm text-on-surface line-clamp-3 whitespace-pre-wrap break-words max-w-[80ch]">{h.content}</span>
@@ -352,7 +351,11 @@ export function KnowledgeScreen() {
                 </div>
               )}
               {sq.data && sq.data.length === 0 && (
-                <p className="text-sm text-outline">No results for "{submitted}" in this project. Add markdown or PDF files to the project vault, or write a note, then search again.</p>
+                <p className="text-sm text-outline">
+                  {statusQ.data?.search === "loading" ? "The search model is not ready yet, so only exact words are found. The first start downloads it (243 MB)."
+                    : statusQ.data?.search === "failed" ? `The search model could not be loaded, so only exact words are found: ${statusQ.data.searchError ?? ""}`
+                    : `No results for "${submitted}" in this project. Add markdown or PDF files to the project vault, or write a note, then search again.`}
+                </p>
               )}
               {!sq.data && !sq.isLoading && !sq.isError && (
                 <p className="text-sm text-outline max-w-[70ch]">Knowledge holds your documents, notes, decisions and session summaries. It does not hold source code.</p>
@@ -403,7 +406,7 @@ export function KnowledgeScreen() {
                                 type="button"
                                 title={r.ref}
                                 className="block w-full truncate text-left text-primary rounded px-1 py-1 hover:bg-white/5 cursor-pointer focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-primary-fixed-dim"
-                                onClick={() => setActiveSource({ kind: r.kind, ref: r.ref, citation: r.ref })}
+                                onClick={() => openSource(r.kind, r.ref, sourceName(r.kind, r.ref, r.title, r.indexedAt))}
                               >{sourceName(r.kind, r.ref, r.title, r.indexedAt)}</button>
                             </td>
                             <td className="py-1">{r.kind}</td>
@@ -473,7 +476,7 @@ export function KnowledgeScreen() {
                       </tbody>
                     </table>
                   </div>
-                  <RecentSearches projectId={activeProjectId} onOpen={(h) => openHit({ sourceKind: h.kind, sourceRef: h.ref, citation: h.ref })} />
+                  <RecentSearches projectId={activeProjectId} onOpen={(h) => openHit({ sourceKind: h.kind, sourceRef: h.ref, citation: h.ref }, sourceName(h.kind, h.ref, h.title ?? null, ""))} />
                   <div className="space-y-3">
                     <h3 className="text-[15px] font-semibold text-on-surface">Hits by source kind</h3>
                     <table className="w-full text-left">
@@ -518,7 +521,7 @@ export function KnowledgeScreen() {
                       key={i}
                       type="button"
                       className="w-full text-left px-3 py-2 rounded-lg hover:bg-white/5 transition-colors duration-150 cursor-pointer flex flex-col gap-1"
-                      onClick={() => setActiveSource({ kind: "session", ref: s.ref, citation: s.ref })}
+                      onClick={() => openSource("session", s.ref, sourceName("session", s.ref, null, s.created_at))}
                     >
                       <span className="flex justify-between items-center">
                         <span className="font-code-sm text-primary max-w-[60%] truncate" title={s.ref}>
@@ -535,7 +538,7 @@ export function KnowledgeScreen() {
                     </button>
                   ))}
                   {filteredSessions.length === 0 && (
-                    <div className="text-center mt-8 text-on-surface-variant font-code-sm opacity-50">No sessions match filter</div>
+                    <div className="text-center py-8 text-sm text-outline">{sessionFilter ? "No sessions match" : "No sessions yet"}</div>
                   )}
                   {pagedSessions.pager}
                 </div>
@@ -551,6 +554,7 @@ export function KnowledgeScreen() {
 
       
       <div 
+        ref={notePanelRef}
         inert={!terminalOpen}
         className={`fixed right-4 md:right-8 top-[116px] max-h-[calc(100vh-132px)] overflow-y-auto w-[calc(100vw-32px)] md:w-[380px] card flex flex-col border border-white/10 shadow-2xl z-50 rounded-lg overflow-hidden transition-transform duration-500 ease-in-out ${terminalOpen ? 'translate-x-0' : 'translate-x-[calc(100vw+32px)] md:translate-x-[420px]'}`}
       >
@@ -604,7 +608,7 @@ export function KnowledgeScreen() {
               className="w-full bg-surface-container-lowest border border-white/5 px-3 py-2 rounded-lg text-on-surface outline-none focus-visible:ring-1 focus-visible:ring-primary-fixed-dim min-h-[100px] resize-y"
               value={body} 
               onChange={(e) => setBody(e.target.value)} 
-              aria-label="Note text" placeholder="Markdown" 
+              aria-label="Note text" placeholder="Markdown" data-autofocus 
             />
           </div>
           
@@ -629,7 +633,7 @@ export function KnowledgeScreen() {
         <div className={`relative w-full max-w-3xl bg-surface-container border-l border-white/10 h-full shadow-2xl transform transition-transform duration-300 flex flex-col ${activeSource ? 'translate-x-0' : 'translate-x-full'}`}>
           <div className="flex items-center justify-between p-6 border-b border-white/10">
             <div>
-              <h2 ref={headingRef} tabIndex={-1} className="text-[15px] font-semibold text-on-surface break-words">{activeSource?.citation}</h2>
+              <h2 ref={headingRef} tabIndex={-1} data-autofocus className="text-[15px] font-semibold text-on-surface break-words">{activeSource?.citation}</h2>
               <p className="font-code-sm text-xs text-on-surface-variant mt-1">
                 {activeSource ? (SOURCE_LABEL[activeSource.kind] ?? 'Note') : ''}
               </p>
@@ -677,7 +681,7 @@ export function KnowledgeScreen() {
                     type="button"
                     title={r.ref}
                     className="flex w-full items-center gap-3 text-left p-3 rounded-lg border border-white/5 hover:border-white/20 cursor-pointer focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-primary-fixed-dim"
-                    onClick={() => setActiveSource({ kind: r.kind, ref: r.ref, citation: r.ref })}
+                    onClick={() => openSource(r.kind, r.ref, sourceName(r.kind, r.ref, r.title, r.indexedAt))}
                   >
                     <span className="flex-1 min-w-0 truncate text-sm text-primary">{sourceName(r.kind, r.ref, r.title, r.indexedAt)}</span>
                     <span className="font-code-label text-xs text-on-surface-variant">{r.kind}</span>

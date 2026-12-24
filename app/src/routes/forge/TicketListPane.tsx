@@ -125,7 +125,7 @@ export const TicketListPane = memo(function TicketListPane({
           }}
         />
       </div>
-      {ticketsError && <div className="text-error text-xs p-4">{ticketsError}</div>}
+      {ticketsError && <div role="alert" className="text-error text-xs p-4">{ticketsError}</div>}
       <div className="flex-1 p-4 space-y-6">
         {Object.entries(groups).map(([status, list]) => (
           <div key={status} className="space-y-1">
@@ -151,7 +151,7 @@ export const TicketListPane = memo(function TicketListPane({
                   )}
                 </div>
               )} />
-              {list.length === 0 && <div className="text-xs text-on-surface-variant/50 ">None</div>}
+              {!ticketsError && list.length === 0 && <div className="text-xs text-on-surface-variant/50 ">None</div>}
             </div>
           </div>
         ))}

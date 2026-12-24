@@ -29,6 +29,10 @@ export function ContextMenu({ items, x, y, label, onClose }: {
   const left = Math.max(0, Math.min(x, window.innerWidth - MENU_W));
   const top = Math.max(0, Math.min(y, window.innerHeight - MENU_H));
 
+  const [opener] = useState(() => document.activeElement as HTMLElement | null);
+  // Only when the focus went with the menu: an action may have moved it somewhere on purpose.
+  useEffect(() => () => { if (document.activeElement === document.body && opener?.isConnected) opener.focus(); }, []);
+
   useEffect(() => {
     const first = items.findIndex((it) => !it.disabled);
     if (first >= 0) itemRefs.current[first]?.focus();

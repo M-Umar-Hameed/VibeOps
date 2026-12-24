@@ -6,31 +6,44 @@ import { ApiError, AuthError } from "../api/errors.js";
 let authHandler: () => void = () => {};
 export function setAuthErrorHandler(fn: () => void) { authHandler = fn; }
 
+const netSubs = new Set<() => void>();
+const subscribe = (cb: () => void) => { netSubs.add(cb); return () => { netSubs.delete(cb); }; };
+
 let rejected = false;
+function setRejected(v: boolean) {
+  if (v === rejected) return;
+  rejected = v;
+  netSubs.forEach((f) => f());
+}
 export function isAuthRejected(): boolean { return rejected; }
-export function clearAuthRejected() { rejected = false; }
+export function clearAuthRejected() { setRejected(false); }
+export function useAuthRejected(): boolean {
+  return useSyncExternalStore(subscribe, isAuthRejected, () => false);
+}
 
 let networkDown = false;
-const netSubs = new Set<() => void>();
 function setNetworkDown(v: boolean) {
   if (v === networkDown) return;
   networkDown = v;
   netSubs.forEach((f) => f());
   // Screens without a poll of their own would stay on their "unavailable" error after the server is back.
-  if (!v) void queryClient.refetchQueries({ type: "active", predicate: (q) => q.state.status === "error" });
+  if (!v) refetchFailed();
+}
+export function refetchFailed() {
+  void queryClient.refetchQueries({ type: "active", predicate: (q) => q.state.status === "error" });
 }
 export function isNetworkDown(): boolean { return networkDown; }
 export function useNetworkDown(): boolean {
-  return useSyncExternalStore((cb) => { netSubs.add(cb); return () => netSubs.delete(cb); }, () => networkDown, () => false);
+  return useSyncExternalStore(subscribe, () => networkDown, () => false);
 }
 
 function handle(err: unknown) {
   if (err instanceof ApiError && err.unreachable) setNetworkDown(true);
-  if (err instanceof AuthError) { rejected = true; authHandler(); }
+  if (err instanceof AuthError) { setRejected(true); authHandler(); }
 }
 
 export const queryClient = new QueryClient({
-  queryCache: new QueryCache({ onError: handle, onSuccess: () => setNetworkDown(false) }),
+  queryCache: new QueryCache({ onError: handle, onSuccess: () => { setNetworkDown(false); setRejected(false); } }),
   mutationCache: new MutationCache({ onError: handle }),
   defaultOptions: { queries: { refetchOnWindowFocus: true, retry: 1 } },
 });

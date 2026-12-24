@@ -35,8 +35,11 @@ export function TopBar() {
         searchInputRef.current?.focus();
       }
       if (e.key === 'Escape') {
+        const field = searchInputRef.current;
+        // A result had the focus: it goes back to the field (whose onFocus opens, so close after).
+        if (containerRef.current?.contains(document.activeElement) && document.activeElement !== field) field?.focus();
+        else field?.blur();
         setIsOpen(false);
-        searchInputRef.current?.blur();
       }
     };
     window.addEventListener("keydown", handleKeyDown);
@@ -59,15 +62,32 @@ export function TopBar() {
     navigate({ to: "/tickets/$id", params: { id } });
   };
 
+  const handleKeys = (e: React.KeyboardEvent) => {
+    const results = Array.from(containerRef.current?.querySelectorAll<HTMLButtonElement>("li button") ?? []);
+    if (!results.length) return;
+    const i = results.indexOf(e.target as HTMLButtonElement);
+    if (e.key === "ArrowDown") {
+      e.preventDefault();
+      results[Math.min(i + 1, results.length - 1)].focus();
+    } else if (e.key === "ArrowUp" && i >= 0) {
+      e.preventDefault();
+      (i === 0 ? searchInputRef.current : results[i - 1])?.focus();
+    } else if (e.key === "Enter" && e.target === searchInputRef.current && q === debouncedQ) {
+      // Not while the results are still those of an older text.
+      e.preventDefault();
+      results[0].click();
+    }
+  };
+
   return (
     <header className="h-[52px] shrink-0 flex items-center px-4 md:px-margin-desktop border-b border-white/10 z-40 relative">
-      <div className="flex items-center gap-3 relative" ref={containerRef}>
+      <div className="flex items-center gap-3 relative" ref={containerRef} onKeyDown={handleKeys}>
         <div className="relative hidden sm:block w-80">
           <span className="material-symbols-outlined text-outline text-[18px] absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none">search</span>
           <input
             ref={searchInputRef}
             className={`${FIELD} w-full pl-9 pr-16`}
-            aria-label="Search commands or tickets" placeholder="Search"
+            aria-label="Search tickets" placeholder="Search"
             type="text"
             value={q}
             onChange={(e) => {
@@ -96,14 +116,16 @@ export function TopBar() {
               {searchQ.isSuccess && searchQ.data?.length > 0 && (
                 <ul className="flex flex-col gap-0.5">
                   {searchQ.data.map(t => (
-                    <li
-                      key={t.id}
-                      className="h-11 px-3 rounded-lg hover:bg-white/5 transition-colors duration-150 cursor-pointer flex items-center gap-3"
-                      onClick={() => handleTicketClick(t.id)}
-                    >
-                      <h4 className="flex-1 min-w-0 text-sm text-on-surface truncate">{t.title}</h4>
-                      <StatusBadge status={t.status} />
-                      <span className="font-code-sm text-code-sm text-outline">{t.id.substring(0, 8)}</span>
+                    <li key={t.id}>
+                      <button
+                        type="button"
+                        className="w-full text-left h-11 px-3 rounded-lg hover:bg-white/5 focus:bg-white/5 transition-colors duration-150 cursor-pointer flex items-center gap-3"
+                        onClick={() => handleTicketClick(t.id)}
+                      >
+                        <span className="flex-1 min-w-0 text-sm text-on-surface truncate">{t.title}</span>
+                        <StatusBadge status={t.status} />
+                        <span className="font-code-sm text-code-sm text-outline">{t.id.substring(0, 8)}</span>
+                      </button>
                     </li>
                   ))}
                 </ul>

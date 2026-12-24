@@ -57,19 +57,19 @@ export function SandboxDiffViewer({
   return (
     <div className="flex flex-col border border-white/10 rounded-lg overflow-hidden bg-background/50">
       <div className="flex items-center gap-1 border-b border-white/10 bg-surface-container-highest p-1">
-        <button onClick={() => setDiffMode("sbs")} className={`px-3 py-1.5 text-xs font-semibold rounded ${diffMode === "sbs" ? "bg-primary text-on-primary" : "text-on-surface hover:bg-white/5"}`}>Side-by-side</button>
-        <button onClick={() => setDiffMode("unified")} className={`px-3 py-1.5 text-xs font-semibold rounded ${diffMode === "unified" ? "bg-primary text-on-primary" : "text-on-surface hover:bg-white/5"}`}>Unified</button>
-        <button onClick={() => { setDiffMode("explain"); if (!diffExplain && !explaining) fetchExplain(); }} className={`px-3 py-1.5 text-xs font-semibold rounded ${diffMode === "explain" ? "bg-primary text-on-primary" : "text-on-surface hover:bg-white/5"}`}>Explain</button>
+        <button onClick={() => setDiffMode("sbs")} className={`px-3 py-1.5 text-xs font-semibold rounded ${diffMode === "sbs" ? "bg-surface-container-highest text-on-surface" : "text-on-surface hover:bg-white/5"}`}>Side-by-side</button>
+        <button onClick={() => setDiffMode("unified")} className={`px-3 py-1.5 text-xs font-semibold rounded ${diffMode === "unified" ? "bg-surface-container-highest text-on-surface" : "text-on-surface hover:bg-white/5"}`}>Unified</button>
+        <button onClick={() => { setDiffMode("explain"); if (!diffExplain && !explaining) fetchExplain(); }} className={`px-3 py-1.5 text-xs font-semibold rounded ${diffMode === "explain" ? "bg-surface-container-highest text-on-surface" : "text-on-surface hover:bg-white/5"}`}>Explain</button>
       </div>
 
       {diffMode === "explain" && (
         <div className="p-4 flex flex-col gap-4">
           <div className="flex items-center justify-between">
-            <h4 className="font-headline-md font-semibold text-on-surface">Plain-English Summary</h4>
+            <h4 className="text-[15px] font-semibold text-on-surface">Summary in plain English</h4>
             <button onClick={() => fetchExplain(true)} disabled={explaining} className="px-3 py-1 rounded bg-surface-container hover:bg-white/10 text-xs font-semibold disabled:opacity-50">Regenerate</button>
           </div>
           {explaining && !diffExplain ? (
-            <div className="text-sm text-on-surface-variant animate-pulse">Generating summary...</div>
+            <div className="text-sm text-on-surface-variant animate-pulse">Writing the summary</div>
           ) : diffExplain ? (
             <div className="text-sm text-on-surface whitespace-pre-wrap">{diffExplain}</div>
           ) : (

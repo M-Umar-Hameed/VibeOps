@@ -1,3 +1,4 @@
+import { BTN } from "../../lib/ui.js";
 import { useState, useEffect } from "react";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { api } from "../../lib/api.js";
@@ -22,7 +23,7 @@ export function AgentsConfigCard() {
   return (
     <div className="card rounded-xl border border-white/10 p-6 flex flex-col gap-4">
       <div>
-        <h3 className="font-headline-md text-on-surface font-semibold flex items-center gap-2">
+        <h3 className="text-[15px] font-semibold text-on-surface flex items-center gap-2">
           <span className="material-symbols-outlined text-primary text-xl">smart_toy</span>
           Agents
         </h3>
@@ -43,7 +44,7 @@ export function AgentsConfigCard() {
                 // ignore
               }
             }}
-            className="px-3 py-1 bg-error/20 hover:bg-error/30 text-error rounded text-xs font-semibold shrink-0 cursor-pointer"
+            className={`${BTN} shrink-0 text-error`}
           >
             Auto-Repair Config
           </button>
@@ -160,7 +161,7 @@ function AgentEditor({ agent, queryClient }: { agent: AgentConfig; queryClient: 
         <button
           onClick={handleSave}
           disabled={!isDirty || patchMutation.isPending || (!chatOnly && roles.size === 0)}
-          className="px-3 py-1 bg-primary text-on-primary text-xs rounded disabled:opacity-50"
+          className={BTN}
         >
           {patchMutation.isPending ? "Saving..." : "Save"}
         </button>

@@ -1,3 +1,5 @@
+import { BTN, BTN_MAIN, FIELD } from "../lib/ui.js";
+import { statusLabel } from "../lib/status.js";
 import { useState, useEffect, useRef } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useNavigate } from "@tanstack/react-router";
@@ -7,6 +9,7 @@ import { tickets } from "../api/tickets.js";
 import { Avatar } from "../components/Avatar.js";
 import { api } from "../lib/api.js";
 import { useProject } from "../context/project.js";
+import { TICKET_DRAFT_KEY } from "../api/chat.js";
 import { WorkOrderComposer, modelOptionsForRole } from "../components/WorkOrderComposer.js";
 import { Markdown } from "../components/Markdown.js";
 import { exportBrief, sendBriefToNotebookLM } from "../lib/notebooklm.js";
@@ -19,7 +22,7 @@ export function CreateScreen() {
   const qc = useQueryClient();
   const nav = useNavigate();
   const { activeProjectId } = useProject();
-  const [mode, setMode] = useState<"council" | "quick">("council");
+  const [mode, setMode] = useState<"council" | "quick">(() => (sessionStorage.getItem(TICKET_DRAFT_KEY) ? "quick" : "council"));
   const pq = useQuery({ queryKey: ["projects"], queryFn: projects.list });
   const aq = useQuery({ queryKey: ["actors"], queryFn: actors.list });
   const agentsQ = useQuery({
@@ -41,34 +44,27 @@ export function CreateScreen() {
   }, [activeProjectId]);
 
   return (
-    <div className="w-full max-w-3xl mx-auto mt-8">
-      <p className="text-sm text-on-surface-variant/70 text-center mb-4">Council-review or quick-create a new ticket.</p>
-      <div className="flex gap-2 mb-6 justify-center">
-        <button
-          type="button"
-          onClick={() => setMode("council")}
-          className={`px-6 py-2 font-code-label text-code-label rounded-sm cursor-pointer ${mode === "council" ? "bg-primary-fixed-dim text-on-primary" : "bg-surface-container-lowest text-on-surface-variant border border-white/10"}`}
-        >
-          Council
-        </button>
-        <button
-          type="button"
-          onClick={() => setMode("quick")}
-          className={`px-6 py-2 font-code-label text-code-label rounded-sm cursor-pointer ${mode === "quick" ? "bg-primary-fixed-dim text-on-primary" : "bg-surface-container-lowest text-on-surface-variant border border-white/10"}`}
-        >
-          Quick create
-        </button>
+    <div className="w-full max-w-3xl space-y-4 pb-8">
+      <h2 className="text-[20px] font-semibold text-on-surface">New ticket</h2>
+      <div className="flex gap-6 border-b border-white/10">
+        {([["council", "Council"], ["quick", "Quick create"]] as const).map(([id, label]) => (
+          <button
+            key={id}
+            type="button"
+            aria-pressed={mode === id}
+            onClick={() => setMode(id)}
+            className={`h-9 text-sm border-b-2 -mb-px cursor-pointer transition-colors duration-150 ${mode === id ? "border-on-surface text-on-surface" : "border-transparent text-on-surface-variant hover:text-on-surface"}`}
+          >
+            {label}
+          </button>
+        ))}
       </div>
+      <p className="text-xs text-outline">{mode === "council" ? "Three reviewers judge the idea before it becomes a ticket" : "Write the ticket yourself"}</p>
 
       {mode === "council" && <CouncilPanel projects={pq.data ?? []} activeProjectId={activeProjectId} nav={nav} />}
 
       {mode === "quick" && (
-        <div className="card rounded-lg p-8 relative overflow-hidden">
-          <div className="absolute top-0 left-0 w-full h-[2px] bg-gradient-to-r from-primary-fixed-dim via-transparent to-transparent opacity-50"></div>
-          <div className="mb-10 text-center">
-            <h2 className="font-code-label text-2xl text-primary-fixed-dim tracking-[0.2em] terminal-cursor">New ticket</h2>
-            <div className="h-[1px] w-24 bg-primary-fixed-dim/30 mx-auto mt-4"></div>
-          </div>
+        <div className="space-y-4">
           <WorkOrderComposer
             createTicket={({ title, body }) =>
               tickets.create({ projectId, title, body, priority, assigneeId: assigneeId || undefined, requiresVerification })}
@@ -89,7 +85,7 @@ export function CreateScreen() {
               <>
                 <select
                   aria-label="Project"
-                  className="bg-surface-container-lowest border border-white/10 rounded px-2 py-1 text-xs text-on-surface outline-none focus-visible:ring-1 focus-visible:ring-primary-fixed-dim cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
+                  className={`${FIELD} cursor-pointer`}
                   value={projectId}
                   onChange={(e) => setProjectId(e.target.value)}
                   disabled={!!activeProjectId}
@@ -99,14 +95,14 @@ export function CreateScreen() {
                 </select>
                 <select
                   aria-label="Priority"
-                  className="bg-surface-container-lowest border border-white/10 rounded px-2 py-1 text-xs text-on-surface outline-none focus-visible:ring-1 focus-visible:ring-primary-fixed-dim cursor-pointer"
+                  className={`${FIELD} cursor-pointer`}
                   value={priority}
                   onChange={(e) => setPriority(e.target.value)}
                 >
-                  <option className="bg-surface" value="low">low</option>
-                  <option className="bg-surface" value="normal">normal</option>
-                  <option className="bg-surface" value="high">high</option>
-                  <option className="bg-surface" value="critical">critical</option>
+                  <option className="bg-surface" value="low">Low</option>
+                  <option className="bg-surface" value="normal">Normal priority</option>
+                  <option className="bg-surface" value="high">High</option>
+                  <option className="bg-surface" value="critical">Critical</option>
                 </select>
               </>
             }
@@ -118,11 +114,11 @@ export function CreateScreen() {
                     <Avatar actorId={assigneeId} size="md" />
                     <select
                       aria-label="Assignee"
-                      className="flex-1 bg-surface-container-lowest border border-white/10 rounded px-2 py-1 text-xs text-on-surface outline-none focus-visible:ring-1 focus-visible:ring-primary-fixed-dim cursor-pointer"
+                      className={`${FIELD} flex-1 cursor-pointer`}
                       value={assigneeId}
                       onChange={(e) => setAssigneeId(e.target.value)}
                     >
-                      <option className="bg-surface" value="">@unassigned</option>
+                      <option className="bg-surface" value="">Unassigned</option>
                       {aq.data?.map((a) => <option className="bg-surface" key={a.id} value={a.id}>@{a.name}</option>)}
                     </select>
                   </div>
@@ -387,7 +383,7 @@ function CouncilPanel({ projects, activeProjectId, nav }: { projects: Project[];
 
   const personaGridLabeled = (
     <div className="space-y-2">
-      <div className="font-code-sm text-on-surface-variant ">Round {councilRound} positions</div>
+      <div className="text-sm text-on-surface-variant">Round {councilRound} positions</div>
       {personaGrid}
     </div>
   );
@@ -470,13 +466,13 @@ function CouncilPanel({ projects, activeProjectId, nav }: { projects: Project[];
     setRowMenu({ items: buildCouncilItems(row), x, y, label: `Actions for session ${row.id.substring(0, 8)}` });
 
   return (
-    <div className="card rounded-lg p-8 relative overflow-clip space-y-6">
+    <div className="space-y-6">
       <CouncilList rows={rows} activeCount={activeRows.length} max={MAX_ACTIVE} onOpen={loadCouncil} onRowMenu={openCouncilMenu} />
       {councilStatus !== "idle" && (
         <button
           type="button"
           onClick={handleStartOver}
-          className="px-6 py-2 bg-surface-container-highest text-on-surface font-code-label rounded-sm cursor-pointer"
+          className={BTN}
         >
           New council
         </button>
@@ -486,9 +482,9 @@ function CouncilPanel({ projects, activeProjectId, nav }: { projects: Project[];
           <div className="space-y-4">
 
           <div className="space-y-2">
-            <label className="font-code-sm text-on-surface-variant ">Idea</label>
+            <label className="text-sm text-on-surface-variant">Idea</label>
             <textarea
-              className="w-full bg-surface-container-lowest border border-white/5 p-6 font-code-label text-on-surface rounded-sm outline-none focus-visible:ring-1 focus-visible:ring-primary-fixed-dim resize-y"
+              className={`${FIELD} h-auto w-full py-3 max-w-none`}
               aria-label="Idea" placeholder="Describe the idea for the council to evaluate..."
               rows={6}
               value={ideaPrompt}
@@ -496,9 +492,9 @@ function CouncilPanel({ projects, activeProjectId, nav }: { projects: Project[];
             />
           </div>
           <div className="space-y-2">
-            <label className="font-code-sm text-on-surface-variant ">Project</label>
+            <label className="text-sm text-on-surface-variant">Project</label>
             <select
-              className="w-full bg-surface-container-lowest border border-white/5 px-4 py-4 font-code-label text-on-surface rounded-sm outline-none focus-visible:ring-1 focus-visible:ring-primary-fixed-dim cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
+              className={`${FIELD} w-full cursor-pointer`}
               aria-label="Council project" value={councilProjectId}
               onChange={(e) => setCouncilProjectId(e.target.value)}
               disabled={!!activeProjectId}
@@ -516,7 +512,7 @@ function CouncilPanel({ projects, activeProjectId, nav }: { projects: Project[];
             type="button"
             onClick={handleEvaluate}
             disabled={evaluating || !ideaPrompt.trim() || !councilProjectId}
-            className="w-full px-10 py-4 bg-primary-fixed-dim text-on-primary font-code-label font-semibold tracking-[0.15em] rounded-sm disabled:opacity-50 cursor-pointer"
+            className={BTN_MAIN}
           >
             Convene council
           </button>
@@ -527,15 +523,15 @@ function CouncilPanel({ projects, activeProjectId, nav }: { projects: Project[];
         <div className="space-y-4">
           {personaGridLabeled}
           {allPersonasHaveText ? (
-            <div className="text-xs text-primary-fixed-dim animate-pulse">Chairman deliberating...</div>
+            <div className="text-xs text-primary-fixed-dim animate-pulse">The chairman is deciding</div>
           ) : (
-            <div className="text-xs text-on-surface-variant animate-pulse">Council in session...</div>
+            <div className="text-xs text-on-surface-variant animate-pulse">The council is at work</div>
           )}
           <ConsoleToggle show={showConsole} onToggle={() => setShowConsole(s => !s)} chunks={councilChunks} />
           <button
             type="button"
             onClick={() => handleStopCouncil(councilId)}
-            className="px-6 py-2 bg-surface-container-highest text-error font-code-label rounded-sm cursor-pointer"
+            className={`${BTN} text-error`}
           >
             Stop session
           </button>
@@ -552,7 +548,7 @@ function CouncilPanel({ projects, activeProjectId, nav }: { projects: Project[];
             <div key={i} className="space-y-1">
               <label className="text-sm text-on-surface-variant">{q}</label>
               <input
-                className="w-full bg-surface-container-lowest border border-white/5 px-4 py-3 text-on-surface rounded-sm outline-none focus-visible:ring-1 focus-visible:ring-primary-fixed-dim"
+                className={`${FIELD} w-full cursor-pointer`}
                 value={answers[i] ?? ""}
                 onChange={(e) => setAnswers(prev => { const next = [...prev]; next[i] = e.target.value; return next; })}
               />
@@ -562,14 +558,14 @@ function CouncilPanel({ projects, activeProjectId, nav }: { projects: Project[];
             type="button"
             onClick={handleSubmitAnswers}
             disabled={submittingAnswers}
-            className="w-full px-10 py-4 bg-primary-fixed-dim text-on-primary font-code-label font-semibold tracking-[0.15em] rounded-sm disabled:opacity-50 cursor-pointer"
+            className={BTN_MAIN}
           >
             Submit answers
           </button>
           <button
             type="button"
             onClick={() => handleStopCouncil(councilId)}
-            className="px-6 py-2 bg-surface-container-highest text-error font-code-label rounded-sm cursor-pointer"
+            className={`${BTN} text-error`}
           >
             Dismiss session
           </button>
@@ -596,7 +592,7 @@ function CouncilPanel({ projects, activeProjectId, nav }: { projects: Project[];
             type="button"
             onClick={handleCreateTicket}
             disabled={creatingTicket || (councilDecision !== "GO" && !forceCreate)}
-            className="w-full px-10 py-4 bg-primary-fixed-dim text-on-primary font-code-label font-semibold tracking-[0.15em] rounded-sm disabled:opacity-50 cursor-pointer"
+            className={BTN_MAIN}
           >
             Create ticket
           </button>
@@ -615,14 +611,14 @@ function CouncilPanel({ projects, activeProjectId, nav }: { projects: Project[];
               onClick={resumeFromView}
               disabled={resuming}
               title={resuming ? "Resuming" : undefined}
-              className="px-6 py-2 bg-primary-fixed-dim text-on-primary font-code-label rounded-sm cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
+              className={BTN_MAIN}
             >
               {resuming ? "Resuming..." : "Resume"}
             </button>
             <button
               type="button"
               onClick={handleStartOver}
-              className="px-6 py-2 bg-surface-container-highest text-on-surface font-code-label rounded-sm cursor-pointer"
+              className={BTN}
             >
               Start over
             </button>
@@ -637,7 +633,7 @@ function CouncilPanel({ projects, activeProjectId, nav }: { projects: Project[];
           <button
             type="button"
             onClick={handleStartOver}
-            className="px-6 py-2 bg-surface-container-highest text-on-surface font-code-label rounded-sm cursor-pointer"
+            className={BTN}
           >
             Start over
           </button>
@@ -668,7 +664,7 @@ function SpecBlock({ spec, onExpand }: { spec: string; onExpand: () => void }) {
   return (
     <div className="p-4 max-h-64 overflow-y-auto bg-background/80 border border-white/10 rounded-lg">
       <div className="flex items-center justify-between gap-2 mb-2">
-        <div className="font-code-label text-xs text-on-surface-variant">Spec</div>
+        <div className=" text-xs text-on-surface-variant">Spec</div>
         <button
           type="button"
           aria-label="Expand spec"
@@ -691,7 +687,7 @@ function CouncilList({ rows, activeCount, max, onOpen, onRowMenu }: {
   return (
     <div className="space-y-2">
       <div className="flex items-center justify-between">
-        <div className="font-code-sm text-on-surface-variant ">Sessions</div>
+        <div className="text-sm text-on-surface-variant">Sessions</div>
         <div className="text-xs text-on-surface-variant">{activeCount}/{max} active</div>
       </div>
       <ul className="space-y-1">
@@ -705,7 +701,7 @@ function CouncilList({ rows, activeCount, max, onOpen, onRowMenu }: {
                 onContextMenu={(e) => { e.preventDefault(); onRowMenu(r, e.clientX, e.clientY); }}
                 className={`w-full text-left flex items-center gap-3 px-3 py-2 pr-9 rounded-sm border cursor-pointer ${awaiting ? "border-amber-500/40 bg-amber-500/10" : "border-white/10 bg-surface-container-lowest"}`}
               >
-                <span className={`px-2 py-0.5 rounded-sm text-xs ${awaiting ? "bg-amber-500/20 text-amber-400" : "bg-surface-container-highest text-on-surface-variant"}`}>{r.status}</span>
+                <span className={`px-2 py-0.5 rounded-sm text-xs ${awaiting ? "bg-amber-500/20 text-amber-400" : "bg-surface-container-highest text-on-surface-variant"}`}>{statusLabel(r.status)}</span>
                 <span className="text-xs text-on-surface-variant">R{r.round}</span>
                 <span className="flex-1 truncate text-sm text-on-surface">{r.promptPreview}</span>
                 {awaiting && <span className="text-xs text-amber-400">Answer</span>}
@@ -749,7 +745,7 @@ export function VerdictCard({ rating, decision, councilId }: { rating?: number; 
     <div className="flex flex-col gap-4 p-4 border border-white/10 rounded-sm">
       <div className="flex justify-between items-center w-full">
         <div className="flex items-center gap-4">
-          <span className={`px-4 py-2 rounded-sm font-code-label text-lg font-semibold  ${
+          <span className={`px-4 py-2 rounded-sm  text-lg font-semibold  ${
             decision === "GO" ? "bg-green-500/20 text-green-400"
             : decision === "NO-GO" ? "bg-red-500/20 text-red-400"
             : decision === "NEEDS-INFO" ? "bg-amber-500/20 text-amber-400"
@@ -757,7 +753,7 @@ export function VerdictCard({ rating, decision, councilId }: { rating?: number; 
           }`}>
             {decision ?? "PENDING"}
           </span>
-          <span className="px-3 py-1 bg-primary-fixed-dim/20 text-primary-fixed-dim rounded-sm font-code-label text-sm">
+          <span className="px-3 py-1 bg-primary-fixed-dim/20 text-primary-fixed-dim rounded-sm  text-sm">
             {rating ?? 0}/10
           </span>
         </div>
@@ -766,14 +762,14 @@ export function VerdictCard({ rating, decision, councilId }: { rating?: number; 
             <button
               type="button"
               onClick={handleSendToNotebookLM}
-              className="px-2 py-0.5 rounded font-code-sm text-xs bg-primary/20 text-primary hover:bg-primary/30 border border-primary/30 cursor-pointer transition-colors"
+              className={BTN}
             >
               Send to NotebookLM
             </button>
             <button
               type="button"
               onClick={handleExport}
-              className="px-2 py-0.5 rounded font-code-sm text-xs bg-primary/20 text-primary hover:bg-primary/30 border border-primary/30 cursor-pointer transition-colors"
+              className={BTN}
             >
               Export brief
             </button>
@@ -791,7 +787,7 @@ function PersonaCard({ name, text, onExpand }: { name: string; text?: string; on
   return (
     <div className="p-4 border border-white/10 rounded-sm space-y-2">
       <div className="flex items-center justify-between gap-2">
-        <div className="font-code-label text-xs text-on-surface-variant">{name}</div>
+        <div className=" text-xs text-on-surface-variant">{name}</div>
         {text && (
           <button
             type="button"
@@ -806,7 +802,7 @@ function PersonaCard({ name, text, onExpand }: { name: string; text?: string; on
       {text ? (
         <Markdown text={text} className="text-sm text-on-surface space-y-2 leading-relaxed text-left" />
       ) : (
-        <div className="text-sm text-on-surface-variant/50 animate-pulse">Deliberating...</div>
+        <div className="text-sm text-on-surface-variant/50 animate-pulse">Thinking</div>
       )}
     </div>
   );
@@ -817,7 +813,7 @@ function ReadingOverlay({ title, text, onClose }: { title: string; text: string;
     <div role="dialog" aria-modal="true" aria-label={title} className="fixed inset-0 z-50 bg-background/95 overflow-y-auto">
       <div className="max-w-[72ch] mx-auto p-8 space-y-4">
         <div className="flex items-center justify-between">
-          <div className="font-code-label text-sm text-on-surface-variant">{title}</div>
+          <div className=" text-sm text-on-surface-variant">{title}</div>
           <button
             type="button"
             aria-label="Collapse"

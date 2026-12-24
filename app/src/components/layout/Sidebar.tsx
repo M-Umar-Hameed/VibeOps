@@ -3,10 +3,27 @@ import { Link, useLocation } from "@tanstack/react-router";
 import { useProject } from "../../context/project.js";
 import { projects as projectsApi } from "../../api/projects.js";
 import { api } from "../../lib/api.js";
+import { BTN } from "../../lib/ui.js";
 import { pickFolder, dialogAvailable } from "../../lib/native-dialog.js";
 import { ImportFromFolder } from "../projects/ImportFromFolder.js";
 import { ProjectContextMenu } from "./ProjectContextMenu.js";
 import type { Project } from "../../api/types.js";
+
+const NAV = [
+  ["/", "dashboard", "Board"],
+  ["/create", "confirmation_number", "New ticket"],
+  ["/forge", "construction", "Forge"],
+  ["/chat", "chat", "Chat"],
+  ["/knowledge", "analytics", "Knowledge"],
+  ["/usage", "insights", "Usage"],
+  ["/settings", "settings", "Settings"],
+] as const;
+
+const ICON = "material-symbols-outlined text-[18px] w-5 text-center shrink-0";
+const row = (active: boolean) =>
+  `flex items-center gap-3 h-9 px-3 rounded-lg text-sm text-left transition-colors duration-150 cursor-pointer ${
+    active ? "bg-surface-container-highest text-on-surface" : "text-on-surface-variant hover:bg-white/5 hover:text-on-surface"
+  }`;
 
 export function Sidebar({ setIsOpen = (_v: boolean) => {} }) {
   const location = useLocation();
@@ -93,136 +110,45 @@ export function Sidebar({ setIsOpen = (_v: boolean) => {} }) {
   };
 
   return (
-    <aside className={`fixed left-0 top-0 h-full w-[280px] bg-surface-container/95 md:bg-surface-container/60 border-r border-white/10 flex flex-col py-6 z-50 translate-x-0`}>
-      <div className="px-6 mb-10 shrink-0">
-        <h1 className="font-headline-md text-headline-md font-semibold text-primary ">VibeOps</h1>
+    <aside className={`fixed left-0 top-0 h-full w-[240px] bg-surface-container-low border-r border-white/10 flex flex-col z-50 translate-x-0`}>
+      <div className="h-[52px] px-5 flex items-center gap-2 shrink-0">
+        <img src="/logo.svg" alt="" width={20} height={20} />
+        <h1 className="text-base font-semibold text-on-surface">VibeOps</h1>
       </div>
-      
-      <div className="flex-1 overflow-y-auto overflow-x-hidden flex flex-col">
-        <nav className="space-y-1 mb-8">
-          <Link
-            to="/"
-            onClick={() => setIsOpen(false)}
-            className={`flex items-center gap-3 px-4 py-3 transition-colors duration-200 active:scale-[0.98] ${
-              isActive("/")
-                ? "border-l-2 border-primary-fixed-dim bg-primary-fixed-dim/5 text-primary-fixed-dim"
-                : "text-on-surface-variant hover:bg-white/5 hover:text-on-surface"
-            }`}
-          >
-            <span className="material-symbols-outlined" style={{ fontVariationSettings: isActive("/") ? "'FILL' 1" : "" }}>dashboard</span>
-            <span className="font-body-md">Board</span>
-          </Link>
-          <Link
-            to="/create"
-            onClick={() => setIsOpen(false)}
-            className={`flex items-center gap-3 px-4 py-3 transition-colors duration-200 active:scale-[0.98] ${
-              isActive("/create")
-                ? "border-l-2 border-primary-fixed-dim bg-primary-fixed-dim/5 text-primary-fixed-dim"
-                : "text-on-surface-variant hover:bg-white/5 hover:text-on-surface"
-            }`}
-          >
-            <span className="material-symbols-outlined" style={{ fontVariationSettings: isActive("/create") ? "'FILL' 1" : "" }}>confirmation_number</span>
-            <span className="font-body-md">New ticket</span>
-          </Link>
-          <Link
-            to="/forge"
-            onClick={() => setIsOpen(false)}
-            className={`flex items-center gap-3 px-4 py-3 transition-colors duration-200 active:scale-[0.98] ${
-              isActive("/forge")
-                ? "border-l-2 border-primary-fixed-dim bg-primary-fixed-dim/5 text-primary-fixed-dim"
-                : "text-on-surface-variant hover:bg-white/5 hover:text-on-surface"
-            }`}
-          >
-            <span className="material-symbols-outlined" style={{ fontVariationSettings: isActive("/forge") ? "'FILL' 1" : "" }}>construction</span>
-            <span className="font-body-md">Forge</span>
-          </Link>
-          <Link
-            to="/chat"
-            onClick={() => setIsOpen(false)}
-            className={`flex items-center gap-3 px-4 py-3 transition-colors duration-200 active:scale-[0.98] ${
-              isActive("/chat")
-                ? "border-l-2 border-primary-fixed-dim bg-primary-fixed-dim/5 text-primary-fixed-dim"
-                : "text-on-surface-variant hover:bg-white/5 hover:text-on-surface"
-            }`}
-          >
-            <span className="material-symbols-outlined" style={{ fontVariationSettings: isActive("/chat") ? "'FILL' 1" : "" }}>chat</span>
-            <span className="font-body-md">Chat</span>
-          </Link>
-          <Link
-            to="/knowledge"
-            onClick={() => setIsOpen(false)}
-            className={`flex items-center gap-3 px-4 py-3 transition-colors duration-200 active:scale-[0.98] ${
-              isActive("/knowledge")
-                ? "border-l-2 border-primary-fixed-dim bg-primary-fixed-dim/5 text-primary-fixed-dim"
-                : "text-on-surface-variant hover:bg-white/5 hover:text-on-surface"
-            }`}
-          >
-            <span className="material-symbols-outlined" style={{ fontVariationSettings: isActive("/knowledge") ? "'FILL' 1" : "" }}>analytics</span>
-            <span className="font-body-md">Knowledge</span>
-          </Link>
-          <Link
-            to="/usage"
-            onClick={() => setIsOpen(false)}
-            className={`flex items-center gap-3 px-4 py-3 transition-colors duration-200 active:scale-[0.98] ${
-              isActive("/usage")
-                ? "border-l-2 border-primary-fixed-dim bg-primary-fixed-dim/5 text-primary-fixed-dim"
-                : "text-on-surface-variant hover:bg-white/5 hover:text-on-surface"
-            }`}
-          >
-            <span className="material-symbols-outlined" style={{ fontVariationSettings: isActive("/usage") ? "'FILL' 1" : "" }}>insights</span>
-            <span className="font-body-md">Usage</span>
-          </Link>
-          <Link
-            to="/settings"
-            onClick={() => setIsOpen(false)}
-            className={`flex items-center gap-3 px-4 py-3 transition-colors duration-200 active:scale-[0.98] ${
-              isActive("/settings")
-                ? "border-l-2 border-primary-fixed-dim bg-primary-fixed-dim/5 text-primary-fixed-dim"
-                : "text-on-surface-variant hover:bg-white/5 hover:text-on-surface"
-            }`}
-          >
-            <span className="material-symbols-outlined" style={{ fontVariationSettings: isActive("/settings") ? "'FILL' 1" : "" }}>settings</span>
-            <span className="font-body-md">Settings</span>
-          </Link>
+
+      <div className="flex-1 min-h-0 overflow-y-auto overflow-x-hidden terminal-scroll px-2 py-2">
+        <nav className="flex flex-col gap-0.5 mb-6">
+          {NAV.map(([to, icon, label]) => (
+            <Link key={to} to={to} onClick={() => setIsOpen(false)} aria-current={isActive(to) ? "page" : undefined} className={row(isActive(to))}>
+              <span className={`${ICON} ${isActive(to) ? "text-primary-fixed-dim" : ""}`} style={{ fontVariationSettings: isActive(to) ? "'FILL' 1" : "" }}>{icon}</span>
+              {label}
+            </Link>
+          ))}
         </nav>
 
-
-        <div className="px-4 mb-2">
-          <h2 className="text-xs font-semibold text-on-surface-variant pl-2">Projects</h2>
-        </div>
-        <div className="space-y-1">
+        <h2 className="text-xs font-semibold text-outline px-3 mb-2">Projects</h2>
+        <div className="flex flex-col gap-0.5">
           <button
             onClick={() => { setActiveProject(null); setIsOpen(false); }}
-            className={`w-full flex items-center gap-3 px-4 py-3 transition-colors duration-200 active:scale-[0.98] ${
-              activeProjectId === null
-                ? "border-l-2 border-primary-fixed-dim bg-primary-fixed-dim/5 text-primary-fixed-dim"
-                : "text-on-surface-variant hover:bg-white/5 hover:text-on-surface"
-            }`}
+            aria-pressed={activeProjectId === null}
+            className={`w-full ${row(activeProjectId === null)}`}
           >
-            <span className="material-symbols-outlined" style={{ fontVariationSettings: activeProjectId === null ? "'FILL' 1" : "" }}>all_inclusive</span>
-            <span className="font-body-md">All projects</span>
+            <span className={ICON}>all_inclusive</span>
+            All projects
           </button>
-          
+
           {projects.map(p => (
-            <div key={p.id} className="relative flex items-center">
+            <div key={p.id} className="relative flex items-center gap-0.5">
               <button
                 onClick={() => { setActiveProject(p.id); setIsOpen(false); }}
                 onContextMenu={(e) => { e.preventDefault(); setMenu({ project: p, x: e.clientX, y: e.clientY }); }}
-                className={`flex-1 min-w-0 flex items-center gap-3 px-4 py-3 transition-colors duration-200 active:scale-[0.98] ${
-                  activeProjectId === p.id
-                    ? "border-l-2 border-primary-fixed-dim bg-primary-fixed-dim/5 text-primary-fixed-dim"
-                    : "text-on-surface-variant hover:bg-white/5 hover:text-on-surface"
-                }`}
+                aria-pressed={activeProjectId === p.id}
+                title={p.repoPath ?? p.name}
+                className={`flex-1 min-w-0 ${row(activeProjectId === p.id)}`}
               >
-                <span className="material-symbols-outlined text-lg" style={{ fontVariationSettings: activeProjectId === p.id ? "'FILL' 1" : "" }}>folder</span>
-                <div className="flex flex-col items-start truncate">
-                  <span className="font-body-md truncate">{p.name}</span>
-                  {p.repoPath && (
-                    <span className="text-xs text-on-surface-variant/60 truncate">
-                      {p.repoPath.split(/[\\/]/).pop()}
-                    </span>
-                  )}
-                </div>
+                <span className={ICON}>folder</span>
+                <span className="truncate">{p.name}</span>
+                {p.repoPath && <span className="ml-auto text-xs text-outline truncate max-w-[45%]">{p.repoPath.split(/[\\/]/).pop()}</span>}
               </button>
               <button
                 type="button"
@@ -231,21 +157,21 @@ export function Sidebar({ setIsOpen = (_v: boolean) => {} }) {
                   const r = e.currentTarget.getBoundingClientRect();
                   setMenu({ project: p, x: r.right, y: r.bottom });
                 }}
-                className="shrink-0 px-2 py-3 text-on-surface-variant hover:text-on-surface transition-colors"
+                className="shrink-0 w-7 h-9 flex items-center justify-center rounded-lg text-outline hover:text-on-surface hover:bg-white/5 transition-colors duration-150 cursor-pointer"
               >
-                <span className="material-symbols-outlined text-lg">more_vert</span>
+                <span className="material-symbols-outlined text-[18px]">more_vert</span>
               </button>
             </div>
           ))}
 
-          <div className="pt-2 px-2">
+          <div className="pt-2">
             {!isAdding ? (
               <>
                 <button
                   onClick={() => setIsAdding(true)}
-                  className="w-full flex items-center gap-2 px-4 py-2 text-sm text-on-surface-variant hover:text-primary hover:bg-primary/10 rounded transition-colors"
+                  className={`w-full ${row(false)}`}
                 >
-                  <span className="material-symbols-outlined text-sm">add</span>
+                  <span className={ICON}>add</span>
                   Add project
                 </button>
                 <ImportFromFolder />
@@ -287,7 +213,7 @@ export function Sidebar({ setIsOpen = (_v: boolean) => {} }) {
                         if (dir) setAddPath(dir);
                       }}
                       disabled={isSubmitting || !!needsGitInitFor}
-                      className="shrink-0 px-3 py-1.5 rounded bg-primary text-on-primary hover:opacity-90 text-sm font-medium disabled:opacity-50"
+                      className={`${BTN} shrink-0`}
                     >
                       Browse
                     </button>
@@ -302,7 +228,7 @@ export function Sidebar({ setIsOpen = (_v: boolean) => {} }) {
                       type="button"
                       onClick={handleInitGit}
                       disabled={isSubmitting}
-                      className="flex-1 py-1.5 rounded bg-primary text-on-primary text-sm font-medium hover:opacity-90 disabled:opacity-50"
+                      className={`${BTN} flex-1`}
                     >
                       Initialize git
                     </button>
@@ -310,7 +236,7 @@ export function Sidebar({ setIsOpen = (_v: boolean) => {} }) {
                       type="button"
                       onClick={resetForm}
                       disabled={isSubmitting}
-                      className="px-3 py-1.5 rounded bg-white/10 hover:bg-white/20 text-sm text-on-surface"
+                      className={BTN}
                     >
                       Skip
                     </button>
@@ -320,7 +246,7 @@ export function Sidebar({ setIsOpen = (_v: boolean) => {} }) {
                     <button
                       type="submit"
                       disabled={isSubmitting || !addName || !addKey}
-                      className="flex-1 py-1.5 rounded bg-white/10 hover:bg-primary hover:text-on-primary text-sm font-medium transition-colors disabled:opacity-50"
+                      className={`${BTN} flex-1`}
                     >
                       Add
                     </button>
@@ -328,7 +254,7 @@ export function Sidebar({ setIsOpen = (_v: boolean) => {} }) {
                       type="button"
                       onClick={resetForm}
                       disabled={isSubmitting}
-                      className="px-3 py-1.5 rounded hover:bg-white/5 text-sm text-on-surface-variant transition-colors"
+                      className="h-9 px-3 rounded-lg hover:bg-white/5 text-sm text-on-surface-variant cursor-pointer"
                     >
                       Cancel
                     </button>
@@ -339,16 +265,16 @@ export function Sidebar({ setIsOpen = (_v: boolean) => {} }) {
           </div>
         </div>
       </div>
-      <div className="shrink-0 border-t border-white/10 px-4 py-3">
+      <div className="shrink-0 border-t border-white/10 px-2 py-2">
         <button
           type="button"
           onClick={async () => {
             if (!confirm("Restart VibeOps server? Active Forge runs will be interrupted.")) return;
             try { await api.post("/system/shutdown"); } catch {}
           }}
-          className="w-full flex items-center gap-2 px-2 py-2 text-sm text-on-surface-variant hover:text-error hover:bg-error/10 rounded transition-colors"
+          className={`w-full ${row(false)}`}
         >
-          <span className="material-symbols-outlined text-sm">restart_alt</span>
+          <span className={ICON}>restart_alt</span>
           Restart server
         </button>
       </div>

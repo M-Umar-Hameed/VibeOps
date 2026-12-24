@@ -33,10 +33,10 @@ const sess = { id: "s1", title: "Mine", model: "sonnet", projectId: "p1", create
 test("opening a long chat shows its newest message", async () => {
   const messages = Array.from({ length: 30 }, (_, i) => ({ id: `m${i}`, role: i % 2 ? "assistant" : "user", body: `msg ${i}`, createdAt: "2026-01-01T00:00:01Z" }));
   apiFetch.mockImplementation(async (path: string) => {
-    if (path === "/chat/sessions") return [sess];
+    if (path.replace("?projectId=p1", "") === "/chat/sessions") return { sessions: [sess], more: false };
     if (path === "/chat/models") return [];
     if (path === "/chat/sessions/s1") return { session: sess, messages };
-    if (path.startsWith("/chat/sessions/s1/output")) return { chunk: "", next: 0, status: "idle" };
+    if (path.startsWith("/chat/sessions/s1/output")) return { turn: null, next: 0, events: [], status: "idle" };
     return {};
   });
   render(<QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}><ChatScreen /></QueryClientProvider>);

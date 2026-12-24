@@ -4,7 +4,7 @@ import { resolveActor } from "../services/actors.js";
 import { createTicket, updateTicket } from "../services/tickets.js";
 import { addComment } from "../services/comments.js";
 import { getTicket, getTicketHistory, searchTicketsPreview } from "../services/history.js";
-import { saveNote, updateNote, deleteNote, listNotes, similarActiveDecisions } from "../services/notes.js";
+import { saveNote, updateNote, deleteNote, listNotes, similarActiveDecisions, getNote } from "../services/notes.js";
 import { searchKnowledge } from "../services/knowledge.js";
 import { listProjects } from "../services/projects.js";
 import { fetchDocs } from "../knowledge/docs.js";
@@ -12,7 +12,9 @@ import { exists, list, submitBatch, type ActionStep } from "../browser/channel.j
 import { validateSteps } from "../browser/validate.js";
 import { hasActGrant, noActGrantReason } from "../browser/grants.js";
 import { humanizeBrowserError } from "../browser/refusal.js";
-import { recordBrowserCall } from "../browser/pending-grants.js";
+import { recordBrowserCall, currentCliTurn } from "../browser/pending-grants.js";
+import { proposeInChat, chatSink } from "../chat/proposals.js";
+import { fenceUntrusted } from "../relay/prompts.js";
 import { runMarks, marksAsText } from "../browser/marks-run.js";
 import { randomUUID } from "node:crypto";
 import { ConflictError, clientError, errorStack } from "../services/errors.js";
@@ -41,9 +43,23 @@ export async function buildServer(apiKey: string) {
       try { return await cb(...args); } catch (e) { return { isError: true, content: [{ type: "text", text: toolErrorText(e) }] }; }
     });
 
+  const refuseInChat = (name: string, input: unknown, why: string) => {
+    const sink = chatSink();
+    if (!sink) return;
+    sink.step(name, input)({ state: "failed", summary: `refused: ${why}` });
+    throw new ConflictError(why);
+  };
+
   server.registerTool("create_ticket",
     { inputSchema: { projectId: z.string(), title, body: z.string().max(1_000_000).optional() } },
-    async (a) => ({ content: [{ type: "text", text: JSON.stringify(await createTicket(actor.id, a)) }] }));
+    async (a) => {
+      // While a chat turn of a command line lane runs, the owner decides.
+      if (await proposeInChat({ kind: "ticket", title: a.title, text: a.body ?? "", scope: "project", refId: a.projectId })) {
+        chatSink(a.projectId)?.step("create_ticket", { title: a.title })({ state: "ok", summary: "proposed" });
+        return { content: [{ type: "text", text: "shown to the owner, not created yet" }] };
+      }
+      return { content: [{ type: "text", text: JSON.stringify(await createTicket(actor.id, a)) }] };
+    });
 
   server.registerTool("update_ticket",
     { inputSchema: { id: z.string(), expectedVersion: z.number(), status: z.enum(["open", "in_progress", "closed", "planned", "review"]).optional(), title: title.optional() } },
@@ -52,10 +68,13 @@ export async function buildServer(apiKey: string) {
       // agy closed its own ticket mid-run, failing a passing work stage). Humans
       // change status through the REST/UI path, which still stops the run.
       if (patch.status !== undefined) {
+        refuseInChat("update_ticket", { id }, "a chat cannot change a ticket's status; the owner does that");
         const { hasActiveRun } = await import("../forge/runs.js");
         if (await hasActiveRun(id)) throw new ConflictError(`ticket ${id} has an active Forge run; the pipeline owns its status. Post a comment instead, or stop the run in the VibeOps UI.`);
       }
-      return { content: [{ type: "text", text: JSON.stringify(await updateTicket(actor.id, id, expectedVersion, patch)) }] };
+      const updated = await updateTicket(actor.id, id, expectedVersion, patch);
+      chatSink()?.step("update_ticket", { id })({ state: "ok", summary: "ticket updated" });
+      return { content: [{ type: "text", text: JSON.stringify(updated) }] };
     });
 
   server.registerTool("comment",
@@ -92,9 +111,10 @@ export async function buildServer(apiKey: string) {
 
   server.registerTool("save_decision",
     { description: "Record a decision with its rationale so it is recalled unasked in matching contexts. Only for choices or constraints the owner stated. Never record a tool limitation, a failure, a missing permission, or your own inability - those are transient. If one of the similarActive decisions is now wrong, save again with supersedesId, or mark it superseded with update_note.",
-      inputSchema: { text, rationale: z.string(), domain: z.string().optional(), scope: z.enum(["global", "project", "ticket"]).default("global"), refId: z.string().optional(), supersedesId: z.string().optional() } },
+      inputSchema: { text, rationale: z.string(), domain: z.string().optional(), scope: z.enum(["global", "project", "ticket"]).optional(), refId: z.string().optional(), supersedesId: z.string().optional() } },
     async ({ text, rationale, domain, scope, refId, supersedesId }) => {
-      const saved = await saveNote(actor.id, { body: text, rationale, domain, kind: "decision", scope, refId, supersedesId });
+      if (await proposeInChat({ kind: "decision", text, rationale, domain, scope, refId, supersedesId })) return { content: [{ type: "text", text: "shown to the owner, not saved yet" }] };
+      const saved = await saveNote(actor.id, { body: text, rationale, domain, kind: "decision", scope: scope ?? "global", refId, supersedesId });
       // The decision is already saved; a failed lookup must not turn that into an error.
       const similarActive = await similarActiveDecisions(saved).catch(() => []);
       return { content: [{ type: "text", text: JSON.stringify(similarActive.length ? { ...saved, similarActive } : saved) }] };
@@ -102,9 +122,11 @@ export async function buildServer(apiKey: string) {
 
   server.registerTool("save_rule",
     { description: "Record a standing rule for a domain; it fires in every matching context. domain is optional; a rule without a domain is stored with domain null and fires everywhere in its scope. A project-scoped rule fires in its project whatever its domain. Only for choices or constraints the owner stated. Never record a tool limitation, a failure, a missing permission, or your own inability - those are transient.",
-      inputSchema: { text, domain: z.string().optional(), scope: z.enum(["global", "project", "ticket"]).default("global"), refId: z.string().optional() } },
+      inputSchema: { text, domain: z.string().optional(), scope: z.enum(["global", "project", "ticket"]).optional(), refId: z.string().optional() } },
     async ({ text, domain, scope, refId }) => ({
-      content: [{ type: "text", text: JSON.stringify(await saveNote(actor.id, { body: text, domain, kind: "rule", scope, refId })) }],
+      content: [{ type: "text", text: await proposeInChat({ kind: "rule", text, domain, scope, refId })
+        ? "shown to the owner, not saved yet"
+        : JSON.stringify(await saveNote(actor.id, { body: text, domain, kind: "rule", scope: scope ?? "global", refId })) }],
     }));
 
   server.registerTool("update_note",
@@ -113,9 +135,13 @@ export async function buildServer(apiKey: string) {
       kind: z.enum(["note", "decision", "rule", "handoff"]).optional(),
       domain: z.string().nullable().optional(), rationale: z.string().optional(),
     } },
-    async ({ id, expectedVersion, ...patch }) => ({
-      content: [{ type: "text", text: JSON.stringify(await updateNote(actor.id, id, expectedVersion, patch)) }],
-    }));
+    async ({ id, expectedVersion, ...patch }) => {
+      const binding = (k?: string | null) => k === "rule" || k === "decision";
+      if (chatSink() && (binding(patch.kind) || binding((await getNote(id)).kind))) {
+        refuseInChat("update_note", { id }, "rules and decisions are only proposed in chat (save_rule, save_decision)");
+      }
+      return { content: [{ type: "text", text: JSON.stringify(await updateNote(actor.id, id, expectedVersion, patch)) }] };
+    });
 
   server.registerTool("delete_note",
     { inputSchema: { id: z.string(), expectedVersion: z.number() } },
@@ -204,7 +230,7 @@ export async function buildServer(apiKey: string) {
       return `browser refused: ${humanizeBrowserError(s?.error, s?.code)}`;
     }
     recordBrowserCall(actor.id, { name, summary: "ok" });
-    return typeof s.value === "string" ? s.value : JSON.stringify(result.snapshot ?? s.value ?? "").slice(0, 4000);
+    return fenceUntrusted("web", typeof s.value === "string" ? s.value : JSON.stringify(result.snapshot ?? s.value ?? "").slice(0, 4000));
   };
 
   server.registerTool("browser_snapshot",
@@ -240,7 +266,7 @@ export async function buildServer(apiKey: string) {
       }
       recordBrowserCall(actor.id, { name: "browser_marks", summary: `ok: ${run.marks.length} marks` });
       const refs = run.marks.map((m) => `${m.mark}=${m.ref}`).join(" ");
-      return { content: [{ type: "text", text: `${marksAsText(run.marks, run.imagePath)}
+      return { content: [{ type: "text", text: `${fenceUntrusted("web", marksAsText(run.marks, run.imagePath))}
 
 refs: ${refs}` }] };
     });
@@ -256,7 +282,7 @@ refs: ${refs}` }] };
       // SECURITY GATE — identical to src/chat/tools.ts:122-123. Grant decided
       // server-side against browserGrants; the model-supplied targetOrigin is the
       // exact value checked and the value granted, never widened. MUTATION-TEST TARGET.
-      if (!(await hasActGrant(targetOrigin))) {
+      if (!(await hasActGrant(targetOrigin, { sessionId: currentCliTurn() ?? undefined }))) {
         const reason = noActGrantReason(targetOrigin);
         recordBrowserCall(actor.id, { name: "browser_act", summary: `refused: ${humanizeBrowserError(reason)}`, grantOrigin: targetOrigin });
         return { content: [{ type: "text", text: `browser refused: ${reason}` }] };
@@ -272,7 +298,7 @@ refs: ${refs}` }] };
         return { content: [{ type: "text", text: `browser refused: ${humanizeBrowserError(failed.error, failed.code)}` }] };
       }
       recordBrowserCall(actor.id, { name: "browser_act", summary: "ok" });
-      return { content: [{ type: "text", text: JSON.stringify(result.snapshot ?? "").slice(0, 4000) }] };
+      return { content: [{ type: "text", text: fenceUntrusted("web", JSON.stringify(result.snapshot ?? "").slice(0, 4000)) }] };
     });
 
   return server;

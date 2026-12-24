@@ -73,7 +73,8 @@ test("boot marks a turn cut off by a restart so the user message is not left una
 
   expect(await store.markInterruptedChats()).toBeGreaterThanOrEqual(1);
   const msgs = await store.getMessages(cut.id);
-  expect(msgs.map((m) => [m.role, m.body])).toEqual([["user", "hi"], ["assistant", "[chat: interrupted by a server restart]"]]);
+  expect(msgs.map((m) => [m.role, m.body])).toEqual([["user", "hi"], ["assistant", ""]]);
+  expect(msgs[1].meta).toEqual({ status: "interrupted", error: "interrupted by a server restart" });
   expect(await store.getMessages(done.id)).toHaveLength(2);
   expect(await store.getMessages(empty.id)).toHaveLength(0);
   await store.markInterruptedChats();

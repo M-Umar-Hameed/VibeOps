@@ -79,7 +79,7 @@ describe("*handoff", () => {
     setChatAgent(async () => ({ ok: true, text: "nope" }));
     await runTurn(actor, sess.id, "*handoff anything");
     const msgs = await store.getMessages(sess.id);
-    expect(msgs.at(-1)?.body).toMatch(/needs a project/i);
+    expect(msgs.at(-1)?.meta?.error).toMatch(/needs a project/i);
   });
 
   it("HANDOFF_RE matches *handoff (any case) but not *handoffs", () => {

@@ -23,7 +23,7 @@ function seed() {
   };
 }
 
-test("project chat is scoped to its project; other project's chat excluded; global chat still returns", async () => {
+test("project chat is scoped to its project; other projects' and project-less chats excluded", async () => {
   const s = seed();
   await upsertSourceDoc("chat", s.aRef, withRef(s.shared, s.aRef), emb);
   await upsertSourceDoc("chat", s.bRef, withRef(s.shared, s.bRef), emb);
@@ -31,7 +31,7 @@ test("project chat is scoped to its project; other project's chat excluded; glob
 
   const refs = (await searchKnowledge(s.shared, { limit: 20, projectId: s.projA }, emb)).map((h) => h.sourceRef);
   expect(refs).toContain(s.aRef);      // own project chat returns
-  expect(refs).toContain(s.gRef);      // global (project-less) chat returns
+  expect(refs).not.toContain(s.gRef);  // a project-less chat is not shared knowledge
   expect(refs).not.toContain(s.bRef);  // other project's chat excluded
 });
 

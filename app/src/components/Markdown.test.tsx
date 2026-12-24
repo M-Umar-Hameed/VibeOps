@@ -5,7 +5,7 @@ vi.mock("../api/client.js", () => ({
   apiFetchBlob: vi.fn(async () => new Blob(["fake"], { type: "image/png" })),
 }));
 
-import { Markdown } from "./Markdown.js";
+import { Markdown, parse } from "./Markdown.js";
 
 test("renders bold, heading, bullets, numbered list with no literal markers", () => {
   const { container } = render(
@@ -46,4 +46,56 @@ test("a non-attachment image link renders as literal text", () => {
   const { container } = render(<Markdown text={"![pic](https://example.com/x.png)"} />);
   expect(container.textContent).toContain("![pic](https://example.com/x.png)");
   expect(container.querySelector("img")).toBeNull();
+});
+
+const q = (c: HTMLElement, s: string) => c.querySelectorAll(s).length;
+const cases: [string, string, (c: HTMLElement) => void][] = [
+  ["fence with language", "```ts\nconst a = 1;\n```", (c) => { expect(c.querySelector("pre")?.textContent).toBe("const a = 1;"); expect(c.textContent).toContain("ts"); }],
+  ["unfinished fence is already code", "text\n```js\nlet x", (c) => expect(c.querySelector("pre")?.textContent).toBe("let x")],
+  ["half typed closing fence is not code", "```\na\n``", (c) => expect(c.querySelector("pre")?.textContent).toBe("a")],
+  ["markdown inside a fence stays", "```\n**a** <b>\n```", (c) => { expect(q(c, "strong")).toBe(0); expect(c.querySelector("pre")?.textContent).toBe("**a** <b>"); }],
+  ["longer fence keeps shorter one", "````\n```\nx\n```\n````", (c) => expect(c.querySelector("pre")?.textContent).toBe("```\nx\n```")],
+  ["diff lines", "```diff\n+new\n-old\n same\n```", (c) => { expect(c.querySelector("[data-diff='add']")?.textContent).toContain("+new"); expect(c.querySelector("[data-diff='del']")?.textContent).toContain("-old"); }],
+  ["long block is closed", "```\n" + "l\n".repeat(30) + "```", (c) => expect(c.textContent).toContain("Show all 30 lines")],
+  ["table", "| a | b |\n|---|---|\n| 1 | **2** |", (c) => { expect(q(c, "th")).toBe(2); expect(q(c, "td")).toBe(2); expect(q(c, "td strong")).toBe(1); }],
+  ["escaped pipe in a cell", "a|b\n-|-\nx\\|y|z", (c) => expect(c.querySelector("td")?.textContent).toBe("x|y")],
+  ["http link opens outside", "[s](https://example.com/a_(b))", (c) => { const a = c.querySelector("a")!; expect(a.getAttribute("href")).toBe("https://example.com/a_(b)"); expect(a.getAttribute("target")).toBe("_blank"); }],
+  ["in-app link", "[t](/tickets/abc)", (c) => expect(c.querySelector("a")?.getAttribute("href")).toBe("/tickets/abc")],
+  ["javascript link", "[x](javascript:alert(1))", (c) => { expect(q(c, "a")).toBe(0); expect(c.textContent).toContain("javascript:"); }],
+  ["mixed case javascript link", "[x](JaVaScRiPt:alert%281%29)", (c) => expect(q(c, "a")).toBe(0)],
+  ["data link", "[x](data:text/html;base64,AAAA)", (c) => expect(q(c, "a")).toBe(0)],
+  ["protocol relative link", "[x](//evil.com)", (c) => expect(q(c, "a")).toBe(0)],
+  ["backslash link", "[x](/\\evil.com)", (c) => expect(q(c, "a")).toBe(0)],
+  ["html stays text", "<img src=x onerror=alert(1)>", (c) => { expect(q(c, "img")).toBe(0); expect(c.textContent).toContain("onerror"); }],
+  ["remote image", "![a](https://e.com/x.png)", (c) => expect(q(c, "img,a")).toBe(0)],
+  ["italics", "an *em* and _also_ word", (c) => expect(q(c, "em")).toBe(2)],
+  ["no italics inside names", "a_b_c and 2 * 3 * 4", (c) => expect(q(c, "em")).toBe(0)],
+  ["code inside bold", "**a `b` c**", (c) => expect(q(c, "strong code")).toBe(1)],
+  ["quote", "> one\n> two", (c) => expect(c.querySelector("blockquote")?.textContent).toBe("one two")],
+  ["deep quote is bounded", ">".repeat(5000) + " x", (c) => expect(q(c, "blockquote")).toBeLessThan(10)],
+  ["nested lists", "1. a\n   - b\n   - c\n2. d", (c) => { expect(q(c, "ol > li")).toBe(2); expect(q(c, "ol ul > li")).toBe(2); }],
+  ["list start number", "3. c\n4. d", (c) => expect(c.querySelector("ol")?.getAttribute("start")).toBe("3")],
+  ["numbers go on after a fence", "1. a\n\n```\nx\n```\n\n2. b", (c) => expect(c.querySelectorAll("ol")[1].getAttribute("start")).toBe("2")],
+  ["rule", "a\n\n---\n\nb", (c) => expect(q(c, "hr")).toBe(1)],
+  ["headings", "## Two", (c) => expect(c.querySelector("h3,h4")?.textContent).toBe("Two")],
+];
+
+test.each(cases)("%s", (_name, text, check) => {
+  const { container } = render(<Markdown text={text} />);
+  check(container);
+});
+
+test.each([
+  ["brackets", "[".repeat(100_000)],
+  ["links without end", "[a](".repeat(25_000)],
+  ["stars", "*a ".repeat(33_000)],
+  ["underscores", "_".repeat(100_000)],
+  ["backticks", "`".repeat(100_000)],
+  ["images", "![".repeat(50_000)],
+  ["pipes", "|".repeat(100_000) + "\n" + "|-".repeat(10) ],
+  ["angle brackets", "<a ".repeat(33_000)],
+])("100,000 hostile characters parse fast: %s", (_n, text) => {
+  const t = performance.now();
+  parse(text);
+  expect(performance.now() - t).toBeLessThan(100);
 });

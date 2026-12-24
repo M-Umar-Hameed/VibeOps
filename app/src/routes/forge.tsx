@@ -7,6 +7,7 @@ import { SpecEditor } from "../components/SpecEditor.js";
 import {
   type Ticket, type Agent, type Skill, type SandboxStatus, type DoctorStatus, SELECTED_TICKET_KEY,
 } from "./forge/types.js";
+import { runTrack } from "./forge/runTrack.js";
 import { useForgeRun } from "./forge/useForgeRun.js";
 import { TicketHeader } from "./forge/TicketHeader.js";
 import { TicketListPane } from "./forge/TicketListPane.js";
@@ -153,12 +154,21 @@ export function ForgeScreen() {
         planAgent={planAgent} workAgent={workAgent} reviewAgent={reviewAgent}
         onSelectTicket={handleSelectTicket} onTicketCreated={handleTicketCreated} ticketsError={ticketsError}
         closedTickets={closedTickets}
+        quietComposer={!!selectedTicket}
       />
 
-      <div className="flex-1 flex flex-col overflow-y-auto bg-surface-container-lowest">
+      <div className="flex-1 min-w-0 flex flex-col overflow-y-auto">
         {selectedTicket ? (
-          <div className="p-6 md:p-8 space-y-8 max-w-4xl mx-auto w-full">
-            <TicketHeader selectedTicket={selectedTicket} runActiveForTicket={run.runActiveForTicket} onTicketUpdated={setSelectedTicket} />
+          <div className="p-6 space-y-6 max-w-4xl mx-auto w-full">
+            <TicketHeader
+              selectedTicket={selectedTicket} runActiveForTicket={run.runActiveForTicket} onTicketUpdated={setSelectedTicket}
+              track={runTrack({
+                ticket: selectedTicket, runStage: run.runStage, runStatus: run.runStatus, lastStage: latestRun?.stage,
+                verdict: sandboxQ.data?.lastVerdict,
+                resumable: run.interruptedRun || !!recoveryByTicket.get(selectedTicket.id)?.resumable,
+              })}
+              agents={activeRunAgents ?? latestRun?.agents} durations={run.runStatus === "running" ? undefined : latestRun?.stageDurationsMs}
+            />
             {agentsError && <div className="text-error text-sm">{agentsError}</div>}
             
             <SpecEditor
@@ -175,6 +185,7 @@ export function ForgeScreen() {
               interruptedRun={run.interruptedRun} runStage={run.runStage} runStatus={run.runStatus} runError={run.runError}
               onRun={run.handleRun} onStop={run.handleStop} onResume={run.handleResume}
               autoPicks={autoPicksQ.data} runAgents={activeRunAgents}
+              runMain={sandboxQ.data?.lastVerdict !== "pass"}
             />
 
             <RunStatusPane
@@ -201,16 +212,8 @@ export function ForgeScreen() {
               selectedTicketId={selectedTicket?.id ?? null} onResumeRun={handleResumeRun}
             />
           </div>
-        ) : tickets.length === 0 ? (
-          <div className="flex-1 flex flex-col items-center justify-center p-8 text-center">
-            <span className="material-symbols-outlined text-6xl text-on-surface-variant/30 mb-6">construction</span>
-            <div className="text-on-surface-variant max-w-md">
-              <p className="mb-6 text-lg">The Forge is where autonomous agents write and review code for your tickets.</p>
-              <button onClick={() => document.querySelector('textarea')?.focus()} className="bg-primary text-on-primary px-6 py-2 rounded font-semibold cursor-pointer hover:brightness-110">Create a task to start</button>
-            </div>
-          </div>
         ) : (
-          <div className="flex-1 flex items-center justify-center text-on-surface-variant/50">Select a ticket to enter the Forge</div>
+          <div className="flex-1 flex items-center justify-center p-8 text-center text-sm text-outline">Choose a ticket on the left, or describe new work above.</div>
         )}
       </div>
     </div>

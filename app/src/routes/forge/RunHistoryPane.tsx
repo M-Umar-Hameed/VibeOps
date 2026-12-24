@@ -1,3 +1,4 @@
+import { statusLabel } from "../../lib/status.js";
 import { useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { api } from "../../lib/api.js";
@@ -32,7 +33,7 @@ function RunContext({ runId }: { runId: string }) {
       </button>
       {open && (
         <div className="pt-2 pl-5">
-          {context.isPending && <p role="status" className="text-xs text-on-surface-variant/70">Loading...</p>}
+          {context.isPending && <p role="status" className="text-xs text-on-surface-variant/70">Loading</p>}
           {context.isError && <p className="text-error text-xs">{context.error.message}</p>}
           {context.data && docs.length === 0 && <p className=" text-xs text-on-surface-variant/70">None recorded</p>}
           <ul className="space-y-1">
@@ -117,8 +118,8 @@ export function RunHistoryPane({
 
   return (
     <>
-      <div className="card rounded-xl border border-white/10 p-6 flex flex-col gap-4">
-        <h3 className="font-headline-md text-on-surface font-semibold border-b border-white/5 pb-2">Run History</h3>
+      <div className="border-t border-white/10 pt-4 flex flex-col gap-4">
+        <h3 className="text-[15px] font-semibold text-on-surface">Run history</h3>
         <div className="space-y-2">
           {ticketRuns.map(run => (
             <div
@@ -138,7 +139,7 @@ export function RunHistoryPane({
                 <div className="flex items-center gap-2">
                   <span className="font-code-sm text-sm text-on-surface">Run {run.id.substring(0, 8)}</span>
                   <span className={`px-2 py-0.5 rounded text-xs font-code-label ${run.status === 'passed' ? 'bg-green-500/20 text-green-400' : run.status === 'failed' || run.status === 'rejected' ? 'bg-red-500/20 text-red-400' : 'bg-surface-container text-on-surface-variant'}`}>
-                    {run.status}
+                    {statusLabel(run.status)}
                   </span>
                   {run.effort && (
                     <span data-testid={`run-effort-${run.id}`} className="px-2 py-0.5 rounded text-xs font-code-label border border-white/10 bg-surface-container text-on-surface-variant">
@@ -160,7 +161,7 @@ export function RunHistoryPane({
                   Plan: {run.agents?.plan || 'auto'} | Work: {run.agents?.work || 'auto'} | Review: {run.agents?.review || 'auto'}
                 </span>
                 {run.modelVerified === false ? (
-                  <span className="px-2 py-0.5 border border-amber-500/30 bg-amber-500/10 text-amber-500 text-xs rounded font-code-label " title="Executed model did not match requested tier">
+                  <span className="px-2 py-0.5 border border-amber-500/30 bg-amber-500/10 text-amber-500 text-xs rounded" title="Executed model did not match requested tier">
                     Mismatch
                   </span>
                 ) : run.modelVerified === true ? (

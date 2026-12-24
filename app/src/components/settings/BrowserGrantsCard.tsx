@@ -1,3 +1,4 @@
+import { BTN } from "../../lib/ui.js";
 import { useState } from "react";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { api } from "../../lib/api.js";
@@ -50,7 +51,7 @@ export function BrowserGrantsCard() {
         <button
           onClick={add}
           disabled={save.isPending}
-          className="px-4 py-2 rounded bg-primary text-on-primary text-sm font-medium disabled:opacity-50"
+          className={BTN}
         >
           Grant act
         </button>

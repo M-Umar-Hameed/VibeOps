@@ -1,3 +1,4 @@
+import { BTN } from "../../lib/ui.js";
 import { useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { api } from "../../lib/api.js";
@@ -80,7 +81,7 @@ export function AgentDoctorCard() {
     <div className="card rounded-xl border border-white/10 p-6 flex flex-col gap-4">
       <div className="flex items-center justify-between">
         <div>
-          <h3 className="font-headline-md text-on-surface font-semibold flex items-center gap-2">
+          <h3 className="text-[15px] font-semibold text-on-surface flex items-center gap-2">
             <span className="material-symbols-outlined text-primary text-xl">monitor_heart</span>
             AI Accounts
           </h3>
@@ -92,7 +93,7 @@ export function AgentDoctorCard() {
         <button
           onClick={runChecks}
           disabled={isFetching || busy}
-          className="px-4 py-2 rounded bg-surface-container-highest hover:bg-white/10 text-on-surface text-xs font-semibold transition-colors disabled:opacity-50 cursor-pointer"
+          className={BTN}
         >
           Run checks
         </button>

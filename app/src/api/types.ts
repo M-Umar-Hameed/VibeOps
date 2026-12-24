@@ -1,6 +1,6 @@
 export type Ticket = {
   id: string; projectId: string; title: string; body: string;
-  status: "open" | "in_progress" | "closed"; priority: "low" | "normal" | "high";
+  status: "open" | "planned" | "in_progress" | "review" | "closed"; priority: "low" | "normal" | "high" | "urgent" | "critical";
   assigneeId: string | null; requiresVerification: boolean; version: number; createdAt: string; updatedAt: string;
   activeRun?: { stage: string; agent?: string };
 };

@@ -1,8 +1,10 @@
+import { statusLabel } from "../lib/status.js";
+
 export function StatusBadge({ status }: { status: string }) {
-  return (
-    <div className="flex items-center gap-2">
-      <span className={`w-1.5 h-1.5 rounded-full bg-primary-fixed-dim ${status === "in_progress" ? " " : ""}`}></span>
-      <span className="text-xs font-code-sm">{status}</span>
-    </div>
-  );
+  return <span className="text-xs text-on-surface-variant whitespace-nowrap">{statusLabel(status)}</span>;
+}
+
+export function Priority({ priority }: { priority?: string }) {
+  if (!priority || priority === "normal") return null;
+  return <span className={`text-xs shrink-0 ${priority === "urgent" || priority === "critical" ? "text-error" : "text-outline"}`}>{statusLabel(priority)}</span>;
 }

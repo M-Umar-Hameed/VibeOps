@@ -1,3 +1,4 @@
+import { BTN } from "../../lib/ui.js";
 import { useState, useEffect, type FormEvent } from "react";
 import { api } from "../../lib/api.js";
 
@@ -110,7 +111,7 @@ export function PluginsTab() {
   if (loading) {
     return (
       <div className="animate-in fade-in duration-500">
-        <div className="text-sm text-on-surface-variant p-4">Loading plugins...</div>
+        <div className="text-sm text-on-surface-variant p-4">Loading plugins</div>
       </div>
     );
   }
@@ -118,7 +119,7 @@ export function PluginsTab() {
   return (
     <div className="animate-in fade-in slide-in-from-bottom-2 duration-500">
       <div className="mb-8 border-b border-white/10 pb-6">
-        <h2 className="font-headline-md text-headline-md text-on-surface mb-2">Plugins</h2>
+        <h2 className="text-[15px] font-semibold text-on-surface mb-2">Plugins</h2>
         <p className="text-on-surface-variant text-sm max-w-2xl">
           Manage skill marketplaces and install/uninstall agent skills.
         </p>
@@ -132,7 +133,7 @@ export function PluginsTab() {
 
       <div className="card rounded-xl overflow-hidden border border-white/10 flex flex-col group mb-6">
         <div className="p-6 border-b border-white/5 bg-surface-container/30">
-          <h3 className="font-headline-md text-on-surface font-semibold">Installed skills</h3>
+          <h3 className="text-[15px] font-semibold text-on-surface">Installed skills</h3>
         </div>
         <div className="p-6 flex flex-col">
           {localSkills.length > 0 && (
@@ -174,7 +175,7 @@ export function PluginsTab() {
                     <button
                       onClick={() => handleAction(actionKey, () => api.post("/skills/uninstall", { name: skill.name }))}
                       disabled={busy !== null}
-                      className="px-3 py-1.5 rounded bg-white/5 hover:bg-error/20 hover:text-error text-on-surface text-xs font-medium transition-colors disabled:opacity-50"
+                      className={`${BTN} text-error`}
                     >
                       {busy === actionKey ? "Removing..." : "Uninstall"}
                     </button>
@@ -202,7 +203,7 @@ export function PluginsTab() {
               />
               <button
                 type="submit"
-                className="px-4 py-2 rounded bg-white/5 hover:bg-primary hover:text-on-primary text-on-surface text-sm font-medium transition-colors disabled:opacity-50 flex-shrink-0"
+                className={`${BTN} flex-shrink-0`}
                 disabled={busy !== null || !newUrl.trim()}
               >
                 {busy === "add-marketplace" ? "Adding..." : "Add"}
@@ -215,7 +216,7 @@ export function PluginsTab() {
 
       <div className="card rounded-xl overflow-hidden border border-white/10 flex flex-col group mb-6">
         <div className="p-6 border-b border-white/5 bg-surface-container/30">
-          <h3 className="font-headline-md text-on-surface font-semibold">Search the skills.sh registry</h3>
+          <h3 className="text-[15px] font-semibold text-on-surface">Search the skills.sh registry</h3>
           <p className="text-on-surface-variant text-xs mt-1">Ranked by installs. Installing clones the source repo and adds the skill to ~/.claude/skills.</p>
         </div>
         <div className="p-6 flex flex-col">
@@ -229,7 +230,7 @@ export function PluginsTab() {
             />
             <button
               type="submit"
-              className="px-4 py-2 rounded bg-white/5 hover:bg-primary hover:text-on-primary text-on-surface text-sm font-medium transition-colors disabled:opacity-50 flex-shrink-0"
+              className={`${BTN} flex-shrink-0`}
               disabled={busy !== null || !query.trim()}
             >
               {busy === "search-registry" ? "Searching..." : "Search"}
@@ -256,7 +257,7 @@ export function PluginsTab() {
                     <button
                       onClick={() => handleRegistryInstall(skill)}
                       disabled={busy !== null}
-                      className="px-3 py-1.5 rounded bg-primary/20 hover:bg-primary hover:text-on-primary text-primary text-xs font-medium transition-colors disabled:opacity-50"
+                      className={BTN}
                     >
                       {busy === key ? "Installing..." : "Install"}
                     </button>
@@ -277,19 +278,19 @@ export function PluginsTab() {
           return (
             <div key={mkt.url} className="card rounded-xl overflow-hidden border border-white/10 flex flex-col group">
               <div className="p-6 border-b border-white/5 bg-surface-container/30 flex items-center justify-between gap-4">
-                <h3 className="font-headline-md text-on-surface font-semibold truncate" title={mkt.url}>{mkt.url}</h3>
+                <h3 className="text-[15px] font-semibold text-on-surface truncate" title={mkt.url}>{mkt.url}</h3>
                 <div className="flex items-center gap-2 flex-shrink-0">
                   <button
                     onClick={() => handleAction(refreshKey, () => api.post("/skills/marketplaces", { url: mkt.url }))}
                     disabled={busy !== null}
-                    className="px-3 py-1.5 rounded bg-white/5 hover:bg-white/10 text-on-surface text-xs font-medium transition-colors disabled:opacity-50"
+                    className={BTN}
                   >
                     {busy === refreshKey ? "Refreshing..." : "Refresh"}
                   </button>
                   <button
                     onClick={() => handleAction(removeKey, () => api.del("/skills/marketplaces", { url: mkt.url }))}
                     disabled={busy !== null}
-                    className="px-3 py-1.5 rounded bg-white/5 hover:bg-error/20 hover:text-error text-on-surface text-xs font-medium transition-colors disabled:opacity-50"
+                    className={`${BTN} text-error`}
                   >
                     {busy === removeKey ? "Removing..." : "Remove"}
                   </button>
@@ -323,7 +324,7 @@ export function PluginsTab() {
                               <button
                                 onClick={() => handleAction(actionKey, () => api.post("/skills/uninstall", { name: skill.name }))}
                                 disabled={busy !== null}
-                                className="px-3 py-1.5 rounded bg-white/5 hover:bg-error/20 hover:text-error text-on-surface text-xs font-medium transition-colors disabled:opacity-50"
+                                className={`${BTN} text-error`}
                               >
                                 {busy === actionKey ? "Removing..." : "Uninstall"}
                               </button>
@@ -332,7 +333,7 @@ export function PluginsTab() {
                             <button
                               onClick={() => handleAction(actionKey, () => api.post("/skills/install", { url: mkt.url, dir: skill.dir }))}
                               disabled={busy !== null}
-                              className="px-3 py-1.5 rounded bg-primary/20 hover:bg-primary hover:text-on-primary text-primary text-xs font-medium transition-colors disabled:opacity-50"
+                              className={BTN}
                             >
                               {busy === actionKey ? "Installing..." : "Install"}
                             </button>

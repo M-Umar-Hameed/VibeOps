@@ -4,7 +4,7 @@ import { app } from "../src/api/app.js";
 import { createActor } from "../src/services/actors.js";
 import { createProject } from "../src/services/projects.js";
 import * as store from "../src/chat/store.js";
-import { setChatAgent, runTurn } from "../src/chat/turns.js";
+import { setChatAgent, chatIdle, runTurn } from "../src/chat/turns.js";
 import { searchKnowledge } from "../src/services/knowledge.js";
 import { db } from "../src/db/client.js";
 import { embeddings } from "../src/db/schema.js";
@@ -59,6 +59,7 @@ describe("DELETE /chat/sessions/:id", () => {
     const sess = await store.createSession("global delete"); // projectId null => bare ref
     setChatAgent(async () => ({ ok: true, text: `reply ${marker}`, sessionId: "sdk-g" }));
     await runTurn(actor, sess.id, `ask ${marker}`);
+    await chatIdle(sess.id);
 
     const ref = sess.id;
     expect(await chunkCount(ref)).toBeGreaterThan(0);
@@ -83,6 +84,7 @@ describe("DELETE /chat/sessions/:id", () => {
     const sess = await store.createSession("project delete", "sonnet", proj.id);
     setChatAgent(async () => ({ ok: true, text: `reply ${marker}`, sessionId: "sdk-p" }));
     await runTurn(actor, sess.id, `ask ${marker}`);
+    await chatIdle(sess.id);
 
     const ref = `${proj.id}:${sess.id}`;
     expect(await chunkCount(ref)).toBeGreaterThan(0);

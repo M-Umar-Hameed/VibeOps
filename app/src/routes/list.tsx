@@ -8,7 +8,11 @@ import { actors } from "../api/actors.js";
 import { system } from "../api/system.js";
 import { formatUptime } from "../lib/format-uptime.js";
 import { Avatar } from "../components/Avatar.js";
-import { StatusBadge } from "../components/StatusBadge.js";
+import { StatusBadge, Priority } from "../components/StatusBadge.js";
+import { StageTrack, ticketTrack } from "../components/StageTrack.js";
+import { statusLabel } from "../lib/status.js";
+import { BTN_MAIN, FIELD } from "../lib/ui.js";
+import type { Ticket } from "../api/types.js";
 import { useProject } from "../context/project.js";
 import { usePaged } from "../components/Pager.js";
 
@@ -24,271 +28,210 @@ export function ListScreen() {
   const effectiveProjectId = activeProjectId ?? (projectId || undefined);
   const streamConnected = useStreamConnected();
   
-  const listQ = useQuery({
-    queryKey: ["tickets", { activeProjectId, projectId, status, q }],
-    // /search spans every project and status, so narrow it to the active filters here.
-    // With no status chosen, closed tickets are left out of the list and of the count.
-    queryFn: () => q
-      ? tickets.search(q).then((r) => r.filter((t) => (!effectiveProjectId || t.projectId === effectiveProjectId) && (!status || t.status === status) && (status || t.status !== "closed")))
-      : tickets.list({ projectId: effectiveProjectId, status: status || undefined }).then((r) => status ? r : r.filter((t) => t.status !== "closed")),
+  // Every ticket of the project: the track counts them and the default view filters them.
+  const boardQ = useQuery({
+    queryKey: ["tickets", "board", effectiveProjectId ?? ""],
+    queryFn: () => tickets.list({ projectId: effectiveProjectId, status: undefined }),
     refetchInterval: streamConnected ? false : 5000,
   });
-  
-  const pagedTickets = usePaged(listQ.data ?? [], `${activeProjectId}|${projectId}|${status}|${q}`);
+  const board = boardQ.data ?? [];
+  const inStop = (t: Ticket, s: string) =>
+    s === "plan" ? t.status === "open" || t.status === "planned"
+    // ponytail: updatedAt stands for the closing time; a later edit of a closed ticket counts it again.
+    : s === "promoted" ? t.status === "closed" && Date.now() - Date.parse(t.updatedAt) < 7 * 86400_000
+    : s ? t.status === s : t.status !== "closed";
+  const local = !q && (status === "" || status === "plan" || status === "promoted");
+
+  const queryQ = useQuery({
+    queryKey: ["tickets", { activeProjectId, projectId, status, q }],
+    // /search spans every project and status, so narrow it to the active filters here.
+    queryFn: () => q
+      ? tickets.search(q).then((r) => r.filter((t) => (!effectiveProjectId || t.projectId === effectiveProjectId) && inStop(t, status)))
+      : tickets.list({ projectId: effectiveProjectId, status }),
+    enabled: !local,
+    refetchInterval: streamConnected ? false : 5000,
+  });
+  const listQ = local ? boardQ : queryQ;
+  const rows = local ? board.filter((t) => inStop(t, status)) : queryQ.data;
+
+  const count = (s: string) => board.filter((t) => inStop(t, s)).length;
+  const waiting = count("review");
+  const STOP_STATUS = ["plan", "in_progress", "review", "promoted"];
+  const stopNotes = boardQ.data ? [
+    count("plan"), count("in_progress"),
+    waiting ? <span className="text-primary-fixed-dim">{waiting} {waiting === 1 ? "waits" : "wait"} for you</span> : "0",
+    `${count("promoted")} promoted this week`,
+  ] : [];
+
+  const pagedTickets = usePaged(rows ?? [], `${activeProjectId}|${projectId}|${status}|${q}`);
   const actorName = (id: string | null) => actQ.data?.find((a) => a.id === id)?.name ?? "Unassigned";
 
+  const projectName = (id: string) => projQ.data?.find((p) => p.id === id)?.name ?? "";
   const metricsQ = useQuery({ queryKey: ["systemMetrics"], queryFn: system.getMetrics, refetchInterval: 30_000 });
   const [logsOpen, setLogsOpen] = useState(false);
   const logsQ = useQuery({ queryKey: ["systemLogs"], queryFn: system.getLogs, enabled: logsOpen, refetchInterval: 10_000 });
   const statusQ = useQuery({ queryKey: ["systemStatus"], queryFn: system.getStatus });
 
+  const select = `${FIELD} appearance-none pr-8 cursor-pointer w-full`;
+  const chevron = <span aria-hidden="true" className="absolute right-2 top-1/2 -translate-y-1/2 material-symbols-outlined text-[18px] text-outline pointer-events-none">expand_more</span>;
+  const statusRow = (label: string, value: React.ReactNode, dot: string) => (
+    <div className="flex items-center justify-between gap-4 h-8 text-sm">
+      <span className="flex items-center gap-2 shrink-0">
+        <span className={`w-2 h-2 rounded-full ${dot}`} />
+        <span className="text-on-surface">{label}</span>
+      </span>
+      <span className="text-xs text-on-surface-variant text-right min-w-0 truncate tabular-nums">{value}</span>
+    </div>
+  );
+  const ok = "bg-green-500", off = "bg-outline-variant";
+
   return (
-    <>
-      {/* Filters */}
-      <div className="flex flex-col sm:flex-row gap-4 mb-4">
-        <div className="relative w-full sm:w-auto">
-          <select 
-            className="w-full bg-surface-container-highest border border-white/10 rounded px-3 py-1.5 pr-8 text-xs text-on-surface appearance-none outline-none focus-visible:ring-1 focus-visible:ring-primary-fixed-dim cursor-pointer focus:border-primary-fixed-dim disabled:opacity-50 disabled:cursor-not-allowed" 
-            value={activeProjectId ?? projectId} 
-            aria-label="Project" onChange={(e) => setProjectId(e.target.value)}
-            disabled={!!activeProjectId}
-          >
-            <option value="">All Projects</option>
-            {projQ.data?.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}
-          </select>
-          <span className="absolute right-2 top-1/2 -translate-y-1/2 material-symbols-outlined text-sm opacity-50 pointer-events-none">expand_more</span>
-        </div>
-        <div className="relative w-full sm:w-auto">
-          <select className="w-full bg-surface-container-highest border border-white/10 rounded px-3 py-1.5 pr-8 text-xs text-on-surface appearance-none outline-none focus-visible:ring-1 focus-visible:ring-primary-fixed-dim cursor-pointer focus:border-primary-fixed-dim" value={status} aria-label="Status" onChange={(e) => setStatus(e.target.value)}>
-            <option value="">Not closed</option><option value="open">Open</option><option value="in_progress">In Progress</option><option value="closed">Closed</option><option value="planned">Planned</option><option value="review">Review</option>
-          </select>
-          <span className="absolute right-2 top-1/2 -translate-y-1/2 material-symbols-outlined text-sm opacity-50 pointer-events-none">expand_more</span>
-        </div>
-        <input 
-          className="bg-surface-container-highest border border-white/10 rounded px-3 py-1.5 text-xs text-on-surface placeholder-on-surface-variant/50 w-full sm:flex-1 sm:max-w-xs" 
-          aria-label="Filter active tickets"
-          placeholder="Filter active tickets..."
-          value={q} 
-          onChange={(e) => setQ(e.target.value)} 
-        />
+    <div className="space-y-6 pb-8">
+      <div className="flex items-center justify-between gap-4">
+        <h2 className="text-[20px] font-semibold text-on-surface">Board</h2>
+        <Link to="/create" className={BTN_MAIN}>New ticket</Link>
       </div>
 
-      <section className="grid grid-cols-1 sm:grid-cols-2 gap-4 md:gap-gutter mb-4 md:mb-gutter">
-        <div className="card p-6 flex flex-col justify-between group hover:border-primary-fixed-dim/30 transition-colors ">
-          <div className="flex justify-between items-start mb-4">
-            <span className="text-on-surface-variant font-code-label text-xs ">Active tickets</span>
-            <span className="material-symbols-outlined text-primary-fixed-dim">confirmation_number</span>
-          </div>
-          <div className="flex items-baseline gap-2">
-            <span className="text-4xl font-headline-lg text-primary-fixed-dim font-semibold tabular-nums">{listQ.data?.length ?? "--"}</span>
-            <span className="text-xs text-on-surface-variant/60 font-code-sm">Matching filter</span>
-          </div>
+      <StageTrack
+        size="large"
+        stage={waiting ? 2 : 0}
+        state={waiting ? "waiting" : "idle"}
+        notes={stopNotes}
+        selected={STOP_STATUS.indexOf(status)}
+        onSelect={(i) => setStatus(status === STOP_STATUS[i] ? "" : STOP_STATUS[i])}
+      />
+
+      <section>
+        <div className="flex flex-wrap items-center gap-x-6 gap-y-2 pb-3">
+          <label className="flex items-center gap-2 text-xs text-on-surface-variant">
+            Project
+            <span className="relative w-36">
+              <select className={select} value={activeProjectId ?? projectId} aria-label="Project" onChange={(e) => setProjectId(e.target.value)} disabled={!!activeProjectId}>
+                <option value="">All projects</option>
+                {projQ.data?.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}
+              </select>
+              {chevron}
+            </span>
+          </label>
+          <label className="flex items-center gap-2 text-xs text-on-surface-variant">
+            Status
+            <span className="relative w-36">
+              <select className={select} value={status} aria-label="Status" onChange={(e) => setStatus(e.target.value)}>
+                <option value="">Not closed</option>
+                {["open", "planned", "in_progress", "review", "closed"].map((v) => <option key={v} value={v}>{statusLabel(v)}</option>)}
+                <option value="plan">Open or planned</option>
+                <option value="promoted">Promoted this week</option>
+              </select>
+              {chevron}
+            </span>
+          </label>
+          <input
+            className={`${FIELD} flex-1 min-w-28 max-w-64 ml-auto`}
+            aria-label="Filter tickets"
+            placeholder="Filter by text"
+            value={q}
+            onChange={(e) => setQ(e.target.value)}
+          />
         </div>
 
-        <div className="card p-6 flex flex-col justify-between group hover:border-secondary-container/30 transition-colors ">
-          <div className="flex justify-between items-start mb-4">
-            <span className="text-on-surface-variant font-code-label text-xs ">System Uptime</span>
-            <span className="material-symbols-outlined text-secondary">cloud_done</span>
-          </div>
-          <div className="flex items-baseline gap-2">
-            <span className="text-4xl font-headline-lg text-secondary font-semibold tabular-nums">{metricsQ.data ? formatUptime(metricsQ.data.uptimeMs) : "--"}</span>
-            <span className="text-xs text-on-surface-variant/60 font-code-sm">Since server start</span>
-          </div>
-        </div>
-
-      </section>
-
-      <section className="card overflow-hidden mb-4 md:mb-gutter">
-        <div className="px-4 md:px-6 py-4 border-b border-white/5">
-          <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4">
-            <div>
-              <h3 className="font-headline-md md:font-headline-md text-headline-sm md:text-headline-md text-primary">Active tickets</h3>
-              <p className="text-sm text-on-surface-variant/70 mt-1">Track tickets from open through promoted.</p>
-            </div>
-            <Link to="/create" className="bg-primary-fixed-dim text-on-primary-fixed px-4 py-2 font-code-label text-code-label rounded-lg flex items-center gap-2 hover:brightness-110 active:scale-95 transition-colors shadow-lg cursor-pointer inline-flex w-full sm:w-auto justify-center">
-              <span className="material-symbols-outlined text-sm">add</span>
-              New ticket
-            </Link>
-          </div>
-        </div>
-        <div className="overflow-x-auto w-full">
-          <table className="w-full text-left font-body-sm text-on-surface-variant min-w-[800px]">
-            <thead className="bg-white/[0.02] font-code-label text-xs ">
-              <tr>
-                <th className="px-6 py-4 font-medium">ID</th>
-                <th className="px-6 py-4 font-medium">Subject</th>
-                <th className="px-6 py-4 font-medium">Priority</th>
-                <th className="px-6 py-4 font-medium">Status</th>
-                <th className="px-6 py-4 font-medium">Assignee</th>
-                <th className="px-6 py-4 font-medium"></th>
+        <div className="overflow-x-auto w-full border-t border-white/10">
+          <table className="w-full table-fixed text-left text-sm text-on-surface-variant min-w-[560px]">
+            <thead className="text-xs text-outline">
+              <tr className="h-9">
+                <th className="px-3 font-medium">Subject</th>
+                <th className="px-3 font-medium w-36">Status</th>
+                <th className="px-3 font-medium w-28">Project</th>
+                <th className="px-3 font-medium w-36 hidden lg:table-cell">Assignee</th>
+                <th className="px-3 font-medium w-20">ID</th>
               </tr>
             </thead>
-            <tbody className="divide-y divide-white/5">
+            <tbody className="divide-y divide-white/5 border-t border-white/5">
               {listQ.isError && (
-                <tr><td colSpan={6} className="px-6 py-8 text-center text-error">Failed to load tickets</td></tr>
+                <tr><td colSpan={5} className="px-3 py-8 text-center text-error">Failed to load tickets</td></tr>
               )}
               {listQ.isLoading && (
-                <tr><td colSpan={6} className="px-6 py-8 text-center text-primary-fixed-dim ">Loading tickets...</td></tr>
+                <tr><td colSpan={5} className="px-3 py-8 text-center text-outline">Loading tickets</td></tr>
               )}
-              {listQ.data?.length === 0 && (
-                <tr><td colSpan={6} className="px-6 py-16 text-center">
-                  <div className="flex flex-col items-center gap-4">
-                    <span className="material-symbols-outlined text-5xl text-on-surface-variant/30">task</span>
-                    <div className="text-on-surface-variant max-w-md">
-                      <p className="mb-6 text-lg">The Board tracks tasks from planned to promoted.</p>
-                      <Link to="/create" className="bg-primary text-on-primary px-6 py-2 rounded font-semibold ">Create a ticket for the forge</Link>
-                    </div>
-                  </div>
-                </td></tr>
+              {rows?.length === 0 && (
+                <tr><td colSpan={5} className="px-3 py-12 text-center text-outline">{board.length === 0 ? "No tickets yet" : "No tickets match"}</td></tr>
               )}
               {pagedTickets.rows.map((t) => (
-                <tr key={t.id} className="hover:bg-white/[0.03] transition-colors group">
-                  <td className="px-6 py-4 font-code-sm text-primary/80">#{t.id.substring(0,8)}</td>
-                  <td className="px-6 py-4">
-                    <div className="flex flex-col">
-                      <Link to="/tickets/$id" params={{ id: t.id }} className="text-on-surface font-medium hover:text-primary transition-colors">
+                <tr key={t.id} className="h-11 hover:bg-white/[0.03] transition-colors duration-150">
+                  <td className="px-3">
+                    <div className="flex items-center gap-3 min-w-0">
+                      <Link to="/tickets/$id" params={{ id: t.id }} title={t.title} className="text-on-surface truncate hover:underline">
                         {t.title}
                       </Link>
+                      <Priority priority={t.priority} />
                     </div>
                   </td>
-                  <td className="px-6 py-4">
-                    <span className="px-2 py-0.5 rounded text-xs font-code-label border border-primary-fixed-dim/50 bg-primary-fixed-dim/10 text-primary-fixed-dim ">
-                      {t.priority}
-                    </span>
-                  </td>
-                  <td className="px-6 py-4">
-                    <div className="flex items-center gap-2">
+                  <td className="px-3">
+                    <div className="flex items-center gap-2 min-w-0">
+                      <StageTrack {...ticketTrack(t.status, t.activeRun)} />
                       <StatusBadge status={t.status} />
-                      {t.activeRun && (
-                        <span
-                          data-testid="active-run-badge"
-                          className="px-2 py-0.5 rounded text-xs font-code-label border border-secondary/50 bg-secondary/10 text-secondary "
-                        >
-                          {t.activeRun.stage}
-                        </span>
-                      )}
+                      {t.activeRun && <span data-testid="active-run-badge" className="text-xs text-outline truncate">{t.activeRun.stage}</span>}
                     </div>
                   </td>
-                  <td className="px-6 py-4">
-                    <div className="flex items-center gap-2">
+                  <td className="px-3 truncate">{projectName(t.projectId)}</td>
+                  <td className="px-3 hidden lg:table-cell">
+                    <div className="flex items-center gap-2 min-w-0">
                       <Avatar actorId={t.assigneeId} size="sm" />
-                      <span className="text-xs">{t.assigneeId ? actorName(t.assigneeId) : "Unassigned"}</span>
+                      <span className="text-xs truncate">{t.assigneeId ? actorName(t.assigneeId) : "Unassigned"}</span>
                     </div>
                   </td>
-                  <td className="px-6 py-4 text-right">
-                    <Link to="/tickets/$id" params={{ id: t.id }} className="material-symbols-outlined opacity-0 group-hover:opacity-100 transition-opacity hover:text-primary">
-                      chevron_right
-                    </Link>
-                  </td>
+                  <td className="px-3 font-code-sm text-code-sm text-outline">{t.id.substring(0, 8)}</td>
                 </tr>
               ))}
             </tbody>
           </table>
         </div>
-        {pagedTickets.pager && <div className="px-4 md:px-6 border-t border-white/5">{pagedTickets.pager}</div>}
+        {pagedTickets.pager && <div className="border-t border-white/5">{pagedTickets.pager}</div>}
       </section>
 
-      <section className="grid grid-cols-1 lg:grid-cols-3 gap-4 md:gap-gutter pb-24 md:pb-margin-desktop">
-        <div className="lg:col-span-2 card flex flex-col self-start">
+      <section className="grid grid-cols-1 lg:grid-cols-3 gap-6 border-t border-white/10 pt-4">
+        <div>
+          <div className="flex items-center justify-between h-9">
+            <h4 className="text-[15px] font-semibold text-on-surface">System status</h4>
+            <button type="button" onClick={() => statusQ.refetch()} className="text-outline hover:text-on-surface cursor-pointer" aria-label="Refresh system status">
+              <span className="material-symbols-outlined text-[18px]">refresh</span>
+            </button>
+          </div>
+          {statusQ.data && (
+            <>
+              {statusRow("Database", statusQ.data.db, statusQ.data.db === "ok" ? ok : "bg-red-500")}
+              {statusRow("Embedder", statusQ.data.embedder, ok)}
+              {statusQ.data.partsLeft > 0 && statusRow("Search index", `${statusQ.data.partsLeft} ${statusQ.data.partsLeft === 1 ? "part" : "parts"} left to convert`, off)}
+              {statusRow("Watcher", `${statusLabel(statusQ.data.watcher?.status ?? "")} (${statusQ.data.watcher?.indexed} indexed)`, statusQ.data.watcher?.status === "running" ? ok : off)}
+              {statusRow("Forge", `${statusQ.data.activeRuns} active runs`, ok)}
+            </>
+          )}
+          {statusRow("Uptime", metricsQ.data ? formatUptime(metricsQ.data.uptimeMs) : "--", ok)}
+        </div>
+        <div className="lg:col-span-2 min-w-0">
           <button
             type="button"
             aria-expanded={logsOpen}
             aria-controls="system-log"
             onClick={() => setLogsOpen((v) => !v)}
-            className="px-4 py-2 bg-surface-container-highest/30 border-b border-white/5 flex items-center justify-between outline-none focus-visible:ring-1 focus-visible:ring-primary-fixed-dim"
+            className="h-9 flex items-center gap-2 text-[15px] font-semibold text-on-surface cursor-pointer"
           >
-            <div className="flex gap-1.5">
-              <div className="w-2 h-2 rounded-full bg-error/40"></div>
-              <div className="w-2 h-2 rounded-full bg-secondary/40"></div>
-              <div className="w-2 h-2 rounded-full bg-primary-fixed-dim/40"></div>
-            </div>
-            <span className="font-code-label text-xs text-on-surface-variant/60">System log</span>
-            <span aria-hidden="true" className={`material-symbols-outlined text-base text-on-surface-variant ${logsOpen ? "rotate-180" : ""}`}>expand_more</span>
+            System log
+            <span aria-hidden="true" className={`material-symbols-outlined text-[18px] text-outline ${logsOpen ? "rotate-180" : ""}`}>expand_more</span>
           </button>
           {logsOpen && (
-          <div id="system-log" className="p-4 font-code-sm text-xs space-y-2 overflow-y-auto terminal-scroll max-h-[250px]">
-            {/* boot entry guarantees at least one row, so no empty-state branch */}
-            {logsQ.data?.map((log, i) => (
-                <div key={i} className="flex gap-4">
-                  <span className="text-on-surface-variant/40">[{log.at}]</span>
-                  <span className={log.level === 'info' ? "text-on-surface-variant" : "text-primary-fixed-dim"}>{log.level}:</span>
-                  <span className="text-on-surface/80">{log.message}</span>
+            <div id="system-log" className="font-code-sm text-code-sm space-y-1 overflow-y-auto terminal-scroll max-h-[250px]">
+              {/* boot entry guarantees at least one row, so no empty-state branch */}
+              {logsQ.data?.map((log, i) => (
+                <div key={i} className="flex gap-3">
+                  <span className="text-outline">{log.at}</span>
+                  <span className={log.level === "info" ? "text-outline" : "text-error"}>{log.level}</span>
+                  <span className="text-on-surface-variant">{log.message}</span>
                 </div>
               ))}
-            {logsQ.data && logsQ.data.length > 0 && (
-              <div className="flex gap-4 animate-pulse mt-2">
-                <span className="text-on-surface-variant/40">[_CURSOR_]</span>
-                <span className="text-primary-fixed-dim inline-block w-1 h-3 bg-primary-fixed-dim ml-[-12px]"></span>
-              </div>
-            )}
-          </div>
+            </div>
           )}
         </div>
-        
-        <div className="card p-6 flex flex-col space-y-6">
-          <div className="flex items-center justify-between">
-            <h4 className="font-code-label text-xs text-on-surface-variant">System Status</h4>
-            <button
-              onClick={() => statusQ.refetch()}
-              className="text-on-surface-variant/60 hover:text-on-surface"
-              aria-label="Refresh system status"
-            >
-              <span className="material-symbols-outlined text-sm">refresh</span>
-            </button>
-          </div>
-          <div className="flex-1 space-y-2">
-            {statusQ.data && (
-              <>
-                <div className="flex items-center justify-between text-xs gap-2">
-                  <span className="flex items-center gap-2">
-                    <span className={`w-2 h-2 rounded-full ${statusQ.data.db === "ok" ? "bg-green-500/80" : "bg-red-500/80"}`}></span>
-                    <span className="text-on-surface">database</span>
-                  </span>
-                  <span className="text-on-surface-variant/60 text-right truncate max-w-[140px]">{statusQ.data.db}</span>
-                </div>
-                <div className="flex items-center justify-between text-xs gap-2">
-                  <span className="flex items-center gap-2">
-                    <span className="w-2 h-2 rounded-full bg-green-500/80"></span>
-                    <span className="text-on-surface">embedder</span>
-                  </span>
-                  <span className="text-on-surface-variant/60 text-right min-w-0 break-words">{statusQ.data.embedder}</span>
-                </div>
-                {statusQ.data.partsLeft > 0 && (
-                  <div className="flex items-center justify-between text-xs gap-2">
-                    <span className="flex items-center gap-2">
-                      <span className="w-2 h-2 rounded-full bg-white/20"></span>
-                      <span className="text-on-surface">search index</span>
-                    </span>
-                    <span className="text-on-surface-variant/60 text-right min-w-0">{statusQ.data.partsLeft} {statusQ.data.partsLeft === 1 ? "part" : "parts"} left to convert</span>
-                  </div>
-                )}
-                <div className="flex items-center justify-between text-xs gap-2">
-                  <span className="flex items-center gap-2">
-                    <span className={`w-2 h-2 rounded-full ${statusQ.data.watcher?.status === "running" ? "bg-green-500/80" : "bg-white/20"}`}></span>
-                    <span className="text-on-surface">watcher</span>
-                  </span>
-                  <span className="text-on-surface-variant/60 text-right truncate max-w-[140px]">{statusQ.data.watcher?.status} ({statusQ.data.watcher?.indexed} indexed)</span>
-                </div>
-                <div className="flex items-center justify-between text-xs gap-2">
-                  <span className="flex items-center gap-2">
-                    <span className="w-2 h-2 rounded-full bg-green-500/80"></span>
-                    <span className="text-on-surface">forge</span>
-                  </span>
-                  <span className="text-on-surface-variant/60 text-right truncate max-w-[140px]">{statusQ.data.activeRuns} active runs</span>
-                </div>
-
-                <div className="flex items-center justify-between text-xs gap-2">
-                  <span className="flex items-center gap-2">
-                    <span className="w-2 h-2 rounded-full bg-green-500/80"></span>
-                    <span className="text-on-surface">uptime</span>
-                  </span>
-                  <span className="text-on-surface-variant/60 text-right truncate max-w-[140px]">{Math.floor(statusQ.data.uptimeMs / 1000)}s</span>
-                </div>
-              </>
-            )}
-          </div>
-        </div>
       </section>
-    </>
+    </div>
   );
 }

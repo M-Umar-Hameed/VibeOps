@@ -17,8 +17,13 @@ vi.mock("../context/project.js", () => ({
 }));
 
 import { ChatScreen } from "./chat.js";
+import { resetChatStore } from "../components/chat/useTurn.js";
 
-beforeEach(() => apiFetch.mockReset());
+beforeEach(() => {
+  resetChatStore();
+  window.history.replaceState({}, "", "/chat");
+  apiFetch.mockReset();
+});
 
 function Wrap({ children }: { children: React.ReactNode }) {
   const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
@@ -29,7 +34,7 @@ const session = { id: "s1", title: "Chat", model: "sonnet", projectId: null, cre
 
 function mockWith(messages: unknown[]) {
   apiFetch.mockImplementation(async (path: string, opts?: any) => {
-    if (path === "/chat/sessions" && opts?.method === "GET") return [session];
+    if (path.replace("?projectId=p1", "") === "/chat/sessions" && opts?.method === "GET") return { sessions: [session], more: false };
     if (path === "/chat/models" && opts?.method === "GET") return [];
     if (path === "/chat/sessions/s1" && opts?.method === "GET") return { session, messages };
     if (path === "/browser/grants" && opts?.method === "POST") return { ok: true };
@@ -46,18 +51,19 @@ test("a turn with tool calls renders one trace entry per call with its name", as
     ],
   }]);
   render(<Wrap><ChatScreen /></Wrap>);
-  fireEvent.click(await screen.findByText("Chat"));
+  fireEvent.click(await screen.findByText("Chat", { selector: "nav span" }));
 
-  const entries = await screen.findAllByTestId("tool-trace-entry");
+  fireEvent.click(await screen.findByRole("button", { name: "2 steps" }));
+  const entries = screen.getAllByTestId("tool-trace-entry");
   expect(entries).toHaveLength(2);
-  expect(screen.getByText("knowledge_search")).toBeInTheDocument();
-  expect(screen.getByText("board_tickets")).toBeInTheDocument();
+  expect(screen.getByText("Searched knowledge: x")).toBeInTheDocument();
+  expect(screen.getByText("Listed board tickets")).toBeInTheDocument();
 });
 
 test("a turn with no tool calls renders no trace section", async () => {
   mockWith([{ id: "m1", role: "assistant", body: "just prose", createdAt: "2026-08-20T00:00:01Z" }]);
   render(<Wrap><ChatScreen /></Wrap>);
-  fireEvent.click(await screen.findByText("Chat"));
+  fireEvent.click(await screen.findByText("Chat", { selector: "nav span" }));
 
   await screen.findByText("just prose");
   expect(screen.queryByTestId("tool-trace")).toBeNull();
@@ -73,26 +79,28 @@ test("a refused browser call renders the grant prompt alongside the trace entry"
     }],
   }]);
   render(<Wrap><ChatScreen /></Wrap>);
-  fireEvent.click(await screen.findByText("Chat"));
+  fireEvent.click(await screen.findByText("Chat", { selector: "nav span" }));
 
-  expect(await screen.findByText("browser_act")).toBeInTheDocument();
+  fireEvent.click(await screen.findByRole("button", { name: "1 step" }));
+  expect(screen.getByText("Acted on a page")).toBeInTheDocument();
   // The refusal prompts once / always / deny; the origin shown is the server's.
   expect(await screen.findByRole("button", { name: "Allow once" })).toBeInTheDocument();
   expect(screen.getByRole("button", { name: "Always allow" })).toBeInTheDocument();
   expect(screen.getByRole("button", { name: "Deny" })).toBeInTheDocument();
-  expect(screen.getByText("https://github.com", { exact: false })).toBeInTheDocument();
+  expect(screen.getByText("Let the agent act on https://github.com?")).toBeInTheDocument();
 });
 
 test("raw tool input is not rendered verbatim into the transcript", async () => {
   const SENTINEL = "PAGE_DERIVED_SECRET_9137";
   mockWith([{
     id: "m1", role: "assistant", body: "done", createdAt: "2026-08-20T00:00:01Z",
-    toolCalls: [{ name: "knowledge_search", input: { query: SENTINEL }, summary: "1 hit(s)" }],
+    toolCalls: [{ name: "knowledge_search", input: { query: "x", extra: SENTINEL }, summary: "1 hit(s)" }],
   }]);
   render(<Wrap><ChatScreen /></Wrap>);
-  fireEvent.click(await screen.findByText("Chat"));
+  fireEvent.click(await screen.findByText("Chat", { selector: "nav span" }));
 
-  // summary path renders; the raw input blob does not.
-  expect(await screen.findByText(/1 hit\(s\)/)).toBeInTheDocument();
+  // summary path renders; the raw input blob only after a click on the step.
+  fireEvent.click(await screen.findByRole("button", { name: "1 step" }));
+  expect(screen.getByText(/1 hit\(s\)/)).toBeInTheDocument();
   expect(screen.queryByText(new RegExp(SENTINEL))).toBeNull();
 });

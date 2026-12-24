@@ -117,20 +117,20 @@ describe("chat turns", () => {
     // Poll for the first chunk rather than sleeping a fixed 50ms: the recall
     // and memory reads that run before the agent is called are slower against
     // a real Postgres than against embedded PGlite, and a fixed wait races them.
-    let out1 = getChatOutput(sess.id, 0);
-    for (let i = 0; i < 100 && !out1.chunk.includes("AB"); i++) {
+    let out1 = await getChatOutput(sess.id);
+    for (let i = 0; i < 100 && !out1.events.length; i++) {
       await new Promise((r) => setTimeout(r, 20));
-      out1 = getChatOutput(sess.id, 0);
+      out1 = await getChatOutput(sess.id);
     }
     expect(out1.status).toBe("running");
-    expect(out1.chunk).toContain("AB");
+    expect(out1.events).toEqual([{ t: "text", s: "ABCD" }]);
     const next1 = out1.next;
 
     // Let it finish
     resolveAgent!();
     await turnPromise;
 
-    const out2 = getChatOutput(sess.id, next1);
+    const out2 = await getChatOutput(sess.id, { turn: out1.turn!, after: next1 });
     expect(out2.status).toBe("idle");
   });
 
@@ -165,7 +165,7 @@ describe("chat turns", () => {
     expect(isRunning(sess.id)).toBe(false);
   });
 
-  it("offset contract works correctly", async () => {
+  it("counts after in events, and from 0 for another turn", async () => {
     const { actor } = await createActor({ name: uniq("chat-offset"), kind: "human" });
     const sess = await store.createSession("offset test");
 
@@ -176,17 +176,11 @@ describe("chat turns", () => {
 
     await runTurn(actor, sess.id, "go");
 
-    const out = getChatOutput(sess.id, 0);
-    expect(out.chunk).toBe("12345");
-    expect(out.next).toBe(5);
-
-    const out2 = getChatOutput(sess.id, 3);
-    expect(out2.chunk).toBe("45");
-    expect(out2.next).toBe(5);
-
-    const out3 = getChatOutput(sess.id, 5);
-    expect(out3.chunk).toBe("");
-    expect(out3.next).toBe(5);
+    const out = await getChatOutput(sess.id);
+    expect(out.events).toEqual([{ t: "text", s: "12345" }]);
+    expect(out.next).toBe(1);
+    expect((await getChatOutput(sess.id, { turn: out.turn!, after: 1 })).events).toEqual([]);
+    expect((await getChatOutput(sess.id, { turn: "other", after: 1 })).events).toHaveLength(1);
   });
 
   it("legacy 'opus' model still runs on the sdk lane", async () => {
@@ -281,7 +275,7 @@ describe("chat turns", () => {
     const msgs = await store.getMessages(sess.id);
     const assistant = msgs.filter((m) => m.role === "assistant");
     expect(assistant.length).toBe(1);
-    expect(assistant[0].body).toMatch(/turn failed/);
-    expect(assistant[0].body).toContain("model exploded");
+    expect(assistant[0].meta?.error).toMatch(/turn failed/);
+    expect(assistant[0].meta?.error).toContain("model exploded");
     expect(isRunning(sess.id)).toBe(false);
   });

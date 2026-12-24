@@ -13,7 +13,7 @@ export function IntegrationsTab() {
     return (
       <div className="animate-in fade-in slide-in-from-bottom-2 duration-500">
         <div className="mb-8 border-b border-white/10 pb-6">
-          <h2 className="font-headline-md text-headline-md text-on-surface mb-2">Connections for {activeProject.name}</h2>
+          <h2 className="text-[15px] font-semibold text-on-surface mb-2">Connections for {activeProject.name}</h2>
           <p className="text-on-surface-variant text-sm max-w-2xl">
             Configure integrations specifically for this project.
           </p>
@@ -26,7 +26,7 @@ export function IntegrationsTab() {
                 <span className="material-symbols-outlined text-primary">folder</span>
               </div>
               <div>
-                <h3 className="font-headline-md text-on-surface font-semibold">Workspace</h3>
+                <h3 className="text-[15px] font-semibold text-on-surface">Workspace</h3>
                 <p className="text-xs text-on-surface-variant">Local repository</p>
               </div>
             </div>
@@ -58,7 +58,7 @@ export function IntegrationsTab() {
             borderColorClass="[#FC6D26]/30"
             icon={<div className="w-10 h-10 bg-[#FC6D26]/20 rounded-full flex items-center justify-center"><span className="material-symbols-outlined text-[#FC6D26]">webhook</span></div>}
             bindingKey="gitlab.project"
-            label="Project Path (e.g. owner/project)"
+            label="Project path (e.g. owner/project)"
             placeholder="owner/project"
             globalCredentialKey="gitlab.token"
           />
@@ -71,7 +71,7 @@ export function IntegrationsTab() {
             borderColorClass="[#0052CC]/30"
             icon={<div className="w-10 h-10 bg-[#0052CC]/20 rounded-full flex items-center justify-center"><span className="material-symbols-outlined text-[#0052CC]">view_kanban</span></div>}
             bindingKey="jira.project"
-            label="Jira Project Key"
+            label="Jira project key"
             placeholder="e.g. ENG"
             globalCredentialKey="jira.token"
           />
@@ -84,7 +84,7 @@ export function IntegrationsTab() {
             borderColorClass="[#F06A6A]/30"
             icon={<div className="w-10 h-10 bg-[#F06A6A]/20 rounded-full flex items-center justify-center"><span className="material-symbols-outlined text-[#F06A6A]">task_alt</span></div>}
             bindingKey="asana.projectGid"
-            label="Asana Project GID"
+            label="Asana project GID"
             placeholder="e.g. 1234567890"
             globalCredentialKey="asana.token"
           />
@@ -96,9 +96,9 @@ export function IntegrationsTab() {
   return (
     <div className="animate-in fade-in slide-in-from-bottom-2 duration-500">
       <div className="mb-8 border-b border-white/10 pb-6">
-        <h2 className="font-headline-md text-headline-md text-on-surface mb-2">Global connections</h2>
+        <h2 className="text-[15px] font-semibold text-on-surface mb-2">Global connections</h2>
         <p className="text-on-surface-variant text-sm max-w-2xl">
-          Sync your tickets, issues, and projects seamlessly. VibeOps currently supports zero-config syncing from popular version control and issue tracking platforms.
+          Bring tickets from GitHub, GitLab, Jira or Asana into VibeOps
         </p>
       </div>
 
@@ -114,7 +114,7 @@ export function IntegrationsTab() {
           icon={<div className="w-10 h-10 bg-white/10 rounded-full flex items-center justify-center" role="img" aria-label="GitHub"><span className="material-symbols-outlined text-on-surface">code</span></div>}
           fields={[
             { key: "github.repo", label: "Repository (e.g. owner/repo)", placeholder: "owner/repo" },
-            { key: "github.token", label: "Personal Access Token", type: "password", link: { text: "Get Token", url: "https://github.com/settings/tokens" } }
+            { key: "github.token", label: "Personal access token", type: "password", link: { text: "Get Token", url: "https://github.com/settings/tokens" } }
           ]}
         />
 
@@ -126,7 +126,7 @@ export function IntegrationsTab() {
           icon={<div className="w-10 h-10 bg-[#FC6D26]/20 rounded-full flex items-center justify-center"><span className="material-symbols-outlined text-[#FC6D26]">webhook</span></div>}
           fields={[
             { key: "gitlab.url", label: "Host URL", placeholder: "https://gitlab.com" },
-            { key: "gitlab.token", label: "Personal Access Token", type: "password", link: { text: "Get Token", url: "https://gitlab.com/-/profile/personal_access_tokens" } }
+            { key: "gitlab.token", label: "Personal access token", type: "password", link: { text: "Get Token", url: "https://gitlab.com/-/profile/personal_access_tokens" } }
           ]}
         />
 
@@ -150,19 +150,19 @@ export function IntegrationsTab() {
           icon={<div className="w-10 h-10 bg-[#F06A6A]/20 rounded-full flex items-center justify-center"><span className="material-symbols-outlined text-[#F06A6A]">task_alt</span></div>}
           fields={[
             { key: "asana.workspace", label: "Workspace ID", placeholder: "e.g. 1234567890" },
-            { key: "asana.token", label: "Personal Access Token", type: "password", link: { text: "Get Token", url: "https://app.asana.com/0/my-apps" } }
+            { key: "asana.token", label: "Personal access token", type: "password", link: { text: "Get Token", url: "https://app.asana.com/0/my-apps" } }
           ]}
         />
 
         <PlatformIntegrationCard
           id="rrmservices"
           title="RRM Services"
-          subtitle="Internal Infrastructure"
+          subtitle="Used by VibeOps"
           borderColorClass="secondary/30"
           icon={<div className="w-10 h-10 bg-secondary/20 rounded-full flex items-center justify-center"><span className="material-symbols-outlined text-secondary">dns</span></div>}
           fields={[
             { key: "rrmservices.url", label: "Endpoint URL", placeholder: "https://api.rrmservices.com" },
-            { key: "rrmservices.token", label: "Service Token", type: "password" }
+            { key: "rrmservices.token", label: "Service token", type: "password" }
           ]}
         />
       </div>

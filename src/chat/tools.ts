@@ -1,14 +1,21 @@
 import { tool } from "@anthropic-ai/claude-agent-sdk";
 import { z } from "zod";
 import { searchKnowledge } from "../services/knowledge.js";
-import { listTickets } from "../services/history.js";
+import { listTickets, getTicket } from "../services/history.js";
 import { exists, list, submitBatch, type ActionStep } from "../browser/channel.js";
 import { validateSteps } from "../browser/validate.js";
 import { hasActGrant, noActGrantReason } from "../browser/grants.js";
 import { humanizeBrowserError } from "../browser/refusal.js";
 import { runMarks, marksAsText } from "../browser/marks-run.js";
-import { saveNote } from "../services/notes.js";
-import type { Actor } from "../db/schema.js";
+import { listComments } from "../services/comments.js";
+import { listRunsWithHistory, getRunOutput, getSettledRunOutput } from "../forge/run-queries.js";
+import { fenceUntrusted } from "../relay/prompts.js";
+import { errorReason } from "../services/errors.js";
+import { db } from "../db/client.js";
+import { tickets, type Actor, type Step } from "../db/schema.js";
+import { sql } from "drizzle-orm";
+import { AsyncLocalStorage } from "node:async_hooks";
+import type { NewProposal } from "./proposals.js";
 
 export type ToolCall = { name: string; input: unknown; summary: string; grantOrigin?: string };
 
@@ -16,6 +23,34 @@ type TextResult = { content: [{ type: "text"; text: string }] };
 
 function text(s: string): TextResult {
   return { content: [{ type: "text" as const, text: s }] };
+}
+
+export type ToolHooks = {
+  step: (name: string, input: unknown) => (done: { state: Step["state"]; summary: string; result?: string; grantOrigin?: string }) => void;
+  propose: (p: NewProposal) => void;
+};
+
+const FAILED_RE = /^(refused|failed|invalid|timeout|no instance)/;
+const LOG_TAIL = 4_000;
+
+async function findTicket(id: string) {
+  const key = id.trim().toLowerCase();
+  if (!/^[0-9a-f-]{8,36}$/.test(key)) return undefined;
+  if (key.length === 36) return getTicket(key).catch(() => undefined);
+  const [t] = await db.select().from(tickets).where(sql`${tickets.id}::text like ${`${key}%`}`).limit(1);
+  return t;
+}
+
+async function logTail(runId: string): Promise<string> {
+  const live = getRunOutput(runId, 0);
+  if (live) return live.chunk.slice(-LOG_TAIL);
+  let tail = "";
+  for (let after = 0; ;) {
+    const part = await getSettledRunOutput(runId, after);
+    if (!part?.chunk) return tail;
+    tail = (tail + part.chunk).slice(-LOG_TAIL);
+    after = part.next;
+  }
 }
 
 // The model has no way to learn an instanceId on its own (live incident: the
@@ -62,15 +97,23 @@ async function browserStep(
   const val = typeof step.value === "string"
     ? step.value
     : JSON.stringify(result.snapshot ?? step.value ?? "").slice(0, 4000);
-  return text(val);
+  return text(fenceUntrusted("web", val));
 }
 
-export function buildChatTools(actor: Actor, calls: ToolCall[], projectId?: string, sessionId?: string) {
+export function buildChatTools(actor: Actor, calls: ToolCall[], projectId?: string, sessionId?: string, hooks?: ToolHooks) {
+  const current = new AsyncLocalStorage<{ summary?: string; grantOrigin?: string }>();
   const rec = (name: string, input: unknown, summary: string, grantOrigin?: string) => {
     calls.push({ name, input, summary, ...(grantOrigin ? { grantOrigin } : {}) });
+    const note = current.getStore();
+    if (note) Object.assign(note, { summary, grantOrigin });
+  };
+  const propose = (name: string, input: unknown, p: NewProposal) => {
+    hooks?.propose(p);
+    rec(name, input, "proposed");
+    return text("shown to the owner, not saved yet");
   };
 
-  return [
+  const list = [
     tool(
       "knowledge_search",
       "Search the knowledge/RAG index.",
@@ -81,7 +124,7 @@ export function buildChatTools(actor: Actor, calls: ToolCall[], projectId?: stri
           ? hits.map((h) => `- [${h.citation}] (${h.exact ? "exact" : h.score.toFixed(2)}) ${h.content.slice(0, 300)}`).join("\n")
           : "no matches";
         rec("knowledge_search", { query }, `${hits.length} hit(s)`);
-        return text(body);
+        return text(hits.length ? fenceUntrusted("knowledge", body) : body);
       },
     ),
     tool(
@@ -94,30 +137,56 @@ export function buildChatTools(actor: Actor, calls: ToolCall[], projectId?: stri
           ? rows.map((t) => `- ${t.id.slice(0, 8)} [${t.status}] ${t.title}`).join("\n")
           : "no tickets";
         rec("board_tickets", { status }, `${rows.length} ticket(s)`);
-        return text(body);
+        return text(rows.length ? fenceUntrusted("tickets", body) : body);
+      },
+    ),
+    tool(
+      "ticket_read",
+      "Read one ticket (read-only): title, status, body and the last comments. id is the ticket id or its first 8 characters.",
+      { id: z.string() },
+      async ({ id }) => {
+        const t = await findTicket(id);
+        if (!t) {
+          rec("ticket_read", { id }, "failed: not found");
+          return text("no such ticket");
+        }
+        const last = (await listComments(t.id)).slice(-5).map((c) => `- ${c.body.slice(0, 1500)}`).join("\n");
+        rec("ticket_read", { id }, `read ${t.title.slice(0, 120)}`);
+        return text(fenceUntrusted("ticket", `${t.id.slice(0, 8)} [${t.status}] ${t.title}\n\n${(t.body ?? "").slice(0, 6000)}${last ? `\n\nComments:\n${last}` : ""}`));
+      },
+    ),
+    tool(
+      "run_read",
+      "Read the state of a ticket's last Forge run and the end of its log (read-only).",
+      { ticketId: z.string() },
+      async ({ ticketId }) => {
+        const t = await findTicket(ticketId);
+        const run = t ? (await listRunsWithHistory(t.id, { limit: 1 }))[0] : undefined;
+        if (!run) {
+          rec("run_read", { ticketId }, "no run");
+          return text(t ? "no Forge run for this ticket" : "no such ticket");
+        }
+        rec("run_read", { ticketId }, `run ${run.status}`);
+        return text(fenceUntrusted("run", `status: ${run.status}, stage: ${run.stage}\n${await logTail(run.id)}`));
       },
     ),
     tool(
       "save_decision",
-      "Record a decision and WHY it was made so future turns see it unasked. Scope defaults to this session's project. Only for choices or constraints the owner stated. Never record a tool limitation, a failure, a missing permission, or your own inability - those are transient.",
+      "Propose a decision and WHY it was made. Nothing is saved until the owner accepts it. Only for choices or constraints the owner stated. Never record a tool limitation, a failure, a missing permission, or your own inability - those are transient.",
       { text: z.string(), rationale: z.string(), domain: z.string().optional() },
-      async ({ text: body, rationale, domain }) => {
-        const scope = projectId ? "project" : "global";
-        const n = await saveNote(actor.id, { body, rationale, domain, kind: "decision", scope, refId: projectId });
-        rec("save_decision", { text: body, domain }, `saved ${n.id.slice(0, 8)}`);
-        return text(`decision saved (${scope}${domain ? `, domain ${n.domain}` : ""})`);
-      },
+      async ({ text: body, rationale, domain }) => propose("save_decision", { text: body, domain }, { kind: "decision", text: body, rationale, ...(domain ? { domain } : {}) }),
     ),
     tool(
       "save_rule",
-      "Record a standing rule for a domain (e.g. 'payments'); it fires in every future turn whose project or #domain matches. Scope defaults to this session's project. Only for choices or constraints the owner stated. Never record a tool limitation, a failure, a missing permission, or your own inability - those are transient.",
+      "Propose a standing rule for a domain (e.g. 'payments'). Nothing is saved until the owner accepts it. Only for choices or constraints the owner stated. Never record a tool limitation, a failure, a missing permission, or your own inability - those are transient.",
       { text: z.string(), domain: z.string().optional() },
-      async ({ text: body, domain }) => {
-        const scope = projectId ? "project" : "global";
-        const n = await saveNote(actor.id, { body, domain, kind: "rule", scope, refId: projectId });
-        rec("save_rule", { text: body, domain }, `saved ${n.id.slice(0, 8)}`);
-        return text(`rule saved (${scope}${n.domain ? `, domain ${n.domain}` : ""})`);
-      },
+      async ({ text: body, domain }) => propose("save_rule", { text: body, domain }, { kind: "rule", text: body, ...(domain ? { domain } : {}) }),
+    ),
+    tool(
+      "propose_ticket",
+      "Propose a new board ticket. It is created only when the owner accepts it.",
+      { title: z.string(), body: z.string() },
+      async ({ title, body }) => propose("propose_ticket", { title }, { kind: "ticket", title, text: body }),
     ),
     tool(
       "browser_snapshot",
@@ -166,7 +235,7 @@ export function buildChatTools(actor: Actor, calls: ToolCall[], projectId?: stri
         // Mark -> ref mapping is returned so the caller can act; the ref it acts
         // on still passes the same act grant as any other click.
         const refs = run.marks.map((m) => `${m.mark}=${m.ref}`).join(" ");
-        return text(`${marksAsText(run.marks, run.imagePath)}\n\nrefs: ${refs}`);
+        return text(`${fenceUntrusted("web", marksAsText(run.marks, run.imagePath))}\n\nrefs: ${refs}`);
       },
     ),
     tool(
@@ -203,8 +272,31 @@ export function buildChatTools(actor: Actor, calls: ToolCall[], projectId?: stri
           return text(`browser refused: ${humanizeBrowserError(failed.error, failed.code)}`);
         }
         rec("browser_act", { instanceId, targetOrigin }, "ok");
-        return text(JSON.stringify(result.snapshot ?? "").slice(0, 4000));
+        return text(fenceUntrusted("web", JSON.stringify(result.snapshot ?? "").slice(0, 4000)));
       },
     ),
   ];
+
+  if (!hooks) return list;
+  return list.map((t) => ({
+    ...t,
+    handler: async (args: any, extra: unknown) => {
+      const note: { summary?: string; grantOrigin?: string } = {};
+      const done = hooks.step(t.name, args);
+      try {
+        const result = await current.run(note, () => (t.handler as (a: any, e: unknown) => Promise<TextResult>)(args, extra));
+        const summary = note.summary ?? "ok";
+        done({
+          state: FAILED_RE.test(summary) ? "failed" : "ok",
+          summary,
+          result: result.content[0].text.replace(/^<UNTRUSTED[^>]*>\n|\n<\/UNTRUSTED>/g, ""),
+          ...(note.grantOrigin ? { grantOrigin: note.grantOrigin } : {}),
+        });
+        return result;
+      } catch (e) {
+        done({ state: "failed", summary: errorReason(e) });
+        throw e;
+      }
+    },
+  })) as typeof list;
 }

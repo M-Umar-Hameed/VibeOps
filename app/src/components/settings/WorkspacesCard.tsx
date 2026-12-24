@@ -1,3 +1,4 @@
+import { BTN } from "../../lib/ui.js";
 import { useState, useEffect, type FormEvent } from "react";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { api } from "../../lib/api.js";
@@ -144,7 +145,7 @@ export function ProjectWorkspaceRow({ project }: { project: Project }) {
               const dir = await pickFolder();
               if (dir) setEditValue(dir);
             }}
-            className="shrink-0 px-4 py-2 rounded bg-primary text-on-primary hover:opacity-90 text-sm font-medium transition-colors"
+            className={`${BTN} shrink-0`}
           >
             Browse
           </button>
@@ -152,7 +153,7 @@ export function ProjectWorkspaceRow({ project }: { project: Project }) {
         <button
           type="submit"
           disabled={!isDirty || savePath.isPending}
-          className="shrink-0 px-4 py-2 rounded bg-white/5 hover:bg-primary hover:text-on-primary text-on-surface text-sm font-medium transition-colors disabled:opacity-50"
+          className={`${BTN} shrink-0`}
         >
           Save
         </button>
@@ -168,7 +169,7 @@ export function ProjectWorkspaceRow({ project }: { project: Project }) {
               type="button"
               onClick={handleInitGit}
               disabled={initGit.isPending}
-              className="text-xs px-3 py-1 rounded bg-white/5 hover:bg-primary hover:text-on-primary text-on-surface font-medium transition-colors disabled:opacity-50"
+              className={BTN}
             >
               Initialize git
             </button>
@@ -183,7 +184,7 @@ export function ProjectWorkspaceRow({ project }: { project: Project }) {
               onClick={handleIndexRepo}
               disabled={indexRepo.isPending || !!indexing}
               title="Re-read this project's docs into knowledge search"
-              className="flex items-center gap-1.5 text-xs px-3 py-1 rounded bg-white/5 hover:bg-primary hover:text-on-primary text-on-surface font-medium transition-colors disabled:opacity-50"
+              className={BTN}
             >
               {(indexRepo.isPending || !!indexing) && (
                 <span className="material-symbols-outlined animate-spin text-sm">sync</span>
@@ -193,14 +194,14 @@ export function ProjectWorkspaceRow({ project }: { project: Project }) {
             <button
               type="button"
               onClick={handleSendBrief}
-              className="text-xs px-3 py-1 rounded bg-white/5 hover:bg-primary hover:text-on-primary text-on-surface font-medium transition-colors"
+              className={BTN}
             >
               Send to NotebookLM
             </button>
             <button
               type="button"
               onClick={handleExportBrief}
-              className="text-xs px-3 py-1 rounded bg-white/5 hover:bg-primary hover:text-on-primary text-on-surface font-medium transition-colors"
+              className={BTN}
             >
               Export brief
             </button>
@@ -249,7 +250,7 @@ export function WorkspacesCard() {
             <span className="material-symbols-outlined text-primary">folder</span>
           </div>
           <div>
-            <h3 className="font-headline-md text-on-surface font-semibold">Workspaces</h3>
+            <h3 className="text-[15px] font-semibold text-on-surface">Workspaces</h3>
             <p className="text-xs text-on-surface-variant">Local repositories for projects</p>
           </div>
         </div>

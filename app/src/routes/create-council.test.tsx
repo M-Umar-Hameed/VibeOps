@@ -323,15 +323,15 @@ test("all personas populated while running shows chairman deliberating, verdict 
   fireEvent.change(screen.getAllByRole("combobox")[0], { target: { value: "p1" } });
   fireEvent.click(screen.getByText(/Convene council/i));
 
-  await waitFor(() => expect(screen.getByText(/Council in session/i)).toBeInTheDocument());
+  await waitFor(() => expect(screen.getByText(/The council is at work/i)).toBeInTheDocument());
 
   await act(async () => { vi.advanceTimersByTime(2000); });
-  await waitFor(() => expect(screen.getByText(/Chairman deliberating/i)).toBeInTheDocument(), { timeout: 6000 });
-  expect(screen.queryByText(/Council in session/i)).toBeNull();
+  await waitFor(() => expect(screen.getByText(/The chairman is deciding/i)).toBeInTheDocument(), { timeout: 6000 });
+  expect(screen.queryByText(/The council is at work/i)).toBeNull();
 
   await act(async () => { vi.advanceTimersByTime(2000); });
   await waitFor(() => expect(screen.getByText("GO")).toBeInTheDocument(), { timeout: 6000 });
-  expect(screen.queryByText(/Chairman deliberating/i)).toBeNull();
+  expect(screen.queryByText(/The chairman is deciding/i)).toBeNull();
 });
 
 test("session list renders each session with status and round; awaiting is distinguishable", async () => {
@@ -347,8 +347,8 @@ test("session list renders each session with status and round; awaiting is disti
   await waitFor(() => expect(screen.getByText("alpha idea")).toBeInTheDocument());
   expect(screen.getByText("beta idea")).toBeInTheDocument();
   expect(screen.getByText("gamma idea")).toBeInTheDocument();
-  expect(screen.getByText("running")).toBeInTheDocument();
-  expect(screen.getByText("awaiting-answers")).toBeInTheDocument();
+  expect(screen.getByText("Running")).toBeInTheDocument();
+  expect(screen.getByText("Awaiting answers")).toBeInTheDocument();
   expect(screen.getByText("R2")).toBeInTheDocument();
   // awaiting row carries an explicit "Answer" affordance
   expect(screen.getByText("Answer")).toBeInTheDocument();
@@ -429,7 +429,7 @@ test("running session keeps the session list visible and shows New council", asy
   });
   render(wrap(<CreateScreen />));
   await waitFor(() => expect(screen.getByText("live idea")).toBeInTheDocument());
-  await waitFor(() => expect(screen.getByText("Council in session...")).toBeInTheDocument());
+  await waitFor(() => expect(screen.getByText("The council is at work")).toBeInTheDocument());
   expect(screen.getByText("Sessions")).toBeInTheDocument();
   expect(screen.getByText("New council")).toBeInTheDocument();
 });
@@ -466,13 +466,13 @@ test("session view can open a different session from the list and the first stay
   render(wrap(<CreateScreen />));
   await waitFor(() => expect(screen.getByText("alpha idea")).toBeInTheDocument());
   fireEvent.click(screen.getByText("alpha idea"));
-  await waitFor(() => expect(screen.getByText("Council in session...")).toBeInTheDocument());
+  await waitFor(() => expect(screen.getByText("The council is at work")).toBeInTheDocument());
   // switch directly to B via the always-rendered list
   fireEvent.click(screen.getByText("beta idea"));
   await waitFor(() => expect(screen.getByText("Budget?")).toBeInTheDocument());
   // A still reachable from the list
   fireEvent.click(screen.getByText("alpha idea"));
-  await waitFor(() => expect(screen.getByText("Council in session...")).toBeInTheDocument());
+  await waitFor(() => expect(screen.getByText("The council is at work")).toBeInTheDocument());
 });
 
 test("awaiting-answers stays distinguishable in the list while another session is open", async () => {
@@ -488,8 +488,8 @@ test("awaiting-answers stays distinguishable in the list while another session i
   render(wrap(<CreateScreen />));
   await waitFor(() => expect(screen.getByText("alpha idea")).toBeInTheDocument());
   fireEvent.click(screen.getByText("alpha idea"));
-  await waitFor(() => expect(screen.getByText("Council in session...")).toBeInTheDocument());
-  expect(screen.getByText("awaiting-answers")).toBeInTheDocument();
+  await waitFor(() => expect(screen.getByText("The council is at work")).toBeInTheDocument());
+  expect(screen.getByText("Awaiting answers")).toBeInTheDocument();
   expect(screen.getByText("Answer")).toBeInTheDocument();
   expect(screen.getByText("R2")).toBeInTheDocument();
 });
@@ -603,7 +603,7 @@ test("a failed session shows its cause and resumes from the view", async () => {
   await waitFor(() => expect(screen.getByText("believer failed: lane exploded")).toBeInTheDocument());
   fireEvent.click(screen.getByRole("button", { name: "Resume" }));
   await waitFor(() => expect(apiFetch).toHaveBeenCalledWith("/council/f1/resume", expect.objectContaining({ method: "POST" })));
-  await waitFor(() => expect(screen.getByText("Council in session...")).toBeInTheDocument());
+  await waitFor(() => expect(screen.getByText("The council is at work")).toBeInTheDocument());
 });
 
 test("a refused resume shows the server's reason in the failed view", async () => {

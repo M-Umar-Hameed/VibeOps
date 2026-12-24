@@ -1,3 +1,4 @@
+import { BTN } from "../../lib/ui.js";
 import { useState } from "react";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { api } from "../../lib/api.js";
@@ -30,7 +31,7 @@ export function ProjectVaultCard({ projectId, projectName }: { projectId: string
           <span className="material-symbols-outlined text-[#7A52B3]">edit_document</span>
         </div>
         <div>
-          <h3 className="font-headline-md text-on-surface font-semibold">Knowledge Vault</h3>
+          <h3 className="text-[15px] font-semibold text-on-surface">Knowledge vault</h3>
           <p className="text-xs text-on-surface-variant">Project vault for <span className="text-on-surface">{projectName}</span></p>
         </div>
       </div>
@@ -43,7 +44,7 @@ export function ProjectVaultCard({ projectId, projectName }: { projectId: string
         ) : (
           <>
             <div>
-              <label className="text-xs font-code-sm text-on-surface-variant/70 mb-1 block">Vault Path</label>
+              <label className="text-xs font-code-sm text-on-surface-variant/70 mb-1 block">Vault path</label>
               {!editingPath ? (
                 <div className="flex items-center gap-2">
                   <span className="text-sm font-code-sm text-on-surface">{status?.vaultPath}</span>
@@ -66,7 +67,7 @@ export function ProjectVaultCard({ projectId, projectName }: { projectId: string
                   />
                   <button
                     onClick={() => savePath.mutate(vaultPath)}
-                    className="px-3 py-1 bg-primary/20 text-primary rounded hover:bg-primary/30"
+                    className={BTN}
                   >
                     Save
                   </button>
@@ -82,12 +83,12 @@ export function ProjectVaultCard({ projectId, projectName }: { projectId: string
                 </span>
               </div>
               <div className="flex justify-between items-center">
-                <span className="text-xs text-on-surface-variant">Indexed Files</span>
+                <span className="text-xs text-on-surface-variant">Indexed files</span>
                 <span className="text-xs text-on-surface">{status?.indexedCount ?? 0}</span>
               </div>
               {status?.lastSync && (
                 <div className="flex justify-between items-center">
-                  <span className="text-xs text-on-surface-variant">Last Sync</span>
+                  <span className="text-xs text-on-surface-variant">Last sync</span>
                   <span className="text-xs text-on-surface">{new Date(status.lastSync).toLocaleString()}</span>
                 </div>
               )}

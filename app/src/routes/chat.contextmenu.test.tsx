@@ -17,6 +17,7 @@ vi.mock("../context/project.js", () => ({
 
 import { QueryClientProvider, QueryClient } from "@tanstack/react-query";
 import { ChatScreen } from "./chat.js";
+import { resetChatStore } from "../components/chat/useTurn.js";
 
 const wrap = (ui: any) => (
   <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
@@ -25,6 +26,8 @@ const wrap = (ui: any) => (
 );
 
 beforeEach(() => {
+  resetChatStore();
+  window.history.replaceState({}, "", "/chat");
   apiFetch.mockReset();
   vi.useFakeTimers({ shouldAdvanceTime: true });
 });
@@ -32,8 +35,8 @@ afterEach(() => { vi.useRealTimers(); });
 
 test("deleting the selected session calls DELETE and clears the selection", async () => {
   apiFetch.mockImplementation(async (path: string, opts: any) => {
-    if (path === "/chat/sessions" && opts.method === "GET")
-      return [{ id: "s1", title: "My Chat", model: "sonnet", projectId: null, createdAt: "2026-01-01T00:00:00Z" }];
+    if (path.replace("?projectId=p1", "") === "/chat/sessions" && opts.method === "GET")
+      return { sessions: [{ id: "s1", title: "My Chat", model: "sonnet", projectId: null, createdAt: "2026-01-01T00:00:00Z" }], more: false };
     if (path === "/chat/models") return [];
     if (path === "/chat/sessions/s1" && opts.method === "GET")
       return { session: { id: "s1", title: "My Chat", model: "sonnet", projectId: null, createdAt: "2026-01-01T00:00:00Z" }, messages: [] };
@@ -45,12 +48,12 @@ test("deleting the selected session calls DELETE and clears the selection", asyn
   await waitFor(() => expect(screen.getByText("My Chat")).toBeInTheDocument());
 
   // Select the session -> detail pane active (placeholder gone).
-  fireEvent.click(screen.getByText("My Chat"));
-  await waitFor(() => expect(screen.queryByText("Select a chat or create a new one")).not.toBeInTheDocument());
+  fireEvent.click(screen.getByText("My Chat", { selector: "nav span" }));
+  await waitFor(() => expect(screen.getByRole("heading", { name: "My Chat" })).toBeInTheDocument());
 
   // Open the row action menu.
   fireEvent.click(screen.getByLabelText("Actions for My Chat"));
-  fireEvent.click(screen.getByText("Delete chat"));
+  fireEvent.click(screen.getByText("Delete"));
 
   // Confirm step.
   expect(screen.getByText("Delete this chat?")).toBeInTheDocument();
@@ -61,5 +64,5 @@ test("deleting the selected session calls DELETE and clears the selection", asyn
   });
 
   // Selection cleared -> detail pane back to placeholder.
-  await waitFor(() => expect(screen.getByText("Select a chat or create a new one")).toBeInTheDocument());
+  await waitFor(() => expect(screen.getByRole("heading", { name: "Chat" })).toBeInTheDocument());
 });

@@ -24,6 +24,7 @@ vi.mock("../context/project.js", () => ({
 
 import { QueryClientProvider, QueryClient } from "@tanstack/react-query";
 import { ChatScreen } from "./chat.js";
+import { resetChatStore } from "../components/chat/useTurn.js";
 
 const wrap = (ui: any) => (
   <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
@@ -32,6 +33,8 @@ const wrap = (ui: any) => (
 );
 
 beforeEach(() => {
+  resetChatStore();
+  window.history.replaceState({}, "", "/chat");
   apiFetch.mockReset();
   vi.useFakeTimers({ shouldAdvanceTime: true });
 });
@@ -41,19 +44,19 @@ const sess = { id: "s1", title: "Mine", model: "sonnet", projectId: "p1", create
 
 test("pasting an image uploads it and the sent body ends with its markdown", async () => {
   apiFetch.mockImplementation(async (path: string) => {
-    if (path === "/chat/sessions") return [sess];
+    if (path.replace("?projectId=p1", "") === "/chat/sessions") return { sessions: [sess], more: false };
     if (path === "/chat/models") return [];
     if (path === "/chat/sessions/s1") return { session: sess, messages: [] };
-    if (path.startsWith("/chat/sessions/s1/output")) return { chunk: "", next: 0, status: "idle" };
+    if (path.startsWith("/chat/sessions/s1/output")) return { turn: null, next: 0, events: [], status: "idle" };
     if (path === "/forge/attachments") return { path: ABS, markdown: `![shot.png](${ABS})` };
-    if (path === "/chat/sessions/s1/messages") return { ok: true };
+    if (path === "/chat/sessions/s1/messages") return { turn: "t1" };
     return {};
   });
 
   render(wrap(<ChatScreen />));
   await waitFor(() => expect(screen.getByText("Mine")).toBeInTheDocument());
   fireEvent.click(screen.getByText("Mine"));
-  await waitFor(() => expect(apiFetch).toHaveBeenCalledWith(expect.stringContaining("/output"), expect.anything()));
+  await screen.findByRole("heading", { name: "Mine" });
 
   const textarea = screen.getByPlaceholderText(/Type a message/i);
   const file = new File(["dummy"], "shot.png", { type: "image/png" });
@@ -72,10 +75,10 @@ test("pasting an image uploads it and the sent body ends with its markdown", asy
 
 test("Send is enabled with only an attachment and no typed text", async () => {
   apiFetch.mockImplementation(async (path: string) => {
-    if (path === "/chat/sessions") return [sess];
+    if (path.replace("?projectId=p1", "") === "/chat/sessions") return { sessions: [sess], more: false };
     if (path === "/chat/models") return [];
     if (path === "/chat/sessions/s1") return { session: sess, messages: [] };
-    if (path.startsWith("/chat/sessions/s1/output")) return { chunk: "", next: 0, status: "idle" };
+    if (path.startsWith("/chat/sessions/s1/output")) return { turn: null, next: 0, events: [], status: "idle" };
     if (path === "/forge/attachments") return { path: ABS, markdown: `![shot.png](${ABS})` };
     return {};
   });
@@ -83,7 +86,7 @@ test("Send is enabled with only an attachment and no typed text", async () => {
   render(wrap(<ChatScreen />));
   await waitFor(() => expect(screen.getByText("Mine")).toBeInTheDocument());
   fireEvent.click(screen.getByText("Mine"));
-  await waitFor(() => expect(apiFetch).toHaveBeenCalledWith(expect.stringContaining("/output"), expect.anything()));
+  await screen.findByRole("heading", { name: "Mine" });
 
   const sendButton = screen.getByRole("button", { name: /^send$/i });
   expect(sendButton).toBeDisabled();

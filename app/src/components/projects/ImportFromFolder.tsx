@@ -1,3 +1,4 @@
+import { BTN } from "../../lib/ui.js";
 import { useState, useEffect, type FormEvent } from "react";
 import { api } from "../../lib/api.js";
 import { pickFolder, dialogAvailable } from "../../lib/native-dialog.js";
@@ -107,9 +108,9 @@ export function ImportFromFolder() {
       <button
         type="button"
         onClick={() => setOpen(true)}
-        className="w-full flex items-center gap-2 px-4 py-2 text-sm text-on-surface-variant hover:text-primary hover:bg-primary/10 rounded transition-colors"
+        className="w-full flex items-center gap-3 h-9 px-3 rounded-lg text-sm text-on-surface-variant hover:bg-white/5 hover:text-on-surface transition-colors duration-150 cursor-pointer"
       >
-        <span className="material-symbols-outlined text-sm">folder_open</span>
+        <span className="material-symbols-outlined text-[18px] w-5 text-center shrink-0">folder_open</span>
         Import from folder...
       </button>
     );
@@ -127,11 +128,11 @@ export function ImportFromFolder() {
           className="flex-1 min-w-0 bg-surface-container-lowest/50 border border-white/10 rounded px-2 py-1.5 text-sm text-on-surface focus:border-primary outline-none focus-visible:ring-1 focus-visible:ring-primary-fixed-dim"
         />
         {canBrowse ? (
-          <button type="button" onClick={handleBrowse} disabled={busy} className="shrink-0 px-3 py-1.5 rounded bg-primary text-on-primary hover:opacity-90 text-sm font-medium disabled:opacity-50">
+          <button type="button" onClick={handleBrowse} disabled={busy} className={`${BTN} shrink-0`}>
             Browse
           </button>
         ) : (
-          <button type="submit" disabled={!folderPath || busy} className="shrink-0 px-3 py-1.5 rounded bg-primary text-on-primary hover:opacity-90 text-sm font-medium disabled:opacity-50">
+          <button type="submit" disabled={!folderPath || busy} className={`${BTN} shrink-0`}>
             Scan
           </button>
         )}
@@ -202,11 +203,11 @@ export function ImportFromFolder() {
               type="button"
               onClick={handleImport}
               disabled={busy || checked.size === 0}
-              className="flex-1 py-1.5 rounded bg-white/10 hover:bg-primary hover:text-on-primary text-sm font-medium transition-colors disabled:opacity-50"
+              className={`${BTN} flex-1`}
             >
               Import ({checked.size})
             </button>
-            <button type="button" onClick={reset} disabled={busy} className="px-3 py-1.5 rounded hover:bg-white/5 text-sm text-on-surface-variant transition-colors">
+            <button type="button" onClick={reset} disabled={busy} className={BTN}>
               Cancel
             </button>
           </div>

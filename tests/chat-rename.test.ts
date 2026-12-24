@@ -26,7 +26,7 @@ describe("PATCH /chat/sessions/:id", () => {
     expect((await patch.json()).title).toBe("new title");
 
     const list = await app.request("/chat/sessions", { headers: h });
-    const rows = await list.json();
+    const rows = (await list.json()).sessions;
     expect(rows.find((s: any) => s.id === id)?.title).toBe("new title");
   });
 

@@ -2,6 +2,10 @@ import { useState } from "react";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { tickets } from "../api/tickets.js";
 import { StaleVersionError } from "../api/errors.js";
+import { BTN, FIELD } from "../lib/ui.js";
+
+const SHOWN_LINES = 20;
+const ALERT = "border border-error/40 bg-error-container/40 px-4 py-3 rounded-lg text-error text-sm";
 
 type Ticket = { id: string; title: string; status: string; body: string | null; version: number };
 
@@ -42,49 +46,45 @@ export function SpecEditor({ ticket, onSave }: { ticket: Ticket; onSave?: (t: Ti
 
   if (editing) {
     return (
-      <div className="card p-6 rounded-xl space-y-4">
-        {conflict && <div className="bg-error-container/20 border border-error p-4 rounded text-error text-sm font-code-sm">This ticket changed elsewhere — reloaded; please redo your edit and save again.</div>}
-        {error && <div className="bg-error-container/20 border border-error p-4 rounded text-error text-sm font-code-sm">{error}</div>}
+      <div className="space-y-3">
+        {conflict && <div className={ALERT}>This ticket changed elsewhere and was reloaded. Redo your edit and save again</div>}
+        {error && <div className={ALERT}>{error}</div>}
         <textarea
-          className="w-full bg-surface-container-lowest border border-white/10 rounded-xl p-4 text-sm text-on-surface focus:border-primary-fixed-dim focus:ring-1 focus:ring-primary-fixed-dim/30 outline-none transition-colors min-h-[200px] resize-y"
+          aria-label="Spec text"
+          className={`${FIELD} h-auto w-full py-3 min-h-[200px] resize-y`}
           value={body}
           onChange={(e) => setBody(e.target.value)}
         />
         <div className="flex gap-2 justify-end">
-          <button onClick={() => { setEditing(false); setBody(ticket.body || ""); setConflict(false); setError(""); }} className="px-4 py-2 text-sm text-on-surface hover:bg-white/5 rounded">Cancel</button>
-          <button onClick={() => save.mutate()} disabled={save.isPending} className="px-4 py-2 text-sm bg-primary text-on-primary rounded font-semibold">Save</button>
+          <button onClick={() => { setEditing(false); setBody(ticket.body || ""); setConflict(false); setError(""); }} className="h-9 px-3 rounded-lg text-sm text-on-surface-variant hover:bg-white/5 cursor-pointer">Cancel</button>
+          <button onClick={() => save.mutate()} disabled={save.isPending} className={BTN}>Save</button>
         </div>
       </div>
     );
   }
 
   const lines = displayBody.split("\n");
-  const isLong = lines.length > 6;
-  const showText = (!expanded && isLong) ? lines.slice(0, 6).join("\n") + "\n..." : displayBody;
+  const isLong = lines.length > SHOWN_LINES;
+  const showText = (!expanded && isLong) ? lines.slice(0, SHOWN_LINES).join("\n") + "\n..." : displayBody;
 
   return (
-    <div className="card p-6 rounded-xl space-y-4">
-      <div className="flex items-center justify-between">
-        <div className="flex items-center gap-2 text-primary-fixed-dim">
-          <span className="material-symbols-outlined text-base">description</span>
-          <h3 className="font-headline-md text-headline-md">Spec</h3>
-        </div>
+    <div className="space-y-2">
+      <div className="flex items-center justify-between gap-4 max-w-[70ch]">
+        <h3 className="text-[15px] font-semibold text-on-surface">Spec</h3>
         {!isReadOnly ? (
-          <button onClick={() => { setEditing(true); setBody(ticket.body || ""); setBaseVersion(ticket.version); }} className="text-xs text-primary hover:underline font-semibold cursor-pointer">Edit Spec</button>
+          <button onClick={() => { setEditing(true); setBody(ticket.body || ""); setBaseVersion(ticket.version); }} className={BTN}>Edit spec</button>
         ) : (
-          <span className="text-xs text-on-surface-variant " title="Read-only because a run has already consumed the spec">Read-only (in pipeline)</span>
+          <span className="text-xs text-outline" title="Read-only because a run has already used the spec">Read-only while in the pipeline</span>
         )}
       </div>
       {displayBody ? (
-        <div className="text-sm text-on-surface-variant leading-relaxed font-body-sm whitespace-pre-wrap">
-          {showText}
-        </div>
+        <div className="text-sm text-on-surface leading-relaxed whitespace-pre-wrap break-words max-w-[70ch]">{showText}</div>
       ) : (
-        <span className="opacity-50 text-sm text-on-surface-variant">No spec provided.</span>
+        <span className="text-sm text-outline">No spec yet</span>
       )}
-      {!editing && isLong && (
-        <button onClick={() => setExpanded(!expanded)} className="text-xs text-primary mt-2 hover:underline cursor-pointer">
-          {expanded ? "Collapse" : "Expand"}
+      {isLong && (
+        <button onClick={() => setExpanded(!expanded)} className="block text-xs text-on-surface-variant hover:text-on-surface underline cursor-pointer">
+          {expanded ? "Show less" : "Show all"}
         </button>
       )}
     </div>

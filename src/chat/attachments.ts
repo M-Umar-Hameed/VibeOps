@@ -1,5 +1,8 @@
-import { existsSync, readFileSync } from "node:fs";
-import { extname, resolve, sep } from "node:path";
+import { existsSync, readFileSync, rmSync } from "node:fs";
+import { basename, extname, resolve, sep } from "node:path";
+import { ilike } from "drizzle-orm";
+import { db } from "../db/client.js";
+import { chatMessages, comments, notes, tickets } from "../db/schema.js";
 import { attachmentsDir } from "../api/forge-routes.js";
 
 const MAX_IMAGES = 6;
@@ -25,4 +28,24 @@ export function extractImageAttachments(body: string): ImageAttachment[] {
     out.push({ path: abs, mediaType, data: readFileSync(abs).toString("base64") });
   }
   return out;
+}
+
+const LINK_RE = /\]\(([^)]+)\)/g;
+
+export function linkedUploads(bodies: string[]): string[] {
+  const dir = resolve(attachmentsDir());
+  const files = bodies.flatMap((b) => [...b.matchAll(LINK_RE)].map((m) => resolve(dir, m[1].trim())));
+  return [...new Set(files)].filter((f) => f.startsWith(dir + sep) && existsSync(f));
+}
+
+// Call after the chat's rows are gone: a file that anything else still names stays.
+export async function removeUnlinkedUploads(files: string[]): Promise<void> {
+  for (const file of files) {
+    const like = `%${basename(file).replace(/[\\%_]/g, "\\$&")}%`;
+    let used = false;
+    for (const [table, body] of [[chatMessages, chatMessages.body], [tickets, tickets.body], [comments, comments.body], [notes, notes.body]] as const) {
+      used ||= (await db.select({ id: table.id }).from(table).where(ilike(body, like)).limit(1)).length > 0;
+    }
+    if (!used) rmSync(file, { force: true });
+  }
 }

@@ -6,7 +6,7 @@ import { db } from "../db/client.js";
 import { PAGE } from "../db/page-all.js";
 import { vibeopsHome } from "../runtime/home.js";
 import * as schema from "../db/schema.js";
-import { projects, actors, tickets, notes, comments, events, settings } from "../db/schema.js";
+import { projects, actors, tickets, notes, comments, events, settings, chatSessions, chatMessages } from "../db/schema.js";
 
 // Cross-driver handle: app db is PostgresJs, embedded/tests are PGlite; both
 // extend PgDatabase. Any-typed so either assigns without `as never` at callsites.
@@ -16,7 +16,7 @@ export type Db = PgDatabase<any, typeof schema, any>;
 // by re-indexing, and ~99% of the bytes. The other non-listed tables (sync_*,
 // forge_runs, ai_usage_logs, agent_sessions, project_settings) are out of scope
 // for this backup by ticket definition.
-export const DURABLE = ["projects", "actors", "tickets", "notes", "comments", "events", "settings"] as const;
+export const DURABLE = ["projects", "actors", "tickets", "notes", "comments", "events", "settings", "chatSessions", "chatMessages"] as const;
 export type Counts = Record<(typeof DURABLE)[number], number>;
 
 export type Dump = {
@@ -27,20 +27,23 @@ export type Dump = {
   comments: (typeof comments.$inferSelect)[];
   events: (typeof events.$inferSelect)[];
   settings: (typeof settings.$inferSelect)[];
+  // absent in exports written before chats were included
+  chatSessions?: (typeof chatSessions.$inferSelect)[];
+  chatMessages?: (typeof chatMessages.$inferSelect)[];
 };
 
 // Whole tables outgrow one PGlite result (see page-all.ts). Keyset pages on the
 // primary key never read a row twice and hold no lock between pages, so the
 // periodic export does not stall API requests the way one long snapshot would.
-async function readAll<T>(source: Db, table: any, field: string): Promise<T[]> {
+async function readAll<T>(source: Db, table: any, field: string, size = PAGE): Promise<T[]> {
   const rows: T[] = [];
   for (;;) {
     const last = rows.at(-1) as Record<string, unknown> | undefined;
     const page = await source.select().from(table)
       .where(last ? gt(table[field], last[field]) : undefined)
-      .orderBy(table[field]).limit(PAGE) as T[];
+      .orderBy(table[field]).limit(size) as T[];
     rows.push(...page);
-    if (page.length < PAGE) return rows;
+    if (page.length < size) return rows;
   }
 }
 
@@ -53,6 +56,14 @@ export async function dumpDurable(source: Db = db): Promise<Dump> {
     comments: await readAll(source, comments, "id"),
     events: await readAll(source, events, "id"),
     settings: await readAll(source, settings, "key"),
+    chatSessions: await readAll(source, chatSessions, "id"),
+    // one reply can be 300,000 characters: see page-all.ts
+    // tool results would let the file grow until no export can be written at all
+    chatMessages: (await readAll<typeof chatMessages.$inferSelect>(source, chatMessages, "id", 10)).map((m) => ({
+      ...m,
+      toolCalls: null,
+      meta: m.meta?.steps ? { ...m.meta, steps: m.meta.steps.map(({ result: _result, ...step }) => step) } : m.meta,
+    })),
   };
 }
 
@@ -61,6 +72,7 @@ export function countDump(d: Dump): Counts {
     projects: d.projects.length, actors: d.actors.length, tickets: d.tickets.length,
     notes: d.notes.length, comments: d.comments.length, events: d.events.length,
     settings: d.settings.length,
+    chatSessions: d.chatSessions?.length ?? 0, chatMessages: d.chatMessages?.length ?? 0,
   };
 }
 
@@ -73,6 +85,7 @@ export async function countTables(d: Db = db): Promise<Counts> {
     projects: await one(projects), actors: await one(actors), tickets: await one(tickets),
     notes: await one(notes), comments: await one(comments), events: await one(events),
     settings: await one(settings),
+    chatSessions: await one(chatSessions), chatMessages: await one(chatMessages),
   };
 }
 
@@ -82,8 +95,8 @@ export async function countTables(d: Db = db): Promise<Counts> {
 // PGlite rejects one statement above 32,767 bind parameters; 500 rows keeps the widest table well under it.
 const BATCH = 500;
 
-async function insertBatched(tx: Db, table: any, rows: any[]): Promise<void> {
-  for (let i = 0; i < rows.length; i += BATCH) await tx.insert(table).values(rows.slice(i, i + BATCH));
+async function insertBatched(tx: Db, table: any, rows: any[], size = BATCH): Promise<void> {
+  for (let i = 0; i < rows.length; i += size) await tx.insert(table).values(rows.slice(i, i + size));
 }
 
 // A damaged database, or a row written while the export ran, leaves rows whose parent is not in the export.
@@ -168,6 +181,17 @@ export async function restoreDurable(target: Db, dump: Dump): Promise<Counts> {
     for (const s of dump.settings) {
       await tx.insert(settings).values(s).onConflictDoNothing();
     }
+
+    const sessionRows = (dump.chatSessions ?? []).map((s) => ({
+      ...s,
+      projectId: s.projectId && projectIds.has(mapProject(s.projectId)) ? mapProject(s.projectId) : null,
+      createdAt: new Date(s.createdAt),
+      updatedAt: new Date(s.updatedAt ?? s.createdAt),
+    }));
+    await insertBatched(tx as unknown as Db, chatSessions, sessionRows);
+    const sessionIds = await idsOf(chatSessions);
+    const messageRows = (dump.chatMessages ?? []).map((m) => ({ ...m, createdAt: new Date(m.createdAt) }));
+    await insertBatched(tx as unknown as Db, chatMessages, withParents("chat messages", messageRows, (m) => sessionIds.has(m.sessionId)), 10);
 
     return countTables(tx as unknown as Db);
   });

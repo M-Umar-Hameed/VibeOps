@@ -5,6 +5,7 @@ import { createActor } from "../src/services/actors.js";
 import { createProject } from "../src/services/projects.js";
 import { saveNote } from "../src/services/notes.js";
 import { buildChatTools } from "../src/chat/tools.js";
+import { answerProposal } from "../src/chat/proposals.js";
 import { db } from "../src/db/client.js";
 import { notes } from "../src/db/schema.js";
 import { eq } from "drizzle-orm";
@@ -16,6 +17,18 @@ import { UNTRUSTED_CLAUSE } from "../src/relay/prompts.js";
 
 process.env.EMBED_PROVIDER = "fake";
 const uniq = (p: string) => `${p}-${Date.now()}-${Math.random().toString(36).slice(2)}`;
+
+// The save tools only propose; this is the owner accepting each proposal.
+async function chatTools(actor: any, projectId?: string) {
+  const proposals: any[] = [];
+  const session = await store.createSession("tools", "sonnet", projectId);
+  const tools = buildChatTools(actor, [], projectId, session.id, { step: () => () => {}, propose: (p) => proposals.push({ ...p, state: "open" }) });
+  const accept = async () => {
+    const m = await store.appendMessage({ sessionId: session.id, role: "assistant", body: "", meta: { status: "ok", proposals } });
+    for (let i = 0; i < proposals.length; i++) await answerProposal(actor, m.id, i, true, () => false);
+  };
+  return { tools, accept };
+}
 
 describe("chat memory injection", () => {
   it("a project rule reaches the agent's system prompt, fenced as memory", async () => {
@@ -45,12 +58,13 @@ describe("explicit memory tools", () => {
   it("save_decision and save_rule on the chat lane create typed notes scoped to the session project", async () => {
     const { actor } = await createActor({ name: uniq("tools"), kind: "human" });
     const project = await createProject({ key: uniq("k"), name: uniq("Proj") });
-    const tools = buildChatTools(actor, [], project.id);
+    const { tools, accept } = await chatTools(actor, project.id);
     const dec = tools.find((t) => t.name === "save_decision") as any;
     const rule = tools.find((t) => t.name === "save_rule") as any;
 
     await dec.handler({ text: "Use alarms", rationale: "MV3 kills workers", domain: "Extension" }, {});
     await rule.handler({ text: "Never raw SQL", domain: "DB" }, {});
+    await accept();
 
     const rows = await db.select().from(notes).where(eq(notes.refId, project.id));
     const d = rows.find((n) => n.kind === "decision")!;
@@ -65,19 +79,22 @@ describe("explicit memory tools", () => {
 
   it("without a session project the tools save globally", async () => {
     const { actor } = await createActor({ name: uniq("tools-g"), kind: "human" });
-    const tools = buildChatTools(actor, []);
+    const { tools, accept } = await chatTools(actor);
     const marker = uniq("global-rule");
     await (tools.find((t) => t.name === "save_rule") as any).handler({ text: marker, domain: "ops" }, {});
+    await accept();
     const [row] = await db.select().from(notes).where(eq(notes.body, marker));
     expect(row.scope).toBe("global");
   });
 
   it("chat save_rule accepts no domain", async () => {
     const { actor } = await createActor({ name: uniq("rule-nodom"), kind: "human" });
-    const rule = buildChatTools(actor, []).find((t) => t.name === "save_rule") as any;
+    const { tools, accept } = await chatTools(actor);
+    const rule = tools.find((t) => t.name === "save_rule") as any;
     const marker = uniq("nodomain-rule");
     expect(z.object(rule.inputSchema).safeParse({ text: marker }).success).toBe(true);
     await rule.handler({ text: marker }, {});
+    await accept();
     const [row] = await db.select().from(notes).where(eq(notes.body, marker));
     expect(row.kind).toBe("rule");
     expect(row.domain).toBeNull();

@@ -1,0 +1,144 @@
+import { useEffect, useLayoutEffect, useRef } from "react";
+import { api } from "../../lib/api.js";
+import { patchDraft, getDraft, useDraft, type Attached } from "./useTurn.js";
+import { button } from "./ProposalCard.js";
+
+const TEXT_LIMIT = 200 * 1024;
+const TEXT_NAME = /\.(txt|log|md|csv|json)$/i;
+
+const read = (file: File, how: "readAsText" | "readAsDataURL") =>
+  new Promise<string>((resolve, reject) => {
+    const r = new FileReader();
+    r.onload = () => resolve(String(r.result));
+    r.onerror = () => reject(new Error(`${file.name} could not be read.`));
+    r[how](file);
+  });
+
+async function attach(chat: string, files: File[]) {
+  patchDraft(chat, { fileError: undefined });
+  for (const file of files) {
+    try {
+      let added: Attached;
+      if (file.type.startsWith("image/")) {
+        const dataBase64 = (await read(file, "readAsDataURL")).split(",")[1] ?? "";
+        const res = (await api.post("/forge/attachments", { dataBase64, name: file.name })) as { path: string; markdown: string };
+        added = { id: res.path, name: file.name, markdown: res.markdown, previewUrl: URL.createObjectURL(file) };
+      } else if (file.type.startsWith("text/") || TEXT_NAME.test(file.name)) {
+        if (file.size > TEXT_LIMIT) throw new Error(`${file.name} is larger than 200 KB.`);
+        const text = (await read(file, "readAsText")).replace(/\n$/, "");
+        const longest = Math.max(2, ...Array.from(text.matchAll(/`{3,}/g), (m) => m[0].length));
+        const fence = "`".repeat(longest + 1);
+        added = { id: `${file.name}:${Date.now()}:${Math.random()}`, name: file.name, markdown: `${file.name}\n${fence}\n${text}\n${fence}` };
+      } else {
+        throw new Error(`${file.name}: only images, text and log files can be attached.`);
+      }
+      patchDraft(chat, (d) => ({ files: [...d.files, added] }));
+    } catch (e: any) {
+      patchDraft(chat, { fileError: e.message || "Attachment upload failed" });
+    }
+  }
+}
+
+export function Composer({ chat, later, pending, onSend, onStop, onEditLast, placeholder }: {
+  chat: string;
+  later?: number;
+  pending: boolean;
+  onSend: () => void;
+  onStop?: () => void;
+  onEditLast?: () => void;
+  placeholder?: string;
+}) {
+  const draft = useDraft(chat);
+  const box = useRef<HTMLTextAreaElement>(null);
+  const picker = useRef<HTMLInputElement>(null);
+  const root = useRef<HTMLDivElement>(null);
+  const empty = !draft.text.trim() && !draft.files.length;
+
+  useEffect(() => { box.current?.focus(); }, [chat, draft.replaceFrom]);
+  // An answer that starts or ends must not pull the owner out of another field or dialog.
+  useEffect(() => {
+    const at = document.activeElement;
+    if (!at || at === document.body || root.current?.contains(at)) box.current?.focus();
+  }, [pending]);
+  useLayoutEffect(() => {
+    const el = box.current!;
+    el.style.height = "auto";
+    el.style.height = `${el.scrollHeight}px`;
+  }, [chat, draft.text]);
+
+  const send = () => { if (!empty) { onSend(); box.current?.focus(); } };
+
+  return (
+    <div
+      ref={root}
+      className="space-y-2"
+      onDragOver={(e) => e.preventDefault()}
+      onDrop={(e) => { e.preventDefault(); void attach(chat, Array.from(e.dataTransfer.files)); }}
+    >
+      {draft.queue.map((q) => (
+        <div key={q.key} className="flex items-center gap-2 text-xs text-on-surface-variant">
+          <span className="truncate flex-1">Next: {q.body}</span>
+          <button type="button" aria-label={`Remove ${q.body}`} className="hover:text-on-surface"
+            onClick={() => patchDraft(chat, (d) => ({ queue: d.queue.filter((x) => x.key !== q.key) }))}>Remove</button>
+        </div>
+      ))}
+      {draft.replaceFrom && (
+        <div className="flex items-center gap-2 text-xs text-on-surface-variant">
+          <span className="flex-1">
+            Send again from here{later ? `, ${later} later ${later === 1 ? "message" : "messages"} will be deleted` : ""}
+          </span>
+          <button type="button" className="hover:text-on-surface"
+            onClick={() => patchDraft(chat, { replaceFrom: undefined, text: "", files: [] })}>Cancel</button>
+        </div>
+      )}
+      {draft.error && <p className="text-error text-xs">{draft.error}</p>}
+      {draft.fileError && <p className="text-error text-xs">{draft.fileError}</p>}
+      {draft.files.length > 0 && (
+        <div className="flex flex-wrap gap-3">
+          {draft.files.map((a) => (
+            <div key={a.id} className="flex items-center gap-2 text-xs">
+              {a.previewUrl && <img src={a.previewUrl} alt={a.name} className="w-12 h-12 object-cover rounded-lg border border-white/10" />}
+              <span className="text-on-surface-variant">{a.name}</span>
+              <button type="button" aria-label={`Remove ${a.name}`} className="text-outline hover:text-on-surface"
+                onClick={() => patchDraft(chat, (d) => ({ files: d.files.filter((x) => x.id !== a.id) }))}>Remove</button>
+            </div>
+          ))}
+        </div>
+      )}
+      <textarea
+        ref={box}
+        aria-label="Message"
+        placeholder={placeholder ?? "Type a message..."}
+        rows={1}
+        value={draft.text}
+        onChange={(e) => patchDraft(chat, { text: e.target.value })}
+        onKeyDown={(e) => {
+          if (e.nativeEvent.isComposing) return;
+          if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); send(); }
+          else if (e.key === "Escape" && pending) { e.preventDefault(); onStop?.(); }
+          else if (e.key === "ArrowUp" && !getDraft(chat).text && onEditLast) { e.preventDefault(); onEditLast(); }
+        }}
+        onPaste={(e) => {
+          const files = Array.from(e.clipboardData.files);
+          if (files.length) { e.preventDefault(); void attach(chat, files); }
+        }}
+        className="block w-full resize-none overflow-y-auto rounded-lg border border-white/10 bg-surface-container-high px-3 py-2 text-sm leading-5 max-h-[218px]"
+      />
+      <div className="flex items-center gap-3">
+        <button type="button" className={`${button} flex items-center gap-2`} onClick={() => picker.current?.click()}>
+          <span aria-hidden="true" className="material-symbols-outlined text-[18px] text-outline">attach_file</span>Attach
+        </button>
+        <span className="flex-1 text-xs text-outline truncate">Enter sends, Shift+Enter new line</span>
+        {pending && onStop && (
+          <button type="button" className={button} disabled={draft.stopping} onClick={onStop}
+            title={draft.stopping ? "Stopping the reply" : "Stop the reply"}>Stop</button>
+        )}
+        <button type="button" disabled={empty} onClick={send}
+          className="h-9 px-4 rounded-lg bg-primary-fixed-dim text-on-primary-fixed font-medium text-sm disabled:opacity-50">Send</button>
+        <input ref={picker} type="file" multiple aria-label="Attach files" className="hidden"
+          accept="image/png,image/jpeg,image/gif,image/webp,text/*,.log,.txt,.md,.csv,.json"
+          onChange={(e) => { void attach(chat, Array.from(e.target.files ?? [])); e.target.value = ""; }} />
+      </div>
+    </div>
+  );
+}

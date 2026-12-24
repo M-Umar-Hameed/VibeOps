@@ -17,33 +17,30 @@ export function SettingsScreen() {
 
   const tabs: { id: TabId; label: string; icon: string }[] = [
     { id: "integrations", label: "Integrations", icon: "hub" },
-    { id: "ai", label: "AI Models", icon: "psychology" },
-    { id: "mcp", label: "MCP Servers", icon: "extension" },
+    { id: "ai", label: "AI models", icon: "psychology" },
+    { id: "mcp", label: "MCP servers", icon: "lan" },
     { id: "plugins", label: "Plugins", icon: "extension" },
-    { id: "node", label: "Local Node", icon: "dns" },
+    { id: "node", label: "Local node", icon: "dns" },
   ];
 
   return (
-    <div className="absolute inset-0 flex flex-col overflow-hidden bg-surface-container-lowest">
-      <div className="shrink-0 p-6 md:px-8 md:pt-8">
-        <h1 className="font-headline-md text-on-surface font-semibold">Settings</h1>
-        <p className="text-sm text-on-surface-variant/70 mt-1">Configure integrations, models, and connections.</p>
+    <div className="absolute inset-0 flex flex-col overflow-hidden">
+      <div className="shrink-0 px-4 md:px-8 pt-6 pb-4">
+        <h1 className="text-[20px] font-semibold text-on-surface">Settings</h1>
       </div>
       <div className="flex-1 flex flex-col xl:flex-row overflow-hidden">
         {/* Settings Sidebar */}
-        <div className="w-full xl:w-64 flex-shrink-0 flex flex-wrap gap-2 xl:block xl:space-y-2 p-6 xl:p-8 pt-0 xl:pt-0">
-          <h2 className="hidden xl:block text-xs font-code-label text-on-surface-variant/60 mb-4 px-4">Settings Menu</h2>
+        <div className="w-full xl:w-56 flex-shrink-0 flex flex-wrap gap-2 xl:block xl:space-y-0.5 px-4 md:pl-8 md:pr-2 pb-4">
         {tabs.map(tab => (
           <button
             key={tab.id}
             onClick={() => setActiveTab(tab.id)}
-            className={`flex-shrink-0 xl:w-full flex items-center gap-2 xl:gap-3 px-4 py-2 xl:py-3 rounded-lg text-sm font-medium transition-colors ${
-              activeTab === tab.id 
-                ? "bg-primary/10 text-primary border border-primary/20" 
-                : "text-on-surface-variant hover:bg-white/5 hover:text-on-surface border border-transparent"
+            aria-pressed={activeTab === tab.id}
+            className={`flex-shrink-0 xl:w-full flex items-center gap-3 h-9 px-3 rounded-lg text-sm transition-colors duration-150 cursor-pointer ${
+              activeTab === tab.id ? "bg-surface-container-highest text-on-surface" : "text-on-surface-variant hover:bg-white/5 hover:text-on-surface"
             }`}
           >
-            <span className="material-symbols-outlined text-[18px] xl:text-[20px]">{tab.icon}</span>
+            <span className={`material-symbols-outlined text-[18px] w-5 text-center ${activeTab === tab.id ? "text-primary-fixed-dim" : ""}`}>{tab.icon}</span>
             <span className="whitespace-nowrap">{tab.label}</span>
           </button>
         ))}

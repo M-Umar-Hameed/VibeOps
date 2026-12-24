@@ -1,3 +1,5 @@
+import { BTN, BTN_MAIN, FIELD } from "../../lib/ui.js";
+import { statusLabel } from "../../lib/status.js";
 import { PromptComposer } from "./PromptComposer.js";
 import type { Agent, Skill, DoctorStatus, Ticket, ModelOption } from "./types.js";
 
@@ -26,6 +28,7 @@ type PipelineSettingsPaneProps = {
   recovery?: { resumable: boolean; reason: string };
   autoPicks?: Partial<Record<Role, string>>;
   runAgents?: Partial<Record<Role, string>>;
+  runMain?: boolean;
 };
 
 type Role = "plan" | "work" | "review";
@@ -55,6 +58,7 @@ export function PipelineSettingsPane({
   recovery,
   autoPicks,
   runAgents,
+  runMain = true,
 }: PipelineSettingsPaneProps) {
   // An active run's agents win: the selects do not describe a run already started.
   function pickLine(role: Role, value: string) {
@@ -86,13 +90,13 @@ export function PipelineSettingsPane({
   const running = tickets.filter((t) => t.activeRun);
 
   return (
-    <div className="@container card rounded-xl border border-white/10 p-6 flex flex-col gap-4">
-      <h3 className="font-headline-md text-on-surface font-semibold border-b border-white/5 pb-2">Pipeline Settings</h3>
+    <div className="@container border-t border-white/10 pt-4 flex flex-col gap-4">
+      <h3 className="text-[15px] font-semibold text-on-surface">Pipeline</h3>
       
       <div className="grid grid-cols-1 @xl:grid-cols-3 gap-4">
         <div className="flex flex-col gap-1 min-w-0">
-          <label className="text-xs font-code-sm text-on-surface-variant ">Plan Model</label>
-          <select aria-label="Plan Model" value={planAgent} onChange={e => setPlanAgent(e.target.value)} className="bg-surface-container/50 border border-white/10 rounded px-3 py-2 text-sm text-on-surface outline-none focus-visible:ring-1 focus-visible:ring-primary-fixed-dim cursor-pointer">
+          <label className="text-xs text-on-surface-variant">Plan model</label>
+          <select aria-label="Plan model" value={planAgent} onChange={e => setPlanAgent(e.target.value)} className={`${FIELD} cursor-pointer`}>
             <option value="auto::">Auto (routing strategy)</option>
             {roleOptions(planAgents).map(o => (
               <option key={`${o.agent}::${o.model}`} value={`${o.agent}::${o.model}`}>{o.label}</option>
@@ -109,8 +113,8 @@ export function PipelineSettingsPane({
           </div>
         </div>
         <div className="flex flex-col gap-1 min-w-0">
-          <label className="text-xs font-code-sm text-on-surface-variant ">Work Model</label>
-          <select aria-label="Work Model" value={workAgent} onChange={e => setWorkAgent(e.target.value)} className="bg-surface-container/50 border border-white/10 rounded px-3 py-2 text-sm text-on-surface outline-none focus-visible:ring-1 focus-visible:ring-primary-fixed-dim cursor-pointer">
+          <label className="text-xs text-on-surface-variant">Work model</label>
+          <select aria-label="Work model" value={workAgent} onChange={e => setWorkAgent(e.target.value)} className={`${FIELD} cursor-pointer`}>
             <option value="auto::">Auto (routing strategy)</option>
             {roleOptions(workAgents).map(o => (
               <option key={`${o.agent}::${o.model}`} value={`${o.agent}::${o.model}`}>{o.label}</option>
@@ -127,8 +131,8 @@ export function PipelineSettingsPane({
           </div>
         </div>
         <div className="flex flex-col gap-1 min-w-0">
-          <label className="text-xs font-code-sm text-on-surface-variant ">Review Model</label>
-          <select aria-label="Review Model" value={reviewAgent} onChange={e => setReviewAgent(e.target.value)} className="bg-surface-container/50 border border-white/10 rounded px-3 py-2 text-sm text-on-surface outline-none focus-visible:ring-1 focus-visible:ring-primary-fixed-dim cursor-pointer">
+          <label className="text-xs text-on-surface-variant">Review model</label>
+          <select aria-label="Review model" value={reviewAgent} onChange={e => setReviewAgent(e.target.value)} className={`${FIELD} cursor-pointer`}>
             <option value="auto::">Auto (routing strategy)</option>
             {roleOptions(reviewAgents).map(o => (
               <option key={`${o.agent}::${o.model}`} value={`${o.agent}::${o.model}`}>{o.label}</option>
@@ -153,9 +157,9 @@ export function PipelineSettingsPane({
       />
 
       {running.length > 0 && (
-        <div className="p-3 rounded-lg bg-surface-container border border-white/10 text-sm text-on-surface-variant mb-2">
+        <div className="text-sm text-on-surface-variant">
           <div className="flex items-center gap-2 mb-1">
-            <span className="w-2 h-2 rounded-full bg-secondary animate-pulse" />
+            <span className="w-2 h-2 rounded-full bg-on-surface animate-pulse" />
             <span className="font-semibold text-on-surface">{running.length} run{running.length > 1 ? "s" : ""} in flight</span>
           </div>
           <ul className="text-xs space-y-0.5">
@@ -171,7 +175,7 @@ export function PipelineSettingsPane({
         <button
           onClick={() => onRun()}
           disabled={!!activeRunId || isSubmitting || !planAgent || !workAgent || !reviewAgent}
-          className="px-6 py-2 rounded bg-primary hover:brightness-110 text-on-primary text-sm font-semibold transition-colors disabled:opacity-50 cursor-pointer"
+          className={runMain ? BTN_MAIN : BTN}
         >
           Run pipeline
         </button>
@@ -179,7 +183,7 @@ export function PipelineSettingsPane({
           <button
             onClick={() => onRun(true)}
             disabled={isSubmitting}
-            className="px-4 py-2 rounded bg-amber-500/20 hover:bg-amber-500/40 text-amber-400 text-sm font-semibold transition-colors cursor-pointer"
+            className={BTN}
           >
             Run anyway (force)
           </button>
@@ -187,20 +191,20 @@ export function PipelineSettingsPane({
         {activeRunId && (
           <button
             onClick={onStop}
-            className="px-4 py-2 rounded bg-error/20 hover:bg-error/40 text-error text-sm font-semibold transition-colors cursor-pointer"
+            className={`${BTN} text-error`}
           >
             Stop
           </button>
         )}
         {!activeRunId && runStatus !== "running" && (interruptedRun || recovery?.resumable) && (
           <div className="flex items-center gap-3">
-            <span className="text-amber-400 text-sm font-medium">{interruptedRun ? "Run interrupted (app restarted)" : "The last run can be resumed"}</span>
+            <span className="text-on-surface-variant text-sm">{interruptedRun ? "Run interrupted (app restarted)" : "The last run can be resumed"}</span>
             <button
               type="button"
               onClick={onResume}
               disabled={isSubmitting}
               title={recovery?.reason}
-              className="px-4 py-2 rounded bg-amber-500/20 hover:bg-amber-500/40 text-amber-400 text-sm font-semibold transition-colors disabled:opacity-50 cursor-pointer"
+              className={BTN}
             >
               Resume
             </button>
@@ -208,8 +212,8 @@ export function PipelineSettingsPane({
         )}
         {runStage && (
           <div className="flex items-center gap-2">
-            <span className="px-2 py-1 bg-surface-container border border-white/10 rounded text-xs font-code-label text-on-surface-variant ">{runStage}</span>
-            <span className="px-2 py-1 bg-surface-container border border-white/10 rounded text-xs font-code-label text-on-surface-variant ">{runStatus}</span>
+            <span className="text-xs text-on-surface-variant">{statusLabel(runStage)}</span>
+            <span className="text-xs text-outline">{statusLabel(runStatus)}</span>
           </div>
         )}
       </div>

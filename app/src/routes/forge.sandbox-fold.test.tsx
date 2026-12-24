@@ -36,7 +36,7 @@ test("review rows render the folded verdict without any per-ticket /sandbox requ
 
   render(wrap(<ForgeScreen />));
   await waitFor(() => expect(screen.getByText("Review Ticket")).toBeInTheDocument());
-  expect(screen.getByText("PASS - awaiting promote")).toBeInTheDocument();
+  expect(screen.getByText("Review passed, waiting to be promoted")).toBeInTheDocument();
 
   const sandboxCalls = apiFetch.mock.calls.filter(([p]: any[]) => /\/forge\/tickets\/.*\/sandbox/.test(p));
   expect(sandboxCalls).toEqual([]);

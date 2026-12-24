@@ -1,9 +1,24 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
+import { mkdtempSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { createProject, updateProjectRepo } from "../src/services/projects.js";
+import { wallCmd, denyOnlyCmd, DEFAULT_ALLOWED_COMMANDS } from "../src/relay/wall.js";
+
+const SHIPPED = vi.hoisted(() => ({
+  claude: ["claude", "--model", "{model}", "-p", "{promptFile}"],
+  agy: ["agy", "--model", "{model}", "--dangerously-skip-permissions", "--print-timeout", "30m"],
+  agy_local: ["C:/agy/bin/agy.exe", "--model", "{model}", "--dangerously-skip-permissions", "--print-timeout", "30m"],
+  codex: ["codex", "exec", "-C", "{workdir}", "--model", "{model}", "{prompt}"],
+  kimi: ["kimi", "--model", "{model}", "-p", "{promptFile}"],
+  gemini: ["gemini", "prompt", "--", "{prompt}"],
+}));
 
 const runAgentMock = vi.fn();
 const getSessionMock = vi.fn();
 const getMessagesMock = vi.fn();
 const appendMessageMock = vi.fn();
+const updateMessageMock = vi.fn();
 
 vi.mock("../src/relay/invoke.js", () => ({
   runAgent: (...args: any[]) => runAgentMock(...args),
@@ -11,7 +26,8 @@ vi.mock("../src/relay/invoke.js", () => ({
 }));
 
 const mcpRegMock = vi.fn();
-vi.mock("../src/relay/doctor.js", () => ({
+vi.mock("../src/relay/doctor.js", async (original) => ({
+  ...(await original<typeof import("../src/relay/doctor.js")>()),
   mcpRegistration: (...args: any[]) => mcpRegMock(...args),
 }));
 
@@ -23,7 +39,8 @@ vi.mock("../src/relay/config.js", async () => {
     workdir,
     agents: {
       "claude-cli": { cmd: ["claude", "-p", "{promptFile}"], roles: ["work"], mcp: true },
-      agy: { cmd: ["agy", "{model}"], roles: ["plan", "work"] },
+      ...Object.fromEntries(Object.entries(SHIPPED).map(([n, cmd]) => [n, { cmd, roles: ["plan"] }])),
+      loose: { cmd: ["claude", "-p", "{promptFile}", "--dangerously-skip-permissions"], roles: ["plan"] },
       "plain-cli": { cmd: ["plain", "{model}"], roles: ["plan", "work"] },
       "optout-cli": { cmd: ["optout", "{model}"], roles: ["plan", "work"], mcp: false },
     },
@@ -37,6 +54,7 @@ vi.mock("../src/chat/store.js", () => ({
   getMessages: (...args: any[]) => getMessagesMock(...args),
   appendMessage: (...args: any[]) => appendMessageMock(...args),
   updateSessionRuntime: vi.fn(),
+  updateMessage: (...args: any[]) => updateMessageMock(...args),
 }));
 
 vi.mock("../src/services/settings.js", () => ({
@@ -51,9 +69,10 @@ vi.mock("../src/knowledge/embedder.js", () => ({
   getEmbedder: vi.fn(),
 }));
 
-import { runTurn, CHAT_CAPABILITIES, NO_TOOLS_CLAUSE } from "../src/chat/turns.js";
+import { runTurn, CLI_CAPABILITIES, NO_TOOLS_CLAUSE } from "../src/chat/turns.js";
 import { recordBrowserCall } from "../src/browser/pending-grants.js";
 
+const saved = () => updateMessageMock.mock.calls.at(-1)![1];
 const fakeActor: any = { id: "a1", name: "tester", role: "admin", kind: "human" };
 
 beforeEach(() => {
@@ -63,26 +82,26 @@ beforeEach(() => {
   getMessagesMock.mockResolvedValue([
     { role: "user", body: "hello world" },
   ]);
-  appendMessageMock.mockResolvedValue(undefined);
+  appendMessageMock.mockResolvedValue({ id: "row" });
 });
 
 describe("chat turns CLI lane prompt capability composition", () => {
-  it("includes CHAT_CAPABILITIES for mcp: true agent lane", async () => {
+  it("includes CLI_CAPABILITIES for mcp: true agent lane", async () => {
     getSessionMock.mockResolvedValue({ id: "s1", model: "claude-cli::default", projectId: null });
     await runTurn(fakeActor, "s1", "hello world", "claude-cli::default");
     expect(runAgentMock).toHaveBeenCalledTimes(1);
     const promptArg = runAgentMock.mock.calls[0][1];
-    expect(promptArg).toContain(CHAT_CAPABILITIES);
+    expect(promptArg).toContain(CLI_CAPABILITIES);
     expect(promptArg).toContain("user: hello world");
   });
 
-  it("omits CHAT_CAPABILITIES for unwired CLI agent lane", async () => {
+  it("omits CLI_CAPABILITIES for unwired CLI agent lane", async () => {
     mcpRegMock.mockResolvedValue(undefined);
     getSessionMock.mockResolvedValue({ id: "s2", model: "agy::default", projectId: null });
     await runTurn(fakeActor, "s2", "hello world", "agy::default");
     expect(runAgentMock).toHaveBeenCalledTimes(1);
     const promptArg = runAgentMock.mock.calls[0][1];
-    expect(promptArg).not.toContain(CHAT_CAPABILITIES);
+    expect(promptArg).not.toContain(CLI_CAPABILITIES);
     expect(promptArg).toContain("user: hello world");
   });
 
@@ -119,40 +138,102 @@ describe("chat turns CLI lane prompt capability composition", () => {
     recordBrowserCall(cliCallerActorId, { name: "browser_act", summary: "refused: reason", grantOrigin: "https://x.test" });
     await turnPromise;
 
-    const saved = appendMessageMock.mock.calls.find((c: any[]) => c[0].role === "assistant")?.[0];
-    expect(saved.toolCalls).toEqual([
+    expect(saved().toolCalls).toEqual([
       { name: "browser_snapshot", input: {}, summary: "ok" },
       { name: "browser_act", input: { targetOrigin: "https://x.test" }, summary: "refused: reason", grantOrigin: "https://x.test" },
     ]);
   });
 
-  it("injects NO_TOOLS_CLAUSE (not CHAT_CAPABILITIES) when mcp:true lane is unregistered", async () => {
+  it("injects NO_TOOLS_CLAUSE (not CLI_CAPABILITIES) when mcp:true lane is unregistered", async () => {
     mcpRegMock.mockResolvedValue({ registered: false, addCommand: "agy mcp add --header \"Authorization: Bearer <key>\" vibeops http://127.0.0.1:8787/mcp" });
     getSessionMock.mockResolvedValue({ id: "s6", model: "claude-cli::default", projectId: null });
     await runTurn(fakeActor, "s6", "hello world", "claude-cli::default");
     const promptArg = runAgentMock.mock.calls[0][1];
     expect(promptArg).toContain(NO_TOOLS_CLAUSE);
-    expect(promptArg).not.toContain(CHAT_CAPABILITIES);
+    expect(promptArg).not.toContain(CLI_CAPABILITIES);
   });
 
-  it("prepends a tools-unavailable notice with the add command to the stored reply", async () => {
+  it("shows a tools-unavailable notice with the add command as a failed step, not in the reply", async () => {
     mcpRegMock.mockResolvedValue({ registered: false, addCommand: "agy mcp add vibeops http://127.0.0.1:8787/mcp" });
     getSessionMock.mockResolvedValue({ id: "s7", model: "claude-cli::default", projectId: null });
     await runTurn(fakeActor, "s7", "hello world", "claude-cli::default");
-    const saved = appendMessageMock.mock.calls.find((c: any[]) => c[0].role === "assistant")?.[0];
-    expect(saved.body).toContain("no vibeops MCP server registered");
-    expect(saved.body).toContain("agy mcp add vibeops");
-    expect(saved.body).toContain("agent reply");
+    expect(saved().body).toBe("agent reply");
+    expect(saved().meta.steps).toMatchObject([{ name: "mcp", state: "failed", result: "agy mcp add vibeops http://127.0.0.1:8787/mcp" }]);
+    expect(saved().meta.steps[0].summary).toContain("no vibeops MCP server registered");
   });
 
-  it("wires CHAT_CAPABILITIES for a lane without mcp whose CLI reports registered", async () => {
+  const inRepo = async (id: string, model: string) => {
+    const repo = mkdtempSync(join(tmpdir(), "chat-cli-repo-"));
+    const project = await createProject({ key: `cli-${id}-${Date.now()}`, name: `cli repo ${id}` });
+    await updateProjectRepo(project.id, repo);
+    getSessionMock.mockResolvedValue({ id, model, projectId: project.id });
+    await runTurn(fakeActor, id, "hello world", model);
+    const [agent, , cwd] = runAgentMock.mock.calls[0];
+    expect(agent.write).toBe(false);
+    expect(agent.projectId).toBe(project.id);
+    return { repo, agent, cwd };
+  };
+
+  // The shipped templates (relay/bootstrap-config.ts): what each really starts, with the wall on and off.
+  for (const [name, template] of Object.entries(SHIPPED)) {
+    it(`template ${name} runs in the project folder only with a read-only mode`, async () => {
+      const { repo, agent, cwd } = await inRepo(name, `${name}::m`);
+      const readsFolder = name === "claude" || name === "codex";
+      expect(cwd).toBe(readsFolder ? repo : join(tmpdir(), "vibeops-chat-turns-cli-test"));
+      for (const argv of [wallCmd(agent.cmd, DEFAULT_ALLOWED_COMMANDS, false), denyOnlyCmd(agent.cmd)]) {
+        if (name === "codex") {
+          expect(argv.slice(0, 5)).toEqual(["codex", "exec", "--ephemeral", "--sandbox", "read-only"]);
+          expect(argv).not.toContain("workspace-write");
+        } else if (name === "claude") {
+          expect(argv).toContain("--restricted");
+          expect(argv).toContain("--no-session-persistence");
+          expect(argv[argv.indexOf("--tools") + 1]).toBe("Read,Glob,Grep,Bash,PowerShell");
+          const { permissions } = JSON.parse(argv[argv.indexOf("--settings") + 1]);
+          expect(permissions.allow).toContain("Bash(git diff *)");
+          expect(permissions.allow.join()).not.toMatch(/git rm|npm|npx|acceptEdits/);
+          expect(permissions.deny).toContain("Read(**/.env)");
+        } else {
+          expect(argv[0]).toBe(template[0]);
+        }
+      }
+    });
+  }
+
+  it("a claude lane with its own permission flags stays out of the project folder", async () => {
+    const { cwd } = await inRepo("loose", "loose::m");
+    expect(cwd).toBe(join(tmpdir(), "vibeops-chat-turns-cli-test"));
+  });
+
+  it("keeps a long answer whole", async () => {
+    runAgentMock.mockImplementation(async (_a, _p, _d, onData) => {
+      onData("x".repeat(200_000));
+      return { ok: true, output: "x".repeat(100_000) };
+    });
+    getSessionMock.mockResolvedValue({ id: "long", model: "plain-cli::default", projectId: null });
+    await runTurn(fakeActor, "long", "hello world", "plain-cli::default");
+    expect(saved().body).toHaveLength(200_000);
+  });
+
+  it("keeps the relay's lines and stderr out of a failed reply", async () => {
+    runAgentMock.mockImplementation(async (_a, _p, _d, onData) => {
+      const output = "boom on stderr\n[forge: agent could not be started: spawn x ENOENT]\n";
+      onData(output);
+      return { ok: false, output, stderrTail: "boom on stderr\n", exitCode: 1 };
+    });
+    getSessionMock.mockResolvedValue({ id: "fail", model: "plain-cli::default", projectId: null });
+    await runTurn(fakeActor, "fail", "hello world", "plain-cli::default");
+    expect(saved().body).toBe("");
+    expect(saved().meta.error).toContain("boom on stderr");
+    expect(saved().meta.error).toContain("could not be started");
+  });
+
+  it("wires CLI_CAPABILITIES for a lane without mcp whose CLI reports registered", async () => {
     mcpRegMock.mockResolvedValue({ registered: true, addCommand: "plain mcp add ..." });
     getSessionMock.mockResolvedValue({ id: "s8", model: "plain-cli::default", projectId: null });
     await runTurn(fakeActor, "s8", "hello world", "plain-cli::default");
     const promptArg = runAgentMock.mock.calls[0][1];
-    expect(promptArg).toContain(CHAT_CAPABILITIES);
-    const saved = appendMessageMock.mock.calls.find((c: any[]) => c[0].role === "assistant")?.[0];
-    expect(saved.body).not.toContain("[chat:");
+    expect(promptArg).toContain(CLI_CAPABILITIES);
+    expect(saved().body).not.toContain("[chat:");
   });
 
   it("falls back to NO_TOOLS_CLAUSE for a lane without mcp whose CLI is uncheckable", async () => {
@@ -161,8 +242,7 @@ describe("chat turns CLI lane prompt capability composition", () => {
     await runTurn(fakeActor, "s9", "hello world", "plain-cli::default");
     const promptArg = runAgentMock.mock.calls[0][1];
     expect(promptArg).toContain(NO_TOOLS_CLAUSE);
-    const saved = appendMessageMock.mock.calls.find((c: any[]) => c[0].role === "assistant")?.[0];
-    expect(saved.body).not.toContain("[chat:");
+    expect(saved().body).not.toContain("[chat:");
   });
 
   it("mcp:false lane gets NO_TOOLS_CLAUSE and no notice, even if the CLI reports registered", async () => {
@@ -171,8 +251,7 @@ describe("chat turns CLI lane prompt capability composition", () => {
     await runTurn(fakeActor, "s10", "hello world", "optout-cli::default");
     const promptArg = runAgentMock.mock.calls[0][1];
     expect(promptArg).toContain(NO_TOOLS_CLAUSE);
-    expect(promptArg).not.toContain(CHAT_CAPABILITIES);
-    const saved = appendMessageMock.mock.calls.find((c: any[]) => c[0].role === "assistant")?.[0];
-    expect(saved.body).not.toContain("[chat:");
+    expect(promptArg).not.toContain(CLI_CAPABILITIES);
+    expect(saved().body).not.toContain("[chat:");
   });
 });

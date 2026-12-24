@@ -43,10 +43,10 @@ export function PromptComposer({ extraPrompt, onExtraPromptChange, skills }: Pro
 
   return (
     <div className="flex flex-col gap-1 relative">
-      <label className="text-xs font-code-sm text-on-surface-variant ">Operator Prompt</label>
+      <label className="text-xs text-on-surface-variant">Operator prompt</label>
       <textarea
-        className="bg-surface-container/50 border border-white/10 rounded px-3 py-2 text-sm text-on-surface outline-none focus-visible:ring-1 focus-visible:ring-primary-fixed-dim min-h-[80px] resize-y"
-        aria-label="Operator Prompt"
+        className="bg-surface-container-lowest border border-white/10 rounded-lg px-3 py-2 text-sm text-on-surface outline-none focus-visible:ring-1 focus-visible:ring-primary-fixed-dim min-h-[80px] resize-y"
+        aria-label="Operator prompt"
         placeholder="Extra instructions for this run (optional). Type / for skills."
         value={extraPrompt}
         onChange={handlePromptChange}

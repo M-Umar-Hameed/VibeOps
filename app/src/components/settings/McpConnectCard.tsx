@@ -1,3 +1,4 @@
+import { BTN } from "../../lib/ui.js";
 import { useState } from "react";
 import { useQuery, useMutation } from "@tanstack/react-query";
 import { apiFetch } from "../../api/client.js";
@@ -36,7 +37,7 @@ function InstallRow({ label, client }: { label: string; client: InstallableClien
         )}
       </div>
       <button
-        className="px-4 py-2 rounded bg-white/5 hover:bg-primary hover:text-on-primary text-on-surface text-sm font-medium transition-colors disabled:opacity-50 flex items-center gap-2"
+        className={BTN}
         onClick={() => install.mutate()}
         disabled={install.isPending}
       >
@@ -65,13 +66,13 @@ export function McpConnectCard() {
           <span className="material-symbols-outlined text-primary">hub</span>
         </div>
         <div>
-          <h3 className="font-headline-md text-on-surface font-semibold">Connect an Agent</h3>
+          <h3 className="text-[15px] font-semibold text-on-surface">Connect an Agent</h3>
           <p className="text-xs text-on-surface-variant">Model Context Protocol (MCP)</p>
         </div>
       </div>
 
       <div className="p-6 flex-1 flex flex-col gap-4">
-        {configQ.isLoading && <div className="text-sm text-on-surface-variant font-code-sm">Loading...</div>}
+        {configQ.isLoading && <div className="text-sm text-on-surface-variant font-code-sm">Loading</div>}
         {configQ.isError && (
           <div className="bg-error-container/20 border border-error p-4 rounded text-error text-sm font-code-sm">
             {configQ.error instanceof Error ? configQ.error.message : "Failed to load MCP config"}
@@ -99,7 +100,7 @@ export function McpConnectCard() {
                   aria-label="Claude Code command" value={configQ.data.claudeCode.command}
                 />
                 <button
-                  className="px-4 py-2 rounded bg-white/5 hover:bg-primary hover:text-on-primary text-on-surface text-sm font-medium transition-colors flex items-center gap-2"
+                  className={BTN}
                   onClick={copyCommand}
                 >
                   <span className="material-symbols-outlined text-base">{copied ? "check" : "content_copy"}</span>

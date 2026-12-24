@@ -52,14 +52,14 @@ test("renders agent dropdowns from /forge/agents data", async () => {
   
   fireEvent.click(screen.getByText("My Ticket"));
   
-  await waitFor(() => expect(screen.getByText("Pipeline Settings")).toBeInTheDocument());
+  await waitFor(() => expect(screen.getByText("Pipeline")).toBeInTheDocument());
   
-  const planOpts = screen.getAllByRole("option").filter((o: any) => o.parentElement?.previousElementSibling?.textContent === "Plan Model").map((o: any) => o.value);
+  const planOpts = screen.getAllByRole("option").filter((o: any) => o.parentElement?.previousElementSibling?.textContent === "Plan model").map((o: any) => o.value);
   expect(planOpts).toContain("auto::");
   expect(planOpts).toContain("PlanGPT::");
   expect(planOpts).toContain("MultiGPT::big");
   expect(planOpts).not.toContain("WorkGPT::");
-  const planModelSelect = screen.getAllByRole("combobox").find((o: any) => o.previousElementSibling?.textContent === "Plan Model")!;
+  const planModelSelect = screen.getAllByRole("combobox").find((o: any) => o.previousElementSibling?.textContent === "Plan model")!;
   expect(planModelSelect).toHaveValue("auto::");
 });
 
@@ -84,8 +84,8 @@ test("Run pipeline posts the selected agents and ticketId", async () => {
   
   await waitFor(() => expect(screen.getByRole("button", { name: /Run pipeline/i })).not.toBeDisabled());
   
-  // Change Plan Model selection
-  const planSelect = screen.getAllByRole("combobox").find((o: any) => o.previousElementSibling?.textContent === "Plan Model")!;
+  // Change Plan model selection
+  const planSelect = screen.getAllByRole("combobox").find((o: any) => o.previousElementSibling?.textContent === "Plan model")!;
   fireEvent.change(planSelect, { target: { value: "MultiGPT::big" } });
   
   fireEvent.click(screen.getByRole("button", { name: /Run pipeline/i }));
@@ -140,7 +140,7 @@ test("Forge with a ticket selected: every input, select and textarea has an acce
   const { container } = render(wrap(<ForgeScreen />));
   await waitFor(() => expect(screen.getByText("My Ticket")).toBeInTheDocument());
   fireEvent.click(screen.getByText("My Ticket"));
-  await waitFor(() => expect(screen.getByText("Pipeline Settings")).toBeInTheDocument());
+  await waitFor(() => expect(screen.getByText("Pipeline")).toBeInTheDocument());
   const unnamed = Array.from(container.querySelectorAll<HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement>("input:not([type=hidden]):not([type=file]), select, textarea"))
     .filter((el) => !el.getAttribute("aria-label") && !Array.from(el.labels ?? []).some((l) => l.textContent?.trim()))
     .map((el) => el.outerHTML);
@@ -287,8 +287,8 @@ test("shows final console + verdict state for a recently settled run instead of 
   await waitFor(() => expect(screen.getByRole("button", { name: /Show details/i })).toBeInTheDocument());
   fireEvent.click(screen.getByRole("button", { name: /Show details/i }));
   await waitFor(() => expect(screen.getByText("final review output")).toBeInTheDocument());
-  expect(screen.getAllByText("review").length).toBeGreaterThan(0); // runStage badge
-  expect(screen.getAllByText("passed").length).toBeGreaterThan(0); // runStatus badge
+  expect(screen.getAllByText("Review").length).toBeGreaterThan(0); // runStage
+  expect(screen.getAllByText("Passed").length).toBeGreaterThan(0); // runStatus badge
   expect(screen.queryByRole("button", { name: /Stop/i })).not.toBeInTheDocument();
 });
 
@@ -312,7 +312,7 @@ test("shows an unavailable note when the settled run's output buffer 404s after 
   // Raw output (or unavailable note) is behind "Show details" toggle now
   await waitFor(() => expect(screen.getByRole("button", { name: /Show details/i })).toBeInTheDocument());
   fireEvent.click(screen.getByRole("button", { name: /Show details/i }));
-  await waitFor(() => expect(screen.getByText(/view previous run output unavailable after restart/i)).toBeInTheDocument());
+  await waitFor(() => expect(screen.getByText(/Output of the previous run is not kept after a restart/i)).toBeInTheDocument());
 });
 
 test("no runs for ticket -> pristine start state, no console, buttons enabled", async () => {
@@ -355,7 +355,7 @@ test("renders a red health dot for an agent whose doctor probe failed", async ()
   render(wrap(<ForgeScreen />));
   await waitFor(() => expect(screen.getByText("My Ticket")).toBeInTheDocument());
   fireEvent.click(screen.getByText("My Ticket"));
-  await waitFor(() => expect(screen.getByText("Pipeline Settings")).toBeInTheDocument());
+  await waitFor(() => expect(screen.getByText("Pipeline")).toBeInTheDocument());
 
   const dot = await screen.findByTestId("doctor-dot-PlanGPT");
   expect(dot.className).toContain("bg-red-500");
@@ -449,7 +449,7 @@ test("spec renders body, edit saves with expectedVersion", async () => {
 
   await waitFor(() => expect(screen.getByText("Original body")).toBeInTheDocument());
   
-  fireEvent.click(screen.getByText(/Edit Spec/i));
+  fireEvent.click(screen.getByText(/Edit spec/i));
   const textarea = screen.getByDisplayValue("Original body");
   fireEvent.change(textarea, { target: { value: "New body" } });
   
@@ -693,7 +693,7 @@ test("Run History row shows effort badge when the run record has one", async () 
   render(wrap(<ForgeScreen />));
   await waitFor(() => expect(screen.getByText("My Ticket")).toBeInTheDocument());
   fireEvent.click(screen.getByText("My Ticket"));
-  await waitFor(() => expect(screen.getByText("Run History")).toBeInTheDocument());
+  await waitFor(() => expect(screen.getByText("Run history")).toBeInTheDocument());
   expect(screen.getByTestId("run-effort-run456")).toHaveTextContent("max");
 });
 
@@ -716,7 +716,7 @@ test("Run History row shows the per-stage duration breakdown for a settled run",
   render(wrap(<ForgeScreen />));
   await waitFor(() => expect(screen.getByText("My Ticket")).toBeInTheDocument());
   fireEvent.click(screen.getByText("My Ticket"));
-  await waitFor(() => expect(screen.getByText("Run History")).toBeInTheDocument());
+  await waitFor(() => expect(screen.getByText("Run history")).toBeInTheDocument());
   expect(screen.getByTestId("run-stage-durations-run456")).toHaveTextContent(
     "plan 7m / work 10m / checks 2m / review 5m"
   );
@@ -819,7 +819,7 @@ test("restores stored ticket selection on mount and renders its run history", as
   localStorage.setItem("vibeops.forgeSelectedTicketId", "t1");
 
   render(wrap(<ForgeScreen />));
-  await waitFor(() => expect(screen.getByText("Run History")).toBeInTheDocument());
+  await waitFor(() => expect(screen.getByText("Run history")).toBeInTheDocument());
   expect(screen.getByText("Run run777")).toBeInTheDocument();
 });
 
@@ -835,7 +835,7 @@ test("clears a stored ticket id absent from the list and shows no empty detail p
   render(wrap(<ForgeScreen />));
   await waitFor(() => expect(screen.getByText("Other Ticket")).toBeInTheDocument());
   await waitFor(() => expect(localStorage.getItem("vibeops.forgeSelectedTicketId")).toBeNull());
-  expect(screen.getByText("Select a ticket to enter the Forge")).toBeInTheDocument();
+  expect(screen.getByText("Choose a ticket on the left, or describe new work above.")).toBeInTheDocument();
 });
 
 test("protected-path violation shows the waive action, hides Approve, and posts the exact paths", async () => {
@@ -1018,9 +1018,9 @@ test("Closed section shows count and lists titles when expanded", async () => {
     return {};
   });
   render(wrap(<ForgeScreen />));
-  await waitFor(() => expect(screen.getByText("CLOSED (1)")).toBeInTheDocument());
+  await waitFor(() => expect(screen.getByText("Closed (1)")).toBeInTheDocument());
   expect(screen.queryByText("Old Order")).toBeNull();
-  fireEvent.click(screen.getByText("CLOSED (1)"));
+  fireEvent.click(screen.getByText("Closed (1)"));
   await waitFor(() => expect(screen.getByText("Old Order")).toBeInTheDocument());
 });
 
@@ -1036,8 +1036,8 @@ test("Closed filter narrows by title", async () => {
     return {};
   });
   render(wrap(<ForgeScreen />));
-  await waitFor(() => screen.getByText("CLOSED (2)"));
-  fireEvent.click(screen.getByText("CLOSED (2)"));
+  await waitFor(() => screen.getByText("Closed (2)"));
+  fireEvent.click(screen.getByText("Closed (2)"));
   fireEvent.change(screen.getByLabelText("Filter closed tickets"), { target: { value: "alpha" } });
   await waitFor(() => expect(screen.getByText("Alpha Order")).toBeInTheDocument());
   expect(screen.queryByText("Beta Order")).toBeNull();
@@ -1054,8 +1054,8 @@ test("Selecting a closed row loads its run history", async () => {
     return {};
   });
   render(wrap(<ForgeScreen />));
-  await waitFor(() => screen.getByText("CLOSED (1)"));
-  fireEvent.click(screen.getByText("CLOSED (1)"));
+  await waitFor(() => screen.getByText("Closed (1)"));
+  fireEvent.click(screen.getByText("Closed (1)"));
   fireEvent.click(await screen.findByText("Old Order"));
   await waitFor(() => expect(apiFetch).toHaveBeenCalledWith("/forge/runs?ticketId=c1"));
   await waitFor(() => expect(screen.getByText(/run-abc1|Run run-abc1/)).toBeInTheDocument());
@@ -1073,7 +1073,7 @@ test("A saved closed ticket id restores the selection", async () => {
     return {};
   });
   render(wrap(<ForgeScreen />));
-  await waitFor(() => expect(screen.getByText("Pipeline Settings")).toBeInTheDocument());
+  await waitFor(() => expect(screen.getByText("Pipeline")).toBeInTheDocument());
 });
 
 
@@ -1085,8 +1085,8 @@ test("Closed list pages at 50 per page after filtering", async () => {
     return path === "/forge/agents" || path === "/forge/skills" ? [] : {};
   });
   render(wrap(<ForgeScreen />));
-  await waitFor(() => expect(screen.getByText("CLOSED (70)")).toBeInTheDocument());
-  fireEvent.click(screen.getByText("CLOSED (70)"));
+  await waitFor(() => expect(screen.getByText("Closed (70)")).toBeInTheDocument());
+  fireEvent.click(screen.getByText("Closed (70)"));
   await waitFor(() => expect(screen.getByText("Done 49")).toBeInTheDocument());
   expect(screen.queryByText("Done 50")).toBeNull();
   fireEvent.click(screen.getByRole("button", { name: "Next" }));
@@ -1134,8 +1134,8 @@ test("selecting a closed ticket on page 2 shows page 2 of the Closed list", asyn
     return path === "/forge/agents" || path === "/forge/skills" ? [] : {};
   });
   render(wrap(<ForgeScreen />));
-  await waitFor(() => expect(screen.getByText("CLOSED (70)")).toBeInTheDocument());
-  fireEvent.click(screen.getByText("CLOSED (70)"));
+  await waitFor(() => expect(screen.getByText("Closed (70)")).toBeInTheDocument());
+  fireEvent.click(screen.getByText("Closed (70)"));
   await waitFor(() => expect(screen.getAllByText("Done 60").length).toBeGreaterThan(0));
   expect(screen.queryByText("Done 0")).toBeNull();
 });

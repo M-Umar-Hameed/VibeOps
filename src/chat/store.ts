@@ -1,27 +1,48 @@
-import { and, eq, asc, desc, ne, gte, notExists, sql } from "drizzle-orm";
+import { and, eq, asc, desc, ne, gte, lt, inArray, isNull, isNotNull, like, notExists, or, ilike, sql, type SQL } from "drizzle-orm";
 import { alias } from "drizzle-orm/pg-core";
 import { db } from "../db/client.js";
-import { chatSessions, chatMessages, projects, type ChatSession, type ChatMessage } from "../db/schema.js";
+import { chatSessions, chatMessages, projects, settings, type ChatSession, type ChatMessage, type Meta } from "../db/schema.js";
 import { noZeroBytes } from "../services/knowledge.js";
+import { setSetting } from "../services/settings.js";
 
 export async function createSession(title?: string, model = "sonnet", projectId?: string | null): Promise<ChatSession> {
+  const now = new Date(); // milliseconds, so updatedAt works as a list cursor
   const [row] = await db.insert(chatSessions).values({
     title: title ?? "New chat",
     model,
     projectId: projectId ?? null,
+    createdAt: now,
+    updatedAt: now,
   }).returning();
   return row;
 }
 
-export async function listSessions(): Promise<ChatSession[]> {
-  return db.select().from(chatSessions).orderBy(desc(chatSessions.createdAt));
+export type ListedSession = ChatSession & { last: "user" | "assistant" | null };
+
+export async function listSessions(opts: { q?: string; limit?: number; before?: Date; projectId?: string } = {}): Promise<ListedSession[]> {
+  const conds: (SQL | undefined)[] = [];
+  if (opts.before) conds.push(lt(chatSessions.updatedAt, opts.before));
+  if (opts.projectId) conds.push(or(eq(chatSessions.projectId, opts.projectId), isNull(chatSessions.projectId)));
+  if (opts.q && opts.q.length >= 2) {
+    const like = `%${opts.q.replace(/[\\%_]/g, "\\$&")}%`;
+    conds.push(or(
+      ilike(chatSessions.title, like),
+      sql`exists (select 1 from chat_messages m where m.session_id = ${chatSessions.id} and m.body ilike ${like})`,
+    ));
+  }
+  const query = db.select({
+    session: chatSessions,
+    last: sql<ListedSession["last"]>`(select m.role from chat_messages m where m.session_id = chat_sessions.id order by m.created_at desc limit 1)`,
+  }).from(chatSessions).where(and(...conds)).orderBy(desc(chatSessions.updatedAt), desc(chatSessions.id)).$dynamic();
+  const rows = await (opts.limit ? query.limit(opts.limit) : query);
+  return rows.map((r) => ({ ...r.session, last: r.last }));
 }
 
 // chatSessions.id is a uuid column, so a non-uuid path param (a stray or hand-typed
 // id) made the query throw "invalid input syntax for type uuid" and every route
 // that guards on getSession returned 500 instead of 404. Treat a malformed id as
 // "no such session" here, once, so every caller gets the clean not-found path.
-const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+export const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 export async function getSession(id: string): Promise<ChatSession | undefined> {
   if (!UUID_RE.test(id)) return undefined;
@@ -35,37 +56,85 @@ export async function projectExists(id: string): Promise<boolean> {
   return !!row;
 }
 
-export async function getMessages(sessionId: string): Promise<ChatMessage[]> {
-  return db.select().from(chatMessages)
-    .where(eq(chatMessages.sessionId, sessionId))
-    .orderBy(asc(chatMessages.createdAt));
+export async function getMessage(id: string): Promise<ChatMessage | undefined> {
+  if (!UUID_RE.test(id)) return undefined;
+  const [row] = await db.select().from(chatMessages).where(eq(chatMessages.id, id)).limit(1);
+  return row;
 }
+
+// Rows can be large and PGlite breaks on a result of ~16 MiB (see page-all.ts), so bodies are read a few at a time.
+const ROW_BATCH = 10;
+const olderOrSame = (id: string, op: "<" | ">=") =>
+  sql`(${chatMessages.createdAt}, ${chatMessages.id}) ${sql.raw(op)} (select created_at, id from chat_messages where id = ${id}::uuid)`;
+
+async function readMessages(ids: string[]): Promise<ChatMessage[]> {
+  const rows: ChatMessage[] = [];
+  for (let i = 0; i < ids.length; i += ROW_BATCH) {
+    rows.push(...await db.select().from(chatMessages).where(inArray(chatMessages.id, ids.slice(i, i + ROW_BATCH)))
+      .orderBy(asc(chatMessages.createdAt), asc(chatMessages.id)));
+  }
+  return rows;
+}
+
+export async function getMessagePage(sessionId: string, limit?: number, before?: string): Promise<{ messages: ChatMessage[]; more: boolean }> {
+  const query = db.select({ id: chatMessages.id }).from(chatMessages)
+    .where(and(eq(chatMessages.sessionId, sessionId), before ? olderOrSame(before, "<") : undefined))
+    .orderBy(desc(chatMessages.createdAt), desc(chatMessages.id)).$dynamic();
+  const newest = await (limit ? query.limit(limit + 1) : query);
+  const more = !!limit && newest.length > limit;
+  return { messages: await readMessages(newest.slice(0, limit ?? newest.length).map((r) => r.id).reverse()), more };
+}
+
+export async function getMessages(sessionId: string): Promise<ChatMessage[]> {
+  return (await getMessagePage(sessionId)).messages;
+}
+
+// Neither text nor jsonb can hold a zero byte.
+const clean = <T>(v: T): T => JSON.parse(JSON.stringify(v), (_key, x) => (typeof x === "string" ? noZeroBytes(x) : x));
+
+const touch = (sessionId: string) =>
+  db.update(chatSessions).set({ updatedAt: new Date() }).where(eq(chatSessions.id, sessionId));
 
 export async function appendMessage(m: {
   sessionId: string;
   role: string;
   body: string;
   toolCalls?: ChatMessage["toolCalls"];
+  meta?: Meta;
 }): Promise<ChatMessage> {
   const [row] = await db.insert(chatMessages).values({
     sessionId: m.sessionId,
     role: m.role,
-    // Neither text nor jsonb can hold a zero byte.
     body: noZeroBytes(m.body),
-    toolCalls: m.toolCalls ? JSON.parse(JSON.stringify(m.toolCalls), (_key, v) => (typeof v === "string" ? noZeroBytes(v) : v)) : null,
+    toolCalls: m.toolCalls ? clean(m.toolCalls) : null,
+    meta: m.meta ? clean(m.meta) : null,
   }).returning();
+  await touch(m.sessionId);
   return row;
+}
+
+export async function updateMessage(id: string, patch: { body?: string; meta?: Meta; toolCalls?: ChatMessage["toolCalls"] }): Promise<void> {
+  const [row] = await db.update(chatMessages).set({
+    ...(patch.body !== undefined ? { body: noZeroBytes(patch.body) } : {}),
+    ...(patch.meta ? { meta: clean(patch.meta) } : {}),
+    ...(patch.toolCalls ? { toolCalls: clean(patch.toolCalls) } : {}),
+  }).where(eq(chatMessages.id, id)).returning({ sessionId: chatMessages.sessionId });
+  if (row) await touch(row.sessionId);
+}
+
+// Edit and resend: this message and every later one go.
+export async function deleteFrom(sessionId: string, messageId: string): Promise<void> {
+  await db.delete(chatMessages).where(and(eq(chatMessages.sessionId, sessionId), olderOrSame(messageId, ">=")));
 }
 
 export async function updateSessionRuntime(
   id: string,
-  patch: { sdkSessionId?: string; model?: string }
-): Promise<void> {
-  const updates: Record<string, unknown> = {};
-  if (patch.sdkSessionId !== undefined) updates.sdkSessionId = patch.sdkSessionId;
-  if (patch.model !== undefined) updates.model = patch.model;
-  if (Object.keys(updates).length === 0) return;
-  await db.update(chatSessions).set(updates).where(eq(chatSessions.id, id));
+  patch: { sdkSessionId?: string | null; model?: string; title?: string; projectId?: string | null }
+): Promise<ChatSession | undefined> {
+  const updates = Object.fromEntries(Object.entries(patch).filter(([, v]) => v !== undefined));
+  if (Object.keys(updates).length === 0) return getSession(id);
+  const [row] = await db.update(chatSessions).set(updates).where(eq(chatSessions.id, id)).returning();
+  return row;
 }
 
 export async function deleteSession(id: string): Promise<void> {
@@ -75,15 +144,31 @@ export async function deleteSession(id: string): Promise<void> {
   });
 }
 
-export async function renameSession(id: string, title: string): Promise<ChatSession | undefined> {
-  const [row] = await db.update(chatSessions).set({ title }).where(eq(chatSessions.id, id)).returning();
-  return row;
+// The SDK keeps a transcript of a chat turn, which the session sync must never take in. Kept after the chat is deleted.
+const SDK_KEY = "chat.sdkSession.";
+
+export const rememberSdkSession = (chatId: string, sdkId: string) => setSetting(`${SDK_KEY}${sdkId}`, chatId);
+
+export async function sdkSessionIds(chatId?: string): Promise<string[]> {
+  const noted = await db.select({ key: settings.key }).from(settings)
+    .where(and(like(settings.key, `${SDK_KEY}%`), chatId ? eq(settings.value, chatId) : undefined));
+  const current = await db.select({ id: chatSessions.sdkSessionId }).from(chatSessions)
+    .where(and(isNotNull(chatSessions.sdkSessionId), chatId ? eq(chatSessions.id, chatId) : undefined));
+  return [...new Set([...noted.map((r) => r.key.slice(SDK_KEY.length)), ...current.map((r) => r.id!)])];
 }
 
-// Every finished, failed or stopped turn ends with an assistant message, so at
-// boot (no turn can be running yet) a session whose last message is the user's
-// was cut off by a crash or restart. Say so instead of leaving it unanswered.
+export async function renameSession(id: string, title: string): Promise<ChatSession | undefined> {
+  return updateSessionRuntime(id, { title });
+}
+
+// At boot no turn can be running: an answer still marked interrupted, or a
+// message without any answer, was cut off by a crash or restart.
 export async function markInterruptedChats(): Promise<number> {
+  const error = "interrupted by a server restart";
+  const marked = await db.update(chatMessages)
+    .set({ meta: sql`jsonb_set(${chatMessages.meta}, '{error}', ${JSON.stringify(error)}::jsonb)` })
+    .where(and(sql`${chatMessages.meta}->>'status' = 'interrupted'`, isNull(sql`${chatMessages.meta}->>'error'`)))
+    .returning({ id: chatMessages.id });
   const later = alias(chatMessages, "later");
   const cut = await db.selectDistinct({ sessionId: chatMessages.sessionId }).from(chatMessages).where(and(
     eq(chatMessages.role, "user"),
@@ -92,7 +177,7 @@ export async function markInterruptedChats(): Promise<number> {
     ))),
   ));
   for (const { sessionId } of cut) {
-    await appendMessage({ sessionId, role: "assistant", body: "[chat: interrupted by a server restart]" });
+    await appendMessage({ sessionId, role: "assistant", body: "", meta: { status: "interrupted", error } });
   }
-  return cut.length;
+  return marked.length + cut.length;
 }

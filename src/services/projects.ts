@@ -3,7 +3,7 @@ import { join, basename } from "node:path";
 import { spawn } from "node:child_process";
 import { eq, and, or, inArray } from "drizzle-orm";
 import { db } from "../db/client.js";
-import { projects, projectSettings, tickets, comments, events, notes, syncLinks, syncCommentLinks, forgeRuns, aiUsageLogs, type Project } from "../db/schema.js";
+import { projects, projectSettings, tickets, comments, events, notes, syncLinks, syncCommentLinks, forgeRuns, aiUsageLogs, type Project, chatSessions } from "../db/schema.js";
 import { ConflictError, NotFoundError } from "./errors.js";
 import { normalizeBinding } from "../sync/binding.js";
 // clearProjectKnowledge is dynamically imported in deleteProject to break a
@@ -286,11 +286,17 @@ export async function deleteProject(projectId: string): Promise<void> {
     // embeddings: cleared via the shared predicate, WHILE notes + tickets still
     // exist (its subquery reads them). Must precede the notes/tickets deletes.
     // Dynamic import breaks the cycle documented at the top of this file.
-    const { clearProjectKnowledge } = await import("./knowledge.js");
+    const { clearProjectKnowledge, moveChatDoc } = await import("./knowledge.js");
+    // The chats are kept: their documents leave the project before its knowledge is cleared.
+    for (const chat of await tx.select({ id: chatSessions.id }).from(chatSessions).where(eq(chatSessions.projectId, projectId))) {
+      await moveChatDoc(`${projectId}:${chat.id}`, chat.id, tx);
+    }
     await clearProjectKnowledge(projectId, tx);
 
     if (noteIds.length) await tx.delete(notes).where(inArray(notes.id, noteIds));
     await tx.delete(tickets).where(eq(tickets.projectId, projectId));
+    // The chats stay, without a project; the SDK session belonged to the project's folder.
+    await tx.update(chatSessions).set({ projectId: null, sdkSessionId: null }).where(eq(chatSessions.projectId, projectId));
     await tx.delete(projectSettings).where(eq(projectSettings.projectId, projectId));
     await tx.delete(projects).where(eq(projects.id, projectId));
   });

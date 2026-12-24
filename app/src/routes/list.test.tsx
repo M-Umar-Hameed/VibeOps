@@ -94,9 +94,9 @@ test("renders tickets and handles project switching & creation", async () => {
 
 test("renders system status components", async () => {
   render(<TestHarness />);
-  await waitFor(() => expect(screen.getByText("database")).toBeInTheDocument());
+  await waitFor(() => expect(screen.getByText("Database")).toBeInTheDocument());
   expect(screen.getByText("fake-embedder")).toBeInTheDocument();
-  expect(screen.queryByText("search index")).toBeNull();
+  expect(screen.queryByText("Search index")).toBeNull();
 });
 
 test.each([[1234, "1234 parts left to convert"], [1, "1 part left to convert"], [0, null]])("search index row with %i parts left", async (partsLeft, text) => {
@@ -106,10 +106,10 @@ test.each([[1234, "1234 parts left to convert"], [1, "1 part left to convert"], 
   render(<TestHarness />);
   await waitFor(() => expect(screen.getByText("voyage-4-nano (local)")).toBeInTheDocument());
   if (text) {
-    expect(screen.getByText("search index")).toBeInTheDocument();
+    expect(screen.getByText("Search index")).toBeInTheDocument();
     expect(screen.getByText(text)).toBeInTheDocument();
   } else {
-    expect(screen.queryByText("search index")).toBeNull();
+    expect(screen.queryByText("Search index")).toBeNull();
   }
 });
 
@@ -207,7 +207,7 @@ test("search results respect the status filter", async () => {
   render(<TestHarness />);
   const statusSelect = await screen.findByDisplayValue("Not closed");
   fireEvent.change(statusSelect, { target: { value: "closed" } });
-  fireEvent.change(screen.getByPlaceholderText("Filter active tickets..."), { target: { value: "Match" } });
+  fireEvent.change(screen.getByPlaceholderText("Filter by text"), { target: { value: "Match" } });
   await waitFor(() => expect(screen.getByText("Match closed")).toBeInTheDocument());
   expect(screen.queryByText("Match open")).toBeNull();
 });
@@ -221,7 +221,7 @@ test("closed tickets are not listed as active", async () => {
   render(<TestHarness />);
   await screen.findByText("Open one");
   expect(screen.queryByText("Closed one")).toBeNull();
-  expect(screen.getByText("Matching filter").previousElementSibling?.textContent).toBe("1");
+  expect(screen.getAllByRole("row")).toHaveLength(2);
 
   // Choosing "closed" still shows closed tickets.
   fireEvent.change(screen.getByDisplayValue("Not closed"), { target: { value: "closed" } });
@@ -232,15 +232,41 @@ test("closed tickets are not listed as active", async () => {
   fireEvent.change(screen.getByDisplayValue("Closed"), { target: { value: "" } });
   await waitFor(() => expect(screen.getByText("Open one")).toBeInTheDocument());
   expect(screen.queryByText("Closed one")).toBeNull();
-  expect(screen.getByText("Matching filter").previousElementSibling?.textContent).toBe("1");
+  expect(screen.getAllByRole("row")).toHaveLength(2);
 
   // Search with no status also leaves closed tickets out.
   vi.mocked(tickets.search).mockResolvedValue([
     { ...all[0], title: "Search open" },
     { ...all[1], title: "Search closed" },
   ] as any);
-  fireEvent.change(screen.getByPlaceholderText("Filter active tickets..."), { target: { value: "search" } });
+  fireEvent.change(screen.getByPlaceholderText("Filter by text"), { target: { value: "search" } });
   await waitFor(() => expect(screen.getByText("Search open")).toBeInTheDocument());
   expect(screen.queryByText("Search closed")).toBeNull();
-  expect(screen.getByText("Matching filter").previousElementSibling?.textContent).toBe("1");
+  expect(screen.getAllByRole("row")).toHaveLength(2);
+});
+
+test("a click on a stop of the board track filters the table, a second click clears it", async () => {
+  const day = 86400_000, row = (id: string, title: string, status: string, age = 0) =>
+    ({ id, projectId: "p1", title, status, priority: "normal", assigneeId: null, updatedAt: new Date(Date.now() - age).toISOString() });
+  vi.mocked(tickets.list).mockImplementation((async (f: any) => [
+    row("o", "Is open", "open"), row("p", "Is planned", "planned"), row("r", "Is in review", "review"),
+    row("c", "Closed now", "closed"), row("d", "Closed long ago", "closed", 30 * day),
+  ].filter((t) => !f?.status || t.status === f.status)) as any);
+  render(<TestHarness />);
+  await screen.findByText("Is open");
+  expect(screen.getByText("1 waits for you")).toBeInTheDocument();
+  expect(screen.getByText("1 promoted this week")).toBeInTheDocument();
+
+  fireEvent.click(screen.getByRole("button", { name: /^Plan/ }));
+  expect(screen.getByText("Is planned")).toBeInTheDocument();
+  expect(screen.queryByText("Is in review")).toBeNull();
+
+  fireEvent.click(screen.getByRole("button", { name: /^Promote/ }));
+  expect(screen.getByText("Closed now")).toBeInTheDocument();
+  expect(screen.queryByText("Closed long ago")).toBeNull();
+  expect(screen.queryByText("Is open")).toBeNull();
+
+  fireEvent.click(screen.getByRole("button", { name: /^Promote/ }));
+  expect(screen.getByText("Is open")).toBeInTheDocument();
+  expect(screen.queryByText("Closed now")).toBeNull();
 });

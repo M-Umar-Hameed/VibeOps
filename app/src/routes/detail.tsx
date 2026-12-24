@@ -14,6 +14,10 @@ import { AuditTimeline } from "../components/AuditTimeline.js";
 import { CommentList } from "../components/CommentList.js";
 import { SpecEditor } from "../components/SpecEditor.js";
 import { SELECTED_TICKET_KEY } from "./forge/types.js";
+import { Priority } from "../components/StatusBadge.js";
+import { StageTrack, ticketTrack } from "../components/StageTrack.js";
+import { statusLabel } from "../lib/status.js";
+import { BTN, BTN_MAIN, FIELD } from "../lib/ui.js";
 
 export function DetailScreen({ id }: { id: string }) {
   const qc = useQueryClient();
@@ -86,177 +90,100 @@ export function DetailScreen({ id }: { id: string }) {
     }
   };
 
-  if (tq.isLoading) return <div className="p-8 text-primary-fixed-dim font-code-sm">Loading ticket data...</div>;
-  if (tq.isError && !tq.data) return <div className="p-8 text-error font-code-sm" role="alert">{tq.error instanceof NotFoundError ? "Ticket not found" : "Failed to load ticket"}</div>;
+  if (tq.isLoading) return <div className="p-8 text-outline text-sm">Loading ticket</div>;
+  if (tq.isError && !tq.data) return <div className="p-8 text-error text-sm" role="alert">{tq.error instanceof NotFoundError ? "Ticket not found" : "Failed to load ticket"}</div>;
   const t = tq.data!;
 
-  return (
-    <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 lg:gap-gutter">
-      {/* Center Content Area */}
-      <div className="col-span-1 lg:col-span-8 space-y-4 lg:space-y-gutter lg:border-r border-white/5 pr-0 lg:pr-8 pb-8 lg:pb-0">
-        {conflict && <div className="bg-error-container/20 border border-error p-4 rounded text-error text-sm font-code-sm">This ticket changed elsewhere — reloaded; please redo your edit and save again.</div>}
-        {error && <div className="bg-error-container/20 border border-error p-4 rounded text-error text-sm font-code-sm">{error}</div>}
+  const meta = (label: string, value: React.ReactNode) => (
+    <div className="flex items-center justify-between gap-4 h-9 text-sm">
+      <dt className="text-xs text-outline">{label}</dt>
+      <dd className="text-on-surface flex items-center gap-2 min-w-0">{value}</dd>
+    </div>
+  );
+  const alert = "border border-error/40 bg-error-container/40 px-4 py-3 rounded-lg text-error text-sm";
 
-        {/* Header Section */}
+  return (
+    <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 pb-8">
+      <div className="col-span-1 lg:col-span-9 space-y-6 min-w-0">
+        {conflict && <div className={alert}>This ticket changed elsewhere and was reloaded. Redo your edit and save again</div>}
+        {error && <div className={alert}>{error}</div>}
+
         <section className="space-y-4">
-          <div className="flex flex-wrap items-center justify-between gap-4">
-            <span className="font-code-label text-primary-fixed-dim ">#{t.id.substring(0,8)}</span>
-            <div className="flex gap-2 items-center">
-              {t.requiresVerification && (
-                <span className="px-2 py-0.5 rounded border font-code-sm text-xs border-orange-500/30 bg-orange-500/10 text-orange-500">
-                  Verification Required
-                </span>
-              )}
-              <a href="https://notebooklm.google.com/" target="_blank" rel="noreferrer" className="text-primary-fixed-dim hover:underline font-code-sm text-xs ">
-                Open NotebookLM
-              </a>
-              <button
-                type="button"
-                onClick={handleExport}
-                className="px-2 py-0.5 rounded font-code-sm text-xs bg-primary/20 text-primary hover:bg-primary/30 border border-primary/30 cursor-pointer transition-colors"
-              >
-                Export brief
+          <div className="flex flex-wrap items-baseline gap-x-3">
+            <h2 className="text-[20px] leading-7 font-semibold text-on-surface break-words min-w-0">{t.title}</h2>
+            <span className="font-code-sm text-code-sm text-outline">{t.id.substring(0, 8)}</span>
+          </div>
+          <div className="flex flex-wrap gap-2 items-center">
+            <Link to="/forge" onClick={() => localStorage.setItem(SELECTED_TICKET_KEY, id)} className={BTN_MAIN}>
+              Open in Forge
+            </Link>
+            <select
+              className={`${FIELD} cursor-pointer`}
+              aria-label="Status" value={status ?? t.status}
+              // A second change before the first save lands would send the old version and 409 against itself.
+              disabled={save.isPending}
+              title={save.isPending ? "Saving status" : undefined}
+              onChange={(e) => {
+                setStatus(e.target.value);
+                setTimeout(() => save.mutate(), 0);
+              }}
+            >
+              {["open", "planned", "in_progress", "review", "closed"].map((v) => <option key={v} value={v}>{statusLabel(v)}</option>)}
+            </select>
+            {t.requiresVerification && (
+              <button type="button" onClick={() => verifyTicket.mutate()} disabled={verifyTicket.isPending} className={BTN}>
+                Record verification
               </button>
-              {t.requiresVerification && (
-                <button
-                  type="button"
-                  onClick={() => verifyTicket.mutate()}
-                  disabled={verifyTicket.isPending}
-                  className="px-2 py-0.5 rounded font-code-sm text-xs bg-primary/20 text-primary hover:bg-primary/30 border border-primary/30 cursor-pointer disabled:opacity-50"
-                >
-                  Record verification
-                </button>
-              )}
-              <span className={`px-2 py-0.5 rounded border font-code-sm text-xs ${t.priority === 'high' ? 'border-error/30 bg-error/10 text-error shadow-[0_0_8px_rgba(255,180,171,0.2)]' : 'border-secondary/30 bg-secondary/10 text-secondary'}`}>
-                {t.priority}
-              </span>
-              <select 
-                className="bg-transparent text-primary-fixed-dim text-xs font-code-label outline-none focus-visible:ring-1 focus-visible:ring-primary-fixed-dim cursor-pointer hover:bg-white/5 rounded px-2 py-1 disabled:opacity-50 disabled:cursor-not-allowed"
-                aria-label="Status" value={status ?? t.status} 
-                // A second change before the first save lands would send the old version and 409 against itself.
-                disabled={save.isPending}
-                title={save.isPending ? "Saving status" : undefined}
-                onChange={(e) => {
-                  setStatus(e.target.value);
-                  // We simulate auto-save on select for smooth UX
-                  setTimeout(() => save.mutate(), 0);
-                }}
-              >
-                <option className="bg-surface text-on-surface" value="open">OPEN</option>
-                <option className="bg-surface text-on-surface" value="in_progress">IN_PROGRESS</option>
-                <option className="bg-surface text-on-surface" value="closed">CLOSED</option>
-                <option className="bg-surface text-on-surface" value="planned">PLANNED</option>
-                <option className="bg-surface text-on-surface" value="review">REVIEW</option>
-              </select>
-              <Link
-                to="/forge"
-                onClick={() => localStorage.setItem(SELECTED_TICKET_KEY, id)}
-                className="px-2 py-0.5 rounded font-code-sm text-xs bg-primary/20 text-primary hover:bg-primary/30 border border-primary/30 cursor-pointer transition-colors"
-              >
-                Open in Forge
-              </Link>
-            </div>
+            )}
+            <button type="button" onClick={handleExport} className={BTN}>Export brief</button>
+            <a href="https://notebooklm.google.com/" target="_blank" rel="noreferrer" className={BTN}>Open NotebookLM</a>
           </div>
-          <div>
-            <h2 className="font-headline-md md:font-headline-lg text-headline-md md:text-headline-lg text-primary leading-tight">{t.title}</h2>
-            <p className="text-sm text-on-surface-variant/70 mt-1">Ticket details, history, and comments.</p>
-          </div>
-          
-          {/* Metadata Bar */}
-          <div className="flex flex-wrap items-center gap-6 py-4 border-y border-white/5">
-            <div className="flex items-center gap-2">
-              <Avatar actorId={t.assigneeId} size="md" />
-              <div className="flex flex-col ml-2">
-                <span className="font-code-sm text-xs text-on-surface-variant opacity-50">Assignee</span>
-                <span className="font-body-sm text-on-surface">{t.assigneeId ? actorName(t.assigneeId) : "Unassigned"}</span>
-              </div>
-            </div>
-            <div className="flex items-center gap-2">
-              <span className="material-symbols-outlined text-on-surface-variant text-base">category</span>
-              <div className="flex flex-col">
-                <span className="font-code-sm text-xs text-on-surface-variant opacity-50">Project</span>
-                <span className="font-body-sm text-on-surface">{pq.data?.find((p) => p.id === t.projectId)?.name ?? t.projectId}</span>
-              </div>
-            </div>
+          <div className="pt-2">
+            <StageTrack size="large" {...ticketTrack(t.status, t.activeRun)} />
           </div>
         </section>
 
-        {/* Description */}
-        <SpecEditor ticket={t} />
+        <div className="border-t border-white/10 pt-4">
+          <SpecEditor ticket={t} />
+        </div>
 
-        {/* Audit Timeline */}
-        <section className="space-y-6 pt-6 border-t border-white/5">
-          <div className="flex items-center gap-2 text-primary-fixed-dim">
-            <span className="material-symbols-outlined text-base">history</span>
-            <h3 className="font-headline-md text-headline-md">Audit Timeline</h3>
-          </div>
+        <section className="space-y-2 border-t border-white/10 pt-4">
+          <h3 className="text-[15px] font-semibold text-on-surface">History</h3>
           <AuditTimeline events={hq.data} actorName={actorName} />
         </section>
 
-        {/* Comments Section */}
-        <section className="space-y-6 pt-6 border-t border-white/5 pb-8">
-          <div className="flex items-center gap-2 text-primary-fixed-dim">
-            <span className="material-symbols-outlined text-base">forum</span>
-            <h3 className="font-headline-md text-headline-md">Comments</h3>
-          </div>
+        <section className="space-y-3 border-t border-white/10 pt-4">
+          <h3 className="text-[15px] font-semibold text-on-surface">Comments</h3>
           <CommentList items={cq.data} actorName={actorName} />
+          <textarea
+            aria-label="Comment" rows={3}
+            className={`${FIELD} h-auto w-full max-w-[70ch] py-2 resize-y block`}
+            placeholder="Comment for the next run's planner and worker"
+            value={comment}
+            onChange={(e) => setComment(e.target.value)}
+          />
+          {commentError && <div role="alert" className="text-error text-xs">{commentError}</div>}
+          <button
+            type="button"
+            onClick={() => addComment.mutate()}
+            disabled={!comment.trim() || addComment.isPending}
+            className={BTN}
+          >
+            Post Update
+          </button>
         </section>
-
-        {/* Input area */}
-        <div className="sticky bottom-0 z-10 bg-background pb-2">
-          <div className="relative">
-            <textarea 
-              aria-label="Comment" rows={1}
-              className={`w-full bg-surface-container-lowest border border-white/10 rounded-xl px-4 py-2.5 pr-36 text-sm text-on-surface focus:border-primary-fixed-dim focus:ring-1 focus:ring-primary-fixed-dim/30 outline-none transition-colors resize-y ${comment ? "min-h-[100px]" : "min-h-[44px] focus:min-h-[100px]"}`}
-              placeholder="Comment — reaches the next run's planner and worker"
-              value={comment}
-              onChange={(e) => setComment(e.target.value)}
-            ></textarea>
-            {commentError && <p role="alert" className="text-error text-xs mt-1">{commentError}</p>}
-            <div className="absolute bottom-1.5 right-1.5 flex gap-2">
-              <button 
-                className="px-4 py-1.5 bg-primary text-on-primary font-semibold text-sm rounded transition-transform active:scale-95 disabled:opacity-50 disabled:cursor-not-allowed cursor-pointer"
-                disabled={!comment.trim() || addComment.isPending}
-                onClick={() => addComment.mutate()}
-              >
-                Post Update
-              </button>
-            </div>
-          </div>
-        </div>
       </div>
 
-      {/* Right Sidebar (Insights Panel) */}
-      <aside className="col-span-1 lg:col-span-4 space-y-4 lg:space-y-gutter lg:sticky lg:top-0 lg:max-h-screen">
-        <div className="card rounded-xl p-6 space-y-6">
-          {/* System Health Snapshot Panel */}
-          <div className="card rounded-xl p-4 space-y-4">
-            <p className="font-code-sm text-xs text-on-surface-variant opacity-50 flex items-center gap-2">
-              <span className="material-symbols-outlined text-xs">storage</span>
-              System Health Snapshot
-            </p>
-            <div className="space-y-3">
-              <div className="space-y-1">
-                <div className="flex justify-between text-xs font-code-label">
-                  <span>CPU LOAD</span>
-                  <span className="text-primary-fixed-dim">{metricsQ.data?.cpuLoad ?? "--"}%</span>
-                </div>
-                <div className="h-1 bg-white/5 rounded-full overflow-hidden">
-                  <div className="h-full bg-primary-fixed-dim transition-colors duration-1000" style={{ width: `${metricsQ.data?.cpuLoad ?? 0}%` }}></div>
-                </div>
-              </div>
-              <div className="space-y-1">
-                <div className="flex justify-between text-xs font-code-label">
-                  <span>MEMORY</span>
-                  <span className="text-secondary">{metricsQ.data?.memoryUsed ?? "--"}%</span>
-                </div>
-                <div className="h-1 bg-white/5 rounded-full overflow-hidden">
-                  <div className="h-full bg-secondary transition-colors duration-1000" style={{ width: `${metricsQ.data?.memoryUsed ?? 0}%` }}></div>
-                </div>
-              </div>
-            </div>
-          </div>
-        </div>
+      <aside className="col-span-1 lg:col-span-3 min-w-0">
+        <dl className="divide-y divide-white/5">
+          {meta("Assignee", <><Avatar actorId={t.assigneeId} size="sm" /><span className="truncate">{t.assigneeId ? actorName(t.assigneeId) : "Unassigned"}</span></>)}
+          {meta("Project", <span className="truncate">{pq.data?.find((p) => p.id === t.projectId)?.name ?? t.projectId}</span>)}
+          {t.priority !== "normal" && meta("Priority", <Priority priority={t.priority} />)}
+          {t.requiresVerification && meta("Close", <span>Needs verification</span>)}
+        </dl>
+        <p className="mt-6 text-xs text-outline tabular-nums">
+          This computer: CPU {metricsQ.data?.cpuLoad ?? "--"}%, memory {metricsQ.data?.memoryUsed ?? "--"}%
+        </p>
       </aside>
     </div>
   );

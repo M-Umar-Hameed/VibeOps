@@ -86,8 +86,9 @@ test("a 401 surfaces as a readable failure naming the key setting", async () => 
     onData: () => {},
   });
   expect(res.ok).toBe(false);
-  expect(res.text).toMatch(/401/);
-  expect(res.text).toMatch(/Invalid API key/);
+  expect(res.text).toBe("");
+  expect(res.error).toMatch(/401/);
+  expect(res.error).toMatch(/Invalid API key/);
 });
 
 test("a mid-stream drop returns what arrived, marked failed", async () => {
@@ -222,11 +223,10 @@ test("hitting the round cap stops after 8 requests and reports the overrun", asy
     onData: (s) => got.push(s), tools: [snapshotTool],
   });
   expect(res.ok).toBe(false);
-  expect(res.text).toContain("exceeded 8 rounds");
+  expect(res.error).toContain("exceeded 8 rounds");
   expect(requestCount).toBe(8);
-  // onData gets the cap text too, like every other terminal path, so the
-  // live output buffer isn't left empty for a turn that failed this way.
-  expect(got.join("")).toContain("exceeded 8 rounds");
+  // The reason is not part of the model's reply.
+  expect(got.join("")).toBe("");
 });
 
 test("a tool whose run() throws yields a 'tool error:' result and the loop continues", async () => {
@@ -262,7 +262,7 @@ test("a 400 naming missing tool support surfaces verbatim even with tools attach
     onData: () => {}, tools: [snapshotTool],
   });
   expect(res.ok).toBe(false);
-  expect(res.text).toContain("No endpoints found that support tool use");
+  expect(res.error).toContain("No endpoints found that support tool use");
 });
 
 test("an empty final message after a tool round falls back to a readable placeholder instead of a blank bubble", async () => {
@@ -322,26 +322,20 @@ test("a completed streaming turn with zero characters falls back to the readable
   expect(got.join("")).toBe("[the model returned an empty reply]");
 });
 
-test("the tool loop streams a progress line per tool call while it grinds", async () => {
-  handler = (_req, res, _body) => {
-    res.writeHead(200, { "Content-Type": "application/json", Connection: "close" });
+test("text before a tool call is sent on and kept when the next round fails", async () => {
+  handler = (_req, res) => {
     if (requestCount === 1) {
-      res.end(JSON.stringify({ choices: [{ message: { tool_calls: [{ id: "c1", type: "function", function: { name: "browser_snapshot", arguments: "{}" } }] } }] }));
-    } else {
-      res.end(JSON.stringify({ choices: [{ message: { content: "done" } }] }));
-    }
+      json(res, 200, { choices: [{ message: { content: "first", tool_calls: [{ id: "c1", type: "function", function: { name: "browser_snapshot", arguments: "{}" } }] } }] });
+    } else json(res, 500, { error: { message: "boom" } });
   };
   const got: string[] = [];
   const res = await runHttpTurn({
-    baseUrl: BASE, apiKey: "k", model: "m", system: "", transcript: "user: hi",
-    onData: (s) => got.push(s),
-    tools: [{ name: "browser_snapshot", description: "d", parameters: { type: "object", properties: {} }, run: async () => "SNAP RESULT" }],
+    baseUrl: BASE, apiKey: "k", model: "m", system: "", transcript: "hi",
+    onData: (s) => got.push(s), tools: [snapshotTool],
   });
-  expect(res).toEqual({ ok: true, text: "done" });
-  const stream = got.join("");
-  // Progress line first, final text last: the user watches the loop instead of a blank Working pane.
-  expect(stream).toContain("[browser_snapshot]");
-  expect(stream.indexOf("[browser_snapshot]")).toBeLessThan(stream.indexOf("done"));
+  expect(res).toMatchObject({ ok: false, text: "first" });
+  expect(res.error).toContain("boom");
+  expect(got.join("")).toBe("first");
 });
 
 test("a zero-round empty reply stores a placeholder, never a blank message", async () => {
@@ -368,21 +362,8 @@ test("a 200 carrying only an error object is surfaced, not stored as blank", asy
     tools: [{ name: "t", description: "d", parameters: { type: "object", properties: {} }, run: async () => "x" }],
   });
   expect(res.ok).toBe(false);
-  expect(res.text).toContain("Provider returned error");
-  expect(got.join("")).toContain("Provider returned error");
-});
-
-test("the loop announces each provider request so a slow first call is visible", async () => {
-  handler = (_req, res) => {
-    res.writeHead(200, { "Content-Type": "application/json", Connection: "close" });
-    res.end(JSON.stringify({ choices: [{ message: { content: "hi" } }] }));
-  };
-  const got: string[] = [];
-  await runHttpTurn({
-    baseUrl: BASE, apiKey: "k", model: "m", system: "", transcript: "user: hi", onData: (s) => got.push(s),
-    tools: [{ name: "t", description: "d", parameters: { type: "object", properties: {} }, run: async () => "x" }],
-  });
-  expect(got[0]).toContain("[model] thinking");
+  expect(res.error).toContain("Provider returned error");
+  expect(got.join("")).toBe("");
 });
 
 test("an aborted signal ends a stalled stream with the partial text and closes the upstream request", async () => {
@@ -410,8 +391,8 @@ test("streaming: a 200 JSON error body instead of SSE surfaces the provider erro
   };
   const got: string[] = [];
   const res = await runHttpTurn({ baseUrl: BASE, apiKey: "k", model: "m", system: "", transcript: "user: hi", onData: (s) => got.push(s) });
-  expect(res).toEqual({ ok: false, text: "[chat: provider returned an error: upstream overloaded]" });
-  expect(got.join("")).toBe(res.text);
+  expect(res).toEqual({ ok: false, text: "", error: "provider returned an error: upstream overloaded" });
+  expect(got.join("")).toBe("");
 });
 
 test("streaming: a provider that ignores stream:true and answers JSON still yields the reply", async () => {

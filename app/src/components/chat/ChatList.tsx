@@ -1,0 +1,140 @@
+import { useEffect, useRef, useState } from "react";
+import { keepPreviousData, useInfiniteQuery } from "@tanstack/react-query";
+import { ContextMenu } from "../ContextMenu.js";
+import { listSessions, type ListedSession, type ModelOption } from "../../api/chat.js";
+import type { Project } from "../../api/types.js";
+import { menuItems, MoveSelect, RenameInput, type ChatActions, type Editing } from "./ChatHeader.js";
+
+// ponytail: what was seen lives for this app run only; store it if the dot must survive a restart.
+const seen = new Map<string, string>();
+
+const stamp = (s: ListedSession) => s.updatedAt ?? s.createdAt;
+
+function group(date: Date, now = new Date()) {
+  const day = (d: Date) => new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime();
+  const age = Math.round((day(now) - day(date)) / 86_400_000);
+  return age <= 0 ? "Today" : age === 1 ? "Yesterday" : age < 7 ? "Last 7 days" : "Older";
+}
+
+const shortTime = (d: Date) =>
+  group(d) === "Today"
+    ? d.toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit" })
+    : d.toLocaleDateString("en-GB", { day: "numeric", month: "short" });
+
+export function ChatList({ openId, activeProjectId, projects, options, actions, onOpen, open, onClose }: {
+  openId: string | null;
+  activeProjectId: string | null;
+  projects: Project[];
+  options: ModelOption[];
+  actions: ChatActions;
+  onOpen: (id: string | null) => void;
+  open: boolean;
+  onClose: () => void;
+}) {
+  const [search, setSearch] = useState("");
+  const [q, setQ] = useState("");
+  const [editing, setEditing] = useState<Editing>(null);
+  const [menu, setMenu] = useState<{ s: ListedSession; x: number; y: number } | null>(null);
+  const nav = useRef<HTMLElement>(null);
+
+  useEffect(() => {
+    const t = setTimeout(() => setQ(search.trim().length >= 2 ? search.trim() : ""), 250);
+    return () => clearTimeout(t);
+  }, [search]);
+
+  useEffect(() => {
+    if (!open) return;
+    const key = (e: KeyboardEvent) => { if (e.key === "Escape") onClose(); };
+    window.addEventListener("keydown", key);
+    return () => window.removeEventListener("keydown", key);
+  }, [open, onClose]);
+
+  const query = useInfiniteQuery({
+    queryKey: ["chat", "sessions", q, activeProjectId],
+    queryFn: ({ pageParam }) => listSessions(q, pageParam, activeProjectId),
+    initialPageParam: undefined as string | undefined,
+    getNextPageParam: (last) => (last.more && last.sessions.length ? stamp(last.sessions[last.sessions.length - 1]) : undefined),
+    placeholderData: keepPreviousData,
+    refetchInterval: (state) => (state.state.data?.pages.some((p) => p.sessions.some((s) => s.running)) ? 5000 : false),
+  });
+
+  const all = query.data?.pages.flatMap((p) => p.sessions ?? []) ?? [];
+  const sessions = all.filter((s) => !activeProjectId || !s.projectId || s.projectId === activeProjectId || s.id === openId);
+  for (const s of all) {
+    if (s.id === openId) seen.set(s.id, stamp(s));
+    else if (!seen.has(s.id)) seen.set(s.id, s.running ? "" : stamp(s));
+  }
+
+  const move = (e: React.KeyboardEvent) => {
+    if (e.key !== "ArrowDown" && e.key !== "ArrowUp") return;
+    const rows = Array.from(nav.current!.querySelectorAll<HTMLButtonElement>("[data-row]"));
+    const at = rows.indexOf(document.activeElement as HTMLButtonElement);
+    const next = rows[at < 0 ? 0 : at + (e.key === "ArrowDown" ? 1 : -1)];
+    if (next) { e.preventDefault(); next.focus(); }
+  };
+
+  let lastGroup = "";
+  return (
+    <>
+      {open && <div className="absolute inset-0 z-30 bg-black/50 min-[1100px]:hidden" data-testid="chat-drawer-backdrop" onClick={onClose} />}
+      <nav ref={nav} aria-label="Chats" onKeyDown={move}
+        className={`${open ? "flex absolute inset-y-0 left-0 z-40" : "hidden"} min-[1100px]:flex min-[1100px]:static w-[280px] shrink-0 flex-col border-r border-white/10 bg-background`}>
+        <div className="p-3 space-y-2">
+          <button type="button" onClick={() => onOpen(null)} className="w-full h-9 rounded-lg bg-surface-container-high border border-white/10 text-sm">New chat</button>
+          <input type="search" aria-label="Search chats" placeholder="Search chats" value={search} onChange={(e) => setSearch(e.target.value)}
+            className="w-full h-9 rounded-lg bg-surface-container border border-white/10 px-3 text-sm" />
+        </div>
+        <div className="flex-1 overflow-y-auto px-2 pb-2">
+          {query.isPending && <p className="px-2 text-xs text-outline">Loading...</p>}
+          {query.isError && !all.length && <p className="px-2 text-xs text-error">{(query.error as Error).message}</p>}
+          {query.data && !sessions.length && <p className="px-2 text-xs italic text-outline">{q ? "No chat found" : "No chats yet"}</p>}
+          {sessions.map((s) => {
+            const date = new Date(stamp(s));
+            const heading = group(date);
+            const first = heading !== lastGroup;
+            lastGroup = heading;
+            const project = projects.find((p) => p.id === s.projectId)?.name ?? "No project";
+            const agent = (options.find((o) => o.value === s.model || o.value.endsWith(`::${s.model}`))?.value ?? s.model).split("::")[0];
+            const unread = s.id !== openId && !s.running && s.last === "assistant" && stamp(s) > (seen.get(s.id) ?? "");
+            const what = editing?.id === s.id ? editing.what : null;
+            return (
+              <div key={s.id}>
+                {first && <h3 className="px-2 pt-3 pb-1 text-xs font-semibold text-outline">{heading}</h3>}
+                <div className={`group relative h-14 rounded-lg ${s.id === openId ? "bg-surface-container-high" : "hover:bg-surface-container"}`}
+                  onContextMenu={(e) => { e.preventDefault(); setMenu({ s, x: e.clientX, y: e.clientY }); }}>
+                  {what === "rename" ? (
+                    <div className="h-full flex items-center px-2"><RenameInput session={s} onDone={(t) => { setEditing(null); if (t) actions.rename(s, t); }} /></div>
+                  ) : what === "move" ? (
+                    <div className="h-full flex items-center px-2">
+                      <MoveSelect session={s} projects={projects} onDone={(p) => { setEditing(null); if (p !== undefined) actions.move(s, p); }} />
+                    </div>
+                  ) : (
+                    <>
+                      <button type="button" data-row aria-current={s.id === openId || undefined} onClick={() => onOpen(s.id)}
+                        className="w-full h-full text-left pl-2 pr-9 rounded-lg">
+                        <span className="block truncate text-sm font-medium">{s.title}</span>
+                        <span className="block truncate text-xs text-outline">{project}, {agent}, {shortTime(date)}</span>
+                      </button>
+                      {s.running && <span role="status" aria-label="Answer running" className="absolute right-3 bottom-3 size-3 rounded-full border border-outline border-t-transparent animate-spin motion-reduce:animate-none" />}
+                      {unread && <span role="status" aria-label="New answer" className="absolute right-3 bottom-4 size-2 rounded-full bg-primary-fixed-dim" />}
+                      <button type="button" aria-label={`Actions for ${s.title}`}
+                        onClick={(e) => { const r = e.currentTarget.getBoundingClientRect(); setMenu({ s, x: r.right, y: r.bottom }); }}
+                        className="absolute top-1 right-1 h-6 w-7 flex items-center justify-center text-outline hover:text-on-surface opacity-0 group-hover:opacity-100 focus:opacity-100">
+                        <span aria-hidden="true" className="material-symbols-outlined text-[18px]">more_vert</span>
+                      </button>
+                    </>
+                  )}
+                </div>
+              </div>
+            );
+          })}
+          {query.hasNextPage && (
+            <button type="button" onClick={() => void query.fetchNextPage()} disabled={query.isFetchingNextPage}
+              className="w-full h-9 mt-2 text-xs text-on-surface-variant hover:text-on-surface">Load older</button>
+          )}
+        </div>
+        {menu && <ContextMenu items={menuItems(menu.s, setEditing, actions.remove)} x={menu.x} y={menu.y} label={`Actions for ${menu.s.title}`} onClose={() => setMenu(null)} />}
+      </nav>
+    </>
+  );
+}

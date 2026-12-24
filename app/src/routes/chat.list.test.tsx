@@ -23,6 +23,7 @@ vi.mock("../context/project.js", () => ({
 
 import { QueryClientProvider, QueryClient } from "@tanstack/react-query";
 import { ChatScreen } from "./chat.js";
+import { resetChatStore } from "../components/chat/useTurn.js";
 
 const wrap = (ui: any) => (
   <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
@@ -31,6 +32,8 @@ const wrap = (ui: any) => (
 );
 
 beforeEach(() => {
+  resetChatStore();
+  window.history.replaceState({}, "", "/chat");
   apiFetch.mockReset();
   vi.useFakeTimers({ shouldAdvanceTime: true });
 });
@@ -41,8 +44,8 @@ const sess = (id: string, title: string, projectId: string | null) =>
 
 test("session list shows active-project and global sessions, hides other projects", async () => {
   apiFetch.mockImplementation(async (path: string) => {
-    if (path === "/chat/sessions")
-      return [sess("s1", "Mine P1", "p1"), sess("s2", "Other P2", "p2"), sess("s3", "Global One", null)];
+    if (path.replace("?projectId=p1", "") === "/chat/sessions")
+      return { sessions: [sess("s1", "Mine P1", "p1"), sess("s2", "Other P2", "p2"), sess("s3", "Global One", null)], more: false };
     if (path === "/chat/models") return [];
     return {};
   });
@@ -55,7 +58,7 @@ test("session list shows active-project and global sessions, hides other project
 
 test("renaming a session issues PATCH with the new title", async () => {
   apiFetch.mockImplementation(async (path: string, opts: any) => {
-    if (path === "/chat/sessions" && opts.method === "GET") return [sess("s1", "Old Name", "p1")];
+    if (path.replace("?projectId=p1", "") === "/chat/sessions" && opts.method === "GET") return { sessions: [sess("s1", "Old Name", "p1")], more: false };
     if (path === "/chat/models") return [];
     if (path === "/chat/sessions/s1" && opts.method === "PATCH") return sess("s1", "New Name", "p1");
     return {};
@@ -81,11 +84,11 @@ test("renaming a session issues PATCH with the new title", async () => {
 
 test("a rejected rename shows the server reason and the input caps the title length", async () => {
   apiFetch.mockImplementation(async (path: string, opts: any) => {
-    if (path === "/chat/sessions" && opts.method === "GET") return [sess("s1", "Old Name", "p1")];
+    if (path.replace("?projectId=p1", "") === "/chat/sessions" && opts.method === "GET") return { sessions: [sess("s1", "Old Name", "p1")], more: false };
     if (path === "/chat/models") return [];
     if (path === "/chat/sessions/s1" && opts.method === "GET") return { session: sess("s1", "Old Name", "p1"), messages: [] };
     if (path === "/chat/sessions/s1" && opts.method === "PATCH") throw new Error("title must be at most 1000 characters");
-    if (path.startsWith("/chat/sessions/s1/output")) return { chunk: "", next: 0, status: "idle" };
+    if (path.startsWith("/chat/sessions/s1/output")) return { turn: null, next: 0, events: [], status: "idle" };
     return {};
   });
 
@@ -102,20 +105,22 @@ test("a rejected rename shows the server reason and the input caps the title len
 });
 
 test("pending indicator appears while a turn is in flight and clears on settle", async () => {
+  let settle!: (v: unknown) => void;
+  const end = new Promise((r) => { settle = r; });
   apiFetch.mockImplementation(async (path: string, opts: any) => {
-    if (path === "/chat/sessions" && opts.method === "GET") return [sess("s1", "Chat", "p1")];
+    if (path.replace("?projectId=p1", "") === "/chat/sessions" && opts.method === "GET") return { sessions: [sess("s1", "Chat", "p1")], more: false };
     if (path === "/chat/models") return [];
     if (path === "/chat/sessions/s1" && opts.method === "GET")
       return { session: sess("s1", "Chat", "p1"), messages: [] };
-    if (path === "/chat/sessions/s1/messages" && opts.method === "POST") return { ok: true };
-    if (path.startsWith("/chat/sessions/s1/output")) return { chunk: "", next: 0, status: "idle" };
+    if (path === "/chat/sessions/s1/messages" && opts.method === "POST") return { turn: "t1" };
+    if (path.startsWith("/chat/sessions/s1/output")) return end;
     return {};
   });
 
   render(wrap(<ChatScreen />));
-  await waitFor(() => expect(screen.getByText("Chat")).toBeInTheDocument());
-  fireEvent.click(screen.getByText("Chat"));
-  await waitFor(() => expect(screen.queryByText("Select a chat or create a new one")).not.toBeInTheDocument());
+  await waitFor(() => expect(screen.getByText("Chat", { selector: "nav span" })).toBeInTheDocument());
+  fireEvent.click(screen.getByText("Chat", { selector: "nav span" }));
+  await screen.findByRole("heading", { name: "Chat" });
 
   const box = screen.getByPlaceholderText("Type a message...");
   fireEvent.change(box, { target: { value: "hi" } });
@@ -125,12 +130,13 @@ test("pending indicator appears while a turn is in flight and clears on settle",
   await waitFor(() => expect(screen.getByTestId("chat-pending")).toBeInTheDocument());
 
   // Poll returns status "idle" -> turn settles -> indicator gone.
+  settle({ turn: "t1", status: "idle", next: 0, events: [] });
   await waitFor(() => expect(screen.queryByTestId("chat-pending")).not.toBeInTheDocument());
 });
 
-test("an http lane with one tool-capable and one plain model renders ' · tools' on exactly the first", async () => {
+test("an http lane marks exactly its model without tools", async () => {
   apiFetch.mockImplementation(async (path: string, opts: any) => {
-    if (path === "/chat/sessions" && opts.method === "GET") return [sess("s1", "Chat", "p1")];
+    if (path.replace("?projectId=p1", "") === "/chat/sessions" && opts.method === "GET") return { sessions: [sess("s1", "Chat", "p1")], more: false };
     if (path === "/chat/models") return [{
       agent: "openrouter", toolCapable: false,
       models: [
@@ -140,15 +146,13 @@ test("an http lane with one tool-capable and one plain model renders ' · tools'
     }];
     if (path === "/chat/sessions/s1" && opts.method === "GET")
       return { session: sess("s1", "Chat", "p1"), messages: [] };
-    if (path.startsWith("/chat/sessions/s1/output")) return { chunk: "", next: 0, status: "idle" };
     return {};
   });
 
   render(wrap(<ChatScreen />));
-  await waitFor(() => expect(screen.getByText("Chat")).toBeInTheDocument());
-  fireEvent.click(screen.getByText("Chat"));
+  await waitFor(() => expect(screen.getByText("Chat", { selector: "nav span" })).toBeInTheDocument());
+  fireEvent.click(screen.getByText("Chat", { selector: "nav span" }));
 
-  await waitFor(() => expect(screen.getByText("anthropic/claude-3.5-sonnet · tools")).toBeInTheDocument());
-  expect(screen.getByText("meta/llama-3")).toBeInTheDocument();
-  expect(screen.queryByText("meta/llama-3 · tools")).not.toBeInTheDocument();
+  await waitFor(() => expect(screen.getByText("openrouter / anthropic/claude-3.5-sonnet")).toBeInTheDocument());
+  expect(screen.getByText("openrouter / meta/llama-3 (no tools)")).toBeInTheDocument();
 });

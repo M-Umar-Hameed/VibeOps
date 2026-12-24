@@ -1,3 +1,4 @@
+import { BTN } from "../../lib/ui.js";
 import { useQuery } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
 import { api } from "../../lib/api.js";
@@ -18,9 +19,9 @@ type AgentInfo = {
 };
 
 const AGENT_META: Record<string, { label: string; icon: React.ReactNode }> = {
-  claude: { label: "Claude Code", icon: <span className="font-serif text-xl text-[#D97757]">C</span> },
-  antigravity: { label: "Antigravity", icon: <span className="material-symbols-outlined text-xl text-[#4285F4]">memory</span> },
-  codex: { label: "Codex", icon: <span className="material-symbols-outlined text-xl text-white">psychology</span> },
+  claude: { label: "Claude Code", icon: <span className="text-sm font-semibold text-on-surface-variant">C</span> },
+  antigravity: { label: "Antigravity", icon: <span className="material-symbols-outlined text-[18px] text-on-surface-variant">memory</span> },
+  codex: { label: "Codex", icon: <span className="material-symbols-outlined text-[18px] text-on-surface-variant">psychology</span> },
 };
 
 function formatTokens(n: number): string {
@@ -60,7 +61,7 @@ export function AIUsageTab() {
     : null;
 
   if (isLoading) {
-    return <div className="text-on-surface-variant font-code-sm">Loading usage data...</div>;
+    return <div className="text-on-surface-variant font-code-sm">Loading use</div>;
   }
 
   const loadError = (!realUsageData && usageError) || (!agentsData && agentsError);
@@ -71,7 +72,7 @@ export function AIUsageTab() {
         <button
           type="button"
           onClick={() => { refetchUsage(); refetchAgents(); }}
-          className="text-xs px-3 py-1.5 rounded border border-white/10 hover:border-white/20 text-on-surface"
+          className={BTN}
         >
           Retry
         </button>
@@ -82,52 +83,26 @@ export function AIUsageTab() {
   return (
     <div className="space-y-6 max-w-4xl animate-in fade-in duration-300">
       
-      {/* Overview Stats — real sum of observed coding-agent tokens, no fake cost/strategy cards */}
-      <div className="grid grid-cols-1 gap-4 mb-8 max-w-xs">
-        <div className="card rounded-lg p-5 border border-white/5 flex flex-col gap-1">
-          <span className="text-xs text-on-surface-variant font-code-sm">Tokens observed ({sinceDays}d)</span>
-          <span className="text-2xl font-semibold text-on-surface">{formatTokens(observedTotal)}</span>
-        </div>
+      <div className="flex items-baseline gap-3">
+        <span className="text-xs text-outline">Tokens observed ({sinceDays}d)</span>
+        <span className="text-[20px] font-semibold text-on-surface tabular-nums">{formatTokens(observedTotal)}</span>
       </div>
 
-      {/* Autonomous Coding Agents Usage — from ai_usage_logs agent_sessions; no mock fallback */}
-      <h3 className="font-code-sm text-on-surface-variant/70 text-xs mb-4 ml-1 mt-8">Autonomous Agents Usage</h3>
+      <h3 className="text-[15px] font-semibold text-on-surface pt-4 border-t border-white/10">Agent sessions</h3>
       {agentData ? (
-        <div className="grid grid-cols-1 @3xl:grid-cols-2 gap-4 mb-8">
-          <div className="card rounded-xl p-6 border border-white/5 flex flex-col gap-4">
-            <div className="flex justify-between items-center">
-              <h4 className="font-headline-md font-semibold text-on-surface flex items-center gap-2">
-                <span className="material-symbols-outlined text-secondary">smart_toy</span>
-                Agent Sessions (7d)
-              </h4>
-              <span className="bg-secondary/20 text-secondary text-xs font-semibold px-2 py-1 rounded animate-pulse">
-                {agentData.activeSessions} Active Now
-              </span>
-            </div>
-            <div className="flex justify-between items-end mt-2">
-              <div>
-                <div className="text-3xl font-semibold text-on-surface">{agentData.totalSessions7d}</div>
-                <div className="text-xs text-on-surface-variant mt-1">Total tasks delegated</div>
-              </div>
-              <div className="text-right">
-                <div className="text-sm font-semibold text-green-400">{agentData.autonomouslyResolved} Resolved</div>
-                <div className="text-sm font-semibold text-yellow-400">{agentData.humanHandoffs} Handoffs</div>
-              </div>
-            </div>
-          </div>
-        </div>
+        <p className="text-sm text-on-surface-variant tabular-nums">
+          {agentData.totalSessions7d} in 7 days, {agentData.activeSessions} active now, {agentData.autonomouslyResolved} resolved, {agentData.humanHandoffs} handed to you
+        </p>
       ) : (
-        <div className="card rounded-xl p-6 border border-white/5 text-on-surface-variant font-code-sm text-center mb-8">
-          No agent sessions recorded yet — VibeOps logs these once agent lifecycle tracking is enabled
-        </div>
+        <p className="text-sm text-outline">No agent sessions recorded yet</p>
       )}
 
-      <h3 className="font-code-sm text-on-surface-variant/70 text-xs mb-4 ml-1">Coding Agents</h3>
+      <h3 className="text-[15px] font-semibold text-on-surface pt-4 border-t border-white/10">Coding agents</h3>
 
       {/* Coding Agents — real accounts + observed tokens from /system/agents */}
-      <div className="space-y-3">
+      <div className="divide-y divide-white/5">
         {agentsLoading ? (
-          <div className="text-on-surface-variant font-code-sm">Loading agents...</div>
+          <div className="text-on-surface-variant font-code-sm">Loading agents</div>
         ) : agents.length === 0 ? (
           <div className="card rounded-xl p-6 border border-white/5 text-on-surface-variant font-code-sm text-center">
             No coding agents detected
@@ -140,14 +115,14 @@ export function AIUsageTab() {
             };
             const accountLine = !agent.connected ? "Not connected" : agent.account || agent.note || "Signed in";
             return (
-              <div key={agent.agent} className="card rounded-xl p-5 border border-white/5 flex items-center justify-between gap-4">
+              <div key={agent.agent} className="py-3 flex items-center justify-between gap-4">
                 <div className="flex items-center gap-3">
                   <div className="w-10 h-10 rounded-lg bg-surface-container-highest flex items-center justify-center border border-white/5">
                     {meta.icon}
                   </div>
                   <div>
                     <div className="flex items-center gap-2">
-                      <h4 className="font-headline-md font-semibold text-on-surface">{meta.label}</h4>
+                      <h4 className="text-[15px] font-semibold text-on-surface text-on-surface">{meta.label}</h4>
                       {agent.plan && (
                         <span className="text-xs bg-white/10 text-on-surface-variant px-1.5 py-0.5 rounded">
                           {agent.plan}
@@ -180,16 +155,16 @@ export function AIUsageTab() {
       </div>
 
       <p className="text-xs text-on-surface-variant/60 mt-3 ml-1">
-        Usage observed by VibeOps from local session logs, across ALL projects (per-ticket now available). Provider quotas and reset limits live with each provider and aren't visible here.
+        Usage observed by VibeOps from local session logs, across all projects. Provider quotas and reset times are not visible here
       </p>
 
-      <h3 className="font-code-sm text-on-surface-variant/70 text-xs mb-4 ml-1 mt-8">Subscription Accounts</h3>
+      <h3 className="text-[15px] font-semibold text-on-surface pt-4 border-t border-white/10">Subscription accounts</h3>
       {accountLanes.length === 0 ? (
         <div className="text-sm text-on-surface-variant ml-1">No accounts</div>
       ) : (
-        <div className="space-y-2">
+        <div className="divide-y divide-white/5">
           {accountLanes.flatMap((lane) => lane.accounts.map((a) => (
-            <div key={`${lane.agent}-${a.id}`} className="card rounded-lg p-4 border border-white/5 flex justify-between items-center text-sm">
+            <div key={`${lane.agent}-${a.id}`} className="py-2 flex justify-between items-center text-sm">
               <span className="text-on-surface">{lane.agent} • {a.label || a.id}</span>
               <span className="font-code-sm text-on-surface-variant">{a.runs} runs · {a.state.limitHits ?? 0} limit hits</span>
             </div>
@@ -197,14 +172,14 @@ export function AIUsageTab() {
         </div>
       )}
 
-      <h3 className="font-code-sm text-on-surface-variant/70 text-xs mb-4 ml-1 mt-8">Logged AI Usage</h3>
+      <h3 className="text-[15px] font-semibold text-on-surface pt-4 border-t border-white/10">Logged use</h3>
 
       {realUsageData?.perTicket && realUsageData.perTicket.length > 0 && (
         <div className="mb-6">
-          <h4 className="font-code-sm text-on-surface-variant/70 text-xs mb-2 ml-1">By Ticket</h4>
-          <div className="space-y-2">
+          <h4 className="font-code-sm text-on-surface-variant/70 text-xs mb-2 ml-1">By ticket</h4>
+          <div className="divide-y divide-white/5">
             {realUsageData.perTicket.map((row: any) => (
-              <div key={row.ticketId} className="card rounded-lg p-4 border border-white/5 flex justify-between items-center text-sm">
+              <div key={row.ticketId} className="py-2 flex justify-between items-center text-sm">
                 <div className="flex flex-col truncate pr-4">
                   <span className="text-on-surface truncate">{row.title}</span>
                   <span className="text-xs text-on-surface-variant/60">{row.calls} calls</span>
@@ -216,18 +191,12 @@ export function AIUsageTab() {
         </div>
       )}
 
-      <div className="space-y-2">
+      <div className="divide-y divide-white/5">
         {usageLogs.length === 0 ? (
-          <div className="card rounded-xl p-12 border border-white/5 flex flex-col items-center text-center">
-             <span className="material-symbols-outlined text-6xl text-on-surface-variant/30 mb-6">monitoring</span>
-             <div className="text-on-surface-variant max-w-md">
-               <p className="mb-6 text-lg">Usage tracks tokens and costs across all your agent pipelines.</p>
-               <Link to="/forge" className="bg-primary text-on-primary px-6 py-2 rounded font-semibold inline-block hover:brightness-110">Run a pipeline in Forge</Link>
-             </div>
-          </div>
+          <p className="text-sm text-outline">Nothing logged yet. <Link to="/forge" className="text-on-surface underline">Run a ticket in Forge</Link></p>
         ) : (
           usageLogs.map((row: any, i: number) => (
-            <div key={`${row.provider}-${row.model}-${i}`} className="card rounded-lg p-4 border border-white/5 flex justify-between items-center text-sm">
+            <div key={`${row.provider}-${row.model}-${i}`} className="py-2 flex justify-between items-center text-sm">
               <span className="text-on-surface">{row.provider} • {row.model}</span>
               <span className="font-code-sm text-on-surface-variant">{formatTokens(Number(row.tokens) || 0)} tokens</span>
             </div>

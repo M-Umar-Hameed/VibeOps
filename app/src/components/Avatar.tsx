@@ -24,7 +24,7 @@ export function Avatar({ actorId, size = "md" }: { actorId?: string | null, size
   };
 
   return (
-    <div className={`${sizeClasses[size]} rounded-full border border-primary-fixed-dim/30 overflow-hidden shrink-0 bg-surface-container-highest flex items-center justify-center`} title={name}>
+    <div className={`${sizeClasses[size]} rounded-full border border-white/10 overflow-hidden shrink-0 bg-surface-container-highest flex items-center justify-center`} title={name}>
       {actorId ? (
         <img
           src={src}

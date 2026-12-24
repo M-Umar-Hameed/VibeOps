@@ -139,7 +139,7 @@ test("a spec edit started before another change still sends the version it start
   const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   render(wrapWith(qc, <ForgeScreen />));
   fireEvent.click(await screen.findByText("My Ticket"));
-  fireEvent.click(await screen.findByText("Edit Spec"));
+  fireEvent.click(await screen.findByText("Edit spec"));
   row = { ...row, body: "changed elsewhere", version: 2 };
   await qc.invalidateQueries({ queryKey: ["forge", "tickets"] });
   await waitFor(() => expect(apiFetch.mock.calls.filter((c: any[]) => c[0] === "/tickets").length).toBeGreaterThanOrEqual(2));

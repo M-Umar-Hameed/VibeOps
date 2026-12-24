@@ -1,3 +1,4 @@
+import { BTN } from "../../lib/ui.js";
 import { useState, useEffect } from "react";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { api } from "../../lib/api.js";
@@ -52,7 +53,7 @@ export function ProviderCard({ settingKey, name, subtitle, icon, placeholder, bo
       <div className="flex items-center gap-4 md:w-[260px] md:shrink-0">
         {icon}
         <div className="min-w-0">
-          <h3 className="font-headline-md text-on-surface font-semibold">{name}</h3>
+          <h3 className="text-[15px] font-semibold text-on-surface">{name}</h3>
           <p className="text-xs text-on-surface-variant">{subtitle}</p>
           {note && <p className="text-xs text-on-surface-variant/60 mt-1">{note}</p>}
           {extra}
@@ -94,7 +95,7 @@ export function ProviderCard({ settingKey, name, subtitle, icon, placeholder, bo
           <button 
             onClick={() => saveMutation.mutate(value)}
             disabled={saveMutation.isPending || isLoading}
-            className="px-6 py-2 rounded bg-white/5 hover:bg-primary hover:text-on-primary text-on-surface text-sm font-medium transition-colors h-[38px] flex items-center gap-2 min-w-[90px] justify-center"
+            className={BTN}
           >
             {saveMutation.isPending ? (
               <span className="material-symbols-outlined text-sm animate-spin">progress_activity</span>

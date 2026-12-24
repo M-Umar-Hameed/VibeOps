@@ -248,6 +248,15 @@ export const forgeRuns = pgTable('forge_runs', {
 
 export type ForgeRun = typeof forgeRuns.$inferSelect;
 
+export type Step = { id: number; name: string; input: unknown; state: "running" | "ok" | "failed"; summary: string; result?: string; ms?: number; grantOrigin?: string };
+export type Proposal = { kind: "rule" | "decision" | "ticket"; text: string; title?: string; rationale?: string; domain?: string; state: "open" | "accepted" | "declined"; ref?: string;
+  // where an MCP call wants it stored; project names it when that is not the chat's
+  scope?: "global" | "project" | "ticket"; refId?: string; supersedesId?: string; project?: string };
+export type Meta = { status: "ok" | "failed" | "stopped" | "timeout" | "interrupted"; agent?: string; model?: string; ms?: number; tokens?: number; cost?: number;
+  error?: string; omitted?: number; memory?: number; steps?: Step[]; proposals?: Proposal[];
+  // server only: the lane and project of this answer, for the SDK resume rule
+  lane?: "sdk" | "http" | "cli"; project?: string | null };
+
 export const chatSessions = pgTable("chat_sessions", {
   id: uuid("id").primaryKey().defaultRandom(),
   title: text("title").notNull().default("New chat"),
@@ -255,7 +264,8 @@ export const chatSessions = pgTable("chat_sessions", {
   projectId: uuid("project_id").references(() => projects.id),
   sdkSessionId: text("sdk_session_id"),
   createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
-});
+  updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+}, (t) => ({ updatedIdx: index("chat_sessions_updated_idx").on(t.updatedAt) }));
 
 export const chatMessages = pgTable("chat_messages", {
   id: uuid("id").primaryKey().defaultRandom(),
@@ -263,6 +273,7 @@ export const chatMessages = pgTable("chat_messages", {
   role: text("role").notNull(),
   body: text("body").notNull().default(""),
   toolCalls: jsonb("tool_calls").$type<{ name: string; input: unknown; summary: string }[]>(),
+  meta: jsonb("meta").$type<Meta>(),
   createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
 }, (t) => ({ sessionIdx: index("chat_messages_session_idx").on(t.sessionId) }));
 

@@ -15,7 +15,7 @@ export type Extracted = {
   decisions: { text: string; rationale: string; domain?: string }[];
   rules: { text: string; domain: string }[];
 };
-export type Extractor = (text: string) => Promise<Extracted | null>;
+export type Extractor = (text: string, claude?: boolean) => Promise<Extracted | null>;
 
 const MAX_ITEMS = 5;
 // A hung SDK query would otherwise hold a subprocess forever; bound both the
@@ -92,16 +92,17 @@ export async function httpExtractor(text: string): Promise<Extracted | null> {
   }
 }
 
-const defaultExtractor: Extractor = async (text) => {
+const defaultExtractor: Extractor = async (text, claude = true) => {
   if (process.env.MEMORY_EXTRACTOR_URL || process.env.EXTRACTOR_URL) {
     const extracted = await httpExtractor(text);
     if (extracted) return extracted;
   }
+  if (!claude) return null;
   const { userBody, systemPrompt } = buildExtractorRequest(text);
   let abortTimer: ReturnType<typeof setTimeout> | undefined;
   try {
     const res = await runChatTurn({
-      userBody, tools: [], model: "haiku", systemPrompt,
+      userBody, tools: [], model: "haiku", systemPrompt, ephemeral: true,
       onAbort: (abort) => { abortTimer = setTimeout(abort, EXTRACT_TIMEOUT_MS); },
     });
     return res.ok ? parseExtraction(res.text) : null;
@@ -159,6 +160,7 @@ const FAILURE_PREFIXES = ["refused", "timeout", "invalid", "no instance", "tool 
 
 export async function captureMemory(input: {
   actorId: string; text: string; projectId?: string | null; toolCalls?: { summary: string }[];
+  claude?: boolean; // false: the text of another lane never goes to the owner's Claude account
 }): Promise<number> {
   if (input.toolCalls?.some((c) => FAILURE_PREFIXES.some((p) => c.summary.startsWith(p)))) return 0;
   // A full slot returns 0 immediately (no warn) rather than queuing — the
@@ -167,7 +169,7 @@ export async function captureMemory(input: {
   try {
     inflight++;
     if ((await getSetting("memory.autoCapture")) === "off") return 0;
-    const got = await extractor(input.text);
+    const got = await extractor(input.text, input.claude);
     if (!got) return 0;
     const scope = input.projectId ? "project" : "global";
     const refId = input.projectId ?? undefined;

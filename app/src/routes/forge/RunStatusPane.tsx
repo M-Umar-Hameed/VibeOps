@@ -1,3 +1,4 @@
+import { statusLabel } from "../../lib/status.js";
 import { memo } from "react";
 import { stageLabel, parseChecks, elapsedLabel, failureLine } from "../../lib/run-summary.js";
 import { OutputPane } from "../../components/OutputPane.js";
@@ -53,12 +54,12 @@ export const RunStatusPane = memo(function RunStatusPane({
   return (
     <>
       {showRunStatus && (
-        <div className="card rounded-xl border border-white/10 overflow-hidden flex flex-col">
-          <div className="p-3 bg-surface-container/50 border-b border-white/5 flex items-center justify-between">
-            <span className="font-code-sm text-xs text-on-surface-variant ">Run status</span>
-            {activeRunId && <span className="w-2 h-2 rounded-full bg-secondary animate-pulse" />}
+        <div className="border-t border-white/10 pt-4 flex flex-col gap-3">
+          <div className="flex items-center justify-between">
+            <h3 className="text-[15px] font-semibold text-on-surface">Run status</h3>
+            {activeRunId && <span className="w-2 h-2 rounded-full bg-on-surface animate-pulse" />}
           </div>
-          <div className="p-4 space-y-3">
+          <div className="space-y-3">
             <div className="flex flex-wrap items-center gap-x-6 gap-y-2 text-sm">
               <div className="min-w-0 max-w-full truncate">
                 <span className="text-on-surface-variant">Stage: </span>
@@ -122,7 +123,7 @@ export const RunStatusPane = memo(function RunStatusPane({
             </button>
             {showDetails && (
               outputUnavailable ? (
-                <div className="p-4 text-on-surface-variant text-sm">view previous run output unavailable after restart</div>
+                <div className="p-4 text-on-surface-variant text-sm">Output of the previous run is not kept after a restart</div>
               ) : (
                 <OutputPane chunks={runChunks} />
               )
@@ -132,20 +133,20 @@ export const RunStatusPane = memo(function RunStatusPane({
       )}
 
       {showSandboxActivity && sandboxActivity && (
-        <div className="card rounded-xl border border-white/10 p-6 flex flex-col gap-4">
-          <div className="flex items-center justify-between border-b border-white/5 pb-2">
-            <h3 className="font-headline-md text-on-surface font-semibold">Sandbox activity</h3>
+        <div className="border-t border-white/10 pt-4 flex flex-col gap-3">
+          <div className="flex items-center justify-between">
+            <h3 className="text-[15px] font-semibold text-on-surface">Sandbox activity</h3>
             <div className="flex items-center gap-2">
               <span className="text-xs font-code-sm">
                 <span className="text-green-400">+{sandboxActivity.totalAdditions ?? 0}</span>{" "}
                 <span className="text-red-400">-{sandboxActivity.totalDeletions ?? 0}</span>
               </span>
-              <span className="px-2 py-1 bg-surface-container border border-white/10 rounded text-xs font-code-label text-on-surface-variant ">{sandboxActivity.stage}</span>
+              <span className="text-xs text-on-surface-variant">{statusLabel(sandboxActivity.stage)}</span>
             </div>
           </div>
           {(sandboxActivity.files ?? []).length === 0 ? (
             <div className="text-sm text-on-surface-variant ">
-              {sandboxActivity.stage === "plan" ? "planning, no file changes expected" : "no file changes yet"}
+              {sandboxActivity.stage === "plan" ? "Planning, no file changes expected" : "No file changes yet"}
             </div>
           ) : (
             <div className="max-h-64 overflow-y-auto border border-white/10 rounded-lg bg-surface-container-lowest">

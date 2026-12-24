@@ -14,7 +14,7 @@ test("after a version conflict the kept draft saves against the fresh version", 
   update.mockResolvedValueOnce({ id: "t1", version: 3 });
   get.mockResolvedValue({ id: "t1", title: "T", status: "open", body: "theirs", version: 2 });
   render(<QueryClientProvider client={new QueryClient()}><SpecEditor ticket={{ id: "t1", title: "T", status: "open", body: "v1", version: 1 }} /></QueryClientProvider>);
-  fireEvent.click(screen.getByText("Edit Spec"));
+  fireEvent.click(screen.getByText("Edit spec"));
   fireEvent.change(screen.getByRole("textbox"), { target: { value: "mine" } });
   fireEvent.click(screen.getByText("Save"));
   await waitFor(() => screen.getByText(/changed elsewhere/));

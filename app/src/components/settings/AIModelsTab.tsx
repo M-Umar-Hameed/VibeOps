@@ -161,7 +161,7 @@ export function AIModelsTab() {
       <div className="mb-8 border-b border-white/10 pb-6">
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
           <div>
-            <h2 className="font-headline-md text-headline-md text-on-surface mb-2">AI Settings</h2>
+            <h2 className="text-[15px] font-semibold text-on-surface mb-2">AI Settings</h2>
             <p className="text-on-surface-variant text-sm max-w-2xl">
               Configure AI models, auto-routing strategies, and monitor your API usage limits.
             </p>
@@ -196,11 +196,11 @@ export function AIModelsTab() {
             <div className="absolute top-0 right-0 w-32 h-32 bg-primary/10 rounded-full blur-3xl -mr-10 -mt-10 pointer-events-none"></div>
             
             <div>
-              <h3 className="font-headline-md text-on-surface font-semibold flex items-center gap-2">
+              <h3 className="text-[15px] font-semibold text-on-surface flex items-center gap-2">
                 <span className="material-symbols-outlined text-primary text-xl">route</span>
                 Smart Routing Strategy
               </h3>
-              <p className="text-xs text-on-surface-variant mt-1">Automatically utilize whichever provider is available and control costs.</p>
+              <p className="text-xs text-on-surface-variant mt-1">Uses whichever provider is available and keeps cost down</p>
             </div>
 
             <div className="grid grid-cols-1 @3xl:grid-cols-2 gap-4 mt-2">
@@ -216,8 +216,8 @@ export function AIModelsTab() {
                   <div className="absolute w-2 h-2 rounded-full bg-primary opacity-0 peer-checked:opacity-100 transition-opacity"></div>
                 </div>
                 <div>
-                  <div className="text-sm font-medium text-on-surface group-hover:text-primary transition-colors">Cost-Optimized Fallback</div>
-                  <div className="text-xs text-on-surface-variant mt-0.5">Prefers local/cheaper models first, falls back to premium if unavailable or for complex tasks.</div>
+                  <div className="text-sm font-medium text-on-surface group-hover:text-primary transition-colors">Cost-optimized fallback</div>
+                  <div className="text-xs text-on-surface-variant mt-0.5">Uses local or cheaper models first, the strongest one when they are unavailable or the task is hard</div>
                 </div>
               </label>
 
@@ -233,7 +233,7 @@ export function AIModelsTab() {
                   <div className="absolute w-2 h-2 rounded-full bg-primary opacity-0 peer-checked:opacity-100 transition-opacity"></div>
                 </div>
                 <div>
-                  <div className="text-sm font-medium text-on-surface group-hover:text-primary transition-colors">Maximum Intelligence</div>
+                  <div className="text-sm font-medium text-on-surface group-hover:text-primary transition-colors">Maximum intelligence</div>
                   <div className="text-xs text-on-surface-variant mt-0.5">Always routes to the most capable model configured (e.g. Claude Opus 5 or GPT-5.6 Sol) regardless of cost.</div>
                 </div>
               </label>
@@ -245,7 +245,7 @@ export function AIModelsTab() {
           {/* Budget Caps */}
           <div className="card rounded-xl border border-white/10 p-6 flex flex-col gap-4">
             <div>
-              <h3 className="font-headline-md text-on-surface font-semibold flex items-center gap-2">
+              <h3 className="text-[15px] font-semibold text-on-surface flex items-center gap-2">
                 <span className="material-symbols-outlined text-primary text-xl">account_balance_wallet</span>
                 Router Cost Caps
               </h3>
@@ -313,7 +313,7 @@ export function AIModelsTab() {
           {/* Communication Profile Card */}
           <div className="card rounded-xl border border-white/10 p-6 flex flex-col gap-4 relative overflow-hidden">
             <div>
-              <h3 className="font-headline-md text-on-surface font-semibold flex items-center gap-2">
+              <h3 className="text-[15px] font-semibold text-on-surface flex items-center gap-2">
                 <span className="material-symbols-outlined text-primary text-xl">forum</span>
                 Communication Profile
               </h3>
@@ -414,7 +414,7 @@ export function AIModelsTab() {
             <ProviderCard
               settingKey="voyage.api_key"
               name="Voyage AI"
-              subtitle="Premium Knowledge Embeddings"
+              subtitle="Knowledge embeddings"
               placeholder="pa-..."
               borderColorClass="[#8B5CF6]/40"
               note="Used only for search vectors of notes, documents and indexed sessions. Optional. Without it, or when Voyage cannot be reached, this computer makes them."

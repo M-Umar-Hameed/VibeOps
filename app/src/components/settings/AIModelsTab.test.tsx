@@ -20,8 +20,8 @@ beforeEach(() => {
 
 test("selecting Maximum Intelligence persists the routing strategy via PATCH", async () => {
   render(wrap(<AIModelsTab />));
-  await waitFor(() => expect(screen.getByText("Maximum Intelligence")).toBeInTheDocument());
-  fireEvent.click(screen.getByText("Maximum Intelligence"));
+  await waitFor(() => expect(screen.getByText("Maximum intelligence")).toBeInTheDocument());
+  fireEvent.click(screen.getByText("Maximum intelligence"));
   await waitFor(() =>
     expect(apiFetch).toHaveBeenCalledWith("/settings/ai.routing_strategy", { method: "PATCH", body: { value: "max" } }),
   );
@@ -138,7 +138,7 @@ test("a provider key that fails to save shows the server error next to the field
     return Promise.resolve({ value: "" });
   });
   render(wrap(<AIModelsTab />));
-  const card = (await screen.findByText("Anthropic")).closest(".glass-card") as HTMLElement;
+  const card = (await screen.findByText("Anthropic")).closest(".card") as HTMLElement;
   fireEvent.change(card.querySelector("input")!, { target: { value: "sk-test" } });
   fireEvent.click(within(card).getByText("Save"));
   expect(await within(card).findByText("value exceeds 100000 characters")).toBeInTheDocument();
@@ -150,8 +150,8 @@ test("every AI settings control that fails to save shows the server error", asyn
     return Promise.resolve({ value: "" });
   });
   render(wrap(<AIModelsTab />));
-  await screen.findByText("Maximum Intelligence");
-  fireEvent.click(screen.getByText("Maximum Intelligence"));
+  await screen.findByText("Maximum intelligence");
+  fireEvent.click(screen.getByText("Maximum intelligence"));
   const selects = screen.getAllByRole("combobox");
   fireEvent.change(selects.find((el) => el.querySelector('option[value="auto"]'))!, { target: { value: "off" } });
   fireEvent.change(selects.find((el) => el.querySelector('option[value="voyage-4"]'))!, { target: { value: "voyage-4" } });

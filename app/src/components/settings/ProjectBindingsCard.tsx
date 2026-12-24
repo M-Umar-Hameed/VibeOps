@@ -1,3 +1,4 @@
+import { BTN } from "../../lib/ui.js";
 import { useState, useEffect, type FormEvent } from "react";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { api } from "../../lib/api.js";
@@ -100,7 +101,7 @@ export function ProjectBindingsCard({
       <div className="p-6 border-b border-white/5 bg-surface-container/30 flex items-center gap-4">
         {icon}
         <div className="flex-1">
-          <h3 className="font-headline-md text-on-surface font-semibold flex items-center gap-2">
+          <h3 className="text-[15px] font-semibold text-on-surface flex items-center gap-2">
             {title}
             {hasGlobalCredential && (
               <span className="text-xs px-1.5 py-0.5 rounded bg-green-500/20 text-green-400 font-medium ">
@@ -158,7 +159,7 @@ export function ProjectBindingsCard({
               <button 
                 type="submit"
                 disabled={saveMutation.isPending || (!value && !projectSettings?.[bindingKey])}
-                className="flex-1 py-2.5 rounded bg-white/5 hover:bg-primary hover:text-on-primary text-on-surface text-sm font-medium transition-colors disabled:opacity-50 disabled:cursor-not-allowed cursor-pointer"
+                className={`${BTN} flex-1`}
               >
                 {saveMutation.isPending ? 'Saving...' : 'Save'}
               </button>
@@ -167,7 +168,7 @@ export function ProjectBindingsCard({
                   type="button"
                   onClick={handleClear}
                   disabled={saveMutation.isPending}
-                  className="px-4 py-2.5 rounded bg-error/10 hover:bg-error/20 text-error text-sm font-medium transition-colors disabled:opacity-50"
+                  className={`${BTN} text-error`}
                 >
                   Clear
                 </button>

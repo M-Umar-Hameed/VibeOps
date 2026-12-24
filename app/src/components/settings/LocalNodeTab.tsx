@@ -1,3 +1,4 @@
+import { BTN, BTN_MAIN } from "../../lib/ui.js";
 import { useState, useEffect } from "react";
 import { getSettings, saveSettings, detectLocalNode, DEFAULT_BASE_URL } from "../../settings.js";
 import { projects } from "../../api/projects.js";
@@ -77,7 +78,7 @@ export function LocalNodeTab({ rejected }: { rejected: boolean }) {
   return (
     <div className="animate-in fade-in slide-in-from-bottom-2 duration-500 max-w-4xl">
       <div className="mb-10">
-        <h2 className="font-headline-md text-headline-md text-on-surface mb-2 flex items-center gap-3">
+        <h2 className="text-[15px] font-semibold text-on-surface mb-2 flex items-center gap-3">
           <span className="material-symbols-outlined text-primary text-3xl">dns</span>
           Local Backend Node
         </h2>
@@ -98,7 +99,7 @@ export function LocalNodeTab({ rejected }: { rejected: boolean }) {
           Test Link
         </button>
         <button
-          className="flex-1 py-3 rounded-lg bg-primary text-on-primary font-semibold text-sm hover:brightness-110 active:scale-[0.98] transition-colors flex items-center justify-center gap-2 disabled:opacity-50"
+          className={`${BTN_MAIN} flex-1`}
           onClick={save}
           disabled={saving}
         >
@@ -204,7 +205,7 @@ export function LocalNodeTab({ rejected }: { rejected: boolean }) {
             toolbar button, and paste the key.
           </p>
           <button
-            className="py-2 px-4 rounded-lg border border-white/10 font-medium text-sm text-on-surface hover:bg-surface-container-highest hover:border-white/20 transition-colors flex items-center gap-2 disabled:opacity-50"
+            className={BTN}
             onClick={copyExtensionKey}
           >
             <span className="material-symbols-outlined text-base">{keyCopied ? "check" : "content_copy"}</span>

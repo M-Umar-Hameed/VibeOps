@@ -1,3 +1,4 @@
+import { sdkSessionIds } from "../../chat/store.js";
 import { and, eq, like, sql } from "drizzle-orm";
 import { db } from "../../db/client.js";
 import { embeddings, sessionCursors } from "../../db/schema.js";
@@ -49,6 +50,8 @@ export async function ingestSessions(
       r.failed++;
       continue;
     }
+    const ownChats = new Set(await sdkSessionIds());
+    docs = docs.filter((d) => !ownChats.has(d.ref));
     const seenRefs = new Set<string>();
     docs = docs.filter((d) => (seenRefs.has(d.ref) ? false : (seenRefs.add(d.ref), true)));
     if (src.source === "antigravity") {

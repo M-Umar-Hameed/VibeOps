@@ -1,3 +1,4 @@
+import { BTN } from "../../lib/ui.js";
 import { useState, useEffect } from "react";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { api } from "../../lib/api.js";
@@ -63,7 +64,7 @@ export function PlatformIntegrationCard({ id, title, subtitle, icon, borderColor
       <div className="p-6 border-b border-white/5 bg-surface-container/30 flex items-center gap-4">
         {icon}
         <div>
-          <h3 className="font-headline-md text-on-surface font-semibold">{title}</h3>
+          <h3 className="text-[15px] font-semibold text-on-surface">{title}</h3>
           <p className="text-xs text-on-surface-variant">{subtitle}</p>
         </div>
       </div>
@@ -109,7 +110,7 @@ export function PlatformIntegrationCard({ id, title, subtitle, icon, borderColor
             <button 
               onClick={() => saveMutation.mutate()}
               disabled={saveMutation.isPending || !fields.every(f => !!values[f.key])}
-              className="mt-auto w-full py-2.5 rounded bg-white/5 hover:bg-primary hover:text-on-primary text-on-surface text-sm font-medium transition-colors flex items-center justify-center gap-2 disabled:opacity-50 disabled:cursor-not-allowed cursor-pointer"
+              className={`${BTN} mt-auto w-full`}
             >
               <span className="material-symbols-outlined text-sm">{saveMutation.isPending ? 'sync' : 'link'}</span>
               {saveMutation.isPending ? 'Connecting...' : `Connect ${title}`}

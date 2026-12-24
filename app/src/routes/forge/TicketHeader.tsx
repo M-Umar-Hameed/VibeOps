@@ -1,3 +1,6 @@
+import { StageTrack, type TrackState } from "../../components/StageTrack.js";
+import { FIELD } from "../../lib/ui.js";
+import { statusLabel } from "../../lib/status.js";
 import { useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { api } from "../../lib/api.js";
@@ -7,9 +10,16 @@ type TicketHeaderProps = {
   selectedTicket: Ticket;
   runActiveForTicket: boolean;
   onTicketUpdated: (t: Ticket) => void;
+  track: { stage: number; state: TrackState; sentence: string };
+  agents?: Partial<Record<"plan" | "work" | "review", string>>;
+  durations?: Partial<Record<"plan" | "work" | "checks" | "review", number>>;
 };
 
-export function TicketHeader({ selectedTicket, runActiveForTicket, onTicketUpdated }: TicketHeaderProps) {
+function note(agent?: string, ms?: number) {
+  return [agent, ms ? `${Math.max(1, Math.round(ms / 60_000))}m` : ""].filter(Boolean).join(", ");
+}
+
+export function TicketHeader({ selectedTicket, runActiveForTicket, onTicketUpdated, track, agents, durations }: TicketHeaderProps) {
   const queryClient = useQueryClient();
   const [statusSaving, setStatusSaving] = useState(false);
   const [statusError, setStatusError] = useState("");
@@ -32,32 +42,39 @@ export function TicketHeader({ selectedTicket, runActiveForTicket, onTicketUpdat
   };
 
   return (
+    <div className="space-y-3">
     <div className="flex items-start justify-between gap-4">
-      <div>
-        <h2 className="font-headline-md text-primary font-semibold">{selectedTicket.title}</h2>
-        <div className="text-xs text-on-surface-variant font-code-sm mt-1">Ticket ID: {selectedTicket.id}</div>
+      <div className="min-w-0">
+        <h2 className="text-[20px] leading-7 font-semibold text-on-surface break-words">{selectedTicket.title}</h2>
+        <div className="text-code-sm text-outline font-code-sm break-all">Ticket ID: {selectedTicket.id}</div>
       </div>
       <div className="flex items-center gap-2 shrink-0">
         {statusError && <span className="text-error text-xs">{statusError}</span>}
         {(selectedTicket.status === "planned" || selectedTicket.status === "review") ? (
-          <span className="px-2 py-0.5 rounded border font-code-sm text-xs border-secondary/30 bg-secondary/10 text-secondary">
-            {selectedTicket.status}
-          </span>
+          <span className="text-sm text-on-surface-variant">{statusLabel(selectedTicket.status)}</span>
         ) : (
           <select
             aria-label="Ticket status"
-            className="bg-transparent text-primary-fixed-dim text-xs font-code-label outline-none focus-visible:ring-1 focus-visible:ring-primary-fixed-dim cursor-pointer hover:bg-white/5 rounded px-2 py-1 disabled:opacity-50 disabled:cursor-not-allowed"
+            className={`${FIELD} cursor-pointer`}
             value={selectedTicket.status}
             disabled={runActiveForTicket || statusSaving}
             title={runActiveForTicket ? "Pipeline run in progress for this ticket" : undefined}
             onChange={(e) => handleStatusChange(e.target.value)}
           >
-            <option className="bg-surface text-on-surface" value="open">OPEN</option>
-            <option className="bg-surface text-on-surface" value="in_progress">IN_PROGRESS</option>
-            <option className="bg-surface text-on-surface" value="closed">CLOSED</option>
+            <option className="bg-surface text-on-surface" value="open">Open</option>
+            <option className="bg-surface text-on-surface" value="in_progress">In progress</option>
+            <option className="bg-surface text-on-surface" value="closed">Closed</option>
           </select>
         )}
       </div>
+    </div>
+      <StageTrack
+        size="large"
+        stage={track.stage}
+        state={track.state}
+        notes={[note(agents?.plan, durations?.plan), note(agents?.work, durations?.work), note(agents?.review, durations?.review), ""]}
+      />
+      {track.sentence && <p role="status" className="text-sm text-primary-fixed-dim">{track.sentence}</p>}
     </div>
   );
 }

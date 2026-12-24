@@ -1,3 +1,4 @@
+import { BTN } from "../../lib/ui.js";
 import { useEffect, useState } from "react";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { api } from "../../lib/api.js";
@@ -91,7 +92,7 @@ function parseCheckResult(raw: unknown): LocalCheckResult | null {
 function StatusPill({ ok }: { ok: boolean }) {
   return (
     <span
-      className={`text-xs font-code-label  px-1.5 rounded ${
+      className={`text-xs   px-1.5 rounded ${
         ok ? "bg-green-500/20 text-green-400" : "bg-red-500/20 text-red-400"
       }`}
     >
@@ -206,7 +207,7 @@ export function LocalModelsCard() {
   return (
     <div className="card rounded-xl border border-white/10 p-6 flex flex-col gap-4">
       <div>
-        <h3 className="font-headline-md text-on-surface font-semibold flex items-center gap-2">
+        <h3 className="text-[15px] font-semibold text-on-surface flex items-center gap-2">
           <span className="material-symbols-outlined text-primary text-xl">memory</span>
           Local models
         </h3>
@@ -218,7 +219,7 @@ export function LocalModelsCard() {
       <div role="group" aria-label="Add model file" className="p-3 rounded border border-white/5 space-y-3">
         <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
           <div className="flex flex-col gap-1 md:col-span-2">
-            <label htmlFor="engine-lane-path" className="font-code-label text-code-label text-on-surface-variant">
+            <label htmlFor="engine-lane-path" className="text-xs font-semibold text-on-surface-variant">
               Model file (.gguf path)
             </label>
             <input
@@ -234,7 +235,7 @@ export function LocalModelsCard() {
             />
           </div>
           <div className="flex flex-col gap-1">
-            <label htmlFor="engine-lane-name" className="font-code-label text-code-label text-on-surface-variant">
+            <label htmlFor="engine-lane-name" className="text-xs font-semibold text-on-surface-variant">
               Lane name
             </label>
             <input
@@ -249,7 +250,7 @@ export function LocalModelsCard() {
             />
           </div>
           <div className="flex flex-col gap-1">
-            <label htmlFor="engine-lane-idle" className="font-code-label text-code-label text-on-surface-variant">
+            <label htmlFor="engine-lane-idle" className="text-xs font-semibold text-on-surface-variant">
               Unload after idle (minutes)
             </label>
             <input
@@ -269,7 +270,7 @@ export function LocalModelsCard() {
             onClick={handleEngineSubmit}
             disabled={!canSubmitEngine}
             title={engineDisabledTitle}
-            className="px-3 py-1.5 text-xs rounded bg-primary-fixed-dim text-on-primary-fixed font-semibold disabled:opacity-50 disabled:cursor-not-allowed"
+            className={BTN}
           >
             Add model file
           </button>
@@ -282,7 +283,7 @@ export function LocalModelsCard() {
       <div role="group" aria-label="Add server" className="p-3 rounded border border-white/5 space-y-3">
         <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
           <div className="flex flex-col gap-1">
-            <label htmlFor="local-lane-name" className="font-code-label text-code-label text-on-surface-variant">
+            <label htmlFor="local-lane-name" className="text-xs font-semibold text-on-surface-variant">
               Lane name
             </label>
             <input
@@ -294,7 +295,7 @@ export function LocalModelsCard() {
             />
           </div>
           <div className="flex flex-col gap-1">
-            <label htmlFor="local-lane-url" className="font-code-label text-code-label text-on-surface-variant">
+            <label htmlFor="local-lane-url" className="text-xs font-semibold text-on-surface-variant">
               Server URL
             </label>
             <input
@@ -306,7 +307,7 @@ export function LocalModelsCard() {
             />
           </div>
           <div className="flex flex-col gap-1">
-            <label htmlFor="local-lane-model" className="font-code-label text-code-label text-on-surface-variant">
+            <label htmlFor="local-lane-model" className="text-xs font-semibold text-on-surface-variant">
               Model name
             </label>
             <input
@@ -318,7 +319,7 @@ export function LocalModelsCard() {
             />
           </div>
           <div className="flex flex-col gap-1">
-            <label htmlFor="local-lane-ctx" className="font-code-label text-code-label text-on-surface-variant">
+            <label htmlFor="local-lane-ctx" className="text-xs font-semibold text-on-surface-variant">
               Context size (optional)
             </label>
             <input
@@ -338,7 +339,7 @@ export function LocalModelsCard() {
             onClick={handleSubmit}
             disabled={!canSubmit}
             title={submitDisabledTitle}
-            className="px-3 py-1.5 text-xs rounded bg-primary-fixed-dim text-on-primary-fixed font-semibold disabled:opacity-50 disabled:cursor-not-allowed"
+            className={BTN}
           >
             Add and check
           </button>

@@ -107,7 +107,7 @@ test("a failing delete shows the error message inline", async () => {
 test("creating a note with a title calls notes.save", async () => {
   render(wrap(<KnowledgeScreen />));
   fireEvent.change(screen.getByPlaceholderText("Title (optional)"), { target: { value: "My title" } });
-  fireEvent.change(screen.getByPlaceholderText("Note body..."), { target: { value: "new body" } });
+  fireEvent.change(screen.getByPlaceholderText("Note"), { target: { value: "new body" } });
   fireEvent.click(screen.getByText("Add note"));
   await waitFor(() => expect(notesSave).toHaveBeenCalledWith({ body: "new body", scope: "global", title: "My title" }));
 });
@@ -128,12 +128,12 @@ test("sessions tab renders filtered rows and opens active source on click", asyn
   await waitFor(() => expect(screen.getByText(/session-ref-12345/)).toBeInTheDocument());
   expect(screen.getByText(/session-other-678/)).toBeInTheDocument();
   
-  fireEvent.change(screen.getByPlaceholderText("Filter by session ref..."), { target: { value: "12345" } });
+  fireEvent.change(screen.getByPlaceholderText("Filter by session ref"), { target: { value: "12345" } });
   expect(screen.getByText(/session-ref-12345/)).toBeInTheDocument();
   expect(screen.queryByText(/session-other-678/)).not.toBeInTheDocument();
   
   fireEvent.click(screen.getByText(/session-ref-12345/));
-  await waitFor(() => expect(screen.getByText("Fetching Node Source...")).toBeInTheDocument());
+  await waitFor(() => expect(screen.getByText("Loading source")).toBeInTheDocument());
 });
 
 test("sync sessions button reports a per-source summary", async () => {
@@ -282,7 +282,7 @@ test("the source list works while the counts are loading or failed", async () =>
   render(wrap(<KnowledgeScreen />));
   openIndex();
   expect(await screen.findByRole("button", { name: "a.md" })).toBeInTheDocument();
-  expect(screen.getByText("Loading index...")).toBeInTheDocument();
+  expect(screen.getByText("Loading index")).toBeInTheDocument();
 });
 
 test("an empty source list says so", async () => {
@@ -367,9 +367,9 @@ test("Sync sessions shows a spinner while the sync runs", async () => {
 });
 
 test.each([
-  ["repo", "REPO_DOC"],
-  ["session", "SESSION"],
-  ["chat", "CHAT"],
+  ["repo", "Repo doc"],
+  ["session", "Session"],
+  ["chat", "Chat"],
 ] as const)("source panel labels %s nodes %s", async (kind, expectedLabel) => {
   mockSources([source({ kind, ref: "p:docs/a.md" })]);
   render(wrap(<KnowledgeScreen />));
@@ -559,8 +559,8 @@ test("a failing note edit shows the error instead of doing nothing", async () =>
 test("a failing save from the side panel shows the error", async () => {
   notesSave.mockRejectedValueOnce(new Error("refId must be a uuid"));
   render(wrap(<KnowledgeScreen />));
-  fireEvent.change(screen.getByPlaceholderText("Enter markdown note..."), { target: { value: "panel note" } });
-  fireEvent.click(screen.getByText("Write to Vault"));
+  fireEvent.change(screen.getByPlaceholderText("Markdown"), { target: { value: "panel note" } });
+  fireEvent.click(screen.getByText("Save note"));
   expect(await screen.findByText("refId must be a uuid")).toBeInTheDocument();
 });
 
@@ -636,9 +636,9 @@ test("title and empty text use plain words", () => {
 
 test("closed side panels are inert so keyboard focus cannot land in them", async () => {
   render(wrap(<KnowledgeScreen />));
-  const textarea = screen.getByPlaceholderText("Enter markdown note...");
+  const textarea = screen.getByPlaceholderText("Markdown");
   expect(textarea.closest("[inert]")).not.toBeNull();
-  fireEvent.click(screen.getByTitle("Save Note"));
+  fireEvent.click(screen.getByRole("button", { name: "Write a note" }));
   await waitFor(() => expect(textarea.closest("[inert]")).toBeNull());
 });
 
@@ -776,11 +776,11 @@ test("sessions and chats of one day are told apart, and the filter finds the vis
 
 test.each([
   ["saving from the side panel", async () => {
-    fireEvent.change(screen.getByPlaceholderText("Enter markdown note..."), { target: { value: "panel note" } });
-    fireEvent.click(screen.getByText("Write to Vault"));
+    fireEvent.change(screen.getByPlaceholderText("Markdown"), { target: { value: "panel note" } });
+    fireEvent.click(screen.getByText("Save note"));
   }],
   ["adding a note", async () => {
-    fireEvent.change(screen.getByPlaceholderText("Note body..."), { target: { value: "new body" } });
+    fireEvent.change(screen.getByPlaceholderText("Note"), { target: { value: "new body" } });
     fireEvent.click(screen.getByText("Add note"));
   }],
   ["changing a note", async () => {
@@ -811,7 +811,7 @@ test("similar documents show a loading line", async () => {
   openIndex();
   fireEvent.click(await screen.findByRole("button", { name: "a.md" }));
   const heading = await screen.findByRole("heading", { name: "Similar documents" });
-  expect(within(heading.parentElement!).getByRole("status")).toHaveTextContent("Loading...");
+  expect(within(heading.parentElement!).getByRole("status")).toHaveTextContent("Loading");
 });
 
 test("the source panel takes the focus and gives it back", async () => {

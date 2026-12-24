@@ -362,9 +362,21 @@ export async function deleteVaultFile(path: string): Promise<void> {
     .where(and(eq(embeddings.sourceKind, "vault"), eq(embeddings.sourceRef, path)));
 }
 
-export async function deleteChatDoc(ref: string): Promise<void> {
-  await db.delete(embeddings)
+export async function deleteSessionDocs(refs: string[]): Promise<void> {
+  if (refs.length) await db.delete(embeddings).where(and(eq(embeddings.sourceKind, "session"), inArray(embeddings.sourceRef, refs)));
+}
+
+export async function deleteChatDoc(ref: string, executor: Executor = db): Promise<void> {
+  await executor.delete(embeddings)
     .where(and(eq(embeddings.sourceKind, "chat"), eq(embeddings.sourceRef, ref)));
+}
+
+// The chat changed project: its document goes with it.
+export async function moveChatDoc(from: string, to: string, executor: Executor = db): Promise<void> {
+  if (from === to) return;
+  await deleteChatDoc(to, executor);
+  await executor.update(embeddings).set({ sourceRef: to, projectId: refProjectId(to) })
+    .where(and(eq(embeddings.sourceKind, "chat"), eq(embeddings.sourceRef, from)));
 }
 
 export async function insertNoteEmbedding(noteId: string, body: string, embedder: Embedder): Promise<boolean> {
@@ -612,11 +624,11 @@ export function projectScopeWhere(projectId: string) {
 }
 
 // Global = curated shared knowledge visible in EVERY project: global-scope notes,
-// rules and decisions, the legacy shared vault (no "<uuid>:" prefix), project-less chat.
+// rules and decisions, the legacy shared vault (no "<uuid>:" prefix).
 // Unattributed SESSIONS (project_id NULL, source_kind 'session') are NOT global: they
-// appear only in the unscoped view. Flip this one predicate to change that.
+// and project-less chats are NOT global: they appear only in the unscoped view.
 function globalScopeWhere() {
-  return dsql`(project_id IS NULL AND source_kind <> 'session')`;
+  return dsql`(project_id IS NULL AND source_kind NOT IN ('session','chat'))`;
 }
 
 export type Provenance = "owner" | "agent" | "auto";

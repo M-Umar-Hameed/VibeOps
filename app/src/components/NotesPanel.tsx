@@ -1,10 +1,12 @@
+import { statusLabel } from "../lib/status.js";
+import { BTN } from "../lib/ui.js";
 import { useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { notes } from "../api/notes.js";
 import { StaleVersionError } from "../api/errors.js";
 import type { Note } from "../api/types.js";
 
-const badgeClass = "px-2 py-0.5 rounded border font-code-sm text-xs border-secondary/30 bg-secondary/10 text-secondary shrink-0";
+const badgeClass = "text-xs text-outline shrink-0";
 const inputClass = "w-full bg-surface-container-lowest border border-white/5 px-3 py-2 rounded text-on-surface outline-none focus-visible:ring-1 focus-visible:ring-primary-fixed-dim text-sm";
 
 export function NotesPanel() {
@@ -74,23 +76,22 @@ export function NotesPanel() {
   }
 
   return (
-    <div className="card rounded-xl p-6 space-y-6">
-      <div className="flex items-center gap-2 text-primary-fixed-dim">
-        <span className="material-symbols-outlined text-base">sticky_note_2</span>
-        <h3 className="font-headline-md text-headline-md">Notes</h3>
+    <div className="border-t border-white/10 pt-4 space-y-3">
+      <div>
+        <h3 className="text-[15px] font-semibold text-on-surface">Notes</h3>
       </div>
 
-      <div className="space-y-2">
-        {listQ.isLoading && <div className="font-code-sm text-on-surface-variant/70 text-xs ">Loading notes...</div>}
+      <div className="divide-y divide-white/5">
+        {listQ.isLoading && <div className="font-code-sm text-on-surface-variant/70 text-xs ">Loading notes</div>}
         {listQ.data?.length === 0 && <div className="font-code-sm text-on-surface-variant/50 text-xs ">No notes yet</div>}
         {listQ.data?.map((n) => (
-          <div key={n.id} className="border border-white/5 rounded-lg overflow-hidden">
+          <div key={n.id} className="overflow-hidden">
             <button
-              className="w-full flex items-center justify-between gap-3 px-4 py-3 bg-surface-container-lowest hover:bg-white/5 transition-colors cursor-pointer text-left"
+              className="w-full flex items-center justify-between gap-3 px-3 h-11 rounded-lg hover:bg-white/5 transition-colors cursor-pointer text-left"
               onClick={() => (expandedId === n.id ? setExpandedId(null) : expand(n))}
             >
-              <span className="font-body-sm text-on-surface truncate">{n.title || n.body.split("\n")[0].slice(0, 80)}</span>
-              <span className={badgeClass}>{n.scope}</span>
+              <span className="text-sm text-on-surface truncate">{n.title || n.body.split("\n")[0].slice(0, 80)}</span>
+              <span className={badgeClass}>{statusLabel(n.scope)}</span>
             </button>
 
             {expandedId === n.id && (
@@ -113,13 +114,13 @@ export function NotesPanel() {
                 />
                 <div className="flex gap-2 justify-end">
                   <button
-                    className="px-3 py-1.5 bg-error/10 hover:bg-error/20 text-error border border-error/30 rounded font-code-label text-xs cursor-pointer"
+                    className={`${BTN} text-error`}
                     onClick={deleteNote}
                   >
                     Delete
                   </button>
                   <button
-                    className="px-3 py-1.5 bg-primary/10 hover:bg-primary/20 text-primary border border-primary/30 rounded font-code-label text-xs cursor-pointer disabled:opacity-50"
+                    className={BTN}
                     disabled={!draftBody.trim() || save.isPending}
                     onClick={saveDraft}
                   >
@@ -133,7 +134,7 @@ export function NotesPanel() {
       </div>
 
       <div className="space-y-2 pt-4 border-t border-white/5">
-        <p className="font-code-sm text-xs text-on-surface-variant opacity-50">New note</p>
+        <p className="text-xs text-outline">New note</p>
         {createError && (
           <div className="bg-error-container/20 border border-error p-3 rounded text-error text-xs font-code-sm">
             {createError}
@@ -144,14 +145,14 @@ export function NotesPanel() {
           className={`${inputClass} min-h-[80px] resize-y`}
           aria-label="Note text" value={newBody}
           onChange={(e) => setNewBody(e.target.value)}
-          placeholder="Note body..."
+          placeholder="Note"
         />
         <button
-          className="w-full bg-secondary/20 hover:bg-secondary/40 text-secondary border border-secondary/50 py-2 rounded font-code-label transition-colors cursor-pointer disabled:opacity-50"
+          className={BTN}
           disabled={!newBody.trim() || create.isPending}
           onClick={() => create.mutate()}
         >
-          {create.isPending ? "Saving..." : "Add note"}
+          {create.isPending ? "Saving" : "Add note"}
         </button>
       </div>
     </div>

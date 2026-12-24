@@ -152,8 +152,8 @@ export function SandboxPane({
   const gateOverridden = /^\s*GATE-OVERRIDE:/im.test(selectedTicket.body ?? "");
 
   return (
-    <div className="card rounded-xl border border-white/10 p-6 flex flex-col gap-4">
-      <h3 className="font-headline-md text-on-surface font-semibold border-b border-white/5 pb-2">Sandbox</h3>
+    <div className="border-t border-white/10 pt-4 flex flex-col gap-4">
+      <h3 className="text-[15px] font-semibold text-on-surface">Sandbox</h3>
       {(sandboxQError || sandboxError) && <div className="text-error text-sm">{sandboxQError || sandboxError}</div>}
       {promoted && (
         <div className="text-sm text-green-400" data-testid="promote-done">Promoted. The sandbox was merged into the project repository and the ticket is closed.</div>
@@ -216,8 +216,8 @@ export function SandboxPane({
           )}
         </div>
       ) : (
-        <div className="p-8 text-center text-on-surface-variant border border-white/10 rounded-lg bg-surface-container-highest/50 border-dashed">
-          {selectedTicket.status === "closed" ? "Closed. No sandbox." : "Sandbox not created yet. Run the pipeline to generate code."}
+        <div className="text-sm text-outline">
+          {selectedTicket.status === "closed" ? "Closed, no sandbox" : "No sandbox yet. Run it to get code"}
         </div>
       )}
     </div>

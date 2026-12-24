@@ -1,9 +1,5 @@
-import type { RelayConfig } from "../relay/config.js";
-
-// Max chars of rolled chat transcript folded into one CLI-lane prompt. CLI lanes
-// are one-shot with no streaming resume, so every turn re-sends the history;
-// oldest messages drop first once this ceiling is hit.
-export const CHAT_TRANSCRIPT_CAP = 24_000;
+import type { RelayAgent, RelayConfig } from "../relay/config.js";
+import { readOnlyCmd } from "../relay/wall.js";
 
 export type RosterModel = { name: string; toolCapable?: boolean };
 export type RosterEntry = { agent: string; toolCapable: boolean; models: RosterModel[] };
@@ -28,6 +24,13 @@ export function buildRoster(config: RelayConfig): RosterEntry[] {
   return roster;
 }
 
+// What a chat turn of this lane can do with files (see the CLI lane in turns.ts). "write": it runs in
+// the relay work folder, not the project's, and nothing holds it to reading.
+export function laneFiles(agent: RelayAgent): "read" | "write" | "none" {
+  if (agent.type === "http") return "none";
+  return agent.type === "sdk" || readOnlyCmd(agent.cmd) ? "read" : "write";
+}
+
 // A session model is 'agent::model'. Legacy rows ('sonnet'/'opus') have no '::'
 // and map to the sdk lane, so agent is null and the bare string is the model.
 export function parseModelRef(model: string): { agent: string | null; model: string } {
@@ -36,20 +39,39 @@ export function parseModelRef(model: string): { agent: string | null; model: str
   return { agent: model.slice(0, i), model: model.slice(i + 2) };
 }
 
-// Newest-first fill up to `cap`, dropping the oldest messages when over. The
-// newest message always survives even if it alone exceeds the cap.
-export function rollTranscript(
-  msgs: { role: string; body: string }[],
-  cap = CHAT_TRANSCRIPT_CAP,
-): string {
-  const lines = msgs.map((m) => `${m.role}: ${m.body}`);
-  const kept: string[] = [];
-  let size = 0;
-  for (let i = lines.length - 1; i >= 0; i--) {
-    const add = lines[i].length + (kept.length ? 2 : 0); // 2 = "\n\n" separator
-    if (size + add > cap && kept.length) break;
-    kept.unshift(lines[i]);
+// Max chars of chat history sent with one turn; no lane but the resumed SDK one keeps it itself.
+export const CHAT_HISTORY_CAP = 60_000;
+const LONG = 12_000;
+const HEAD = 8_000;
+const TAIL = 3_500;
+
+export type HistoryMessage = { role: string; body: string };
+
+const shorten = (body: string) => body.length <= LONG ? body
+  : `${body.slice(0, HEAD)}\n[... ${body.length - HEAD - TAIL} characters left out ...]\n${body.slice(-TAIL)}`;
+
+// Newest first up to the cap. The newest message is complete and the first user message always stays.
+export function history(msgs: HistoryMessage[], cap = CHAT_HISTORY_CAP): { messages: HistoryMessage[]; omitted: number } {
+  const all = msgs.filter((m) => m.body);
+  const cut = all.map((m, i) => ({ role: m.role, body: i === all.length - 1 ? m.body : shorten(m.body) }));
+  const first = cut.findIndex((m) => m.role === "user");
+  let size = first >= 0 && first < cut.length - 1 ? cut[first].body.length : 0;
+  let from = cut.length;
+  while (from > 0) {
+    const i = from - 1;
+    const add = i === first && i < cut.length - 1 ? 0 : cut[i].body.length;
+    if (size + add > cap && from < cut.length) break;
     size += add;
+    from = i;
   }
-  return kept.join("\n\n");
+  const messages = cut.slice(from);
+  if (first >= 0 && first < from) messages.unshift(cut[first]);
+  return { messages, omitted: cut.length - messages.length };
+}
+
+// The one-text form, for the lanes that take no message list. The gap comes after the kept first message.
+export function historyText(h: { messages: HistoryMessage[]; omitted: number }): string {
+  const lines = h.messages.map((m) => `${m.role}: ${m.body}`);
+  if (h.omitted) lines.splice(1, 0, `[${h.omitted} older messages left out]`);
+  return lines.join("\n\n");
 }

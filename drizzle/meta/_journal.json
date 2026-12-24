@@ -246,6 +246,13 @@
       "when": 1798093780778,
       "tag": "0034_old_space_index",
       "breakpoints": true
+    },
+    {
+      "idx": 35,
+      "version": "7",
+      "when": 1798099334905,
+      "tag": "0035_chat_meta",
+      "breakpoints": true
     }
   ]
 }

@@ -40,7 +40,7 @@ export function ShortcutsPopup() {
         <div className="flex justify-between items-center mb-6">
           <div className="flex items-center gap-2">
             <span className="material-symbols-outlined text-primary-fixed-dim">keyboard</span>
-            <h2 className="font-headline-md font-semibold text-on-surface">Keyboard Shortcuts</h2>
+            <h2 className="text-[15px] font-semibold text-on-surface text-on-surface">Keyboard shortcuts</h2>
           </div>
           <button 
             className="p-2 text-on-surface-variant hover:text-on-surface hover:bg-white/5 rounded-full transition-colors cursor-pointer"
@@ -62,7 +62,7 @@ export function ShortcutsPopup() {
         </div>
         
         <div className="mt-8 text-center">
-          <p className="text-xs text-on-surface-variant/50">More shortcuts coming soon...</p>
+          <p className="text-xs text-on-surface-variant/50"></p>
         </div>
       </div>
     </div>

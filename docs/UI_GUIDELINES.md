@@ -12,13 +12,17 @@ React 19, TanStack Router, TanStack Query, Tailwind 4 with the theme in `app/src
 
 ## Colours and type
 
-Use theme tokens, never hex, never Tailwind palette colours (`gray-500`, `blue-400`). The palette is Material dark: `bg-background`, `bg-surface`, `bg-surface-container`, `bg-surface-container-lowest/low/high/highest`, text `text-on-surface`, muted `text-on-surface-variant`, accent `text-primary` / `bg-primary-fixed-dim text-on-primary-fixed`, purple accent `text-secondary`, errors `text-error`. Borders are `border-white/5` at rest and `border-white/20` on hover; the selected row is `bg-primary-fixed-dim/10 border-primary-fixed-dim text-primary`.
+Character: calm, exact, dependable, like a railway signal box. Theme tokens only, never hex or Tailwind palette colours (`green-*`, `red-*` and `amber-*` are redefined in `index.css`). One accent, signal amber (`primary-fixed-dim`): the main action, or "your turn". Green means passed, red means failed. Nothing else has a colour. No glow, gradients, glass or wide letter spacing.
 
-Type scale: `font-headline-md` for a screen title, `font-code-label text-code-label uppercase tracking-widest` for group headings and labels, `font-code-sm` for ids, hashes and timestamps, `text-sm` body inside panes. Status pills are `text-[11px] font-code-label uppercase` and use the green/red pair already in `RunHistoryPane` (`bg-green-500/20 text-green-400`, `bg-red-500/20 text-red-400`); that pair is the one sanctioned non-token colour.
+Text: primary `text-on-surface`, secondary `text-on-surface-variant`, muted `text-outline`; headings are never amber. Page title 20 px 600, section title 15 px 600, text 14 px, meta 12 px. Mono only for ids, paths, numbers in tables and code.
+
+One main button per view (`BTN_MAIN` in `app/src/lib/ui.ts`); every other button is `BTN`, text buttons only for Cancel-like actions; fields are `FIELD`. 4 px grid, rows of one list share one height, cards 12 px radius, controls 8 px, never a box in a box in a box. Selected means a raised surface (`bg-surface-container-highest`), not a coloured bar or tint. Hover changes background or text in 150 ms; nothing moves or pulses except a running state.
+
+The four stops Plan, Work, Review, Promote are `StageTrack`: small in ticket rows, large on the board, a ticket and a run. Nowhere else.
 
 ## Layout
 
-Screens are full-height flex shells (`h-full flex`) with panes that scroll themselves (`overflow-y-auto`); the body never scrolls. A left list pane is `w-80 border-r border-white/10`. Content does not get a `max-w-*` cap unless it is prose. Every screen has a one-line purpose caption under its title in `text-xs text-on-surface-variant/70`. Groups inside a pane are `space-y-6`; rows inside a group `space-y-2`; row padding `p-3 rounded border`.
+Screens are full-height flex shells (`h-full flex`) with panes that scroll themselves (`overflow-y-auto`); the body never scrolls. A left list pane is `w-80 border-r border-white/10`. Content does not get a `max-w-*` cap unless it is prose. Sections are separated by space and a hairline, not by cards. Groups inside a pane are `space-y-6`; rows inside a group `space-y-2`; rows 36 or 44 px with `rounded-lg`.
 
 ## Interaction
 
@@ -28,7 +32,7 @@ Collapsible sections default closed, toggle with a `material-symbols-outlined` `
 
 ## Copy
 
-Labels are plain English nouns: "Work orders", "Runs", "Closed". No emojis, no exclamation marks, no "Oops". Empty states say what is absent in one italic line: `None`, `No runs yet`. Status names shown to a user are the raw status (`in_progress` renders as `IN_PROGRESS` through the uppercase utility); do not invent display names.
+Sentence case, plain short words about VibeOps. No emojis, exclamation marks, all capitals, marketing words, or full stop after a label or a single short line. A status is shown through `statusLabel` (`in_progress` reads "In progress"). Priority "normal" is not shown. Never promise what the code does not do.
 
 ## Tests
 
@@ -40,4 +44,4 @@ No new screens or routes for a feature that fits an existing pane. No new shared
 
 ## Aesthetics
 
-For visual direction beyond these mechanics (hierarchy, spacing rhythm, typography choices, avoiding templated defaults) follow the `frontend-design` skill shipped in `vibeops-pack/plugins/vibeops/skills/frontend-design/SKILL.md`; install it from Settings > Plugins so every lane gets it.
+The rules above are the visual direction. Do not add a second one.

@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { buildRoster, parseModelRef, rollTranscript, CHAT_TRANSCRIPT_CAP } from "../src/chat/roster.js";
+import { buildRoster, parseModelRef, history, historyText, CHAT_HISTORY_CAP } from "../src/chat/roster.js";
 import type { RelayConfig } from "../src/relay/config.js";
 
 const config: RelayConfig = {
@@ -27,18 +27,19 @@ describe("chat roster", () => {
     expect(parseModelRef("opus")).toEqual({ agent: null, model: "opus" });
   });
 
-  it("rollTranscript truncates oldest-first at the named cap, keeping the newest", () => {
+  it("history drops the oldest at the cap, keeping the first request and the newest", () => {
     const big = "x".repeat(10_000);
     const msgs = [
       { role: "user", body: `OLDEST ${big}` },
       { role: "assistant", body: `MIDDLE ${big}` },
       { role: "user", body: `NEWEST ${big}` },
     ];
-    const out = rollTranscript(msgs); // 3 * ~10k > 24k cap -> oldest dropped
+    const out = historyText(history([{ role: "user", body: "FIRST" }, ...msgs.slice(1)], 15_000)); // only the newest fits beside the first
+    expect(out).toContain("FIRST");
     expect(out).toContain("NEWEST");
-    expect(out).toContain("MIDDLE");
-    expect(out).not.toContain("OLDEST");
-    expect(out.length).toBeLessThanOrEqual(CHAT_TRANSCRIPT_CAP);
+    expect(out).toContain("[1 older messages left out]");
+    expect(out).not.toContain("MIDDLE");
+    expect(out.length).toBeLessThanOrEqual(CHAT_HISTORY_CAP);
   });
 });
 

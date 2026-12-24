@@ -27,7 +27,7 @@ export function AccountsCard() {
   return (
     <div className="card rounded-xl border border-white/10 p-6 flex flex-col gap-4">
       <div>
-        <h3 className="font-headline-md text-on-surface font-semibold flex items-center gap-2">
+        <h3 className="text-[15px] font-semibold text-on-surface flex items-center gap-2">
           <span className="material-symbols-outlined text-primary text-xl">group</span>
           Accounts
         </h3>
@@ -78,7 +78,7 @@ function LaneAccounts({ lane, runsActive }: { lane: AccountLane; runsActive: boo
   const labelOf = (id: string) => lane.accounts.find((a) => a.id === id)?.label ?? id;
   return (
     <div className="space-y-2">
-      <h4 className="font-code-label text-code-label text-on-surface-variant">
+      <h4 className="text-xs font-semibold text-on-surface-variant">
         {lane.agent} ({lane.kind}) · {lane.accounts.length}
       </h4>
       {lane.accounts.length === 0 && <div className="text-sm text-on-surface-variant ">None</div>}
@@ -137,9 +137,9 @@ function AccountRow({ lane, account: a, index, runsActive, onUp, onDown }: {
     <div className={`p-3 rounded border border-white/5 space-y-1 ${a.disabled ? "opacity-60" : ""}`}>
       <div className="flex items-center gap-2 flex-wrap">
         <span className="text-sm font-semibold text-on-surface">{a.label || a.id}</span>
-        <span className="text-xs font-code-label text-primary">{index === 0 ? "Primary" : `Backup ${index}`}</span>
-        <span className={`text-xs font-code-label px-1.5 rounded ${pill}`}>{login}</span>
-        {a.disabled && <span className="text-xs font-code-label text-on-surface-variant">disabled</span>}
+        <span className="text-xs  text-primary">{index === 0 ? "Primary" : `Backup ${index}`}</span>
+        <span className={`text-xs  px-1.5 rounded ${pill}`}>{login}</span>
+        {a.disabled && <span className="text-xs  text-on-surface-variant">disabled</span>}
         <div className="ml-auto flex gap-1">
           <button type="button" aria-label={`Move ${a.label} up`} onClick={onUp} disabled={!onUp || runsActive} title={lock} className={btn}>
             <span className="material-symbols-outlined text-base">arrow_upward</span>

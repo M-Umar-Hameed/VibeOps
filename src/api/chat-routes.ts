@@ -2,18 +2,25 @@ import type { Hono } from "hono";
 import type { Actor } from "../db/schema.js";
 import { requireAdmin } from "./auth.js";
 import * as store from "../chat/store.js";
-import { isRunning, runTurn, getChatOutput, stopTurn } from "../chat/turns.js";
+import { isRunning, isWriting, runTurn, getChatOutput, stopTurn, liveTurn, chatIdle } from "../chat/turns.js";
+import { randomUUID } from "node:crypto";
+import { answerProposal } from "../chat/proposals.js";
+import { linkedUploads, removeUnlinkedUploads } from "../chat/attachments.js";
+import { clientError } from "../services/errors.js";
 import { loadRelayConfig } from "../relay/config.js";
-import { buildRoster } from "../chat/roster.js";
+import { buildRoster, laneFiles } from "../chat/roster.js";
 import { fetchCatalog } from "../chat/catalog.js";
 import { getSetting } from "../services/settings.js";
-import { deleteChatDoc } from "../services/knowledge.js";
+import { deleteChatDoc, deleteSessionDocs, moveChatDoc } from "../services/knowledge.js";
 
 type AppEnv = { Variables: { actor: Actor } };
 
 const TITLE_MAX = 1000;
 const MESSAGE_MAX = 200_000;
 const TITLE_TOO_LONG = `title must be at most ${TITLE_MAX} characters`;
+
+const int = (v: string | undefined, fallback: number, max: number) => Math.min(max, Math.max(1, Math.floor(Number(v)) || fallback));
+const chatRef = (projectId: string | null, id: string) => (projectId ? `${projectId}:${id}` : id);
 
 export function registerChatRoutes(app: Hono<AppEnv>): void {
   app.get("/chat/models", requireAdmin, async (c) => {
@@ -40,7 +47,7 @@ export function registerChatRoutes(app: Hono<AppEnv>): void {
             })
           : catalog.map((m) => ({ name: m.id, toolCapable: m.tools }));
       }
-      return c.json(roster);
+      return c.json(roster.map((r) => ({ ...r, files: laneFiles(config.agents[r.agent]) })));
     } catch (e) {
       return c.json({ error: (e as Error).message }, 500);
     }
@@ -59,13 +66,24 @@ export function registerChatRoutes(app: Hono<AppEnv>): void {
   });
 
   app.get("/chat/sessions", requireAdmin, async (c) => {
-    return c.json(await store.listSessions());
+    const limit = int(c.req.query("limit"), 50, 200);
+    const raw = c.req.query("before");
+    const before = raw ? new Date(raw) : undefined;
+    if (before && Number.isNaN(before.getTime())) return c.json({ error: "before must be a date" }, 400);
+    const projectId = c.req.query("projectId") || undefined;
+    if (projectId && !store.UUID_RE.test(projectId)) return c.json({ error: "projectId must be a project id" }, 400);
+    const rows = await store.listSessions({ q: c.req.query("q"), limit: limit + 1, before, projectId });
+    const sessions = rows.slice(0, limit).map((s) => ({ ...s, running: isRunning(s.id) }));
+    return c.json({ sessions, more: rows.length > limit });
   });
 
   app.get("/chat/sessions/:id", requireAdmin, async (c) => {
     const s = await store.getSession(c.req.param("id"));
     if (!s) return c.json({ error: "session not found" }, 404);
-    return c.json({ session: s, messages: await store.getMessages(s.id) });
+    const before = c.req.query("before");
+    if (before && !store.UUID_RE.test(before)) return c.json({ error: "before must be a message id" }, 400);
+    const page = await store.getMessagePage(s.id, int(c.req.query("limit"), 100, 500), before);
+    return c.json({ session: s, ...page, running: isRunning(s.id), turn: liveTurn(s.id) });
   });
 
   app.post("/chat/sessions/:id/messages", requireAdmin, async (c) => {
@@ -79,12 +97,33 @@ export function registerChatRoutes(app: Hono<AppEnv>): void {
     }
     if (body.body.length > MESSAGE_MAX) return c.json({ error: `message must be at most ${MESSAGE_MAX} characters` }, 400);
     const model = typeof body.model === "string" && body.model ? body.model : undefined;
+    let replaceFrom: string | undefined;
+    if (body.replaceFrom !== undefined && body.replaceFrom !== null) {
+      const from = typeof body.replaceFrom === "string" ? await store.getMessage(body.replaceFrom) : undefined;
+      if (!from || from.sessionId !== id || from.role !== "user") return c.json({ error: "replaceFrom must be a user message of this session" }, 400);
+      replaceFrom = from.id;
+    }
     if (isRunning(id)) {
       return c.json({ error: "a turn is already running for this session" }, 409);
     }
-    // Fire-and-forget; polled via /output
-    runTurn(c.get("actor"), id, body.body, model).catch(() => {});
-    return c.json({ ok: true }, 202);
+    const turn = randomUUID();
+    // Answered once the question is stored, so a reload shows it; the turn itself is polled via /output.
+    await new Promise<void>((ready) => {
+      runTurn(c.get("actor"), id, body.body, model, { turn, replaceFrom, ready }).catch(() => {}).finally(ready);
+    });
+    return c.json({ turn }, 202);
+  });
+
+  app.post("/chat/messages/:id/proposals/:index", requireAdmin, async (c) => {
+    const body = await c.req.json().catch(() => ({}));
+    if (typeof body.accept !== "boolean") return c.json({ error: "accept must be true or false" }, 400);
+    try {
+      return c.json(await answerProposal(c.get("actor"), c.req.param("id"), Number(c.req.param("index")), body.accept, isWriting));
+    } catch (e) {
+      const known = clientError(e);
+      if (!known) throw e;
+      return c.json({ error: known.message }, known.status);
+    }
   });
 
   app.post("/chat/sessions/:id/stop", requireAdmin, async (c) => {
@@ -96,40 +135,55 @@ export function registerChatRoutes(app: Hono<AppEnv>): void {
   });
 
   app.get("/chat/sessions/:id/output", requireAdmin, async (c) => {
-    const after = Number(c.req.query("after")) || 0;
-    return c.json(getChatOutput(c.req.param("id"), after));
+    return c.json(await getChatOutput(c.req.param("id"), {
+      turn: c.req.query("turn"),
+      after: Number(c.req.query("after")) || 0,
+      wait: Math.min(25, Math.max(0, Number(c.req.query("wait")) || 0)),
+    }));
   });
 
   app.delete("/chat/sessions/:id", requireAdmin, async (c) => {
     const id = c.req.param("id");
-    const session = await store.getSession(id);
-    if (!session) {
+    if (!(await store.getSession(id))) {
       return c.json({ error: "session not found" }, 404);
     }
     // Chat is one-turn-at-a-time; never delete out from under a running agent.
     if (isRunning(id)) {
       return c.json({ error: "a turn is already running for this session" }, 409);
     }
-    // Ref mirrors src/chat/turns.ts: "<projectId>:<id>" project-scoped, bare "<id>" global.
+    await chatIdle(id);
+    const session = (await store.getSession(id))!;
+    const uploads = linkedUploads((await store.getMessages(id)).map((m) => m.body));
     // Chunks first, then rows: a mid-failure leaves chunks already gone (deleteChatDoc is
     // idempotent), never an orphaned transcript still searchable after the session is gone.
-    const ref = session.projectId ? `${session.projectId}:${id}` : id;
-    await deleteChatDoc(ref);
+    await deleteChatDoc(chatRef(session.projectId, id));
+    await deleteSessionDocs(await store.sdkSessionIds(id));
     await store.deleteSession(id);
+    await removeUnlinkedUploads(uploads);
     return c.json({ ok: true });
   });
 
   app.patch("/chat/sessions/:id", requireAdmin, async (c) => {
     const id = c.req.param("id");
-    if (!(await store.getSession(id))) {
+    const session = await store.getSession(id);
+    if (!session) {
       return c.json({ error: "session not found" }, 404);
     }
     const body = await c.req.json().catch(() => ({}));
-    const title = typeof body.title === "string" ? body.title.trim() : "";
-    if (!title) {
+    const title = typeof body.title === "string" ? body.title.trim() : undefined;
+    const model = typeof body.model === "string" && body.model ? body.model : undefined;
+    const projectId: string | null | undefined = body.projectId === null || typeof body.projectId === "string" ? body.projectId : undefined;
+    if (title === "" || (title === undefined && model === undefined && projectId === undefined)) {
       return c.json({ error: "title required" }, 400);
     }
-    if (title.length > TITLE_MAX) return c.json({ error: TITLE_TOO_LONG }, 400);
-    return c.json(await store.renameSession(id, title));
+    if (title && title.length > TITLE_MAX) return c.json({ error: TITLE_TOO_LONG }, 400);
+    if (projectId && !(await store.projectExists(projectId))) return c.json({ error: "project not found" }, 400);
+    const moved = projectId !== undefined && projectId !== session.projectId;
+    if (moved) {
+      if (isRunning(id)) return c.json({ error: "a turn is already running for this session" }, 409);
+      await chatIdle(id);
+      await moveChatDoc(chatRef(session.projectId, id), chatRef(projectId, id));
+    }
+    return c.json(await store.updateSessionRuntime(id, { title, model, projectId }));
   });
 }

@@ -2,7 +2,7 @@ import { expect, test, vi } from "vitest";
 import { randomUUID } from "node:crypto";
 import { and, DrizzleQueryError, eq } from "drizzle-orm";
 import * as store from "../src/chat/store.js";
-import { setChatAgent, runTurn } from "../src/chat/turns.js";
+import { setChatAgent, runTurn, chatIdle } from "../src/chat/turns.js";
 import { searchKnowledge } from "../src/services/knowledge.js";
 import { createActor } from "../src/services/actors.js";
 import { FakeEmbedder } from "../src/knowledge/embedder.js";
@@ -31,6 +31,7 @@ test("completed turn ingests transcript; second turn re-ingests without duplicat
   });
 
   await runTurn(actor, sess.id, `user asks ${marker}`);
+  await chatIdle(sess.id);
 
   // Root cause of the under-load flake: the fake embedder hashes chunk text, so a
   // bare `marker` query embeds to a vector at RANDOM cosine distance from the stored
@@ -49,6 +50,7 @@ test("completed turn ingests transcript; second turn re-ingests without duplicat
   expect(c1).toBeGreaterThan(0);
 
   await runTurn(actor, sess.id, `second ${marker}`);
+  await chatIdle(sess.id);
   const c2 = await chunkCount(sess.id);
   // 4 messages now vs 2 before; a short transcript stays 1 chunk. Assert the ref
   // was REPLACED (single logical doc), not appended: no orphan chunks from turn 1.
@@ -66,6 +68,7 @@ test("a failed transcript write logs the database's reason, not the chat", async
   const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
   try {
     await runTurn(actor, sess.id, "private question");
+    await chatIdle(sess.id);
     expect(warn.mock.calls).toContainEqual([`chat transcript ingest failed for ${sess.id}: expected 1024 dimensions, not 3`]);
   } finally {
     embed.mockRestore();
@@ -78,6 +81,7 @@ test("an answer with a zero byte is saved", async () => {
   const sess = await store.createSession("zero byte test");
   setChatAgent(async () => ({ ok: true, text: "tool output a\0b", sessionId: "sdk-1" }));
   await runTurn(actor, sess.id, "question");
+  await chatIdle(sess.id);
   expect((await store.getMessages(sess.id)).map((m) => m.body)).toEqual(["question", "tool output a b"]);
 });
 
@@ -88,6 +92,7 @@ test("an answer in UTF-16 is saved as text, and its key is masked in the index",
   // What a Windows tool such as wsl.exe prints, read as UTF-8.
   setChatAgent(async () => ({ ok: true, text: Buffer.from(`key ${key} end`, "utf16le").toString(), sessionId: "sdk-1" }));
   await runTurn(actor, sess.id, "question");
+  await chatIdle(sess.id);
   expect((await store.getMessages(sess.id))[1].body.trim()).toBe(`key ${key} end`);
   const [row] = await db.select({ content: embeddings.content }).from(embeddings)
     .where(and(eq(embeddings.sourceKind, "chat"), eq(embeddings.sourceRef, sess.id)));
@@ -106,5 +111,8 @@ test("a turn that fails in the database shows the reason, not the query", async 
   const sess = await store.createSession("failed query test");
   setChatAgent(async () => { throw new DrizzleQueryError("select $1", ["private text"], new Error("disk full")); });
   await runTurn(actor, sess.id, "question");
-  expect((await store.getMessages(sess.id)).map((m) => m.body)).toEqual(["question", "[chat: turn failed: disk full]"]);
+  await chatIdle(sess.id);
+  const msgs = await store.getMessages(sess.id);
+  expect(msgs.map((m) => m.body)).toEqual(["question", ""]);
+  expect(msgs[1].meta).toMatchObject({ status: "failed", error: "turn failed: disk full" });
 });

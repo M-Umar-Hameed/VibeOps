@@ -1,3 +1,5 @@
+import { FIELD } from "../../lib/ui.js";
+import { statusLabel } from "../../lib/status.js";
 import { useState, memo, type ReactNode } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { api } from "../../lib/api.js";
@@ -18,7 +20,11 @@ type TicketListPaneProps = {
   onTicketCreated: (t: Ticket) => void;
   ticketsError: string;
   closedTickets?: Ticket[];
+  quietComposer?: boolean;
 };
+
+const rowClass = (selected: boolean) =>
+  `px-3 py-2 min-h-11 flex flex-col justify-center rounded-lg cursor-pointer transition-colors duration-150 ${selected ? "bg-surface-container-highest text-on-surface" : "text-on-surface-variant hover:bg-white/5 hover:text-on-surface"}`;
 
 function PagedTickets({ list, resetKey = "", selectedId, render }: { list: Ticket[]; resetKey?: string; selectedId: string | null; render: (t: Ticket) => ReactNode }) {
   const { rows, pager } = usePaged(list, resetKey, selectedId);
@@ -38,6 +44,7 @@ export const TicketListPane = memo(function TicketListPane({
   onTicketCreated,
   ticketsError,
   closedTickets = [],
+  quietComposer,
 }: TicketListPaneProps) {
   const queryClient = useQueryClient();
   const [cleaningSandboxes, setCleaningSandboxes] = useState(false);
@@ -69,12 +76,11 @@ export const TicketListPane = memo(function TicketListPane({
   };
 
   return (
-    <div className="w-80 border-r border-white/10 bg-surface-container/30 overflow-y-auto flex flex-col">
+    <div className="w-64 xl:w-80 shrink-0 border-r border-white/10 overflow-y-auto flex flex-col">
       <div className="p-4 border-b border-white/5 space-y-3">
         <div className="flex items-start justify-between gap-2">
           <div>
-            <h2 className="font-headline-md text-on-surface font-semibold">Forge tickets</h2>
-            <p className="text-xs text-on-surface-variant/70 mt-1">Plan, run, and promote agent work per ticket.</p>
+            <h2 className="text-[20px] leading-7 font-semibold text-on-surface">Forge</h2>
           </div>
           <button
             type="button"
@@ -91,9 +97,10 @@ export const TicketListPane = memo(function TicketListPane({
         </div>
         {cleanupNote && <p className="text-xs font-code-sm text-on-surface-variant/70">{cleanupNote}</p>}
         {!activeProjectId && (
-          <p className="text-xs text-on-surface-variant/70">Select a project to create a ticket.</p>
+          <p className="text-xs text-on-surface-variant/70">Select a project to create a ticket</p>
         )}
         <WorkOrderComposer
+          quiet={quietComposer}
           submitDisabled={!activeProjectId}
           createTicket={({ title, body }) =>
             api.post("/tickets", { projectId: activeProjectId, title, body }) as Promise<Ticket>}
@@ -121,9 +128,9 @@ export const TicketListPane = memo(function TicketListPane({
       {ticketsError && <div className="text-error text-xs p-4">{ticketsError}</div>}
       <div className="flex-1 p-4 space-y-6">
         {Object.entries(groups).map(([status, list]) => (
-          <div key={status} className="space-y-2">
-            <h3 className="font-code-label text-code-label text-on-surface-variant ">{status}</h3>
-            <div className="space-y-2">
+          <div key={status} className="space-y-1">
+            <h3 className="text-xs font-semibold text-outline tabular-nums">{statusLabel(status)} ({list.length})</h3>
+            <div className="space-y-0.5">
               <PagedTickets list={list} selectedId={selectedTicketId} render={t => (
                 <div
                   key={t.id}
@@ -131,16 +138,16 @@ export const TicketListPane = memo(function TicketListPane({
                   role="button"
                   tabIndex={0}
                   onKeyDown={(e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); onSelectTicket(t); } }}
-                  className={`p-3 rounded border transition-colors cursor-pointer ${selectedTicketId === t.id ? 'bg-primary-fixed-dim/10 border-primary-fixed-dim text-primary' : 'bg-surface-container-lowest border-white/5 text-on-surface hover:border-white/20'}`}
+                  className={rowClass(selectedTicketId === t.id)}
                 >
-                  <div className="text-sm font-medium truncate">{t.title}</div>
+                  <div className="text-sm truncate" title={t.title}>{t.title}</div>
                   {t.activeRun && (
-                    <div className="mt-2 text-xs font-code-label bg-secondary/20 text-secondary px-2 py-1 rounded inline-block max-w-full truncate align-bottom ">
+                    <div className="text-xs text-outline truncate">
                       {`${t.activeRun.stage} running${t.activeRun.agent ? ` - ${t.activeRun.agent}` : ""}`}
                     </div>
                   )}
                   {status === "review" && t.sandbox?.lastVerdict === "pass" && (
-                    <div className="mt-2 text-xs font-code-label bg-green-500/20 text-green-400 px-2 py-1 rounded inline-block">PASS - awaiting promote</div>
+                    <div className="text-xs text-green-400 truncate">Review passed, waiting to be promoted</div>
                   )}
                 </div>
               )} />
@@ -154,7 +161,7 @@ export const TicketListPane = memo(function TicketListPane({
             onClick={() => setClosedExpanded(v => !v)}
             className="flex items-center gap-1 w-full"
           >
-            <h3 className="font-code-label text-code-label text-on-surface-variant ">CLOSED ({closedTickets.length})</h3>
+            <h3 className="text-xs font-semibold text-outline tabular-nums">Closed ({closedTickets.length})</h3>
             <span className="material-symbols-outlined text-base text-on-surface-variant">{closedExpanded ? "expand_less" : "expand_more"}</span>
           </button>
           {closedExpanded && (
@@ -164,7 +171,7 @@ export const TicketListPane = memo(function TicketListPane({
                 placeholder="Filter by title"
                 value={closedFilter}
                 onChange={(e) => setClosedFilter(e.target.value)}
-                className="w-full bg-surface-container-lowest border border-white/10 rounded px-2 py-1 text-sm text-on-surface outline-none focus-visible:ring-1 focus-visible:ring-primary-fixed-dim focus:border-primary-fixed-dim"
+                className={`${FIELD} w-full`}
               />
               <PagedTickets list={closedTickets.filter(t => t.title.toLowerCase().includes(closedFilter.toLowerCase()))} resetKey={closedFilter} selectedId={selectedTicketId} render={t => (
                 <div
@@ -173,9 +180,9 @@ export const TicketListPane = memo(function TicketListPane({
                   role="button"
                   tabIndex={0}
                   onKeyDown={(e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); onSelectTicket(t); } }}
-                  className={`p-3 rounded border transition-colors cursor-pointer ${selectedTicketId === t.id ? 'bg-primary-fixed-dim/10 border-primary-fixed-dim text-primary' : 'bg-surface-container-lowest border-white/5 text-on-surface hover:border-white/20'}`}
+                  className={rowClass(selectedTicketId === t.id)}
                 >
-                  <div className="text-sm font-medium truncate">{t.title}</div>
+                  <div className="text-sm truncate" title={t.title}>{t.title}</div>
                 </div>
               )} />
               {closedTickets.filter(t => t.title.toLowerCase().includes(closedFilter.toLowerCase())).length === 0 && (

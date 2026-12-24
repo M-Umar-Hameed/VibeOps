@@ -9,6 +9,7 @@ import { checkForUpdate } from "../lib/updater";
 import { startEventStream } from "../lib/events";
 import { ConnectionBanner } from "../components/layout/ConnectionBanner";
 import { ActiveJobs } from "../components/JobProgress";
+import { ChatQueue } from "../components/chat/ChatQueue";
 
 export function Root() {
   const [showWizard, setShowWizard] = useState(false);
@@ -26,11 +27,12 @@ export function Root() {
       {showWizard && <Wizard onComplete={() => setShowWizard(false)} />}
       <Sidebar />
 
-      <main className="md:ml-[280px] flex-1 flex flex-col h-screen overflow-hidden w-full transition-colors duration-300">
+      <main className="ml-[240px] flex-1 flex flex-col h-screen overflow-hidden w-full transition-colors duration-300">
         <TopBar />
         <ConnectionBanner />
         <div className="relative flex-1 overflow-y-auto p-4 md:p-margin-desktop space-y-4 md:space-y-gutter terminal-scroll">
           <Outlet />
+          <ChatQueue />
         </div>
       </main>
       <ShortcutsPopup />

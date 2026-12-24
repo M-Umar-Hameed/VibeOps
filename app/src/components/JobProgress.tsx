@@ -1,3 +1,4 @@
+import { BTN } from "../lib/ui.js";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { api } from "../lib/api.js";
 
@@ -49,7 +50,7 @@ export function JobProgress({ job, formatResult }: { job: Job; formatResult?: (r
 
   return (
     <div className="space-y-1.5 p-2 rounded bg-surface-container border border-white/5 text-left">
-      <div className="flex items-center justify-between gap-2 font-code-label text-xs text-on-surface-variant">
+      <div className="flex items-center justify-between gap-2  text-xs text-on-surface-variant">
         <span>{job.label}</span>
         {job.phase && <span>{job.phase}</span>}
       </div>
@@ -81,7 +82,7 @@ export function JobProgress({ job, formatResult }: { job: Job; formatResult?: (r
               await api.post(`/jobs/${job.id}/cancel`);
               qc.invalidateQueries({ queryKey: ["jobs"] });
             }}
-            className="text-xs px-2 py-0.5 rounded border border-white/10 hover:border-white/20 text-on-surface-variant hover:text-error transition-colors disabled:opacity-50"
+            className={`${BTN} text-error`}
           >
             Cancel
           </button>
@@ -92,7 +93,7 @@ export function JobProgress({ job, formatResult }: { job: Job; formatResult?: (r
         <div className="text-error text-xs font-code-sm">{job.error}</div>
       )}
       {job.state === "cancelled" && (
-        <div className="font-code-label text-xs text-on-surface-variant">
+        <div className=" text-xs text-on-surface-variant">
           CANCELLED
         </div>
       )}

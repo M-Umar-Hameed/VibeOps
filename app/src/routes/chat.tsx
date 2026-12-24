@@ -1,590 +1,386 @@
-import { useState, useEffect, useLayoutEffect, useRef } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { useRouter } from "@tanstack/react-router";
 import { api } from "../lib/api.js";
-import { Markdown } from "../components/Markdown.js";
-import { ContextMenu, type MenuItemSpec } from "../components/ContextMenu.js";
-import { useImageAttachments } from "../components/useImageAttachments.js";
 import { useProject } from "../context/project.js";
-import { getKnownModelsForAgent } from "../lib/knownModels.js";
+import { go, Markdown } from "../components/Markdown.js";
+import {
+  MODEL_KEY, TICKET_DRAFT_KEY, MESSAGE_MAX, modelOptions, resolveModel,
+  type ChatMessage, type ChatSession, type Proposal, type RosterEntry, type SessionDetail,
+} from "../api/chat.js";
+import { ChatList } from "../components/chat/ChatList.js";
+import { ChatHeader, type ChatActions } from "../components/chat/ChatHeader.js";
+import { AgentMessage, UserMessage, splitImages, stepsOf } from "../components/chat/Message.js";
+import { Steps } from "../components/chat/Steps.js";
+import { Composer } from "../components/chat/Composer.js";
+import { NewChat } from "../components/chat/NewChat.js";
+import { button, Card, done, ProposalCard } from "../components/chat/ProposalCard.js";
+import { dropDraft, getDraft, nextKey, patchDraft, postMessage, useDraft, useTurn, type Outgoing } from "../components/chat/useTurn.js";
 
-type ChatSession = {
-  id: string;
-  title: string;
-  model: string;
-  projectId?: string | null;
-  createdAt: string;
-};
+// The open chat is the address (/chat?s=<id>), so reload, Back and links work.
+function useOpenChat() {
+  const router = useRouter({ warn: false });
+  const subscribe = useCallback((changed: () => void) => {
+    const off = router?.history.subscribe(changed);
+    window.addEventListener("popstate", changed);
+    return () => { off?.(); window.removeEventListener("popstate", changed); };
+  }, [router]);
+  return useSyncExternalStore(subscribe, () =>
+    new URLSearchParams(router ? router.history.location.search : window.location.search).get("s"));
+}
 
-type ChatMessage = {
-  id: string;
-  role: string;
-  body: string;
-  toolCalls?: { name: string; input: unknown; summary: string; grantOrigin?: string }[];
-  createdAt: string;
-};
+const openChat = (id: string | null) => go(id ? `/chat?s=${encodeURIComponent(id)}` : "/chat");
 
-type SessionDetail = {
-  session: ChatSession;
-  messages: ChatMessage[];
-};
-
-type RosterModel = { name: string; toolCapable?: boolean };
-type RosterEntry = { agent: string; toolCapable: boolean; models: RosterModel[] };
+type Decision = "once" | "always" | "deny";
+const DECIDED: Record<Decision, string> = { once: "Allowed once on", always: "Always allowed on", deny: "Denied on" };
 
 export function ChatScreen() {
   const queryClient = useQueryClient();
   const { activeProjectId, projects } = useProject();
-  const [selectedSessionId, setSelectedSessionId] = useState<string | null>(null);
-  const [input, setInput] = useState("");
-  const [model, setModel] = useState<string>("sonnet");
-  const [isSending, setIsSending] = useState(false);
-  const [liveChunks, setLiveChunks] = useState<string[]>([]);
-  const liveOutput = liveChunks.join("");
-  // True when the SERVER says a turn is running for this session. isSending
-  // alone dies on remount (app restart, session switch), leaving a running
-  // turn with no indicator - the original "is chat even working?" bug.
-  const [serverRunning, setServerRunning] = useState(false);
-  const [error, setError] = useState("");
-  const [stopping, setStopping] = useState(false);
-  const [sessionMenu, setSessionMenu] = useState<{ items: MenuItemSpec[]; x: number; y: number; label: string } | null>(null);
-  const [renamingId, setRenamingId] = useState<string | null>(null);
-  const [renameValue, setRenameValue] = useState("");
-  const [decidedOrigins, setDecidedOrigins] = useState<Map<string, "once" | "always" | "deny">>(new Map());
-  const [grantingOrigin, setGrantingOrigin] = useState<string | null>(null);
-  const nextOffsetRef = useRef(0);
-  // A Stop that failed because the server was unreachable; the next poll that
-  // reaches the server proves it back, so that error is cleared then.
-  const stopErrorRef = useRef("");
-  const { attachments, attachError, fileInputRef, uploadFiles, removeAttachment, clear, markdown: attachmentMarkdown } = useImageAttachments();
-
-  const { data: sessions = [], isLoading: sessionsLoading } = useQuery<ChatSession[]>({
-    queryKey: ["chat", "sessions"],
-    queryFn: () => api.get("/chat/sessions") as Promise<ChatSession[]>,
-  });
-
-  const visibleSessions = sessions.filter(
-    (s) => s.projectId == null || s.projectId === activeProjectId
-  );
+  const sid = useOpenChat();
+  const key = sid ?? "new";
+  const draft = useDraft(key);
+  const [drawer, setDrawer] = useState(false);
+  const closeDrawer = useCallback(() => setDrawer(false), []);
+  const [decided, setDecided] = useState<Map<string, Decision>>(new Map());
+  const [busy, setBusy] = useState(false);
+  const [older, setOlder] = useState<{ sid: string; messages: ChatMessage[]; more: boolean } | null>(null);
 
   const { data: roster = [] } = useQuery<RosterEntry[]>({
     queryKey: ["chat", "models"],
     queryFn: () => api.get("/chat/models") as Promise<RosterEntry[]>,
   });
+  const options = modelOptions(roster);
 
-  const { data: detail, refetch: refetchDetail } = useQuery<SessionDetail>({
-    queryKey: ["chat", "session", selectedSessionId],
-    queryFn: () => api.get(`/chat/sessions/${selectedSessionId}`) as Promise<SessionDetail>,
-    enabled: !!selectedSessionId,
+  const detailQuery = useQuery<SessionDetail>({
+    queryKey: ["chat", "session", sid],
+    queryFn: () => api.get(`/chat/sessions/${sid}`) as Promise<SessionDetail>,
+    enabled: !!sid,
+    refetchOnMount: "always",
   });
+  const detail = sid ? detailQuery.data : undefined;
+  const session = detail?.session;
 
-  useEffect(() => {
-    if (detail?.session?.model) setModel(detail.session.model);
-  }, [detail?.session?.model]);
+  const lastUsed = localStorage.getItem(MODEL_KEY);
+  const model = resolveModel(options, draft.model, session?.model, lastUsed)?.value ?? "";
+  const newProject = draft.project ?? activeProjectId ?? "";
 
-  // Keep the newest message, error or grant prompt in view unless the user scrolled up to read.
-  const messagesRef = useRef<HTMLDivElement>(null);
-  const pinnedRef = useRef(true);
-  useEffect(() => { pinnedRef.current = true; }, [selectedSessionId]);
-  const pending = isSending || serverRunning;
-  useLayoutEffect(() => {
-    const el = messagesRef.current;
-    if (el && pinnedRef.current) el.scrollTop = el.scrollHeight;
-  }, [detail?.messages, liveOutput, pending]);
+  const refresh = (id: string) =>
+    queryClient.invalidateQueries({ queryKey: ["chat", "session", id], refetchType: "all" }, { throwOnError: true });
+  const refreshList = () => queryClient.invalidateQueries({ queryKey: ["chat", "sessions"] });
 
-  useEffect(() => {
-    setLiveChunks([]);
-    nextOffsetRef.current = 0;
-    setServerRunning(false); // the probe below re-detects an in-flight turn
-    setStopping(false);
-  }, [selectedSessionId]);
+  const turn = sid ? draft.turn ?? (detail?.running ? detail.turn ?? null : null) : null;
+  const { live, lost } = useTurn(sid, turn, async (id, ended) => {
+    await refresh(id);
+    patchDraft(id, (d) => (d.turn === ended || !d.turn ? { turn: undefined, stopping: false } : {}));
+    void refreshList();
+  });
+  const pending = !!draft.sending || !!turn;
 
-  // Legacy 'sonnet'/'opus' (no '::') are the sdk lane and tool-capable. Below
-  // that, tool capability is the lane's flag OR the selected model's own flag
-  // (http lanes are never lane-tool-capable, but individual catalog models can be).
-  const selectedToolCapable =
-    !model.includes("::") ||
-    roster.some((r) => r.models.some((m) => `${r.agent}::${m.name}` === model && (r.toolCapable || m.toolCapable)));
-
-  // Poll output while a turn is active; probe once whenever a session is
-  // selected so a turn started before this mount is picked up too.
-  useEffect(() => {
-    if (!selectedSessionId) return;
-    let alive = true;
-    const active = isSending || serverRunning;
-    const poll = async () => {
-      try {
-        const res = (await api.get(
-          `/chat/sessions/${selectedSessionId}/output?after=${nextOffsetRef.current}`
-        )) as { chunk: string; next: number; status: string };
-        if (!alive) return;
-        if (stopErrorRef.current) {
-          const stale = stopErrorRef.current;
-          stopErrorRef.current = "";
-          setError((e) => (e === stale ? "" : e));
-        }
-        const nowRunning = res.status === "running";
-        // The server keeps a finished turn's buffer around; appending it while
-        // idle painted a second, pulsing copy of the last reply next to the
-        // persisted one. Live chunks exist only while a turn is running.
-        if (res.chunk && nowRunning) {
-          setLiveChunks((prev) => [...prev, res.chunk]);
-        }
-        nextOffsetRef.current = res.next;
-        if (nowRunning !== serverRunning) setServerRunning(nowRunning);
-        if (!nowRunning && active) {
-          setIsSending(false);
-          setStopping(false);
-          setLiveChunks([]);
-          nextOffsetRef.current = 0;
-          refetchDetail();
-          queryClient.invalidateQueries({ queryKey: ["chat", "sessions"] });
-        }
-      } catch {
-        // ignore
-      }
-    };
-    poll();
-    if (!active) return; // one-shot probe; the setter re-arms the interval if running
-    const interval = setInterval(() => { if (!document.hidden) poll(); }, 1000);
-    return () => {
-      alive = false;
-      clearInterval(interval);
-    };
-  }, [isSending, serverRunning, selectedSessionId, refetchDetail, queryClient]);
-
-  const handleNewChat = async () => {
-    setError("");
+  const create = async (out: Outgoing) => {
+    const chosen = resolveModel(options, getDraft("new").model, lastUsed)?.value ?? "";
+    const projectId = getDraft("new").project ?? activeProjectId ?? "";
+    patchDraft("new", { sending: out });
+    let made: ChatSession;
     try {
-      const sess = (await api.post("/chat/sessions", { model, projectId: activeProjectId })) as ChatSession;
-      queryClient.invalidateQueries({ queryKey: ["chat", "sessions"] });
-      setSelectedSessionId(sess.id);
+      made = (await api.post("/chat/sessions", { ...(chosen ? { model: chosen } : {}), projectId: projectId || null })) as ChatSession;
     } catch (e: any) {
-      setError(e.message || "Failed to create session");
-    }
-  };
-
-  const handleDeleteSession = async (s: ChatSession) => {
-    await api.del(`/chat/sessions/${s.id}`);
-    if (selectedSessionId === s.id) setSelectedSessionId(null);
-    queryClient.invalidateQueries({ queryKey: ["chat", "sessions"] });
-  };
-
-  const commitRename = async (s: ChatSession) => {
-    const title = renameValue.trim();
-    setRenamingId(null);
-    if (!title || title === s.title) return;
-    try {
-      await api.patch(`/chat/sessions/${s.id}`, { title });
-    } catch (e: any) {
-      setError(e.message || "Failed to rename chat");
+      patchDraft("new", (d) => ({ sending: undefined, notSent: [...d.notSent, { ...out, error: e.message || "Failed to create the chat" }] }));
       return;
     }
-    queryClient.invalidateQueries({ queryKey: ["chat", "sessions"] });
+    const waiting = getDraft("new");
+    patchDraft(made.id, { sending: out, model: chosen || undefined, queue: waiting.queue, text: waiting.text, files: waiting.files });
+    dropDraft("new");
+    openChat(made.id);
+    void postMessage(queryClient, made.id, out, chosen);
   };
 
-  const openSessionMenu = (s: ChatSession, x: number, y: number) =>
-    setSessionMenu({
-      items: [{
-        key: "rename", label: "Rename",
-        onSelect: () => { setRenamingId(s.id); setRenameValue(s.title); },
-      }, {
-        key: "delete", label: "Delete chat", danger: true,
-        confirm: {
-          title: "Delete this chat?",
-          message: "Permanently removes the conversation and its indexed transcript. This cannot be undone.",
-          confirmLabel: "Delete chat",
-        },
-        onSelect: () => handleDeleteSession(s),
-      }],
-      x, y, label: `Actions for ${s.title}`,
+  // Every message goes through here: typed, starter, grant answer, retry.
+  const send = (body: string, replaceFrom?: string, chosen = model) => {
+    const out: Outgoing = { key: nextKey(), body, replaceFrom, model: chosen || undefined };
+    const d = getDraft(key);
+    if (d.sending || (sid && (turn || d.queue.length))) patchDraft(key, { queue: [...d.queue, out] });
+    else if (sid) void postMessage(queryClient, sid, out, chosen);
+    else void create(out);
+  };
+
+  // A resend replaced part of the chat: the older pages on screen are stale.
+  const replaced = useRef(false);
+  useEffect(() => {
+    if (draft.sending) replaced.current = !!draft.sending.replaceFrom;
+    else if (replaced.current) { replaced.current = false; setOlder(null); }
+  }, [draft.sending]);
+
+  const submit = () => {
+    const d = getDraft(key);
+    const body = [d.text.trimEnd(), ...d.files.map((f) => f.markdown)].filter(Boolean).join("\n\n");
+    if (!body.trim()) return;
+    if (body.length > MESSAGE_MAX) {
+      patchDraft(key, { fileError: `The message is ${body.length} characters long, the limit is ${MESSAGE_MAX}. Shorten it or remove a file.` });
+      return;
+    }
+    patchDraft(key, { text: "", files: [], replaceFrom: undefined, fileError: undefined });
+    send(body, d.replaceFrom);
+  };
+
+  const server = detail?.messages ?? [];
+  const messages = [...(older?.sid === sid && older ? older.messages : []), ...server];
+  // While a turn runs, its stored row is incomplete; the live view stands in for it.
+  if (pending && messages[messages.length - 1]?.role === "assistant" && !draft.sending) messages.pop();
+  if (draft.sending) {
+    const cut = messages.findIndex((m) => m.id === draft.sending!.replaceFrom);
+    if (cut >= 0) messages.length = cut;
+    if (detail?.running && messages[messages.length - 1]?.role === "assistant") messages.pop();
+    const stored = detail?.running && messages[messages.length - 1]?.body === draft.sending.body;
+    if (!stored) messages.push({ id: `sending-${draft.sending.key}`, role: "user", body: draft.sending.body, createdAt: "" });
+  }
+
+  const stop = async () => {
+    if (!sid) return;
+    patchDraft(sid, { stopping: true, error: undefined });
+    try {
+      const res = (await api.post(`/chat/sessions/${sid}/stop`)) as { stopped?: boolean };
+      if (!res?.stopped) patchDraft(sid, { stopping: false });
+    } catch (e: any) {
+      patchDraft(sid, { stopping: false, stopError: true, error: e.message || "Failed to stop" });
+    }
+  };
+
+  const edit = (m: ChatMessage) => {
+    const { text, images } = splitImages(m.body);
+    patchDraft(key, { text, replaceFrom: m.id, files: images.map((i) => ({ id: i.markdown, name: i.name, markdown: i.markdown })) });
+  };
+  const lastUser = [...messages].reverse().find((m) => m.role === "user" && m.createdAt);
+
+  const makeTicket = (m: ChatMessage) => {
+    const title = m.body.split("\n").map((l) => l.replace(/^[\s#>*`-]+|[*`]+$/g, "").trim()).find(Boolean)?.slice(0, 80) ?? "From chat";
+    // Lines that give a Forge run more rights come from the owner only (stripGateDirectives in src/forge/policy.ts).
+    const body = m.body.replace(/^[^\S\r\n]*(?:(?:GATE-OVERRIDE|ALLOW-PROTECTED|ALLOW-FILES|ALLOW-COMMAND|EXPORT-TO|EVIDENCE):.*|FAST-PATH[^\S\r\n]*)$/gim, "");
+    sessionStorage.setItem(TICKET_DRAFT_KEY, `${title}\n\n${body}`);
+    go("/create");
+  };
+
+  const answer = async (m: ChatMessage, index: number, accept: boolean) => {
+    setBusy(true);
+    patchDraft(key, { error: undefined });
+    try {
+      const p = (await api.post(`/chat/messages/${m.id}/proposals/${index}`, { accept })) as Proposal;
+      queryClient.setQueryData<SessionDetail>(["chat", "session", sid], (old) => old && {
+        ...old,
+        messages: old.messages.map((x) => (x.id === m.id && x.meta
+          ? { ...x, meta: { ...x.meta, proposals: x.meta.proposals?.map((y, i) => (i === index ? p : y)) } }
+          : x)),
+      });
+    } catch (e: any) {
+      patchDraft(key, { error: e.message || "Failed" });
+      await refresh(sid!).catch(() => {});
+    }
+    setBusy(false);
+  };
+
+  // The origin comes from the server's refusal record, never from the reply text:
+  // a page steering the agent cannot put in an origin the user did not see.
+  const grant = async (mark: string, origin: string, how: Decision) => {
+    patchDraft(key, { error: undefined });
+    setBusy(true);
+    try {
+      if (how === "once") await api.post("/browser/grants/once", { origin, sessionId: sid });
+      if (how === "always") await api.post("/browser/grants", { origin });
+    } catch (e: any) {
+      patchDraft(key, { error: e.message || "Failed to grant" });
+      setBusy(false);
+      return;
+    }
+    setBusy(false);
+    setDecided((d) => new Map(d).set(mark, how));
+    send(how === "deny" ? `Denied browser actions on ${origin}. Do not retry it.` : `Allowed browser actions on ${origin} ${how}. Continue.`);
+  };
+
+  const grants = (m: ChatMessage, isLast: boolean) =>
+    [...new Set(stepsOf(m).map((s) => s.grantOrigin).filter(Boolean) as string[])].map((origin) => {
+      const mark = `${m.id}\n${origin}`;
+      const how = decided.get(mark);
+      if (how) return <div key={origin}>{done(`${DECIDED[how]} ${origin}`)}</div>;
+      if (!isLast) return null;
+      const act = (label: string, choice: Decision) => (
+        <button type="button" className={button} disabled={busy || pending} onClick={() => void grant(mark, origin, choice)}>{label}</button>
+      );
+      return (
+        <Card key={origin} question={`Let the agent act on ${origin}?`}
+          actions={<>{act("Allow once", "once")}{act("Always allow", "always")}{act("Deny", "deny")}</>} />
+      );
     });
 
-  // Sends a message body through the same path as typing it. Returns whether
-  // the send succeeded so callers can decide what to clear.
-  const sendMessage = async (body: string): Promise<boolean> => {
-    if (!selectedSessionId || isSending) return false;
-    setError("");
-    setIsSending(true);
-    setLiveChunks([]);
-    nextOffsetRef.current = 0;
-    // Optimistically append user message before server response arrives
-    queryClient.setQueryData<SessionDetail>(
-      ["chat", "session", selectedSessionId],
-      (old) => old ? {
-        ...old,
-        messages: [
-          ...old.messages,
-          { id: `optimistic-${Date.now()}`, role: "user", body, createdAt: new Date().toISOString() },
-        ],
-      } : old,
-    );
+  const loadOlder = async () => {
+    const first = messages[0];
+    if (!sid || !first) return;
     try {
-      const res = (await api.post(`/chat/sessions/${selectedSessionId}/messages`, {
-        body,
-        model,
-      })) as { ok?: boolean; error?: string };
-      if (res.error) {
-        setError(res.error);
-        setIsSending(false);
-        await refetchDetail();
-        return false;
+      const res = (await api.get(`/chat/sessions/${sid}?before=${first.id}`)) as SessionDetail;
+      const have = older?.sid === sid ? older.messages : [];
+      pinned.current = false;
+      heightBefore.current = pane.current?.scrollHeight ?? null;
+      setOlder({ sid, messages: [...res.messages, ...have], more: !!res.more });
+    } catch (e: any) {
+      patchDraft(sid, { error: e.message || "Failed to load" });
+    }
+  };
+
+  const pane = useRef<HTMLDivElement>(null);
+  const pinned = useRef(true);
+  const [away, setAway] = useState(false);
+  const toEnd = () => { pinned.current = true; setAway(false); if (pane.current) pane.current.scrollTop = pane.current.scrollHeight; };
+  useEffect(() => { pinned.current = true; setAway(false); setDrawer(false); }, [sid]);
+  // The pane shrinks when the input area grows, its content grows when pictures load.
+  useEffect(() => {
+    const el = pane.current;
+    if (!el || typeof ResizeObserver === "undefined") return;
+    const watch = new ResizeObserver(() => { if (pinned.current) el.scrollTop = el.scrollHeight; });
+    watch.observe(el);
+    if (el.firstElementChild) watch.observe(el.firstElementChild);
+    return () => watch.disconnect();
+  }, [sid]);
+  const heightBefore = useRef<number | null>(null);
+  useLayoutEffect(() => {
+    if (heightBefore.current !== null && pane.current) pane.current.scrollTop += pane.current.scrollHeight - heightBefore.current;
+    heightBefore.current = null;
+  }, [older]);
+  useLayoutEffect(() => {
+    if (pinned.current && pane.current) pane.current.scrollTop = pane.current.scrollHeight;
+  }, [detail?.messages, live, pending, draft.sending, draft.notSent.length, sid]);
+
+  const actions: ChatActions = {
+    rename: async (s, title) => {
+      if (title === s.title) return;
+      try {
+        await api.patch(`/chat/sessions/${s.id}`, { title });
+      } catch (e: any) {
+        patchDraft(key, { error: e.message || "Failed to rename chat" });
+        return;
       }
-      return true;
-    } catch (e: any) {
-      setError(e.message || "Failed to send message");
-      setIsSending(false);
-      await refetchDetail();
-      return false;
-    }
+      void refresh(s.id).catch(() => {});
+      void refreshList();
+    },
+    move: async (s, projectId) => {
+      try {
+        await api.patch(`/chat/sessions/${s.id}`, { projectId });
+      } catch (e: any) {
+        patchDraft(key, { error: e.message || "Failed to move chat" });
+        return;
+      }
+      void refresh(s.id).catch(() => {});
+      void refreshList();
+    },
+    remove: async (s) => {
+      await api.del(`/chat/sessions/${s.id}`);
+      dropDraft(s.id);
+      if (sid === s.id) openChat(null);
+      void refreshList();
+    },
   };
 
-  // Origin comes verbatim from the tool-call refusal record (server-sourced), never
-  // from assistant prose — a page steering the agent cannot substitute an origin the
-  // user did not see. Explicit click only; no auto-approve, no remembered default.
-  const handleAllowOnce = async (key: string, origin: string) => {
-    setError("");
-    setGrantingOrigin(origin);
-    try {
-      await api.post("/browser/grants/once", { origin, sessionId: selectedSessionId });
-    } catch (e: any) {
-      setError(e.message || "Failed to grant");
-      setGrantingOrigin(null);
-      return;
-    }
-    setGrantingOrigin(null);
-    setDecidedOrigins((m) => new Map(m).set(key, "once"));
-    await sendMessage(`Allowed browser actions on ${origin} once. Continue.`);
-  };
+  const drop = (k: number) => patchDraft(key, (d) => ({ notSent: d.notSent.filter((x) => x.key !== k) }));
+  const notSent = draft.notSent.map((n) => (
+    <UserMessage key={n.key} body={n.body}>
+      <div className="flex items-center gap-3 text-xs">
+        <span className="text-error">Not sent: {n.error}</span>
+        <button type="button" className="text-on-surface-variant hover:text-on-surface" onClick={() => {
+          drop(n.key);
+          send(n.body, n.replaceFrom);
+        }}>Try again</button>
+        <button type="button" aria-label="Edit message" className="text-on-surface-variant hover:text-on-surface" onClick={() => {
+          patchDraft(key, (d) => ({ text: [n.body, d.text].filter(Boolean).join("\n\n"), replaceFrom: n.replaceFrom }));
+          drop(n.key);
+        }}>Edit</button>
+        <button type="button" aria-label="Remove message" className="text-on-surface-variant hover:text-on-surface" onClick={() => drop(n.key)}>Remove</button>
+      </div>
+    </UserMessage>
+  ));
 
-  const handleAlwaysAllow = async (key: string, origin: string) => {
-    setError("");
-    setGrantingOrigin(origin);
-    try {
-      await api.post("/browser/grants", { origin });
-    } catch (e: any) {
-      setError(e.message || "Failed to grant");
-      setGrantingOrigin(null);
-      return;
-    }
-    setGrantingOrigin(null);
-    setDecidedOrigins((m) => new Map(m).set(key, "always"));
-    await sendMessage(`Allowed browser actions on ${origin} always. Continue.`);
-  };
-
-  const handleDeny = async (key: string, origin: string) => {
-    setDecidedOrigins((m) => new Map(m).set(key, "deny"));
-    await sendMessage(`Denied browser actions on ${origin}. Do not retry it.`);
-  };
-
-  const handleSend = async () => {
-    if (!selectedSessionId || (!input.trim() && attachments.length === 0) || isSending) return;
-    const body = attachments.length ? `${input}\n\n${attachmentMarkdown()}` : input;
-    if (await sendMessage(body)) {
-      setInput("");
-      clear();
-    }
-  };
-
-  const handleStop = async () => {
-    if (!selectedSessionId) return;
-    setError("");
-    setStopping(true);
-    try {
-      const res = (await api.post(`/chat/sessions/${selectedSessionId}/stop`)) as { stopped?: boolean };
-      if (!res?.stopped) setStopping(false);
-    } catch (e: any) {
-      stopErrorRef.current = e.message || "Failed to stop";
-      setError(stopErrorRef.current);
-      setStopping(false);
-    }
-  };
-
-  const handleKeyDown = (e: React.KeyboardEvent) => {
-    if (e.key === "Enter" && !e.shiftKey) {
-      e.preventDefault();
-      handleSend();
-    }
-  };
+  const edited = draft.replaceFrom ? messages.findIndex((m) => m.id === draft.replaceFrom) : -1;
+  const composer = (
+    <Composer chat={key} later={edited >= 0 && draft.replaceFrom !== lastUser?.id ? messages.length - edited - 1 : 0} pending={pending} onSend={submit} onStop={sid ? () => void stop() : undefined}
+      onEditLast={lastUser && !pending ? () => edit(lastUser) : undefined}
+      placeholder={sid ? undefined : "Ask a question..."} />
+  );
+  const project = projects.find((p) => p.id === session?.projectId)?.name;
+  const scope = session?.projectId ? project ?? "this project" : undefined;
+  const omitted = [...server].reverse().find((m) => m.role === "assistant")?.meta?.omitted;
 
   return (
-    <div className="flex h-full gap-4">
-      {/* Session list */}
-      <div className="w-64 shrink-0 flex flex-col bg-surface-container rounded-lg p-4">
-        <button
-          onClick={handleNewChat}
-          className="w-full mb-4 py-2 px-4 bg-primary text-on-primary rounded hover:opacity-90 font-medium"
-        >
-          New Chat
-        </button>
-        {sessionsLoading && <p className="text-on-surface-variant text-sm">Loading...</p>}
-        <div className="flex-1 overflow-y-auto space-y-1">
-          {visibleSessions.map((s) => (
-            <div
-              key={s.id}
-              onContextMenu={(e) => { e.preventDefault(); openSessionMenu(s, e.clientX, e.clientY); }}
-              className="relative"
-            >
-              <button
-                onClick={() => setSelectedSessionId(s.id)}
-                className={`w-full text-left px-3 py-2 pr-8 rounded transition-colors ${
-                  selectedSessionId === s.id
-                    ? "bg-primary-fixed-dim/10 text-primary-fixed-dim"
-                    : "hover:bg-white/5 text-on-surface-variant"
-                }`}
-              >
-                {renamingId === s.id ? (
-                  <input
-                    autoFocus
-                    aria-label={`Rename ${s.title}`}
-                    maxLength={1000}
-                    value={renameValue}
-                    onChange={(e) => setRenameValue(e.target.value)}
-                    onClick={(e) => e.stopPropagation()}
-                    onKeyDown={(e) => {
-                      e.stopPropagation();
-                      if (e.key === "Enter") { e.preventDefault(); commitRename(s); }
-                      if (e.key === "Escape") { e.preventDefault(); setRenamingId(null); }
-                    }}
-                    onBlur={() => commitRename(s)}
-                    className="w-full bg-surface-container-highest text-on-surface rounded px-1 py-0.5 text-sm border border-primary/40 focus:outline-none focus-visible:ring-1 focus-visible:ring-primary-fixed-dim"
-                  />
-                ) : (
-                  <div className="truncate text-sm font-medium">{s.title}</div>
-                )}
-                <div className="text-xs opacity-60">
-                  {projects.find((p) => p.id === s.projectId)?.name ?? "All projects"}
-                </div>
-                <div className="text-xs opacity-60">
-                  {new Date(s.createdAt).toLocaleString()}
-                </div>
-              </button>
-              <button
-                type="button"
-                aria-label={`Actions for ${s.title}`}
-                onClick={(e) => { const r = e.currentTarget.getBoundingClientRect(); openSessionMenu(s, r.right, r.bottom); }}
-                className="absolute top-1 right-1 px-1 text-on-surface-variant hover:text-on-surface"
-              >
-                <span className="material-symbols-outlined text-lg">more_vert</span>
-              </button>
-            </div>
-          ))}
-        </div>
-        {sessionMenu && <ContextMenu {...sessionMenu} onClose={() => setSessionMenu(null)} />}
-      </div>
-
-      {/* Chat area */}
-      <div className="flex-1 flex flex-col bg-surface-container rounded-lg overflow-hidden">
-        {selectedSessionId ? (
+    <div className="absolute inset-0 !m-0 flex">
+      <ChatList openId={sid} activeProjectId={activeProjectId} projects={projects} options={options} actions={actions}
+        open={drawer} onClose={closeDrawer} onOpen={(id) => { setDrawer(false); openChat(id); }} />
+      <section className="flex-1 min-w-0 flex flex-col text-sm">
+        <ChatHeader session={session} projects={projects} options={sid ? options : []} model={model}
+          onModel={(v) => patchDraft(key, { model: v })} omitted={omitted} actions={actions} onChats={() => setDrawer(true)} />
+        {!sid ? (
+          <NewChat projects={projects} projectId={newProject} options={options} model={model}
+            onProject={(id) => patchDraft("new", { project: id })} onModel={(v) => patchDraft("new", { model: v })} onStart={(t) => send(t)}>
+            {draft.sending && <UserMessage body={draft.sending.body}><span className="text-xs text-outline">Sending...</span></UserMessage>}
+            {notSent}
+            {composer}
+          </NewChat>
+        ) : (
           <>
-            {/* Header */}
-            <div className="p-4 border-b border-white/10 flex items-center justify-between">
-              <h2 className="font-headline-md text-on-surface">
-                {detail?.session?.title || "Chat"}
-              </h2>
-              <select
-                value={model}
-                onChange={(e) => setModel(e.target.value)}
-                className="bg-surface-container-highest text-on-surface rounded px-2 py-1 text-sm border border-white/10"
-              >
-                {roster.length === 0 && (
-                  <>
-                    <option value="sonnet">Sonnet</option>
-                    <option value="opus">Opus</option>
-                  </>
-                )}
-                {roster.map((r) => {
-                  const models = (r.models && r.models.length > 0)
-                    ? r.models
-                    : getKnownModelsForAgent(r.agent).map(k => ({ name: k.id || k.name, toolCapable: r.toolCapable }));
-                  return (
-                    <optgroup key={r.agent} label={r.toolCapable ? `${r.agent} · tools` : r.agent}>
-                      {models.length > 0 ? (
-                        models.map((m) => {
-                          const toolCapable = m.toolCapable ?? r.toolCapable;
-                          return (
-                            <option key={`${r.agent}::${m.name}`} value={`${r.agent}::${m.name}`}>
-                              {m.name}{toolCapable ? " · tools" : ""}
-                            </option>
-                          );
-                        })
-                      ) : (
-                        <option key={`${r.agent}::`} value={`${r.agent}::`}>
-                          {r.agent} (default)
-                        </option>
-                      )}
-                    </optgroup>
-                  );
-                })}
-              </select>
-            </div>
-
-            {/* Messages */}
-            <div
-              ref={messagesRef}
-              onScroll={(e) => { const el = e.currentTarget; pinnedRef.current = el.scrollHeight - el.scrollTop - el.clientHeight < 40; }}
-              className="flex-1 overflow-y-auto p-4 space-y-4"
-            >
-              {detail?.messages?.map((m, mi) => (
-                <div
-                  key={m.id}
-                  className={`${
-                    m.role === "user"
-                      ? "ml-auto bg-primary/10 max-w-[80%]"
-                      : "mr-auto bg-surface-container-highest max-w-[90%]"
-                  } rounded-lg p-3`}
-                >
-                  {m.role === "assistant" ? (
-                    <Markdown text={m.body} />
-                  ) : (
-                    <p className="whitespace-pre-wrap">{m.body}</p>
+            <div className="relative flex-1 min-h-0">
+              <div ref={pane} className="h-full overflow-y-auto p-4 [overflow-anchor:none]"
+                onScroll={(e) => {
+                  const el = e.currentTarget;
+                  pinned.current = el.scrollHeight - el.scrollTop - el.clientHeight < 40;
+                  setAway(!pinned.current);
+                }}>
+                <div className="max-w-[760px] mx-auto space-y-6">
+                  {detailQuery.isError && !detail && (
+                    <p className="text-error">This chat could not be opened: {(detailQuery.error as Error).message}</p>
                   )}
-                  {m.toolCalls && m.toolCalls.length > 0 && (
-                    <div data-testid="tool-trace" className="mt-2 space-y-1">
-                      {m.toolCalls.map((tc, i) => (
-                        <div key={i} data-testid="tool-trace-entry">
-                          <div className="text-xs text-on-surface-variant">
-                            <span className="font-mono">{tc.name}</span> — {tc.summary}
-                          </div>
-                          {tc.grantOrigin && (
-                            decidedOrigins.has(`${m.id}\n${tc.grantOrigin}`) ? (
-                              <p className="mt-1 text-xs text-primary">
-                                {decidedOrigins.get(`${m.id}\n${tc.grantOrigin}`) === "once" && `Allowed once on ${tc.grantOrigin}`}
-                                {decidedOrigins.get(`${m.id}\n${tc.grantOrigin}`) === "always" && `Always allowed on ${tc.grantOrigin}`}
-                                {decidedOrigins.get(`${m.id}\n${tc.grantOrigin}`) === "deny" && `Denied on ${tc.grantOrigin}`}
-                              </p>
-                            ) : mi === detail.messages.length - 1 && (
-                              <div className="mt-1 flex gap-2">
-                                <button
-                                  onClick={() => handleAllowOnce(`${m.id}\n${tc.grantOrigin}`, tc.grantOrigin!)}
-                                  disabled={grantingOrigin === tc.grantOrigin || isSending || serverRunning}
-                                  className="px-3 py-1 rounded bg-primary text-on-primary text-xs font-medium disabled:opacity-50"
-                                >
-                                  Allow once
-                                </button>
-                                <button
-                                  onClick={() => handleAlwaysAllow(`${m.id}\n${tc.grantOrigin}`, tc.grantOrigin!)}
-                                  disabled={grantingOrigin === tc.grantOrigin || isSending || serverRunning}
-                                  className="px-3 py-1 rounded bg-primary text-on-primary text-xs font-medium disabled:opacity-50"
-                                >
-                                  Always allow
-                                </button>
-                                <button
-                                  onClick={() => handleDeny(`${m.id}\n${tc.grantOrigin}`, tc.grantOrigin!)}
-                                  disabled={grantingOrigin === tc.grantOrigin || isSending || serverRunning}
-                                  className="px-3 py-1 rounded bg-surface-container-highest text-on-surface text-xs font-medium disabled:opacity-50"
-                                >
-                                  Deny
-                                </button>
-                              </div>
-                            )
-                          )}
-                        </div>
-                      ))}
+                  {(older?.sid === sid && older ? older.more : detail?.more) && (
+                    <button type="button" onClick={() => void loadOlder()} className="block mx-auto text-xs text-on-surface-variant hover:text-on-surface">
+                      Load older messages
+                    </button>
+                  )}
+                  {messages.map((m, i) => {
+                    if (m.role !== "assistant") {
+                      return <UserMessage key={m.id} body={m.body} onEdit={m.createdAt && !pending ? () => edit(m) : undefined} />;
+                    }
+                    const isLast = i === messages.length - 1;
+                    const asked = messages.slice(0, i).reverse().find((x) => x.role === "user");
+                    const retry = isLast && !pending && asked ? () => send(asked.body, asked.id) : undefined;
+                    return (
+                      <AgentMessage key={m.id} message={m} options={options} onRetry={retry} onTicket={() => makeTicket(m)}
+                        onOtherAgent={asked ? (v) => { patchDraft(key, { model: v }); send(asked.body, asked.id, v); } : undefined}>
+                        {grants(m, isLast)}
+                        {m.meta?.proposals?.map((p, n) => (
+                          <ProposalCard key={n} proposal={p} project={scope} busy={busy} onAnswer={(a) => void answer(m, n, a)} />
+                        ))}
+                      </AgentMessage>
+                    );
+                  })}
+                  {pending && (
+                    <div className="space-y-2">
+                      {live && <Steps steps={live.steps} live />}
+                      {live?.text && <Markdown text={live.text} />}
+                      {live?.proposals.map((p, n) => <ProposalCard key={n} proposal={p} project={scope} />)}
+                      <p data-testid="chat-pending" className="flex items-center gap-2 text-xs text-on-surface-variant">
+                        <span className="size-3 rounded-full border border-outline border-t-transparent animate-spin motion-reduce:animate-none" />
+                        {lost ? "Connection lost, trying again" : draft.stopping ? "Stopping..." : "Working..."}
+                      </p>
                     </div>
                   )}
+                  {notSent}
                 </div>
-              ))}
-              {(isSending || serverRunning) && !liveOutput && (
-                <div
-                  data-testid="chat-pending"
-                  className="mr-auto bg-surface-container-highest max-w-[90%] rounded-lg p-3 flex items-center gap-2 text-on-surface-variant"
-                >
-                  <span className="material-symbols-outlined animate-spin text-sm">sync</span>
-                  <span className="text-sm">Working...</span>
-                </div>
-              )}
-              {liveOutput && (
-                <div className="mr-auto bg-surface-container-highest max-w-[90%] rounded-lg p-3">
-                  <Markdown text={liveOutput} />
-                </div>
-              )}
-            </div>
-
-            {/* Input */}
-            <div className="p-4 border-t border-white/10">
-              {error && (
-                <div className="mb-2 text-error text-sm">{error}</div>
-              )}
-              {!selectedToolCapable && (
-                <div className="mb-2 text-xs text-on-surface-variant">
-                  Tools (knowledge search, browser) are unavailable on this model.
-                </div>
-              )}
-              {attachments.length > 0 && (
-                <div className="flex flex-wrap gap-2 mb-2">
-                  {attachments.map((a) => (
-                    <div key={a.id} className="relative">
-                      <img src={a.previewUrl} alt={a.name} className="w-12 h-12 object-cover rounded border border-white/10" />
-                      <button
-                        onClick={() => removeAttachment(a.id)}
-                        className="absolute -top-1 -right-1 w-4 h-4 rounded-full bg-error text-white text-xs leading-none flex items-center justify-center cursor-pointer"
-                        aria-label={`Remove ${a.name}`}
-                      >×</button>
-                    </div>
-                  ))}
-                </div>
-              )}
-              {attachError && <div className="mb-2 text-error text-xs">{attachError}</div>}
-              <div className="flex gap-2">
-                <textarea
-                  value={input}
-                  onChange={(e) => setInput(e.target.value)}
-                  onKeyDown={handleKeyDown}
-                  onPaste={(e) => {
-                    const imgs = Array.from(e.clipboardData.files).filter((f) => f.type.startsWith("image/"));
-                    if (imgs.length) { e.preventDefault(); uploadFiles(imgs); }
-                  }}
-                  placeholder="Type a message..."
-                  disabled={isSending || serverRunning}
-                  rows={2}
-                  className="flex-1 bg-surface-container-highest text-on-surface rounded px-3 py-2 resize-none focus:outline-none focus:ring-1 focus:ring-primary disabled:opacity-50"
-                />
-                <button
-                  type="button"
-                  onClick={() => fileInputRef.current?.click()}
-                  disabled={isSending || serverRunning}
-                  aria-label="Attach image"
-                  title="Attach image"
-                  className="px-3 py-2 rounded border border-white/10 hover:bg-white/5 text-on-surface-variant disabled:opacity-50"
-                >
-                  <span className="material-symbols-outlined text-lg">attach_file</span>
-                </button>
-                {(isSending || serverRunning) && (
-                  <button
-                    type="button"
-                    onClick={handleStop}
-                    disabled={stopping}
-                    aria-label="Stop reply"
-                    title={stopping ? "Stopping the reply" : "Stop the reply"}
-                    className="px-3 py-2 rounded border border-white/10 text-on-surface hover:bg-white/5 disabled:opacity-50 disabled:cursor-not-allowed"
-                  >
-                    <span className={`material-symbols-outlined text-lg ${stopping ? "animate-spin" : ""}`}>{stopping ? "sync" : "stop"}</span>
-                  </button>
-                )}
-                <button
-                  onClick={handleSend}
-                  disabled={isSending || serverRunning || (!input.trim() && attachments.length === 0)}
-                  className="px-4 py-2 bg-primary text-on-primary rounded font-medium hover:opacity-90 disabled:opacity-50"
-                >
-                  {isSending || serverRunning ? "..." : "Send"}
-                </button>
-                <input
-                  ref={fileInputRef}
-                  type="file"
-                  aria-label="Attach images" accept="image/png,image/jpeg,image/gif,image/webp"
-                  multiple
-                  className="hidden"
-                  onChange={(e) => { uploadFiles(Array.from(e.target.files ?? [])); e.target.value = ""; }}
-                />
               </div>
+              {away && (
+                <button type="button" onClick={toEnd} className="absolute bottom-2 left-1/2 -translate-x-1/2 h-8 px-3 rounded-lg bg-surface-container-highest border border-white/10 text-xs">
+                  Latest
+                </button>
+              )}
+            </div>
+            <div className="shrink-0 px-4 pb-4 pt-2">
+              <div className="max-w-[760px] mx-auto">{composer}</div>
             </div>
           </>
-        ) : (
-          <div className="flex-1 flex items-center justify-center text-on-surface-variant">
-            Select a chat or create a new one
-          </div>
         )}
-      </div>
+      </section>
     </div>
   );
 }

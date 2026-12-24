@@ -1,0 +1,109 @@
+import { useState } from "react";
+import { ContextMenu, type MenuItemSpec } from "../ContextMenu.js";
+import type { ChatSession, ModelOption } from "../../api/chat.js";
+import type { Project } from "../../api/types.js";
+
+const selectClass = "h-9 min-w-0 px-3 rounded-lg bg-surface-container-high border border-white/10 text-sm text-on-surface";
+
+export function ModelSelect({ options, value, onChange, id }: { options: ModelOption[]; value: string; onChange: (v: string) => void; id?: string }) {
+  return (
+    <select id={id} aria-label="Agent" value={value} onChange={(e) => onChange(e.target.value)} className={`${selectClass} max-w-64`}>
+      {options.map((o) => <option key={o.value} value={o.value}>{o.label}{o.tools ? "" : " (no tools)"}</option>)}
+    </select>
+  );
+}
+
+export type ChatActions = {
+  rename: (s: ChatSession, title: string) => void;
+  move: (s: ChatSession, projectId: string | null) => void;
+  remove: (s: ChatSession) => Promise<void>;
+};
+
+export type Editing = { id: string; what: "rename" | "move" } | null;
+
+export function menuItems(s: ChatSession, edit: (e: Editing) => void, remove: ChatActions["remove"]): MenuItemSpec[] {
+  return [
+    { key: "rename", label: "Rename", onSelect: () => edit({ id: s.id, what: "rename" }) },
+    { key: "move", label: "Move to project", onSelect: () => edit({ id: s.id, what: "move" }) },
+    {
+      key: "delete", label: "Delete", danger: true,
+      confirm: { title: "Delete this chat?", message: "Permanently removes the conversation and its indexed transcript. This cannot be undone.", confirmLabel: "Delete chat" },
+      onSelect: () => remove(s),
+    },
+  ];
+}
+
+export function RenameInput({ session: s, onDone }: { session: ChatSession; onDone: (title: string | null) => void }) {
+  const [value, setValue] = useState(s.title);
+  return (
+    <input autoFocus aria-label={`Rename ${s.title}`} maxLength={1000} value={value}
+      onChange={(e) => setValue(e.target.value)}
+      onKeyDown={(e) => {
+        e.stopPropagation();
+        if (e.key === "Enter") { e.preventDefault(); onDone(value.trim()); }
+        if (e.key === "Escape") { e.preventDefault(); onDone(null); }
+      }}
+      onBlur={() => onDone(value.trim())}
+      className="w-full min-w-0 h-8 rounded-lg bg-surface-container-highest text-on-surface px-2 text-sm border border-white/20" />
+  );
+}
+
+export function MoveSelect({ session: s, projects, onDone }: { session: ChatSession; projects: Project[]; onDone: (projectId: string | null | undefined) => void }) {
+  return (
+    <select autoFocus aria-label={`Move ${s.title} to project`} value={s.projectId ?? ""} className={`${selectClass} w-full h-8`}
+      onChange={(e) => onDone(e.target.value || null)}
+      onBlur={() => onDone(undefined)}
+      onKeyDown={(e) => { if (e.key === "Escape") onDone(undefined); }}>
+      <option value="">No project</option>
+      {projects.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}
+    </select>
+  );
+}
+
+export function ChatHeader({ session: s, projects, options, model, onModel, omitted, actions, onChats }: {
+  session: ChatSession | undefined;
+  projects: Project[];
+  options: ModelOption[];
+  model: string;
+  onModel: (v: string) => void;
+  omitted?: number;
+  actions: ChatActions;
+  onChats: () => void;
+}) {
+  const [editing, setEditing] = useState<Editing>(null);
+  const [menu, setMenu] = useState<{ x: number; y: number } | null>(null);
+  const project = projects.find((p) => p.id === s?.projectId);
+  const mine = editing && editing.id === s?.id ? editing.what : null;
+  return (
+    <header className={`h-14 shrink-0 flex items-center gap-3 px-4 border-b border-white/10 ${s ? "" : "min-[1100px]:hidden"}`}>
+      <button type="button" onClick={onChats} className="min-[1100px]:hidden h-9 px-3 rounded-lg bg-surface-container-high border border-white/10 text-sm">Chats</button>
+      <div className="flex-1 min-w-0">
+        {!s ? null : mine === "rename" ? (
+          <RenameInput session={s} onDone={(t) => { setEditing(null); if (t) actions.rename(s, t); }} />
+        ) : mine === "move" ? (
+          <MoveSelect session={s} projects={projects} onDone={(p) => { setEditing(null); if (p !== undefined) actions.move(s, p); }} />
+        ) : (
+          <>
+            <h2 className="text-[15px] font-semibold leading-5 truncate">
+              <button type="button" title="Rename" className="max-w-full truncate" onClick={() => setEditing({ id: s.id, what: "rename" })}>{s.title}</button>
+            </h2>
+            <p className="text-xs text-outline truncate">
+              {project ? [project.name, project.repoPath].filter(Boolean).join(", ") : "No project"}
+              {omitted ? <span className="ml-3">{omitted} older messages are not sent</span> : null}
+            </p>
+          </>
+        )}
+      </div>
+      {s && (
+        <>
+          {options.length > 0 && <ModelSelect options={options} value={model} onChange={onModel} />}
+          <button type="button" aria-label="Chat actions" className="h-9 w-9 shrink-0 flex items-center justify-center rounded-lg text-outline hover:text-on-surface"
+            onClick={(e) => { const r = e.currentTarget.getBoundingClientRect(); setMenu({ x: r.right - 260, y: r.bottom }); }}>
+            <span aria-hidden="true" className="material-symbols-outlined text-[18px]">more_vert</span>
+          </button>
+          {menu && <ContextMenu items={menuItems(s, setEditing, actions.remove)} {...menu} label="Chat actions" onClose={() => setMenu(null)} />}
+        </>
+      )}
+    </header>
+  );
+}

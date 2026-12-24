@@ -19,7 +19,8 @@ export type HttpTurnParams = {
   apiKey: string;
   model: string;
   system: string;
-  transcript: string;
+  transcript: string; // the new user message
+  history?: { role: string; body: string }[];
   onData: (s: string) => void;
   timeoutMs?: number;
   signal?: AbortSignal;
@@ -27,14 +28,42 @@ export type HttpTurnParams = {
   images?: { mediaType: string; data: string }[];
 };
 
-export type HttpTurnResult = { ok: boolean; text: string };
+// text is only what the model said; why a turn failed is in error.
+export type HttpTurnResult = { ok: boolean; text: string; error?: string; usage?: { tokens: number; cost: number } };
 
 const MAX_TOOL_ROUNDS = 8;
 
+// The caller's signal carries the time limit of the whole turn.
 const requestSignal = (p: HttpTurnParams) => {
-  const timeout = AbortSignal.timeout(p.timeoutMs ?? 300_000);
+  if (p.signal && !p.timeoutMs) return p.signal;
+  const timeout = AbortSignal.timeout(p.timeoutMs ?? 900_000);
   return p.signal ? AbortSignal.any([p.signal, timeout]) : timeout;
 };
+
+const failedRequest = (p: HttpTurnParams, e: unknown) => {
+  const cause = (e as Error & { cause?: Error }).cause?.message;
+  return `request to ${p.baseUrl} failed: ${(e as Error).message}${cause ? ` (${cause})` : ""}`;
+};
+
+async function refused(res: Response): Promise<string> {
+  const body = await res.text().catch(() => "");
+  let detail = body;
+  try { detail = JSON.parse(body)?.error?.message ?? body; } catch {}
+  return `provider returned ${res.status}: ${detail}`;
+}
+
+const providerError = (data: any) => {
+  const err = data?.error;
+  return `provider returned an error: ${typeof err === "string" ? err : err?.message ?? JSON.stringify(err ?? data)}`;
+};
+
+function addUsage(sum: HttpTurnResult["usage"], u: any): HttpTurnResult["usage"] {
+  if (!u) return sum;
+  return {
+    tokens: (sum?.tokens ?? 0) + (u.total_tokens ?? (u.prompt_tokens ?? 0) + (u.completion_tokens ?? 0)),
+    cost: (sum?.cost ?? 0) + Math.round((u.cost ?? 0) * 1e6), // micro-USD, as the SDK lane
+  };
+}
 
 // A blank assistant bubble reads as a hang, not a finished (if silent) turn.
 const NO_TEXT_REPLY = "[no text reply from the model; its tool calls are shown above]";
@@ -49,9 +78,16 @@ async function runToolLoop(p: HttpTurnParams, messages: any[]): Promise<HttpTurn
   const toolDefs = tools.map((t) => ({ type: "function", function: { name: t.name, description: t.description, parameters: t.parameters } }));
   let textSoFar = "";
   let ranToolRound = false;
+  let usage: HttpTurnResult["usage"];
+  const done = (ok: boolean, error?: string): HttpTurnResult =>
+    ({ ok, text: textSoFar, ...(error ? { error } : {}), ...(usage ? { usage } : {}) });
+  const say = (s: string) => {
+    if (textSoFar) s = `\n\n${s}`;
+    textSoFar += s;
+    p.onData(s);
+  };
 
   for (let round = 0; round < MAX_TOOL_ROUNDS; round++) {
-    p.onData("[model] thinking...\n"); // every request, so a slow first call is visible too
     let res: Response;
     try {
       res = await fetch(`${p.baseUrl}/chat/completions`, {
@@ -61,40 +97,34 @@ async function runToolLoop(p: HttpTurnParams, messages: any[]): Promise<HttpTurn
         signal: requestSignal(p),
       });
     } catch (e) {
-      if (p.signal?.aborted) return { ok: false, text: textSoFar };
-      const cause = (e as Error & { cause?: Error }).cause?.message;
-      return { ok: false, text: `[chat: request to ${p.baseUrl} failed: ${(e as Error).message}${cause ? ` (${cause})` : ""}]` };
+      return done(false, p.signal?.aborted ? undefined : failedRequest(p, e));
     }
 
-    if (!res.ok) {
-      const body = await res.text().catch(() => "");
-      let detail = body;
-      try { detail = JSON.parse(body)?.error?.message ?? body; } catch {}
-      return { ok: false, text: `[chat: provider returned ${res.status}: ${detail}]` };
-    }
+    if (!res.ok) return done(false, await refused(res));
 
-    const data = (await res.json()) as any;
+    let data: any;
+    try {
+      data = await res.json();
+    } catch (e) {
+      return done(false, p.signal?.aborted ? undefined : `provider answer could not be read: ${(e as Error).message}`);
+    }
+    usage = addUsage(usage, data?.usage);
     // Some providers answer 200 with an error object and no choices (rate
     // limits, upstream failures). Surface it instead of storing a blank reply.
-    if (data?.error && !data?.choices?.length) {
-      const detail = typeof data.error === "string" ? data.error : data.error.message ?? JSON.stringify(data.error);
-      const text = `[chat: provider returned an error: ${detail}]`;
-      p.onData(text);
-      return { ok: false, text };
-    }
+    if (data?.error && !data?.choices?.length) return done(false, providerError(data));
     const msg = data?.choices?.[0]?.message ?? {};
     const toolCalls = msg.tool_calls;
+    const content = typeof msg.content === "string" ? msg.content : "";
     if (!Array.isArray(toolCalls) || toolCalls.length === 0) {
-      const text = typeof msg.content === "string" ? msg.content : "";
-      // Never store a blank reply: with tool rounds the trace explains it,
+      // Never store a blank reply: with tool rounds the steps explain it,
       // without them the placeholder says the model sent nothing.
-      const final = text || (ranToolRound ? NO_TEXT_REPLY : EMPTY_STREAM_REPLY);
-      p.onData(final);
-      return { ok: true, text: final };
+      if (content) say(content);
+      else if (!textSoFar) say(ranToolRound ? NO_TEXT_REPLY : EMPTY_STREAM_REPLY);
+      return done(true);
     }
 
     ranToolRound = true;
-    if (typeof msg.content === "string" && msg.content) textSoFar += msg.content;
+    if (content) say(content);
     messages.push({ role: "assistant", content: msg.content ?? null, tool_calls: toolCalls });
     for (const call of toolCalls) {
       const name = call.function?.name;
@@ -111,30 +141,23 @@ async function runToolLoop(p: HttpTurnParams, messages: any[]): Promise<HttpTurn
           continue;
         }
         try {
-          p.onData(`[${name}] running...\n`);
           result = await tool.run(args);
         } catch (e) {
           result = `tool error: ${errorReason(e)}`;
         }
       }
-      // Stream a progress line per call: a tool loop can grind for minutes
-      // (browser batches wait up to 45s), and a silent Working pane reads as a
-      // hang. The persisted final answer replaces these lines after the turn.
-      const summary = result.replace(/\s+/g, " ").slice(0, 120);
-      p.onData(`[${call.function?.name ?? "tool"}] ${summary}\n`);
       messages.push({ role: "tool", tool_call_id: call.id ?? "", content: result });
     }
-    if (p.signal?.aborted) return { ok: false, text: textSoFar };
+    if (p.signal?.aborted) return done(false);
   }
 
-  const capText = textSoFar + "\n[chat: tool loop exceeded 8 rounds]";
-  p.onData(capText);
-  return { ok: false, text: capText };
+  return done(false, `tool loop exceeded ${MAX_TOOL_ROUNDS} rounds`);
 }
 
 export async function runHttpTurn(p: HttpTurnParams): Promise<HttpTurnResult> {
   const messages: { role: string; content: any }[] = [];
   if (p.system) messages.push({ role: "system", content: p.system });
+  for (const m of p.history ?? []) messages.push({ role: m.role === "assistant" ? "assistant" : "user", content: m.body });
   const userContent = p.images?.length
     ? [{ type: "text", text: p.transcript }, ...p.images.map((i) => ({ type: "image_url", image_url: { url: `data:${i.mediaType};base64,${i.data}` } }))]
     : p.transcript;
@@ -151,36 +174,30 @@ export async function runHttpTurn(p: HttpTurnParams): Promise<HttpTurnResult> {
       signal: requestSignal(p),
     });
   } catch (e) {
-    if (p.signal?.aborted) return { ok: false, text: "" };
-    const cause = (e as Error & { cause?: Error }).cause?.message;
-    return { ok: false, text: `[chat: request to ${p.baseUrl} failed: ${(e as Error).message}${cause ? ` (${cause})` : ""}]` };
+    return p.signal?.aborted ? { ok: false, text: "" } : { ok: false, text: "", error: failedRequest(p, e) };
   }
 
-  if (!res.ok) {
-    const body = await res.text().catch(() => "");
-    let detail = body;
-    try { detail = JSON.parse(body)?.error?.message ?? body; } catch {}
-    return { ok: false, text: `[chat: provider returned ${res.status}: ${detail}]` };
-  }
+  if (!res.ok) return { ok: false, text: "", error: await refused(res) };
 
   // A 200 JSON body instead of SSE: an error object (rate limits, upstream
   // failures) or a provider that ignored stream:true.
   if (res.headers.get("content-type")?.includes("application/json")) {
     const data = (await res.json().catch(() => null)) as any;
     const content = data?.choices?.[0]?.message?.content;
-    if (typeof content === "string" && content) { p.onData(content); return { ok: true, text: content }; }
-    const err = data?.error;
-    const text = `[chat: provider returned an error: ${typeof err === "string" ? err : err?.message ?? JSON.stringify(err ?? data)}]`;
-    p.onData(text);
-    return { ok: false, text };
+    const usage = addUsage(undefined, data?.usage);
+    if (typeof content === "string" && content) { p.onData(content); return { ok: true, text: content, ...(usage ? { usage } : {}) }; }
+    return { ok: false, text: "", error: providerError(data) };
   }
 
   // SSE: frames are "data: <json>\n\n"; a frame can split across reads, so
   // buffer and only consume up to the last complete delimiter.
   let text = "";
+  let usage: HttpTurnResult["usage"];
   let buf = "";
   const reader = res.body!.getReader();
   const dec = new TextDecoder();
+  const end = (ok: boolean, error?: string): HttpTurnResult =>
+    ({ ok, text, ...(error ? { error } : {}), ...(usage ? { usage } : {}) });
   try {
     for (;;) {
       const { done, value } = await reader.read();
@@ -194,21 +211,22 @@ export async function runHttpTurn(p: HttpTurnParams): Promise<HttpTurnResult> {
           if (!line.startsWith("data: ")) continue;
           const data = line.slice(6);
           if (data === "[DONE]") {
-            if (!text) { p.onData(EMPTY_STREAM_REPLY); return { ok: true, text: EMPTY_STREAM_REPLY }; }
-            return { ok: true, text };
+            if (!text) { text = EMPTY_STREAM_REPLY; p.onData(text); }
+            return end(true);
           }
           try {
-            const delta = JSON.parse(data)?.choices?.[0]?.delta?.content;
+            const json = JSON.parse(data);
+            usage = addUsage(usage, json?.usage);
+            const delta = json?.choices?.[0]?.delta?.content;
             if (typeof delta === "string" && delta) { text += delta; p.onData(delta); }
           } catch {} // comment/keepalive frames are not JSON; skip
         }
       }
     }
   } catch (e) {
-    if (p.signal?.aborted) return { ok: false, text };
-    return { ok: false, text: text + `\n[chat: stream broke: ${(e as Error).message}]` };
+    return end(false, p.signal?.aborted ? undefined : `stream broke: ${(e as Error).message}`);
   }
   // Stream ended without [DONE]: partial answer, marked failed so it is not
   // mistaken for a complete reply.
-  return { ok: false, text: text + "\n[chat: stream ended before completion]" };
+  return end(false, "stream ended before completion");
 }

@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { useNavigate } from "@tanstack/react-router";
 import { tickets } from "../../api/tickets.js";
+import { FIELD } from "../../lib/ui.js";
 import { StatusBadge } from "../StatusBadge.js";
 import { useProject } from "../../context/project.js";
 
@@ -59,20 +60,14 @@ export function TopBar() {
   };
 
   return (
-    <header className="h-16 flex justify-between items-center px-4 md:px-margin-desktop bg-background/80 border-b border-outline-variant z-40 relative">
-      <div className="flex items-center gap-2 md:gap-4 relative" ref={containerRef}>
-        {activeProject && (
-          <div className="hidden sm:flex items-center gap-1.5 px-3 py-1 bg-surface-container/50 border border-white/10 rounded-full text-on-surface-variant font-code-sm text-xs">
-            <span className="material-symbols-outlined text-sm">folder</span>
-            <span className="truncate max-w-[150px]">{activeProject.name}</span>
-          </div>
-        )}
-        <div className="hidden sm:flex items-center gap-4 bg-surface-container-low px-4 py-1.5 rounded-lg border border-white/5 focus-within:ring-1 focus-within:ring-primary-container transition-colors">
-          <span className="material-symbols-outlined text-on-surface-variant text-sm">search</span>
-          <input 
+    <header className="h-[52px] shrink-0 flex items-center px-4 md:px-margin-desktop border-b border-white/10 z-40 relative">
+      <div className="flex items-center gap-3 relative" ref={containerRef}>
+        <div className="relative hidden sm:block w-80">
+          <span className="material-symbols-outlined text-outline text-[18px] absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none">search</span>
+          <input
             ref={searchInputRef}
-            className="bg-transparent border-none focus:ring-0 text-code-label font-code-label w-64 placeholder:text-on-surface-variant/40 outline-none focus-visible:ring-1 focus-visible:ring-primary-fixed-dim text-on-surface" 
-            aria-label="Search commands or tickets" placeholder="Search commands or tickets..." 
+            className={`${FIELD} w-full pl-9 pr-16`}
+            aria-label="Search commands or tickets" placeholder="Search"
             type="text"
             value={q}
             onChange={(e) => {
@@ -83,52 +78,32 @@ export function TopBar() {
               if (q) setIsOpen(true);
             }}
           />
-          <span className="text-xs text-on-surface-variant/40 px-1.5 py-0.5 border border-white/10 rounded font-code-sm">Ctrl K</span>
+          <kbd className="absolute right-2 top-1/2 -translate-y-1/2 pointer-events-none text-xs text-outline px-1.5 border border-white/10 rounded font-code-sm">Ctrl K</kbd>
         </div>
+        {activeProject && (
+          <div className="hidden sm:flex items-center gap-1.5 text-on-surface-variant text-xs">
+            <span className="material-symbols-outlined text-[18px]">folder</span>
+            <span className="truncate max-w-[150px]">{activeProject.name}</span>
+          </div>
+        )}
 
         {isOpen && q && (
-          <div className="absolute top-full left-0 mt-2 w-[400px] card bg-surface-container-high/95 border border-white/10 rounded-lg shadow-2xl overflow-hidden z-50 flex flex-col ">
-            <div className="px-4 py-2 text-xs font-code-label text-on-surface-variant/60 border-b border-white/5">
-              Search Results
-            </div>
-            
+          <div className="absolute top-full left-0 mt-2 w-[400px] bg-surface-container-high border border-white/10 rounded-xl shadow-2xl overflow-hidden z-50 flex flex-col p-1">
             <div className="max-h-[300px] overflow-y-auto">
-              {searchQ.isLoading && (
-                <div className="p-4 text-center text-primary-fixed-dim font-code-sm text-xs">
-                  Searching vectors...
-                </div>
-              )}
-              
-              {searchQ.isError && (
-                <div className="p-4 text-center text-error font-code-sm text-xs">
-                  Failed to search.
-                </div>
-              )}
-
-              {searchQ.isSuccess && searchQ.data?.length === 0 && (
-                <div className="p-4 text-center text-on-surface-variant/60 font-code-sm text-xs">
-                  No tickets found.
-                </div>
-              )}
-
+              {searchQ.isLoading && <div className="p-4 text-center text-outline text-sm">Searching</div>}
+              {searchQ.isError && <div className="p-4 text-center text-error text-sm">Failed to search</div>}
+              {searchQ.isSuccess && searchQ.data?.length === 0 && <div className="p-4 text-center text-outline text-sm">No tickets found</div>}
               {searchQ.isSuccess && searchQ.data?.length > 0 && (
-                <ul className="flex flex-col divide-y divide-white/5">
+                <ul className="flex flex-col gap-0.5">
                   {searchQ.data.map(t => (
-                    <li 
+                    <li
                       key={t.id}
-                      className="px-4 py-3 hover:bg-white/[0.05] transition-colors cursor-pointer group flex items-start gap-3"
+                      className="h-11 px-3 rounded-lg hover:bg-white/5 transition-colors duration-150 cursor-pointer flex items-center gap-3"
                       onClick={() => handleTicketClick(t.id)}
                     >
-                      <span className="material-symbols-outlined text-primary-fixed-dim/60 group-hover:text-primary mt-0.5">confirmation_number</span>
-                      <div className="flex-1 min-w-0">
-                        <div className="flex justify-between items-start mb-1">
-                          <span className="font-code-sm text-xs text-primary/80">#{t.id.substring(0,8)}</span>
-                          <StatusBadge status={t.status} />
-                        </div>
-                        <h4 className="text-sm text-on-surface font-medium truncate group-hover:text-primary transition-colors">
-                          {t.title}
-                        </h4>
-                      </div>
+                      <h4 className="flex-1 min-w-0 text-sm text-on-surface truncate">{t.title}</h4>
+                      <StatusBadge status={t.status} />
+                      <span className="font-code-sm text-code-sm text-outline">{t.id.substring(0, 8)}</span>
                     </li>
                   ))}
                 </ul>
@@ -137,7 +112,6 @@ export function TopBar() {
           </div>
         )}
       </div>
-      
     </header>
   );
 }

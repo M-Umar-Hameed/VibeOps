@@ -17,8 +17,13 @@ vi.mock("../context/project.js", () => ({
 }));
 
 import { ChatScreen } from "./chat.js";
+import { resetChatStore } from "../components/chat/useTurn.js";
 
-beforeEach(() => apiFetch.mockReset());
+beforeEach(() => {
+  resetChatStore();
+  window.history.replaceState({}, "", "/chat");
+  apiFetch.mockReset();
+});
 
 function Wrap({ children }: { children: React.ReactNode }) {
   const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
@@ -43,19 +48,19 @@ const detail = {
 
 function mockApi() {
   apiFetch.mockImplementation(async (path: string, opts?: any) => {
-    if (path === "/chat/sessions" && opts?.method === "GET") return [session];
+    if (path.replace("?projectId=p1", "") === "/chat/sessions" && opts?.method === "GET") return { sessions: [session], more: false };
     if (path === "/chat/models" && opts?.method === "GET") return [];
     if (path === "/chat/sessions/s1" && opts?.method === "GET") return detail;
     if (path === "/browser/grants" && opts?.method === "POST") return { ok: true };
     if (path === "/browser/grants/once" && opts?.method === "POST") return { ok: true };
-    if (path === "/chat/sessions/s1/messages" && opts?.method === "POST") return { ok: true };
+    if (path === "/chat/sessions/s1/messages" && opts?.method === "POST") return { turn: "t1" };
     return {};
   });
 }
 
 async function openChat() {
   render(<Wrap><ChatScreen /></Wrap>);
-  fireEvent.click(await screen.findByText("Chat"));
+  fireEvent.click(await screen.findByText("Chat", { selector: "nav span" }));
 }
 
 test("the refused origin offers Allow once, Always allow, Deny; never the model-authored origin", async () => {
@@ -143,15 +148,15 @@ const refusal = (id: string) => ({
 test("a later refusal of an already-decided origin offers the buttons again; older prompts do not", async () => {
   let messages: any[] = [refusal("m1")];
   apiFetch.mockImplementation(async (path: string, opts?: any) => {
-    if (path === "/chat/sessions" && opts?.method === "GET") return [session];
+    if (path.replace("?projectId=p1", "") === "/chat/sessions" && opts?.method === "GET") return { sessions: [session], more: false };
     if (path === "/chat/models") return [];
     if (path === "/chat/sessions/s1" && opts?.method === "GET") return { session, messages };
     if (path === "/browser/grants/once") return { ok: true };
     if (path === "/chat/sessions/s1/messages" && opts?.method === "POST") {
       messages = [refusal("m1"), { id: "u2", role: "user", body: "continue", createdAt: "2026-08-20T00:00:02Z" }, refusal("m3")];
-      return { ok: true };
+      return { turn: "t2" };
     }
-    if (path?.startsWith("/chat/sessions/s1/output")) return { chunk: "", next: 0, status: "idle" };
+    if (path?.startsWith("/chat/sessions/s1/output")) return { turn: null, next: 0, events: [], status: "idle" };
     return {};
   });
   await openChat();
@@ -164,10 +169,10 @@ test("a later refusal of an already-decided origin offers the buttons again; old
 
 test("an undecided prompt on an older message shows no buttons", async () => {
   apiFetch.mockImplementation(async (path: string, opts?: any) => {
-    if (path === "/chat/sessions" && opts?.method === "GET") return [session];
+    if (path.replace("?projectId=p1", "") === "/chat/sessions" && opts?.method === "GET") return { sessions: [session], more: false };
     if (path === "/chat/models") return [];
     if (path === "/chat/sessions/s1" && opts?.method === "GET") return { session, messages: [refusal("m1"), { id: "u2", role: "user", body: "moving on", createdAt: "2026-08-20T00:00:02Z" }] };
-    if (path?.startsWith("/chat/sessions/s1/output")) return { chunk: "", next: 0, status: "idle" };
+    if (path?.startsWith("/chat/sessions/s1/output")) return { turn: null, next: 0, events: [], status: "idle" };
     return {};
   });
   await openChat();

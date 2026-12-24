@@ -72,7 +72,7 @@ test("antigravity shows an em dash when it exposes no token counts", async () =>
 
 test("shows an honest empty state instead of mock usage numbers", async () => {
   render(wrap(<AIUsageTab />));
-  await waitFor(() => expect(screen.getByText(/Usage tracks tokens and costs/)).toBeInTheDocument());
+  await waitFor(() => expect(screen.getByText(/Nothing logged yet/)).toBeInTheDocument());
   expect(screen.queryByText(/Claude 3.5 Sonnet/)).not.toBeInTheDocument();
   expect(screen.queryByText(/Provider Token Quotas/)).not.toBeInTheDocument();
 });
@@ -150,7 +150,7 @@ test("renders By Ticket list when perTicket data is present", async () => {
   });
 
   render(wrap(<AIUsageTab />));
-  await waitFor(() => expect(screen.getByText("By Ticket")).toBeInTheDocument());
+  await waitFor(() => expect(screen.getByText("By ticket")).toBeInTheDocument());
   expect(screen.getByText("Implement Auth")).toBeInTheDocument();
   expect(screen.getByText("12.0K tokens")).toBeInTheDocument();
   expect(screen.getByText("5 calls")).toBeInTheDocument();

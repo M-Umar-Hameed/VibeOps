@@ -1,3 +1,4 @@
+import { BTN } from "../../lib/ui.js";
 import { useState, useEffect, type FormEvent } from "react";
 import { actors } from "../../api/actors.js";
 import type { Actor } from "../../api/types.js";
@@ -68,7 +69,7 @@ export function ActorsCard() {
           <span className="material-symbols-outlined text-primary">badge</span>
         </div>
         <div>
-          <h3 className="font-headline-md text-on-surface font-semibold">Actors</h3>
+          <h3 className="text-[15px] font-semibold text-on-surface">Actors</h3>
           <p className="text-xs text-on-surface-variant">Identities and API keys. Every human and AI agent acts under an actor: its key authenticates REST/MCP calls, every ticket change is attributed to it in the audit trail, and its role (admin/member) gates powerful actions. Mint one key per agent; revoke any key to cut that agent off. Applies to ALL projects. These are VibeOps API keys for agents/humans calling VibeOps itself — not AI provider accounts. To connect an AI CLI (Claude, Codex, Antigravity, etc.), see Settings &gt; AI Models &gt; AI Accounts.</p>
         </div>
       </div>
@@ -122,7 +123,7 @@ export function ActorsCard() {
             />
             <button
               type="submit"
-              className="px-4 py-2 rounded bg-white/5 hover:bg-primary hover:text-on-primary text-on-surface text-sm font-medium transition-colors disabled:opacity-50"
+              className={BTN}
               disabled={creating}
             >
               {creating ? "Creating..." : "Create"}
@@ -144,7 +145,7 @@ export function ActorsCard() {
               <button
                 type="button"
                 onClick={copyKey}
-                className="px-4 py-2 rounded bg-white/5 hover:bg-primary hover:text-on-primary text-on-surface text-sm font-medium transition-colors flex items-center gap-2"
+                className={BTN}
               >
                 <span className="material-symbols-outlined text-base">{copied ? "check" : "content_copy"}</span>
                 {copied ? "Copied" : "Copy"}

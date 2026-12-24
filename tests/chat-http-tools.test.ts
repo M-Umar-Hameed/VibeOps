@@ -117,7 +117,7 @@ describe("http lane tool wiring", () => {
     chatHandler = (round, body, res) => {
       res.writeHead(200, { "Content-Type": "application/json", Connection: "close" });
       if (round === 2) toolResult = body.messages.at(-1).content;
-      const call = { id: "c1", type: "function", function: { name: "save_decision", arguments: JSON.stringify({ text: "private\0text", rationale: "r" }) } };
+      const call = { id: "c1", type: "function", function: { name: "board_tickets", arguments: JSON.stringify({ status: "private\0text" }) } };
       res.end(JSON.stringify({ choices: [{ message: round === 1 ? { role: "assistant", tool_calls: [call] } : { role: "assistant", content: "done" } }] }));
     };
     const { actor } = await createActor({ name: uniq("http-tools-db"), kind: "human" });

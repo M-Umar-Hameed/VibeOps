@@ -123,7 +123,7 @@ describe("chat API", () => {
 
     const res = await app.request("/chat/sessions", { headers: h });
     expect(res.status).toBe(200);
-    const body = await res.json();
+    const body = (await res.json()).sessions;
     expect(Array.isArray(body)).toBe(true);
     expect(body.some((s: any) => s.title === "list test")).toBe(true);
   });
@@ -175,7 +175,7 @@ describe("chat API", () => {
     });
     expect(res.status).toBe(202);
     const body = await res.json();
-    expect(body.ok).toBe(true);
+    expect(body.turn).toMatch(/^[0-9a-f-]{36}$/);
 
     // Poll until done
     let status = "running";
@@ -226,7 +226,8 @@ describe("chat API", () => {
     }
     expect(out.status).toBe("idle");
     const detail = await (await app.request(`/chat/sessions/${id}`, { headers: h })).json();
-    expect(detail.messages.at(-1).body).toBe("half an answer\n[chat: stopped]");
+    expect(detail.messages.at(-1).body).toBe("half an answer");
+    expect(detail.messages.at(-1).meta.status).toBe("stopped");
     expect((await app.request(`/chat/sessions/${id}`, { method: "DELETE", headers: h })).status).toBe(200);
   });
 
@@ -310,13 +311,13 @@ describe("chat API", () => {
     // Poll a few times
     await new Promise((r) => setTimeout(r, 100));
 
-    const out1 = await app.request(`/chat/sessions/${id}/output?after=0`, { headers: h });
+    const out1 = await app.request(`/chat/sessions/${id}/output?wait=5`, { headers: h });
     const body1 = await out1.json();
-    expect(body1.chunk).toContain("hello");
+    expect(body1.events[0].s).toContain("hello");
     const next = body1.next;
 
     // Poll after the offset
-    const out2 = await app.request(`/chat/sessions/${id}/output?after=${next}`, { headers: h });
+    const out2 = await app.request(`/chat/sessions/${id}/output?turn=${body1.turn}&after=${next}`, { headers: h });
     const body2 = await out2.json();
     // Should return empty or remaining
     expect(body2.next).toBeGreaterThanOrEqual(next);

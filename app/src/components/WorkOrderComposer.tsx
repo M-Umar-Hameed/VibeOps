@@ -1,3 +1,5 @@
+import { BTN, BTN_MAIN } from "../lib/ui.js";
+import { TICKET_DRAFT_KEY } from "../api/chat.js";
 import { useState, useEffect, type ReactNode } from "react";
 import { useImageAttachments } from "./useImageAttachments.js";
 import { getKnownModelsForAgent } from "../lib/knownModels.js";
@@ -18,12 +20,14 @@ type Props = {
   submitDisabled?: boolean;
   inlineControls?: ReactNode;
   moreOptions?: ReactNode;
+  quiet?: boolean; // another button on the same screen is the main one
   modelOptions?: { value: string; label: string }[];
   defaultModel?: string;
 };
 
-export function WorkOrderComposer({ createTicket, launchPipeline, onCreated, submitDisabled, inlineControls, moreOptions, modelOptions, defaultModel }: Props) {
-  const [text, setText] = useState("");
+export function WorkOrderComposer({ createTicket, launchPipeline, onCreated, submitDisabled, inlineControls, moreOptions, modelOptions, defaultModel, quiet }: Props) {
+  const [text, setText] = useState(() => sessionStorage.getItem(TICKET_DRAFT_KEY) ?? "");
+  useEffect(() => sessionStorage.removeItem(TICKET_DRAFT_KEY), []);
   const [error, setError] = useState("");
   const [warnings, setWarnings] = useState<string[]>([]);
   const [creating, setCreating] = useState(false);
@@ -102,7 +106,7 @@ export function WorkOrderComposer({ createTicket, launchPipeline, onCreated, sub
               onClick={() => setEffort(lvl)}
               aria-pressed={effort === lvl}
               title={EFFORT_TIPS[lvl]}
-              className={`px-3 py-1 rounded-full text-xs capitalize cursor-pointer border transition-colors ${effort === lvl ? "bg-primary text-on-primary border-primary" : "border-white/10 text-on-surface-variant hover:bg-white/5"}`}
+              className={`px-3 py-1 rounded-lg text-xs capitalize cursor-pointer border transition-colors ${effort === lvl ? "bg-surface-container-highest text-on-surface border-white/20" : "border-white/10 text-on-surface-variant hover:bg-white/5"}`}
             >
               {lvl}
             </button>
@@ -126,14 +130,14 @@ export function WorkOrderComposer({ createTicket, launchPipeline, onCreated, sub
         <button
           onClick={runIt}
           disabled={creating || submitDisabled || !text.trim()}
-          className="flex-1 px-3 py-2 rounded bg-primary hover:brightness-110 text-on-primary text-xs font-semibold transition-colors disabled:opacity-50 cursor-pointer"
+          className={`${quiet ? BTN : BTN_MAIN} flex-1`}
         >
           Run it
         </button>
         <button
           onClick={() => fileInputRef.current?.click()}
           title="Attach image"
-          className="px-3 py-2 rounded border border-white/10 hover:bg-white/5 text-on-surface-variant text-xs cursor-pointer"
+          className={BTN}
         >
           Attach
         </button>

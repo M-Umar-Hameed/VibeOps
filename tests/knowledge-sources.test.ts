@@ -5,6 +5,7 @@ import { upsertSourceDoc, listSources, similarSources, listSessionDocs } from ".
 import { createProject } from "../src/services/projects.js";
 import { saveNote } from "../src/services/notes.js";
 import { createActor } from "../src/services/actors.js";
+import * as store from "../src/chat/store.js";
 import { app } from "../src/api/app.js";
 import { db } from "../src/db/client.js";
 import { FakeEmbedder } from "../src/knowledge/embedder.js";
@@ -52,6 +53,18 @@ test("listSources groups chunks per source and shows note titles", async () => {
   expect(rows.find((r) => r.ref === untitled.id)?.title).toBe(body.slice(0, 200));
   const times = rows.map((r) => r.indexedAt);
   expect(times).toEqual([...times].sort().reverse());
+});
+
+test("listSources and similarSources name a chat by its title", async () => {
+  const k = randomUUID();
+  const chat = await store.createSession(`Chat ${k}`);
+  await upsertSourceDoc("chat", store.chatRef(null, chat.id), `user: ${k}`, emb);
+  await upsertSourceDoc("vault", `near-${k}.md`, `near ${k}`, emb);
+  const v = randomVec();
+  await place(chat.id, v);
+  await place(`near-${k}.md`, near(v, 0.9));
+  expect((await listSources()).find((r) => r.ref === chat.id)?.title).toBe(`Chat ${k}`);
+  expect((await similarSources("vault", `near-${k}.md`)).find((r) => r.ref === chat.id)?.title).toBe(`Chat ${k}`);
 });
 
 test("listSources(project) shows its own sources, global notes and the vault, and hides other projects and unattributed sessions", async () => {

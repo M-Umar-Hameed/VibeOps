@@ -25,6 +25,11 @@ let idleMs = IDLE_MS;
 let patienceMs = PATIENCE_MS;
 let workerFile: string | undefined;
 
+// For the status page. The first load can be a download of 243 MB.
+type NanoState = { search: "loading" | "ready" | "failed"; searchError?: string };
+let state: NanoState = { search: "loading" };
+export const nanoState = (): NanoState => state;
+
 export function resolveEmbedThreads(raw: string | null): number {
   const n = Math.floor(Number(raw));
   return raw !== null && Number.isFinite(n) ? Math.min(6, Math.max(1, n)) : 2;
@@ -60,9 +65,11 @@ function start(threads: number): void {
   };
   const c = fork(file, [], options);
   child = c;
+  let loaded = false;
   const ended = (why: string | number) => {
     if (c !== child) return;
     child = null;
+    if (!loaded) state = { search: "failed", searchError: `the process of the model ended (${why})` };
     current?.reject(new Error(`local embedding process ended (${why})`));
     current = null;
     void next();
@@ -71,7 +78,8 @@ function start(threads: number): void {
   c.on("error", (e) => ended(e.message));
   c.on("message", ({ ready: isReady, vec, error }: Reply) => {
     if (c !== child) return;
-    if (isReady) return;
+    if (isReady) { loaded = true; state = { search: "ready" }; return; }
+    if (error && !loaded) state = { search: "failed", searchError: error };
     if (vec) current?.resolve(Array.from(vec));
     else current?.reject(new Error(`local embedding failed: ${error}`));
     current = null;
@@ -158,6 +166,7 @@ export async function stopNano(): Promise<void> {
 export function configureNanoForTest(opts: { worker?: string; waitMs?: number; idleMs?: number; patienceMs?: number } = {}): void {
   void stopNano();
   stopped = false;
+  state = { search: "loading" };
   workerFile = opts.worker;
   waitMs = opts.waitMs ?? WAIT_MS;
   idleMs = opts.idleMs ?? IDLE_MS;

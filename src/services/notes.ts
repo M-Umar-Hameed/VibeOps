@@ -106,9 +106,9 @@ const SIMILAR_DECISION_MIN = 0.62;
 // Active decisions with the same scope and refId that are close to this one. Compares the stored vectors,
 // so it costs no embedding call and other kinds of documents cannot take the places.
 export async function similarActiveDecisions(note: Note, limit = 3): Promise<{ id: string; text: string; date: Date }[]> {
-  const [own] = await db.select({ vector: embeddings.embedding, model: embeddings.model }).from(embeddings)
+  const [own] = await db.select({ vector: embeddings.embedding, model: embeddings.model, dim: embeddings.dim }).from(embeddings)
     .where(and(eq(embeddings.sourceKind, "note"), eq(embeddings.sourceRef, note.id))).orderBy(embeddings.chunkIndex).limit(1);
-  if (!own) return [];
+  if (!own?.dim) return [];
   const similarity = sql<number>`1 - min(${cosineDistance(embeddings.embedding, own.vector)})`;
   return db.select({ id: notes.id, text: sql<string>`left(${notes.body}, 200)`, date: notes.createdAt }).from(notes)
     .innerJoin(embeddings, and(eq(embeddings.sourceKind, "note"), eq(embeddings.sourceRef, sql`${notes.id}::text`), eq(embeddings.model, own.model)))

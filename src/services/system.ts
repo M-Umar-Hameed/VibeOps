@@ -3,7 +3,8 @@ import { db } from "../db/client.js";
 import { aiUsageLogs, agentSessions, tickets, knowledgeQueryLogs, embeddings } from "../db/schema.js";
 import { sql, eq, isNotNull, desc } from "drizzle-orm";
 
-import { embedderTitle } from "../knowledge/embedder.js";
+import { embedderTitle, getEmbedder, VOYAGE_4 } from "../knowledge/embedder.js";
+import { nanoState } from "../knowledge/nano.js";
 import { countOldRows } from "./knowledge.js";
 import { getVaultStatus } from "../ingest/watch.js";
 
@@ -202,6 +203,8 @@ export async function getSystemStatus() {
   return {
     db: dbStatus,
     embedder: embedderName,
+    // Whether questions get a vector. Until then only exact words are found.
+    ...(getEmbedder().dim === VOYAGE_4.dim ? nanoState() : { search: "ready" as const }),
     partsLeft,
     watcher: watcherState,
     activeRuns,

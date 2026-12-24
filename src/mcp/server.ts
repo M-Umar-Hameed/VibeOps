@@ -5,7 +5,7 @@ import { createTicket, updateTicket } from "../services/tickets.js";
 import { addComment } from "../services/comments.js";
 import { getTicket, getTicketHistory, searchTicketsPreview } from "../services/history.js";
 import { saveNote, updateNote, deleteNote, listNotes, similarActiveDecisions, getNote } from "../services/notes.js";
-import { searchKnowledge } from "../services/knowledge.js";
+import { searchCaveat, searchKnowledge } from "../services/knowledge.js";
 import { listProjects } from "../services/projects.js";
 import { fetchDocs } from "../knowledge/docs.js";
 import { exists, list, submitBatch, type ActionStep } from "../browser/channel.js";
@@ -193,9 +193,11 @@ export async function buildServer(apiKey: string, turn?: string) {
       description: "Semantic search over VibeOps knowledge (notes, rules, decisions, vault, repo docs, sessions, chats). Pass project = the projectId from list_projects to search that project plus global knowledge. Omitting project searches ALL projects.",
       inputSchema: { query: z.string(), limit: z.number().optional(), project: z.string().optional() },
     },
-    async ({ query, limit, project }) => ({
-      content: [{ type: "text", text: JSON.stringify(await searchKnowledge(query, { limit, projectId: project, caller: "mcp:search_knowledge" })) }],
-    }));
+    async ({ query, limit, project }) => {
+      const hits = JSON.stringify(await searchKnowledge(query, { limit, projectId: project, caller: "mcp:search_knowledge" }));
+      const caveat = searchCaveat();
+      return { content: [{ type: "text", text: hits }, ...(caveat ? [{ type: "text" as const, text: caveat }] : [])] };
+    });
 
   server.registerTool("fetch_docs",
     { description: "Fetch version-current library documentation via Context7 (opt-in)",

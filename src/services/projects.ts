@@ -200,6 +200,22 @@ export async function scanFolder(dirPath: string): Promise<ScanResult> {
   return entries;
 }
 
+function nextKey(name: string, taken: Set<string>): string {
+  const base = kebab(name) || "project";
+  let key = base;
+  for (let n = 2; taken.has(key); n++) key = `${base}-${n}`;
+  return key;
+}
+
+// In one step: a wrong folder leaves no project behind. Without a key one is made from the name.
+export async function addProject(input: { name: string; key?: string; repoPath?: string }): Promise<Project & { isGit: boolean }> {
+  return db.transaction(async (tx) => {
+    const key = input.key ?? nextKey(input.name, new Set((await tx.select({ key: projects.key }).from(projects)).map((p) => p.key)));
+    const p = await createProject({ key, name: input.name }, tx);
+    return input.repoPath ? updateProjectRepo(p.id, input.repoPath, tx) : { ...p, isGit: false };
+  });
+}
+
 export type ImportItem = { name: string; path: string };
 
 // Reuses createProject + updateProjectRepo (validation included). Fails fast
@@ -220,13 +236,7 @@ export async function importProjects(items: ImportItem[]): Promise<(Project & { 
   for (const item of items) {
     if (boundPaths.has(normalizePath(item.path))) continue;
 
-    let base = kebab(item.name) || "project";
-    let key = base;
-    let suffix = 1;
-    while (existingKeys.has(key)) {
-      suffix += 1;
-      key = `${base}-${suffix}`;
-    }
+    const key = nextKey(item.name, existingKeys);
     existingKeys.add(key);
 
     const withRepo = await db.transaction(async (tx) => {

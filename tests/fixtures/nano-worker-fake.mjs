@@ -5,6 +5,7 @@ let busy = false;
 let loaded = false;
 process.on("message", async ({ text, as }) => {
   if (process.env.FAKE_NANO_NEVER_READY) return;
+  if (process.env.FAKE_NANO_LOAD_FAILS) return process.send({ error: process.env.FAKE_NANO_LOAD_FAILS });
   if (!loaded) {
     loaded = true;
     await new Promise((r) => setTimeout(r, Number(process.env.FAKE_NANO_LOAD_MS ?? 0)));

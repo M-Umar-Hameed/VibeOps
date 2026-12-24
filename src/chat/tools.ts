@@ -1,6 +1,6 @@
 import { tool } from "@anthropic-ai/claude-agent-sdk";
 import { z } from "zod";
-import { searchKnowledge } from "../services/knowledge.js";
+import { searchCaveat, searchKnowledge } from "../services/knowledge.js";
 import { listTickets, getTicket } from "../services/history.js";
 import { exists, list, submitBatch, type ActionStep } from "../browser/channel.js";
 import { validateSteps } from "../browser/validate.js";
@@ -122,7 +122,7 @@ export function buildChatTools(actor: Actor, calls: ToolCall[], projectId?: stri
         const hits = await searchKnowledge(query, { limit: 5, projectId, caller: `chat:${actor.id}` });
         const body = hits.length
           ? hits.map((h) => `- [${h.citation}] (${h.exact ? "exact" : h.score.toFixed(2)}) ${h.content.slice(0, 300)}`).join("\n")
-          : "no matches";
+          : ["no matches", searchCaveat()].filter(Boolean).join(". ");
         rec("knowledge_search", { query }, `${hits.length} hit(s)`);
         return text(hits.length ? fenceUntrusted("knowledge", body) : body);
       },

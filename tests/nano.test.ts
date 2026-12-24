@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { createRequire } from "node:module";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
-import { configureNanoForTest, embedNano, resolveEmbedThreads, stopNano } from "../src/knowledge/nano.js";
+import { configureNanoForTest, embedNano, nanoState, resolveEmbedThreads, stopNano } from "../src/knowledge/nano.js";
 import { NanoEmbedder } from "../src/knowledge/embedder.js";
 import { withSetting } from "./helpers/settings.js";
 
@@ -169,4 +169,24 @@ void embedNano("a", "document").then((v) => console.log("pid " + v[1]));\n`);
   clearTimeout(timer);
   expect(code).toBe(0);
   expect(out).toMatch(/pid \d+/);
+});
+
+test("the state of the model: loading, ready, and why it failed", async () => {
+  vi.stubEnv("FAKE_NANO_LOAD_MS", "150");
+  const first = embedNano("a", "document");
+  expect(nanoState()).toEqual({ search: "loading" });
+  await first;
+  expect(nanoState()).toEqual({ search: "ready" });
+  // One text that fails is no fault of the model.
+  await expect(embedNano("fail", "document")).rejects.toThrow("boom");
+  expect(nanoState()).toEqual({ search: "ready" });
+
+  configure();
+  vi.stubEnv("FAKE_NANO_LOAD_FAILS", "no such file");
+  await expect(embedNano("a", "document")).rejects.toThrow("no such file");
+  expect(nanoState()).toEqual({ search: "failed", searchError: "no such file" });
+  vi.stubEnv("FAKE_NANO_LOAD_FAILS", "");
+  configure();
+  await embedNano("a", "document");
+  expect(nanoState()).toEqual({ search: "ready" });
 });

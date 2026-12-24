@@ -11,6 +11,7 @@ import { ConflictError, NotFoundError, errorReason } from "./errors.js";
 type Executor = typeof db | Parameters<Parameters<typeof db.transaction>[0]>[0];
 import { CHUNKER_VERSION, chunkMarkdown } from "../knowledge/chunker.js";
 import { getEmbedder, VOYAGE_4, VOYAGE_MODELS, type Embedder } from "../knowledge/embedder.js";
+import { nanoState } from "../knowledge/nano.js";
 import type { JobCtx } from "./jobs.js";
 import { redactSecrets } from "../forge/redact.js";
 import { logKnowledgeQuery } from "./usage.js";
@@ -380,13 +381,23 @@ export async function moveChatDoc(from: string, to: string, executor: Executor =
 }
 
 export async function insertNoteEmbedding(noteId: string, body: string, embedder: Embedder): Promise<boolean> {
+  // The words at once: the vectors wait for the model, which the first start downloads.
+  if (!(await putNoteParts(noteId, body))) return false;
+  const parts = noteParts(body);
+  const vecs = await embedder.embed(parts.map((c) => c.content));
+  return putNoteParts(noteId, body, { vecs, model: embedder.model, dim: embedder.dim });
+}
+
+function noteParts(body: string) {
   // Redact before chunking so a PEM block is never split across chunks; the embedder only sees this.
   const safe = redactSecrets(body);
   const chunks = chunkMarkdown(safe);
+  return chunks.length ? chunks : [{ index: 0, content: safe }];
+}
+
+// Without vectors the parts are found by their words only: dim 0, and the vector index leaves out a vector of zeros.
+async function putNoteParts(noteId: string, body: string, done?: { vecs: number[][]; model: string; dim: number }): Promise<boolean> {
   const hash = fileHash(body);
-  const parts = chunks.length ? chunks : [{ index: 0, content: safe }];
-  const vecs = await embedder.embed(parts.map((c) => c.content));
-  const { model, dim } = embedder;
   // All writers (save, update, sweep) route through here with a body they read
   // earlier. Verify it is STILL the note's body inside the write transaction —
   // otherwise a slow sweep clobbers a fresh re-embed with a stale snapshot.
@@ -399,8 +410,10 @@ export async function insertNoteEmbedding(noteId: string, body: string, embedder
     // not the raw body column, so a stale writer is detected correctly.
     const currentIndexText = current ? noteIndexText(current) : undefined;
     if (!current || current.deletedAt || currentIndexText !== body) return false; // stale writer: no-op
-    await tx.delete(embeddings)
-      .where(and(eq(embeddings.sourceKind, "note"), eq(embeddings.sourceRef, noteId)));
+    const mine = and(eq(embeddings.sourceKind, "note"), eq(embeddings.sourceRef, noteId));
+    // Vectors of this same text stay until the new ones are there.
+    if (!done && (await tx.select({ id: embeddings.id }).from(embeddings).where(and(mine, eq(embeddings.contentHash, hash))).limit(1)).length) return true;
+    await tx.delete(embeddings).where(mine);
     let noteProjectId: string | null = null;
     if (current.scope === "project") noteProjectId = current.refId ?? null;
     else if (current.scope === "ticket" && current.refId) {
@@ -408,9 +421,9 @@ export async function insertNoteEmbedding(noteId: string, body: string, embedder
         .from(tickets).where(eq(tickets.id, current.refId)).limit(1);
       noteProjectId = tk?.projectId ?? null;
     }
-    await tx.insert(embeddings).values(parts.map((c, i) => ({
-      sourceKind: "note" as const, sourceRef: noteId, chunkIndex: c.index,
-      content: c.content, embedding: vecs[i], model, dim,
+    await tx.insert(embeddings).values(noteParts(body).map((c, i) => ({
+      sourceKind: "note" as const, sourceRef: noteId, chunkIndex: c.index, content: c.content,
+      embedding: done?.vecs[i] ?? new Array<number>(1024).fill(0), model: done?.model ?? "none", dim: done?.dim ?? 0,
       contentHash: hash, projectId: noteProjectId,
     })));
     return true;
@@ -419,7 +432,7 @@ export async function insertNoteEmbedding(noteId: string, body: string, embedder
 
 // Characters of one part that are sent. The longest text that a model reads is far shorter.
 const REPAIR_CHARS = 20_000;
-const oldSpace = dsql`${embeddings.dim} <> 2048`;
+const oldSpace = dsql`${embeddings.dim} <> 2048 and ${embeddings.dim} <> 0`;
 
 export async function countOldRows(): Promise<number> {
   if (getEmbedder().dim !== VOYAGE_4.dim) return 0;
@@ -678,6 +691,12 @@ export function termQuery(query: string): string | null {
   return terms.length ? terms.join(ids.length ? " | " : " & ") : null;
 }
 
+// For an agent: an empty answer proves nothing while questions get no vector.
+export function searchCaveat(): string | undefined {
+  if (getEmbedder().dim !== VOYAGE_4.dim || nanoState().search === "ready") return;
+  return "The search model is not ready, only exact words were compared: a missing hit does not mean that nothing is stored";
+}
+
 export async function searchKnowledge(
   query: string,
   opts: { limit?: number; projectId?: string; caller?: string; minScore?: number; runId?: string } = {},
@@ -929,11 +948,12 @@ export async function getKnowledgeSource(kind: string, ref: string): Promise<str
 }
 
 // Joined after the caller has grouped, so grouping and ordering stay on embeddings alone.
-function withNoteTitles(sources: ReturnType<typeof dsql>, order: ReturnType<typeof dsql>) {
+function withTitles(sources: ReturnType<typeof dsql>, order: ReturnType<typeof dsql>) {
   return dsql`
-    select s.*, coalesce(nullif(n.title, ''), left(n.body, 200)) as title
+    select s.*, coalesce(nullif(n.title, ''), left(n.body, 200), c.title) as title
     from (${sources}) s
     left join notes n on s.source_kind = 'note' and n.id::text = s.source_ref
+    left join chat_sessions c on s.source_kind = 'chat' and c.id::text = right(s.source_ref, 36)
     order by ${order}`;
 }
 
@@ -944,7 +964,7 @@ const rowsOf = (r: unknown) => (Array.isArray(r) ? r : (r as { rows: unknown[] }
 export const SOURCE_LIST_MAX = 5000;
 
 export async function listSources(projectId?: string): Promise<{ kind: string; ref: string; title: string | null; chunks: number; indexedAt: string }[]> {
-  const res = await db.execute(withNoteTitles(dsql`
+  const res = await db.execute(withTitles(dsql`
     select source_kind, source_ref, count(*) as chunks, max(created_at) as indexed_at
     from embeddings where ${readableWhere(projectId)}
     group by source_kind, source_ref
@@ -962,12 +982,12 @@ export async function similarSources(kind: string, ref: string, projectId?: stri
   const [own] = await db.select({ embedding: embeddings.embedding, dim: embeddings.dim }).from(embeddings)
     .where(and(eq(embeddings.sourceKind, known), eq(embeddings.sourceRef, ref), eq(embeddings.chunkIndex, 0)))
     .limit(1);
-  if (!own) return [];
+  if (!own?.dim) return [];
   const lit = vecLiteral(own.embedding);
   const res = await db.transaction(async (tx) => {
     await tx.execute(dsql`set local hnsw.ef_search = 200`);
     await tx.execute(dsql`set local hnsw.iterative_scan = 'relaxed_order'`);
-    return tx.execute(withNoteTitles(dsql`
+    return tx.execute(withTitles(dsql`
       select source_kind, source_ref, max(1 - distance) as score, max(created_at) as indexed_at
       from (
         select source_kind, source_ref, created_at, embedding <=> ${lit}::vector as distance

@@ -14,7 +14,7 @@ import { listKnowledgeQueries } from "../services/usage.js";
 import { fenceUntrusted, UNTRUSTED_CLAUSE } from "../relay/prompts.js";
 import { latestHandoff } from "../services/handoff.js";
 import { ConflictError, ForbiddenError, NotFoundError, clientError, publicMessage, errorReason, errorStack } from "../services/errors.js";
-import { listProjects, createProject, updateProjectRepo, gitInitProject, getProjectSettings, setProjectSetting, scanFolder, importProjects, deleteProject, normalizePath } from "../services/projects.js";
+import { listProjects, addProject, updateProjectRepo, gitInitProject, getProjectSettings, setProjectSetting, scanFolder, importProjects, deleteProject, normalizePath } from "../services/projects.js";
 import { clearProjectKnowledge } from "../services/knowledge.js";
 import { activeRunForProject, activeRunForTicket } from "../forge/runs.js";
 import { syncProject } from "../sync/run.js";
@@ -264,12 +264,19 @@ app.get("/projects", async (c) => c.json(await listProjects()));
 app.post("/projects", async (c) => {
   const parsed = await jsonBody(c);
   if (parsed === BAD_JSON) return c.json({ error: "invalid JSON body" }, 400);
-  const { key, name } = (parsed ?? {}) as { key?: unknown; name?: unknown };
-  if (typeof key !== "string" || !key.trim()) return c.json({ error: "key required" }, 400);
+  const { key, name, repoPath } = (parsed ?? {}) as { key?: unknown; name?: unknown; repoPath?: unknown };
   if (typeof name !== "string" || !name.trim()) return c.json({ error: "name required" }, 400);
-  const p = await createProject({ key, name });
-  void rescanProjectVaults();
-  return c.json(p, 201);
+  if (key !== undefined && typeof key !== "string") return c.json({ error: "key must be a string" }, 400);
+  if (repoPath !== undefined && typeof repoPath !== "string") return c.json({ error: "repoPath must be a string" }, 400);
+  if (repoPath && c.get("actor").role !== "admin") throw new ForbiddenError("forbidden"); // as in PATCH below
+  try {
+    const p = await addProject({ key: key?.trim() || undefined, name, repoPath });
+    void rescanProjectVaults();
+    return c.json(p, 201);
+  } catch (e) {
+    if (e instanceof ConflictError || !repoPath) throw e;
+    return c.json({ error: publicMessage(e) }, 400);
+  }
 });
 app.patch("/projects/:id", requireAdmin, async (c) => {
   const { repoPath } = await c.req.json().catch(() => ({}));

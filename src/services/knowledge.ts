@@ -92,11 +92,14 @@ function vecLiteral(v: number[]): string {
   return `[${v.join(",")}]`;
 }
 
-// Postgres text cannot hold a zero byte. With one character between two of them it is UTF-16 read as
-// UTF-8, and they go. Any other separates words (environ, find -print0) and becomes a space, because
-// redactSecrets needs the word boundary. Before chunking, so that it sees whole words.
-// ponytail: UTF-16 without a byte order mark keeps a key unmasked that directly follows a Chinese character.
-const noZeroBytes = (text: string) => text.replace(/\0(?=[^\0]\0)/g, "").replaceAll("\0", " ");
+// Postgres text cannot hold a zero byte. Four or more that alternate with characters are UTF-16 read as
+// UTF-8: they go, and the run becomes a word of its own. Any other separates words (environ, find -print0)
+// and becomes a space, because redactSecrets needs the word boundary. Before chunking, so that it sees whole words.
+// ponytail: a key at the start or end of big-endian text stays unmasked if other text comes right before that text.
+export const noZeroBytes = (text: string) => text
+  .replace(/(?:[^\0]\0){4,}|(?:\0[^\0]){4,}/g, (run, at: number) =>
+    `${/\w/.test(text.charAt(at - 1)) ? " " : ""}${run.replaceAll("\0", "")} `)
+  .replaceAll("\0", " ");
 
 export async function prepareSourceDoc(
   kind: "vault" | "note" | "session" | "repo" | "chat",

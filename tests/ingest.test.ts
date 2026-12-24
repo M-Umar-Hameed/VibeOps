@@ -7,6 +7,7 @@ import { db } from "../src/db/client.js";
 import { embeddings } from "../src/db/schema.js";
 import { FakeEmbedder } from "../src/knowledge/embedder.js";
 import { indexVaultOnce, handleUnlink, reindexFile } from "../src/ingest/watch.js";
+import { getKnowledgeSource } from "../src/services/knowledge.js";
 
 const emb = new FakeEmbedder(1024);
 const rows = (p: string) =>
@@ -73,6 +74,7 @@ test("a UTF-16 vault file is indexed once, as readable text with its secrets mas
     expect(await indexVaultOnce(dir, emb)).toEqual({ indexed: 1, skipped: 0 });
     expect((await rows(file)).map((r) => r.content)).toEqual(["# Caf\u00e9\nthe key \u662f[redacted]"]);
     expect(await indexVaultOnce(dir, emb)).toEqual({ indexed: 0, skipped: 1 });
+    expect(await getKnowledgeSource("vault", file)).toBe(`# Caf\u00e9\r\nthe key \u662f${key}`);
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }

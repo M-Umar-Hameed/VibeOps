@@ -1,7 +1,8 @@
 import { expect, test, vi } from "vitest";
 import { randomUUID } from "node:crypto";
 import { ingestSessions, ingestSessionsSerialized } from "../src/ingest/sessions/ingest.js";
-import { searchKnowledge, upsertSourceDocsBatched } from "../src/services/knowledge.js";
+import { noZeroBytes, searchKnowledge, upsertSourceDocsBatched } from "../src/services/knowledge.js";
+import { redactSecrets } from "../src/forge/redact.js";
 import { FakeEmbedder } from "../src/knowledge/embedder.js";
 import type { SessionSource } from "../src/ingest/sessions/source.js";
 
@@ -234,12 +235,23 @@ test("zero bytes between words become spaces, so a secret after one is still mas
   const src: SessionSource = { source: "zero", listSessionDocs: async () => [doc] };
   const own = new FakeEmbedder(1024);
   const embed = vi.spyOn(own, "embed");
-  const clean = `USER=root DB_PASSWORD=[redacted] HOME=/home/app -n1 [redacted] ${uniq}`;
+  const clean = `USER=root DB_PASSWORD=[redacted] HOME=/home/app -n 1 [redacted] ${uniq}`;
 
   expect(await ingestSessions([src], own, 30)).toEqual({ zero: { indexed: 1, skipped: 0, failed: 0 } });
   expect(embed.mock.calls).toEqual([[[clean]]]);
   const rows = await db.select({ content: embeddings.content }).from(embeddings).where(eq(embeddings.sourceRef, doc.ref));
   expect(rows).toEqual([{ content: clean }]);
+});
+
+const utf16 = (s: string) => Buffer.from(s, "utf16le");
+test.each([
+  ["before a one-letter word", (key: string) => `--key\0${key}\0A\0--yes`, "--key [redacted] A --yes"],
+  ["in UTF-16 after a Japanese word", (key: string) => utf16(`the \u3042${key} is`).toString(), "the  B0 [redacted] is"],
+  ["in UTF-16 after UTF-8 text", (key: string) => `Notes${utf16(key)}`, "Notes [redacted]"],
+  ["at the end of big-endian UTF-16", (key: string) => utf16(`the ${key}`).swap16().toString(), "the [redacted]"],
+])("a key is masked next to zero bytes: %s", (_where, text, masked) => {
+  for (const key of [["AKIA", "IOSFODNN7EXAMPLE"].join(""), ["ghp", "a1b2c3d4e5f6".repeat(3)].join("_")])
+    expect(redactSecrets(noZeroBytes(text(key))).trimEnd()).toBe(masked);
 });
 
 test("an appended text with a zero byte is indexed and its cursor is saved", async () => {

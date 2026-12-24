@@ -81,6 +81,26 @@ test("an answer with a zero byte is saved", async () => {
   expect((await store.getMessages(sess.id)).map((m) => m.body)).toEqual(["question", "tool output a b"]);
 });
 
+test("an answer in UTF-16 is saved as text, and its key is masked in the index", async () => {
+  const { actor } = await createActor({ name: uniq("chat-utf16"), kind: "human" });
+  const sess = await store.createSession("utf-16 test");
+  const key = ["sk", "abcdefghij0123456789"].join("-");
+  // What a Windows tool such as wsl.exe prints, read as UTF-8.
+  setChatAgent(async () => ({ ok: true, text: Buffer.from(`key ${key} end`, "utf16le").toString(), sessionId: "sdk-1" }));
+  await runTurn(actor, sess.id, "question");
+  expect((await store.getMessages(sess.id))[1].body.trim()).toBe(`key ${key} end`);
+  const [row] = await db.select({ content: embeddings.content }).from(embeddings)
+    .where(and(eq(embeddings.sourceKind, "chat"), eq(embeddings.sourceRef, sess.id)));
+  expect(row.content).toContain("key [redacted] end");
+});
+
+test("an answer whose tool call holds a zero byte is saved", async () => {
+  const sess = await store.createSession("zero byte in a tool call");
+  const call = (query: string) => [{ name: "knowledge_search", input: { query }, summary: "0 hit(s)" }];
+  const row = await store.appendMessage({ sessionId: sess.id, role: "assistant", body: "answer", toolCalls: call("PATH\0HOME") });
+  expect(row.toolCalls).toEqual(call("PATH HOME"));
+});
+
 test("a turn that fails in the database shows the reason, not the query", async () => {
   const { actor } = await createActor({ name: uniq("chat-query"), kind: "human" });
   const sess = await store.createSession("failed query test");

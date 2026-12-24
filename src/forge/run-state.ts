@@ -10,7 +10,7 @@ import { redactSecrets } from "./redact.js";
 import { updateTicket } from "../services/tickets.js";
 import { addComment, listComments } from "../services/comments.js";
 import { getTicket } from "../services/history.js";
-import { ConflictError, StaleVersionError } from "../services/errors.js";
+import { ConflictError, StaleVersionError, errorReason } from "../services/errors.js";
 import { listActors } from "../services/actors.js";
 import { db } from "../db/client.js";
 import { forgeRuns, type Ticket } from "../db/schema.js";
@@ -258,7 +258,7 @@ export async function persistRun(run: Run): Promise<void> {
       set: { status: run.status, stage: run.stage, finishedAt, protectedViolations: run.protectedViolations ?? null, checksDurationMs: run.checksDurationMs ?? null, pid: run.pid ?? null, procStartedAt: run.procStartedAt ?? null, accounts: run.accounts ?? null, cause: run.cause ?? null, causeDetail: run.causeDetail ?? null, workBaseSha: run.workBaseSha ?? null, baseBranch: run.baseBranch ?? null, stageTimes: run.stageTimes ?? null, resumeAt, limitWaits: run.limitWaits ?? null, promoteOnPass: run.promoteOnPass ?? null, fastPath: run.fastPath ?? null, allowPaths: run.allowPaths ?? null, gateOnlyPaths: run.gateOnlyPaths ?? null, gateOnlySha: run.gateOnlySha ?? null }
     });
   } catch (e) {
-    console.warn(`forge: failed to persist run ${run.id}:`, (e as Error).message);
+    console.warn(`forge: failed to persist run ${run.id}:`, errorReason(e));
   }
 }
 

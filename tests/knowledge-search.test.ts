@@ -1,5 +1,5 @@
 import { expect, test, vi } from "vitest";
-import { eq, sql } from "drizzle-orm";
+import { DrizzleQueryError, eq, sql } from "drizzle-orm";
 import { PgDialect } from "drizzle-orm/pg-core";
 import { FakeEmbedder } from "../src/knowledge/embedder.js";
 import { SharedVectorEmbedder, withRef } from "./helpers/shared-vector-embedder.js";
@@ -267,13 +267,12 @@ test("a failed text query falls back to vector results", async () => {
   const first = db.transaction.bind(db);
   const tx = vi.spyOn(db, "transaction")
     .mockImplementationOnce(first)
-    .mockImplementationOnce(async () => { throw new Error("text boom"); });
+    .mockImplementationOnce(async () => { throw new DrizzleQueryError("select $1", [name], new Error("text boom")); });
   const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
   try {
     const hits = await searchKnowledge(name, { limit: 5, projectId: p.id }, axisEmbedder(720));
     expect(hits.map((h) => h.sourceRef)).toEqual([`${uniq}-closer-0`, `${uniq}-closer-1`]);
-    expect(warn).toHaveBeenCalledTimes(1);
-    expect(warn.mock.calls[0][0]).toContain("text boom");
+    expect(warn.mock.calls).toEqual([["knowledge: text search failed: text boom"]]);
   } finally {
     tx.mockRestore();
     warn.mockRestore();

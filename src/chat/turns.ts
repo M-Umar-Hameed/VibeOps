@@ -143,7 +143,7 @@ export async function runTurn(
     try {
       memory = await recallBlock(userBody, { projectId: session.projectId ?? undefined });
     } catch (e) {
-      console.warn(`chat: recall failed for ${sessionId}: ${(e as Error).message}`);
+      console.warn(`chat: recall failed for ${sessionId}: ${errorReason(e)}`);
     }
     const sysBase = memory ? `${voice}\n${fenceUntrusted("memory", memory)}\n${UNTRUSTED_CLAUSE}` : voice;
 

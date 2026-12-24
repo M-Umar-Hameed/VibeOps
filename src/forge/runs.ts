@@ -19,7 +19,7 @@ import { getSetting } from "../services/settings.js";
 import { engineDir, readEngineLane } from "../local-llm/engine-config.js";
 import { engine } from "../local-llm/engine.js";
 import { projectWorkdir } from "../services/projects.js";
-import { ConflictError } from "../services/errors.js";
+import { ConflictError, errorReason } from "../services/errors.js";
 import { listActors } from "../services/actors.js";
 import { and, desc, eq, inArray, isNotNull } from "drizzle-orm";
 import { db } from "../db/client.js";
@@ -391,7 +391,7 @@ export async function startPipeline(
   if (await projectWorkdir(ticket.projectId)) {
     if (!(await repoIndexed(ticket.projectId))) {
       indexRepoDocs(ticket.projectId)
-        .catch((e) => console.warn(`repo index failed: ${(e as Error).message}`)); // non-blocking
+        .catch((e) => console.warn(`repo index failed: ${errorReason(e)}`)); // non-blocking
     }
   }
 

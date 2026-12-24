@@ -67,3 +67,27 @@ test("errorReason names the cause, or its code when it has no message, and stays
   expect(failed(new Error(`invalid input syntax for type vector: "[${"0.5,".repeat(1024)}"`))).toHaveLength(300);
   expect(errorReason(new Error("no such file"))).toBe("no such file");
 });
+
+test("a failed query in an MCP tool is logged with its reason, not its parameters", async () => {
+  const { Client } = await import("@modelcontextprotocol/sdk/client/index.js");
+  const { InMemoryTransport } = await import("@modelcontextprotocol/sdk/inMemory.js");
+  const { buildServer } = await import("../src/mcp/server.js");
+  const { apiKey } = await createActor({ name: "err-log-mcp", kind: "agent" });
+  const [c, s] = InMemoryTransport.createLinkedPair();
+  const client = new Client({ name: "t", version: "0.0.0" });
+  await Promise.all([(await buildServer(apiKey)).connect(s), client.connect(c)]);
+  const select = vi.spyOn(db, "select").mockImplementation(() => {
+    throw new DrizzleQueryError("select $1", ["private text"], new Error("disk full"));
+  });
+  const spy = vi.spyOn(console, "error").mockImplementation(() => {});
+  try {
+    const res = await client.callTool({ name: "list_projects", arguments: {} });
+    expect((res.content as { text: string }[])[0].text).toMatch(/^internal error [0-9a-f]{8}$/);
+    expect(spy.mock.calls).toHaveLength(1);
+    expect(spy.mock.calls[0][0]).toMatch(/^[0-9a-f]{8} mcp tool Error: disk full\n    at /);
+    expect(spy.mock.calls[0][0]).not.toMatch(/private text|Failed query|params:/);
+  } finally {
+    select.mockRestore();
+    spy.mockRestore();
+  }
+});

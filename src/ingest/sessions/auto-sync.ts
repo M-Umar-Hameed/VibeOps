@@ -2,6 +2,7 @@ import { getSetting, setSetting } from "../../services/settings.js";
 import { getEmbedder, type Embedder } from "../../knowledge/embedder.js";
 import { startSessionIngestJob } from "./ingest.js";
 import type { SessionSource } from "./source.js";
+import { errorReason } from "../../services/errors.js";
 
 const DEFAULT_INTERVAL_MS = 30 * 60_000;
 
@@ -61,7 +62,7 @@ export async function startSessionAutoSync(opts: AutoSyncOptions = {}): Promise<
       console.log(`sessions auto-sync: ${JSON.stringify(summary)}`);
     }
   };
-  const onErr = (e: unknown) => console.warn(`sessions auto-sync failed: ${(e as Error).message}`);
+  const onErr = (e: unknown) => console.warn(`sessions auto-sync failed: ${errorReason(e)}`);
 
   if (opts.runNow) void sweep().catch(onErr);
   const timer = setInterval(() => void sweep().catch(onErr), intervalMs);

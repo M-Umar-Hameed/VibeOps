@@ -35,7 +35,7 @@ import { getTicket } from "../services/history.js";
 import { parseGateOverrides, parseExportTo } from "../forge/policy.js";
 import { addComment, listComments, COMMENT_PAGE } from "../services/comments.js";
 import { listActors } from "../services/actors.js";
-import { ConflictError, NotFoundError, publicMessage } from "../services/errors.js";
+import { ConflictError, NotFoundError, publicMessage, errorReason } from "../services/errors.js";
 import { deleteSetting, getSetting, setSetting } from "../services/settings.js";
 import { fetchCatalog } from "../chat/catalog.js";
 import { getKnownModelsForAgent } from "../relay/known-models.js";
@@ -665,7 +665,7 @@ export function registerForgeRoutes(app: Hono<AppEnv>): void {
       // doc index so stale README/CLAUDE/AGENTS text stops feeding plan/work prompts. Only this
       // project. Non-blocking, swallow failures — matches the first-time index at runs.ts:316.
       indexRepoDocs(ticket.projectId)
-        .catch((e) => console.warn(`repo re-index after promote failed: ${(e as Error).message}`));
+        .catch((e) => console.warn(`repo re-index after promote failed: ${errorReason(e)}`));
       return c.json(updated);
     });
     if (run.length === 0 || !((await sandboxBaseMoved(workdir, ticketId)) || (await promoteChecksOwed(ticketId)))) return promote();

@@ -15,7 +15,7 @@ import { humanizeBrowserError } from "../browser/refusal.js";
 import { recordBrowserCall } from "../browser/pending-grants.js";
 import { runMarks, marksAsText } from "../browser/marks-run.js";
 import { randomUUID } from "node:crypto";
-import { ConflictError, clientError } from "../services/errors.js";
+import { ConflictError, clientError, errorStack } from "../services/errors.js";
 import { redactSecrets } from "../forge/redact.js";
 const title = z.string().max(1000).refine((s) => s.trim().length > 0, "title required");
 const text = z.string().refine((s) => s.trim().length > 0, "text required");
@@ -25,10 +25,10 @@ const text = z.string().refine((s) => s.trim().length > 0, "text required");
 function toolErrorText(err: unknown): string {
   const known = clientError(err);
   if (known) return known.message;
-  const e = err as { query?: unknown; code?: unknown; cause?: { code?: unknown }; message?: unknown; stack?: unknown };
+  const e = err as { query?: unknown; code?: unknown; cause?: { code?: unknown }; message?: unknown };
   if (e?.query === undefined && e?.code === undefined && e?.cause?.code === undefined) return String(e?.message ?? err);
   const errorId = randomUUID().slice(0, 8);
-  console.error(`${errorId} mcp tool ${redactSecrets(String(e.stack ?? err))}`);
+  console.error(`${errorId} mcp tool ${redactSecrets(errorStack(err))}`);
   return `internal error ${errorId}`;
 }
 

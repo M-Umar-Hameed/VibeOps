@@ -698,7 +698,7 @@ export async function searchKnowledge(
         limit ${limit * 2}`);
       });
     } catch (e) {
-      console.warn(`knowledge: text search failed: ${(e as Error).message}`);
+      console.warn(`knowledge: text search failed: ${errorReason(e)}`);
     }
   }
   // Merge both lists by reciprocal rank; a chunk found by both rises.

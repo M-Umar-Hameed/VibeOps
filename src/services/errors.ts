@@ -40,3 +40,9 @@ export function errorReason(e: unknown): string {
   const cause = e.cause as (Error & { code?: string }) | undefined;
   return (cause?.message || cause?.code || "query failed").slice(0, 300);
 }
+
+// The stack starts with the message, which for a failed query holds the parameters.
+export function errorStack(err: unknown): string {
+  const e = err as Error;
+  return String(e?.stack ?? e).replace(e?.message, () => errorReason(e));
+}

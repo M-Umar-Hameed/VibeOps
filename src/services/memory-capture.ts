@@ -5,6 +5,7 @@ import { saveNote } from "./notes.js";
 import { getSetting } from "./settings.js";
 import { runChatTurn } from "../chat/agent.js";
 import { fenceUntrusted, UNTRUSTED_CLAUSE } from "../relay/prompts.js";
+import { errorReason } from "./errors.js";
 
 // Automatic memory capture (spec 2026-08-22-memory-design). Runs after a chat
 // turn or a forge work stage, never awaited by them. Everything here is
@@ -185,7 +186,7 @@ export async function captureMemory(input: {
     }
     return saved;
   } catch (e) {
-    console.warn(`memory capture skipped: ${(e as Error).message}`);
+    console.warn(`memory capture skipped: ${errorReason(e)}`);
     return 0;
   } finally {
     inflight--;

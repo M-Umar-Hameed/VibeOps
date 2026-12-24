@@ -16,6 +16,7 @@ import { timing } from "../services/metrics.js";
 import { installSdkTransportGuard } from "../relay/invoke-sdk.js";
 import { pruneKnowledgeQueryLogs } from "../services/usage.js";
 import { FIRST_ID, repairFallbackRows } from "../services/knowledge.js";
+import { errorReason } from "../services/errors.js";
 
 const port = Number(process.env.PORT ?? 8787);
 
@@ -118,7 +119,7 @@ async function bootNormally() {
   // Rows that the local model wrote. A timer after each run, not an interval: runs must not overlap.
   const next = { id: FIRST_ID, requests: Infinity };
   const repairFallback = () => void repairFallbackRows(undefined, next)
-    .catch((e) => console.warn(`knowledge repair failed: ${(e as Error).message}`))
+    .catch((e) => console.warn(`knowledge repair failed: ${errorReason(e)}`))
     .finally(() => setTimeout(repairFallback, 5 * 60_000).unref());
   setTimeout(repairFallback, 5 * 60_000).unref();
 

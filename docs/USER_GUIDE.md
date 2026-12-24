@@ -33,14 +33,16 @@ The pipeline runs plan, work and review. When the run settles, open the Forge sc
 For a full walkthrough, see [docs/QUICKSTART.md](QUICKSTART.md). For API details such as run events and listing parameters, see [docs/DEVELOPER.md](DEVELOPER.md).
 
 ## Chat
-Click **Chat** in the sidebar. Each chat is a session.
-- **New Chat** starts a session.
-- Right-click a session to rename it or delete it.
-- Type a message and click **Send**. Click **Stop reply** to stop a reply that is running.
-- **Attach image** adds an image to your message.
-- The agent can search your knowledge and read the board. Through the browser extension it can read pages, and it can act on them once you grant it. When a browser action needs a grant, click **Allow once** or **Always allow** for that site.
+Click **Chat** in the sidebar.
+- **New chat**: type a question, pick a project and an agent below it, and click **Send**. The line under the two fields says what this agent can see. With a project, Claude and codex agents read its folder. They cannot change files.
+- The list on the left is ordered by day. **Search chats** looks in titles and texts. The menu of a chat (three dots, or right-click) renames it, moves it to another project or deletes it.
+- While an answer runs you see its steps; click one for details. **Stop** ends the answer, and what is written so far stays. You can go on typing: waiting messages go out one after the other.
+- **Try again** repeats the last answer. When an agent fails, **Use another agent** lets another one answer the same question. **Edit** on your own message sends it again from there; the messages after it are deleted, and the line above the field says how many.
+- **Attach** adds pictures and text files.
+- When an agent wants to save a rule or a decision or to create a ticket, a card shows the complete text. Nothing is saved before you click. **Make a ticket** under an answer opens the ticket form with its text.
+- Through the browser extension the agent can read pages, and it can act on them once you grant it. Click **Allow once** or **Always allow** for that site.
 
-Completed chat turns go into the knowledge index, so you can find them later under **Knowledge**.
+Finished answers go into the knowledge index, so you can find them later under **Knowledge**. Deleting a chat removes them there too.
 
 ## Council
 Council turns an idea into a ticket. Click **New ticket** in the sidebar, then choose **Council**. The other option is **Quick create**. Describe the idea, pick a project, and click **Convene council**. Three personas (believer, investor and skeptic) debate it. A chairman rates the idea and may ask questions. Answer them and click **Submit answers**. When the decision is GO, click **Create ticket**. For any other decision, tick **Create anyway** first.

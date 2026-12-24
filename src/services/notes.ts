@@ -88,7 +88,7 @@ export async function saveNote(
 
 // A person or an agent waits for the saved note. While the model is downloaded or busy, the note is returned after this
 // time and the indexing goes on.
-const INDEX_WAIT_MS = 5_000;
+const INDEX_WAIT_MS = 1_000;
 
 function soon(note: Note, index: () => Promise<Note>): Promise<Note> {
   return new Promise((resolve) => {

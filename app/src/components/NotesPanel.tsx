@@ -98,7 +98,7 @@ export function NotesPanel() {
               <div className="p-4 space-y-3 border-t border-white/5">
                 {conflict && (
                   <div className="bg-error-container/20 border border-error p-3 rounded-lg text-error text-xs font-code-sm">
-                    Note changed elsewhere — review and save again.
+                    Note changed elsewhere. Review it and save again.
                   </div>
                 )}
                 {actionError && (

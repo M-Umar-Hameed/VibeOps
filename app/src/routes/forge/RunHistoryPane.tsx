@@ -77,7 +77,7 @@ export function RunHistoryPane({
           key: "stop", label: "Stop run", danger: true,
           confirm: {
             title: "Stop this run?",
-            message: "Halts the run now. The sandbox and any committed work are kept — this is not Discard. Work in progress is committed before the run stops.",
+            message: "Halts the run now. The sandbox and any committed work are kept. This is not Discard. Work in progress is committed before the run stops.",
             confirmLabel: "Stop run",
           },
           onSelect: async () => {

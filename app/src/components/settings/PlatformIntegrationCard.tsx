@@ -1,4 +1,4 @@
-import { BTN } from "../../lib/ui.js";
+import { BTN, FIELD } from "../../lib/ui.js";
 import { useState, useEffect } from "react";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { api } from "../../lib/api.js";
@@ -15,12 +15,10 @@ export interface PlatformIntegrationCardProps {
   id: string; // e.g. "github"
   title: string;
   subtitle: string;
-  icon: React.ReactNode;
-  borderColorClass: string;
   fields: IntegrationField[];
 }
 
-export function PlatformIntegrationCard({ id, title, subtitle, icon, borderColorClass, fields }: PlatformIntegrationCardProps) {
+export function PlatformIntegrationCard({ id, title, subtitle, fields }: PlatformIntegrationCardProps) {
   const queryClient = useQueryClient();
   const [values, setValues] = useState<Record<string, string>>({});
   const [isEditing, setIsEditing] = useState(false);
@@ -60,26 +58,20 @@ export function PlatformIntegrationCard({ id, title, subtitle, icon, borderColor
   const isConnected = fields.every(f => !!settingsData?.[f.key]) && !isEditing;
 
   return (
-    <div className={`card rounded-xl overflow-hidden border border-white/10 flex flex-col group hover:border-${borderColorClass} transition-colors duration-300`}>
-      <div className="p-6 border-b border-white/5 bg-surface-container/30 flex items-center gap-4">
-        {icon}
-        <div>
-          <h3 className="text-[15px] font-semibold text-on-surface">{title}</h3>
-          <p className="text-xs text-on-surface-variant">{subtitle}</p>
-        </div>
+    <div className="card rounded-xl p-6 flex flex-col gap-4">
+      <div>
+        <h3 className="text-[15px] font-semibold text-on-surface">{title}</h3>
+        <p className="text-xs text-on-surface-variant">{subtitle}</p>
       </div>
-      
-      <div className="p-6 flex-1 flex flex-col gap-4">
+
+      <div className="flex-1 flex flex-col gap-4">
         {isConnected ? (
-          <div className="flex-1 flex flex-col gap-4 justify-center">
-            <div className="flex items-center gap-2 text-green-400 font-code-sm text-sm">
-              <span className="material-symbols-outlined">check_circle</span>
+          <div className="flex-1 flex items-end justify-between gap-4">
+            <span className="h-9 inline-flex items-center gap-2 text-sm text-on-surface">
+              <span className="w-2 h-2 rounded-full bg-green-500" />
               Connected
-            </div>
-            <button 
-              onClick={() => setIsEditing(true)}
-              className="mt-auto w-full py-2.5 rounded-lg bg-white/5 hover:bg-white/10 text-on-surface text-sm font-medium transition-colors cursor-pointer"
-            >
+            </span>
+            <button type="button" onClick={() => setIsEditing(true)} className={BTN}>
               Configure
             </button>
           </div>
@@ -87,18 +79,18 @@ export function PlatformIntegrationCard({ id, title, subtitle, icon, borderColor
           <>
             {fields.map(field => (
               <div key={field.key}>
-                <label className="text-xs font-code-sm text-on-surface-variant/70 mb-1 block flex justify-between">
+                <label className="text-xs text-on-surface-variant mb-1 flex justify-between gap-2">
                   <span>{field.label}</span>
                   {field.link && (
-                    <a href={field.link.url} target="_blank" rel="noreferrer" className="text-primary hover:underline text-xs">
-                      {field.link.text} &rarr;
+                    <a href={field.link.url} target="_blank" rel="noreferrer" className="text-on-surface underline">
+                      {field.link.text}
                     </a>
                   )}
                 </label>
                 <input
                   aria-label={field.label}
                   type={field.type || "text"}
-                  className="w-full bg-surface-container-lowest/50 border border-white/10 rounded-lg px-3 py-2 text-sm text-on-surface focus:border-primary outline-none focus-visible:ring-1 focus-visible:ring-primary-fixed-dim transition-colors"
+                  className={`${FIELD} w-full`}
                   placeholder={field.placeholder}
                   value={values[field.key] || ""}
                   onChange={(e) => setValues(prev => ({ ...prev, [field.key]: e.target.value }))}
@@ -112,7 +104,7 @@ export function PlatformIntegrationCard({ id, title, subtitle, icon, borderColor
               disabled={saveMutation.isPending || !fields.every(f => !!values[f.key])}
               className={`${BTN} mt-auto w-full`}
             >
-              <span className="material-symbols-outlined text-sm">{saveMutation.isPending ? 'sync' : 'link'}</span>
+              {saveMutation.isPending && <span className="material-symbols-outlined text-sm animate-spin">progress_activity</span>}
               {saveMutation.isPending ? 'Connecting...' : `Connect ${title}`}
             </button>
           </>

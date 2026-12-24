@@ -34,8 +34,7 @@ test("renders inputs from mocked GET settings, Save PUTs the right key/value, cl
         id="github"
         title="GitHub"
         subtitle="Issues"
-        borderColorClass="primary/30"
-        icon={<div />}
+       
         bindingKey="github.repo"
         label="Repo"
         globalCredentialKey="github.token"
@@ -88,7 +87,6 @@ test("save triggers a sync POST and shows summary", async () => {
 
   render(<TestWrapper><ProjectBindingsCard
     projectId="p1" id="github" title="GitHub" subtitle="Issues"
-    borderColorClass="primary/30" icon={<div />}
     bindingKey="github.repo" label="Repo" globalCredentialKey="github.token" /></TestWrapper>);
 
   await waitFor(() => expect(apiFetch).toHaveBeenCalledWith("/projects/p1/settings"));
@@ -111,7 +109,6 @@ test("Sync now button renders on a bound card and calls the endpoint", async () 
 
   render(<TestWrapper><ProjectBindingsCard
     projectId="p1" id="github" title="GitHub" subtitle="Issues"
-    borderColorClass="primary/30" icon={<div />}
     bindingKey="github.repo" label="Repo" globalCredentialKey="github.token" /></TestWrapper>);
 
   await waitFor(() => expect(screen.getByText("owner/testrepo")).toBeInTheDocument());
@@ -130,7 +127,6 @@ test("missing global token: save surfaces a hint instead of syncing", async () =
 
   render(<TestWrapper><ProjectBindingsCard
     projectId="p1" id="github" title="GitHub" subtitle="Issues"
-    borderColorClass="primary/30" icon={<div />}
     bindingKey="github.repo" label="Repo" globalCredentialKey="github.token" /></TestWrapper>);
 
   await waitFor(() => expect(apiFetch).toHaveBeenCalledWith("/projects/p1/settings"));

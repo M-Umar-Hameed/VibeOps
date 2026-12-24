@@ -11,28 +11,18 @@ export function IntegrationsTab() {
 
   if (activeProject) {
     return (
-      <div className="animate-in fade-in slide-in-from-bottom-2 duration-500">
+      <div>
         <div className="mb-8 border-b border-white/10 pb-6">
           <h2 className="text-[15px] font-semibold text-on-surface mb-2">Connections for {activeProject.name}</h2>
           <p className="text-on-surface-variant text-sm max-w-2xl">
-            Configure integrations specifically for this project.
+            Connections that apply to this project only
           </p>
         </div>
 
         <div className="grid grid-cols-1 @3xl:grid-cols-2 gap-6 max-w-5xl">
-          <div className="card rounded-xl overflow-hidden border border-white/10 flex flex-col group hover:border-primary/30 transition-colors duration-300">
-            <div className="p-6 border-b border-white/5 bg-surface-container/30 flex items-center gap-4">
-              <div className="w-10 h-10 bg-primary/20 rounded-full flex items-center justify-center">
-                <span className="material-symbols-outlined text-primary">folder</span>
-              </div>
-              <div>
-                <h3 className="text-[15px] font-semibold text-on-surface">Workspace</h3>
-                <p className="text-xs text-on-surface-variant">Local repository</p>
-              </div>
-            </div>
-            <div className="p-6 flex-1 flex flex-col gap-4">
-              <ProjectWorkspaceRow project={activeProject} />
-            </div>
+          <div className="card rounded-xl p-6 flex flex-col gap-4">
+            <h3 className="text-[15px] font-semibold text-on-surface">Workspace</h3>
+            <ProjectWorkspaceRow project={activeProject} />
           </div>
 
           <ProjectVaultCard projectId={activeProject.id} projectName={activeProject.name} />
@@ -41,9 +31,7 @@ export function IntegrationsTab() {
             projectId={activeProject.id}
             id="github"
             title="GitHub"
-            subtitle="Issues & Projects"
-            borderColorClass="primary/30"
-            icon={<div className="w-10 h-10 bg-white/10 rounded-full flex items-center justify-center" role="img" aria-label="GitHub"><span className="material-symbols-outlined text-on-surface">code</span></div>}
+            subtitle="Issues and projects"
             bindingKey="github.repo"
             label="Repository (e.g. owner/repo)"
             placeholder="owner/repo"
@@ -54,9 +42,7 @@ export function IntegrationsTab() {
             projectId={activeProject.id}
             id="gitlab"
             title="GitLab"
-            subtitle="Issues & Epics"
-            borderColorClass="[#FC6D26]/30"
-            icon={<div className="w-10 h-10 bg-[#FC6D26]/20 rounded-full flex items-center justify-center"><span className="material-symbols-outlined text-[#FC6D26]">webhook</span></div>}
+            subtitle="Issues and epics"
             bindingKey="gitlab.project"
             label="Project path (e.g. owner/project)"
             placeholder="owner/project"
@@ -67,9 +53,7 @@ export function IntegrationsTab() {
             projectId={activeProject.id}
             id="jira"
             title="Jira"
-            subtitle="Issues & Sprints"
-            borderColorClass="[#0052CC]/30"
-            icon={<div className="w-10 h-10 bg-[#0052CC]/20 rounded-full flex items-center justify-center"><span className="material-symbols-outlined text-[#0052CC]">view_kanban</span></div>}
+            subtitle="Issues and sprints"
             bindingKey="jira.project"
             label="Jira project key"
             placeholder="e.g. ENG"
@@ -80,9 +64,7 @@ export function IntegrationsTab() {
             projectId={activeProject.id}
             id="asana"
             title="Asana"
-            subtitle="Tasks & Workflows"
-            borderColorClass="[#F06A6A]/30"
-            icon={<div className="w-10 h-10 bg-[#F06A6A]/20 rounded-full flex items-center justify-center"><span className="material-symbols-outlined text-[#F06A6A]">task_alt</span></div>}
+            subtitle="Tasks and workflows"
             bindingKey="asana.projectGid"
             label="Asana project GID"
             placeholder="e.g. 1234567890"
@@ -94,9 +76,9 @@ export function IntegrationsTab() {
   }
 
   return (
-    <div className="animate-in fade-in slide-in-from-bottom-2 duration-500">
+    <div>
       <div className="mb-8 border-b border-white/10 pb-6">
-        <h2 className="text-[15px] font-semibold text-on-surface mb-2">Global connections</h2>
+        <h2 className="text-[15px] font-semibold text-on-surface mb-2">Integrations</h2>
         <p className="text-on-surface-variant text-sm max-w-2xl">
           Bring tickets from GitHub, GitLab, Jira or Asana into VibeOps
         </p>
@@ -109,48 +91,40 @@ export function IntegrationsTab() {
         <PlatformIntegrationCard
           id="github"
           title="GitHub"
-          subtitle="Issues & Projects"
-          borderColorClass="primary/30"
-          icon={<div className="w-10 h-10 bg-white/10 rounded-full flex items-center justify-center" role="img" aria-label="GitHub"><span className="material-symbols-outlined text-on-surface">code</span></div>}
+          subtitle="Issues and projects"
           fields={[
             { key: "github.repo", label: "Repository (e.g. owner/repo)", placeholder: "owner/repo" },
-            { key: "github.token", label: "Personal access token", type: "password", link: { text: "Get Token", url: "https://github.com/settings/tokens" } }
+            { key: "github.token", label: "Personal access token", type: "password", link: { text: "Get a token", url: "https://github.com/settings/tokens" } }
           ]}
         />
 
         <PlatformIntegrationCard
           id="gitlab"
           title="GitLab"
-          subtitle="Issues & Epics"
-          borderColorClass="[#FC6D26]/30"
-          icon={<div className="w-10 h-10 bg-[#FC6D26]/20 rounded-full flex items-center justify-center"><span className="material-symbols-outlined text-[#FC6D26]">webhook</span></div>}
+          subtitle="Issues and epics"
           fields={[
             { key: "gitlab.url", label: "Host URL", placeholder: "https://gitlab.com" },
-            { key: "gitlab.token", label: "Personal access token", type: "password", link: { text: "Get Token", url: "https://gitlab.com/-/profile/personal_access_tokens" } }
+            { key: "gitlab.token", label: "Personal access token", type: "password", link: { text: "Get a token", url: "https://gitlab.com/-/profile/personal_access_tokens" } }
           ]}
         />
 
         <PlatformIntegrationCard
           id="jira"
           title="Jira"
-          subtitle="Issues & Sprints"
-          borderColorClass="[#0052CC]/30"
-          icon={<div className="w-10 h-10 bg-[#0052CC]/20 rounded-full flex items-center justify-center"><span className="material-symbols-outlined text-[#0052CC]">view_kanban</span></div>}
+          subtitle="Issues and sprints"
           fields={[
             { key: "jira.url", label: "Jira URL", placeholder: "https://your-domain.atlassian.net" },
-            { key: "jira.token", label: "API Token", type: "password", link: { text: "Get Token", url: "https://id.atlassian.com/manage-profile/security/api-tokens" } }
+            { key: "jira.token", label: "API token", type: "password", link: { text: "Get a token", url: "https://id.atlassian.com/manage-profile/security/api-tokens" } }
           ]}
         />
 
         <PlatformIntegrationCard
           id="asana"
           title="Asana"
-          subtitle="Tasks & Workflows"
-          borderColorClass="[#F06A6A]/30"
-          icon={<div className="w-10 h-10 bg-[#F06A6A]/20 rounded-full flex items-center justify-center"><span className="material-symbols-outlined text-[#F06A6A]">task_alt</span></div>}
+          subtitle="Tasks and workflows"
           fields={[
             { key: "asana.workspace", label: "Workspace ID", placeholder: "e.g. 1234567890" },
-            { key: "asana.token", label: "Personal access token", type: "password", link: { text: "Get Token", url: "https://app.asana.com/0/my-apps" } }
+            { key: "asana.token", label: "Personal access token", type: "password", link: { text: "Get a token", url: "https://app.asana.com/0/my-apps" } }
           ]}
         />
 
@@ -158,8 +132,6 @@ export function IntegrationsTab() {
           id="rrmservices"
           title="RRM Services"
           subtitle="Used by VibeOps"
-          borderColorClass="secondary/30"
-          icon={<div className="w-10 h-10 bg-secondary/20 rounded-full flex items-center justify-center"><span className="material-symbols-outlined text-secondary">dns</span></div>}
           fields={[
             { key: "rrmservices.url", label: "Endpoint URL", placeholder: "https://api.rrmservices.com" },
             { key: "rrmservices.token", label: "Service token", type: "password" }

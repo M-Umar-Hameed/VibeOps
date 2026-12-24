@@ -31,9 +31,9 @@ test("renders rows and status chips", async () => {
   
   await waitFor(() => expect(screen.getByText("Git Project")).toBeInTheDocument());
   
-  expect(screen.getByText("git")).toBeInTheDocument();
-  expect(screen.getByText("not git")).toBeInTheDocument();
-  expect(screen.getByText("default workdir")).toBeInTheDocument();
+  expect(screen.getByText("Git repository")).toBeInTheDocument();
+  expect(screen.getByText("Not a git repository")).toBeInTheDocument();
+  expect(screen.getByText("Default folder")).toBeInTheDocument();
   
   const initButtons = screen.getAllByText("Initialize git");
   expect(initButtons).toHaveLength(1);

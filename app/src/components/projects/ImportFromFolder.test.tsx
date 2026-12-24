@@ -41,7 +41,7 @@ test("selfIsGit renders single-import row, pre-checked, subfolders collapsed", a
 
   await openAndScan("/root");
 
-  expect(await screen.findByText("This folder is a git repository — import it as one project")).toBeInTheDocument();
+  expect(await screen.findByText("This folder is a git repository. Import it as one project.")).toBeInTheDocument();
   expect(screen.queryByText("src")).not.toBeInTheDocument();
 
   fireEvent.click(screen.getByText("Show subfolders anyway"));

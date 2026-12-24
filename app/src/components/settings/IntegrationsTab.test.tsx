@@ -58,7 +58,7 @@ test("null active project renders global view", async () => {
 
   render(<TestWrapper><IntegrationsTab /></TestWrapper>);
   
-  await waitFor(() => expect(screen.getByText("Global connections")).toBeInTheDocument());
+  await waitFor(() => expect(screen.getByRole("heading", { name: "Integrations" })).toBeInTheDocument());
 });
 
 test("a platform connection that fails to save shows the server error", async () => {
@@ -68,7 +68,7 @@ test("a platform connection that fails to save shows the server error", async ()
     opts?.method === "PATCH" ? Promise.reject(new Error("server unreachable")) : Promise.resolve({ value: "" }));
   render(
     <TestWrapper>
-      <PlatformIntegrationCard id="qa" title="QA" subtitle="s" icon={null} borderColorClass="primary" fields={[{ key: "qa.token", label: "Token" }]} />
+      <PlatformIntegrationCard id="qa" title="QA" subtitle="s" fields={[{ key: "qa.token", label: "Token" }]} />
     </TestWrapper>,
   );
   await waitFor(() => expect(apiFetch).toHaveBeenCalledWith("/settings/qa.token"));

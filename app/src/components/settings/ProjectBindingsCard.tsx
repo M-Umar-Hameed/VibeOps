@@ -1,4 +1,4 @@
-import { BTN } from "../../lib/ui.js";
+import { BTN, FIELD } from "../../lib/ui.js";
 import { useState, useEffect, type FormEvent } from "react";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { api } from "../../lib/api.js";
@@ -9,8 +9,6 @@ export interface ProjectBindingsCardProps {
   // e.g. "github"
   title: string;
   subtitle: string;
-  icon: React.ReactNode;
-  borderColorClass: string;
   bindingKey: string;
   label: string;
   placeholder?: string;
@@ -21,8 +19,6 @@ export function ProjectBindingsCard({
   projectId,
   title,
   subtitle,
-  icon,
-  borderColorClass,
   bindingKey,
   label,
   placeholder,
@@ -97,39 +93,37 @@ export function ProjectBindingsCard({
   const hasGlobalCredential = !!globalSetting?.value;
 
   return (
-    <div className={`card rounded-xl overflow-hidden border border-white/10 flex flex-col group hover:border-${borderColorClass} transition-colors duration-300`}>
-      <div className="p-6 border-b border-white/5 bg-surface-container/30 flex items-center gap-4">
-        {icon}
-        <div className="flex-1">
-          <h3 className="text-[15px] font-semibold text-on-surface flex items-center gap-2">
-            {title}
-            {hasGlobalCredential && (
-              <span className="text-xs text-green-400">
-                CONFIGURED
-              </span>
-            )}
-          </h3>
-          <p className="text-xs text-on-surface-variant">{subtitle}</p>
-        </div>
+    <div className="card rounded-xl p-6 flex flex-col gap-4">
+      <div>
+        <h3 className="text-[15px] font-semibold text-on-surface flex items-center gap-3">
+          {title}
+          {hasGlobalCredential && (
+            <span className="inline-flex items-center gap-1.5 text-xs font-normal text-on-surface-variant">
+              <span className="w-2 h-2 rounded-full bg-green-500" />
+              Token set
+            </span>
+          )}
+        </h3>
+        <p className="text-xs text-on-surface-variant">{subtitle}</p>
       </div>
-      
-      <div className="p-6 flex-1 flex flex-col gap-4">
+
+      <div className="flex-1 flex flex-col gap-4">
         {isBound ? (
           <div className="flex-1 flex flex-col gap-4 justify-center">
             <div className="flex flex-col gap-1">
-              <span className="text-xs font-code-sm text-on-surface-variant/70">{label}</span>
+              <span className="text-xs text-on-surface-variant">{label}</span>
               <span className="text-sm text-on-surface font-medium truncate">{projectSettings[bindingKey]}</span>
             </div>
             <button
               onClick={triggerSync}
               disabled={syncMutation.isPending}
-              className="w-full py-2.5 rounded-lg bg-white/5 hover:bg-white/10 text-on-surface text-sm font-medium transition-colors disabled:opacity-50 cursor-pointer"
+              className={`${BTN} w-full`}
             >
               {syncMutation.isPending ? "Syncing..." : "Sync now"}
             </button>
             <button 
               onClick={() => setIsEditing(true)}
-              className="mt-auto w-full py-2.5 rounded-lg bg-white/5 hover:bg-white/10 text-on-surface text-sm font-medium transition-colors cursor-pointer"
+              className={`${BTN} mt-auto w-full`}
             >
               Edit binding
             </button>
@@ -138,12 +132,12 @@ export function ProjectBindingsCard({
         ) : (
           <form onSubmit={handleSave} className="flex flex-col flex-1 gap-4">
             <div>
-              <label htmlFor={bindingKey} className="text-xs font-code-sm text-on-surface-variant/70 mb-1 block">
+              <label htmlFor={bindingKey} className="text-xs text-on-surface-variant mb-1 block">
                 {label}
               </label>
               <input 
                 type="text" 
-                className="w-full bg-surface-container-lowest/50 border border-white/10 rounded-lg px-3 py-2 text-sm text-on-surface focus:border-primary outline-none focus-visible:ring-1 focus-visible:ring-primary-fixed-dim transition-colors"
+                className={`${FIELD} w-full`}
                 id={bindingKey}
                 placeholder={placeholder}
                 value={value}
@@ -151,8 +145,8 @@ export function ProjectBindingsCard({
               />
             </div>
             
-            <p className="text-xs text-on-surface-variant/60 mt-auto">
-              Credentials are global — set them in All projects
+            <p className="text-xs text-outline mt-auto">
+              The token is shared. Set it under All projects.
             </p>
             
             <div className="flex gap-2">
@@ -168,7 +162,7 @@ export function ProjectBindingsCard({
                   type="button"
                   onClick={handleClear}
                   disabled={saveMutation.isPending}
-                  className={`${BTN} text-error`}
+                  className={BTN}
                 >
                   Clear
                 </button>

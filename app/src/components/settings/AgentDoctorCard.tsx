@@ -24,12 +24,12 @@ const CONNECT_COPY: Record<string, { label: string; command?: string; note: stri
   },
   agy: {
     label: "Antigravity",
-    note: "Sign in through the Antigravity CLI/app's own sign-in flow (no single flag — see Antigravity's docs). VibeOps only invokes agy once it's authenticated.",
+    note: "Sign in through the Antigravity CLI or app. There is no single command, see the Antigravity docs. VibeOps only invokes agy once it's authenticated.",
   },
 };
 
 const GENERIC_CONNECT = {
-  note: "Authenticate this CLI in your terminal the way its provider expects. VibeOps only invokes the binary — it never sees or stores the credentials.",
+  note: "Authenticate this CLI in your terminal the way its provider expects. VibeOps only runs the program. It never sees or stores the credentials.",
 };
 
 function dotColor(s: DoctorStatus): string {
@@ -38,8 +38,8 @@ function dotColor(s: DoctorStatus): string {
 }
 
 function authLabel(s: DoctorStatus): string {
-  if (!s.auth.known) return "auth: unknown";
-  return s.auth.connected ? "auth: connected" : "auth: not connected";
+  if (!s.auth.known) return "Sign-in unknown";
+  return s.auth.connected ? "Signed in" : "Not signed in";
 }
 
 export function AgentDoctorCard() {
@@ -78,29 +78,27 @@ export function AgentDoctorCard() {
   const failure = actionError || (error ? (error as Error).message : "");
 
   return (
-    <div className="card rounded-xl border border-white/10 p-6 flex flex-col gap-4">
-      <div className="flex items-center justify-between">
+    <div className="card rounded-xl p-6 flex flex-col gap-4">
+      <div className="flex items-start justify-between gap-4">
         <div>
-          <h3 className="text-[15px] font-semibold text-on-surface flex items-center gap-2">
-            <span className="material-symbols-outlined text-primary text-xl">monitor_heart</span>
-            AI Accounts
-          </h3>
+          <h3 className="text-[15px] font-semibold text-on-surface">Agent logins</h3>
           <p className="text-xs text-on-surface-variant mt-1">
-            VibeOps never stores your AI provider accounts or passwords. Each agent below is a CLI you authenticate once on this machine — Claude Code, Antigravity, Codex, or any other. Usage and billing stay on your existing subscription; VibeOps only invokes the binary.<br /><br />
-            Note: the Actors card (Settings &gt; Local Node) issues keys for agents calling INTO VibeOps — a different thing from the AI provider CLIs listed here.
+            VibeOps stores no passwords. Each agent is a command line program that you sign in to once on this computer. Usage and billing stay on your own subscription.
           </p>
+          <p className="text-xs text-on-surface-variant mt-1">Keys for programs that call VibeOps are under Local node, Actors.</p>
         </div>
         <button
+          type="button"
           onClick={runChecks}
           disabled={isFetching || busy}
-          className={BTN}
+          className={`${BTN} shrink-0`}
         >
           Run checks
         </button>
       </div>
 
       {failure && (
-        <div className="border border-error/50 bg-error-container/20 rounded-lg px-4 py-3 text-error font-code-sm text-sm">
+        <div className="border border-error/50 bg-error-container/20 rounded-lg px-4 py-3 text-error text-sm break-words">
           {failure}
         </div>
       )}
@@ -111,7 +109,7 @@ export function AgentDoctorCard() {
 
       <div className="space-y-2">
         {statuses.length === 0 ? (
-          <div className="text-on-surface-variant font-code-sm text-sm">
+          <div className="text-on-surface-variant text-sm">
             {isLoading
               ? "Checking this machine for agent CLIs..."
               : failure
@@ -127,7 +125,7 @@ export function AgentDoctorCard() {
                   <div className="flex items-center gap-2">
                     <span className={`w-2 h-2 rounded-full ${dotColor(s)}`} />
                     <span className="text-sm font-medium text-on-surface">{s.name}</span>
-                    <span className="text-xs text-on-surface-variant">({s.binary})</span>
+                    {s.binary !== s.name && <span className="text-xs text-on-surface-variant font-code-sm">{s.binary}</span>}
                   </div>
                   <div className="text-right text-xs text-on-surface-variant">
                     <div>{authLabel(s)}</div>
@@ -136,7 +134,7 @@ export function AgentDoctorCard() {
                   </div>
                 </div>
                 <details className="mt-2 text-xs">
-                  <summary className="cursor-pointer text-primary">How to connect</summary>
+                  <summary className="cursor-pointer text-on-surface-variant hover:text-on-surface">How to connect</summary>
                   <div className="mt-1 text-on-surface-variant">
                     {copy.command && <code className="block bg-background rounded px-2 py-1 mb-1">{copy.command}</code>}
                     <p>{copy.note}</p>

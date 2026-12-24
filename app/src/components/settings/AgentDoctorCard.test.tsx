@@ -27,7 +27,7 @@ test("lists agent health and lets the user re-run checks", async () => {
 
   const { container } = render(wrap(<AgentDoctorCard />));
   
-  expect(screen.getByText(/never stores/i)).toBeInTheDocument();
+  expect(screen.getByText(/stores no passwords/i)).toBeInTheDocument();
   
   await waitFor(() => expect(screen.getByText("fable")).toBeInTheDocument());
   expect(screen.getAllByText(/claude/).length).toBeGreaterThan(0);

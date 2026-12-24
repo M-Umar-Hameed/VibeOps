@@ -25,17 +25,17 @@ function unnamedControls(root: ParentNode) {
 import { LocalNodeTab } from "../components/settings/LocalNodeTab.js";
 import { saveSettings } from "../settings.js";
 
-test("Test connection shows CONNECTED on success", async () => {
+test("Test connection shows Connected on success", async () => {
   render(withClient(<LocalNodeTab rejected={false} />));
   fireEvent.click(screen.getByText("Test connection"));
-  await waitFor(() => expect(screen.getByText("CONNECTED")).toBeInTheDocument());
+  await waitFor(() => expect(screen.getByText("Connected")).toBeInTheDocument());
 });
 
-test("Save Config shows a pending then saved state", async () => {
+test("Save shows a pending then saved state", async () => {
   let resolve!: () => void;
   (saveSettings as any).mockImplementationOnce(() => new Promise<void>((r) => { resolve = r; }));
   render(withClient(<LocalNodeTab rejected={false} />));
-  fireEvent.click(screen.getByText("Save Config"));
+  fireEvent.click(screen.getByText("Save"));
   expect(await screen.findByText("Saving...")).toBeInTheDocument();
   resolve();
   await waitFor(() => expect(screen.getByText("Saved")).toBeInTheDocument());
@@ -79,7 +79,7 @@ import { IntegrationsTab } from "../components/settings/IntegrationsTab.js";
 
 test("Integrations: every form control has an accessible name", async () => {
   const { container } = render(withClient(<IntegrationsTab />));
-  await screen.findByText("Global connections");
+  await screen.findByRole("heading", { name: "Integrations" });
   expect(unnamedControls(container)).toEqual([]);
 });
 
@@ -90,7 +90,7 @@ test("Local Node: every form control has an accessible name", () => {
 
 test("the settings page loads no external image", async () => {
   const { container } = render(withClient(<IntegrationsTab />));
-  await screen.findByText("Global connections");
+  await screen.findByRole("heading", { name: "Integrations" });
   const external = Array.from(container.querySelectorAll("img")).filter((img) => /^https?:/.test(img.getAttribute("src") ?? ""));
   expect(external.map((img) => img.outerHTML)).toEqual([]);
 });

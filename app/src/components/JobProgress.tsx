@@ -50,7 +50,7 @@ export function JobProgress({ job, formatResult }: { job: Job; formatResult?: (r
 
   return (
     <div className="space-y-1.5 p-2 rounded-lg bg-surface-container border border-white/5 text-left">
-      <div className="flex items-center justify-between gap-2  text-xs text-on-surface-variant">
+      <div className="flex items-center justify-between gap-2 text-xs text-on-surface-variant">
         <span>{job.label}</span>
         {job.phase && <span>{job.phase}</span>}
       </div>
@@ -82,7 +82,7 @@ export function JobProgress({ job, formatResult }: { job: Job; formatResult?: (r
               await api.post(`/jobs/${job.id}/cancel`);
               qc.invalidateQueries({ queryKey: ["jobs"] });
             }}
-            className={`${BTN} text-error`}
+            className={BTN}
           >
             Cancel
           </button>
@@ -93,8 +93,8 @@ export function JobProgress({ job, formatResult }: { job: Job; formatResult?: (r
         <div className="text-error text-xs font-code-sm">{job.error}</div>
       )}
       {job.state === "cancelled" && (
-        <div className=" text-xs text-on-surface-variant">
-          CANCELLED
+        <div className="text-xs text-on-surface-variant">
+          Cancelled
         </div>
       )}
       {job.state === "done" && formatResult && job.result && (

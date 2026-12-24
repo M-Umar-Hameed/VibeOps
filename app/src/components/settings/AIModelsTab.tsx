@@ -1,6 +1,7 @@
 import { useEffect, useState, type InputHTMLAttributes } from "react";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { api } from "../../lib/api.js";
+import { FIELD } from "../../lib/ui.js";
 import { ProviderCard } from "./ProviderCard.js";
 import { AIUsageTab } from "./AIUsageTab.js";
 import { AgentDoctorCard } from "./AgentDoctorCard.js";
@@ -46,12 +47,12 @@ function VoyageModelSelect() {
   });
   return (
     <div className="mt-2 flex items-center gap-2">
-      <label htmlFor="voyageModel" className="text-xs text-on-surface-variant/70 font-code-sm">Model</label>
+      <label htmlFor="voyageModel" className="text-xs text-on-surface-variant">Model</label>
       <select
         id="voyageModel"
         value={data && VOYAGE_MODELS.includes(data) ? data : VOYAGE_MODELS[0]}
         onChange={(e) => save.mutate(e.target.value)}
-        className="bg-surface-container-lowest/50 border border-white/10 rounded-lg px-2 py-1 text-xs text-on-surface outline-none focus-visible:ring-1 focus-visible:ring-primary-fixed-dim"
+        className={FIELD}
       >
         {VOYAGE_MODELS.map((m) => <option key={m} value={m}>{m}</option>)}
       </select>
@@ -157,29 +158,28 @@ export function AIModelsTab() {
   });
 
   return (
-    <div className="animate-in fade-in slide-in-from-bottom-2 duration-500">
+    <div>
       <div className="mb-8 border-b border-white/10 pb-6">
-        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+        <div className="flex flex-wrap items-center justify-between gap-4">
           <div>
-            <h2 className="text-[15px] font-semibold text-on-surface mb-2">AI Settings</h2>
+            <h2 className="text-[15px] font-semibold text-on-surface mb-2">AI models</h2>
             <p className="text-on-surface-variant text-sm max-w-2xl">
-              Configure AI models, auto-routing strategies, and monitor your API usage limits.
+              Which agents and models VibeOps uses, and what they may cost
             </p>
           </div>
-          
-          <div className="flex bg-surface-container-lowest/50 p-1 rounded-lg border border-white/5">
-            <button
-              onClick={() => setActiveTab("providers")}
-              className={`px-4 py-1.5 text-sm font-medium rounded-md transition-colors ${activeTab === "providers" ? "bg-primary/20 text-primary" : "text-on-surface-variant hover:text-on-surface"}`}
-            >
-              Providers & Routing
-            </button>
-            <button
-              onClick={() => setActiveTab("usage")}
-              className={`px-4 py-1.5 text-sm font-medium rounded-md transition-colors ${activeTab === "usage" ? "bg-primary/20 text-primary" : "text-on-surface-variant hover:text-on-surface"}`}
-            >
-              Token usage
-            </button>
+
+          <div className="flex shrink-0 gap-0.5 bg-surface-container-lowest p-1 rounded-xl border border-white/10">
+            {([["providers", "Agents and routing"], ["usage", "Token usage"]] as const).map(([id, label]) => (
+              <button
+                key={id}
+                type="button"
+                aria-pressed={activeTab === id}
+                onClick={() => setActiveTab(id)}
+                className={`h-9 px-3 shrink-0 whitespace-nowrap rounded-lg text-sm transition-colors cursor-pointer ${activeTab === id ? "bg-surface-container-highest text-on-surface" : "text-on-surface-variant hover:text-on-surface"}`}
+              >
+                {label}
+              </button>
+            ))}
           </div>
         </div>
       </div>
@@ -191,88 +191,72 @@ export function AIModelsTab() {
           <AccountsCard />
           <LocalModelsCard />
 
-          {/* Routing Strategy Card */}
-          <div className="card rounded-xl border border-white/10 p-6 flex flex-col gap-4 relative overflow-hidden">
-            <div className="absolute top-0 right-0 w-32 h-32 bg-primary/10 rounded-full blur-3xl -mr-10 -mt-10 pointer-events-none"></div>
-            
+          <div className="card rounded-xl p-6 flex flex-col gap-4">
             <div>
-              <h3 className="text-[15px] font-semibold text-on-surface flex items-center gap-2">
-                <span className="material-symbols-outlined text-primary text-xl">route</span>
-                Routing
-              </h3>
+              <h3 className="text-[15px] font-semibold text-on-surface">Routing</h3>
               <p className="text-xs text-on-surface-variant mt-1">Uses whichever provider is available and keeps cost down</p>
             </div>
 
-            <div className="grid grid-cols-1 @3xl:grid-cols-2 gap-4 mt-2">
-              <label className="flex items-start gap-3 cursor-pointer group">
-                <div className="mt-0.5 relative flex items-center justify-center">
-                  <input
-                    type="radio"
-                    name="strategy"
-                    className="peer appearance-none w-4 h-4 rounded-full border border-white/20 checked:border-primary transition-colors"
-                    checked={(strategy ?? "cost") === "cost"}
-                    onChange={() => setStrategy.mutate("cost")}
-                  />
-                  <div className="absolute w-2 h-2 rounded-full bg-primary opacity-0 peer-checked:opacity-100 transition-opacity"></div>
-                </div>
+            <div className="grid grid-cols-1 @3xl:grid-cols-2 gap-4">
+              <label className="flex items-start gap-3 cursor-pointer">
+                <input
+                  type="radio"
+                  name="strategy"
+                  className="mt-1"
+                  checked={(strategy ?? "cost") === "cost"}
+                  onChange={() => setStrategy.mutate("cost")}
+                />
                 <div>
-                  <div className="text-sm font-medium text-on-surface group-hover:text-primary transition-colors">Cost-optimized fallback</div>
+                  <div className="text-sm font-medium text-on-surface">Cost-optimized fallback</div>
                   <div className="text-xs text-on-surface-variant mt-0.5">Uses local or cheaper models first, the strongest one when they are unavailable or the task is hard</div>
                 </div>
               </label>
-
-              <label className="flex items-start gap-3 cursor-pointer group">
-                <div className="mt-0.5 relative flex items-center justify-center">
-                  <input
-                    type="radio"
-                    name="strategy"
-                    className="peer appearance-none w-4 h-4 rounded-full border border-white/20 checked:border-primary transition-colors"
-                    checked={strategy === "max"}
-                    onChange={() => setStrategy.mutate("max")}
-                  />
-                  <div className="absolute w-2 h-2 rounded-full bg-primary opacity-0 peer-checked:opacity-100 transition-opacity"></div>
-                </div>
+              <label className="flex items-start gap-3 cursor-pointer">
+                <input
+                  type="radio"
+                  name="strategy"
+                  className="mt-1"
+                  checked={strategy === "max"}
+                  onChange={() => setStrategy.mutate("max")}
+                />
                 <div>
-                  <div className="text-sm font-medium text-on-surface group-hover:text-primary transition-colors">Maximum intelligence</div>
-                  <div className="text-xs text-on-surface-variant mt-0.5">Always routes to the most capable model configured (e.g. Claude Opus 5 or GPT-5.6 Sol) regardless of cost.</div>
+                  <div className="text-sm font-medium text-on-surface">Maximum intelligence</div>
+                  <div className="text-xs text-on-surface-variant mt-0.5">Always uses the most capable model you set up, such as Claude Opus 5 or GPT-5.6 Sol, whatever it costs</div>
                 </div>
               </label>
             </div>
             <SaveError error={setStrategy.error} />
-            <p className="text-xs text-on-surface-variant/60 mt-1">Enforced with verification for supported CLIs; stored preference elsewhere.</p>
+            <p className="text-xs text-outline mt-1">Enforced with verification for supported CLIs; stored preference elsewhere.</p>
           </div>
 
           {/* Budget Caps */}
-          <div className="card rounded-xl border border-white/10 p-6 flex flex-col gap-4">
+          <div className="card rounded-xl p-6 flex flex-col gap-4">
             <div>
-              <h3 className="text-[15px] font-semibold text-on-surface flex items-center gap-2">
-                <span className="material-symbols-outlined text-primary text-xl">account_balance_wallet</span>
-                Cost caps for routing
-              </h3>
+              <h3 className="text-[15px] font-semibold text-on-surface">Cost caps for routing</h3>
               <p className="text-xs text-on-surface-variant mt-1">
                 Estimates from logged usage; pipelines refuse to start past a cap (force overrides via API). Empty means no cap.
               </p>
             </div>
             
-            <div className="flex gap-4">
-              <div className="flex flex-col gap-1 w-1/2">
+            <div className="grid grid-cols-1 @xl:grid-cols-2 gap-4">
+              <div className="flex flex-col gap-1">
                 <label htmlFor="perTicketTokens" className="text-sm text-on-surface">Per-ticket token cap</label>
                 <DraftInput
                   id="perTicketTokens"
                   type="number"
-                  className="bg-surface-container-highest border border-white/10 rounded-md px-3 py-2 text-sm text-on-surface focus:outline-none focus-visible:ring-1 focus-visible:ring-primary-fixed-dim focus:border-primary transition-colors"
+                  className={FIELD}
                   value={perTicketTokens ?? ""}
                   onCommit={(v) => setPerTicketTokens.mutate(v)}
                   placeholder="e.g. 500000"
                 />
                 <SaveError error={setPerTicketTokens.error} />
               </div>
-              <div className="flex flex-col gap-1 w-1/2">
+              <div className="flex flex-col gap-1">
                 <label htmlFor="perDayTokens" className="text-sm text-on-surface">Daily token cap</label>
                 <DraftInput
                   id="perDayTokens"
                   type="number"
-                  className="bg-surface-container-highest border border-white/10 rounded-md px-3 py-2 text-sm text-on-surface focus:outline-none focus-visible:ring-1 focus-visible:ring-primary-fixed-dim focus:border-primary transition-colors"
+                  className={FIELD}
                   value={perDayTokens ?? ""}
                   onCommit={(v) => setPerDayTokens.mutate(v)}
                   placeholder="e.g. 2000000"
@@ -280,50 +264,46 @@ export function AIModelsTab() {
                 <SaveError error={setPerDayTokens.error} />
               </div>
             </div>
-            <div className="flex flex-col gap-1 w-1/2">
+            <div className="flex flex-col gap-1 max-w-sm">
               <label htmlFor="maxActiveRuns" className="text-sm text-on-surface">Concurrent run cap</label>
               <DraftInput
                 id="maxActiveRuns"
                 type="number"
                 data-testid="maxActiveRuns"
-                className="bg-surface-container-highest border border-white/10 rounded-md px-3 py-2 text-sm text-on-surface focus:outline-none focus-visible:ring-1 focus-visible:ring-primary-fixed-dim focus:border-primary transition-colors"
+                className={FIELD}
                 value={maxActiveRuns ?? ""}
                 onCommit={(v) => setMaxActiveRuns.mutate(v)}
                 placeholder="3"
               />
               <SaveError error={setMaxActiveRuns.error} />
-              <p className="text-xs text-on-surface-variant/60 mt-1">Max simultaneous forge runs. Empty/invalid defaults to 3.</p>
+              <p className="text-xs text-outline mt-1">Max simultaneous forge runs. Empty/invalid defaults to 3.</p>
             </div>
-            <div className="flex flex-col gap-1 w-1/2">
+            <div className="flex flex-col gap-1 max-w-sm">
               <label htmlFor="councilContextTokenBudget" className="text-sm text-on-surface">Council codebase context budget</label>
               <DraftInput
                 id="councilContextTokenBudget"
                 type="text"
                 data-testid="councilContextTokenBudget"
-                className="bg-surface-container-highest border border-white/10 rounded-md px-3 py-2 text-sm text-on-surface focus:outline-none focus-visible:ring-1 focus-visible:ring-primary-fixed-dim focus:border-primary transition-colors"
+                className={FIELD}
                 value={councilContextBudget ?? ""}
                 onCommit={(v) => setCouncilContextBudget.mutate(v)}
                 placeholder="unlimited"
               />
               <SaveError error={setCouncilContextBudget.error} />
-              <p className="text-xs text-on-surface-variant/60 mt-1">Token cap for the repository briefing injected into council personas. Empty or "unlimited" means no cap; 0 disables context injection.</p>
+              <p className="text-xs text-outline mt-1">Token cap for the repository briefing injected into council personas. Empty or "unlimited" means no cap; 0 disables context injection.</p>
             </div>
           </div>
 
-          {/* Communication profile Card */}
-          <div className="card rounded-xl border border-white/10 p-6 flex flex-col gap-4 relative overflow-hidden">
+          <div className="card rounded-xl p-6 flex flex-col gap-4">
             <div>
-              <h3 className="text-[15px] font-semibold text-on-surface flex items-center gap-2">
-                <span className="material-symbols-outlined text-primary text-xl">forum</span>
-                Communication profile
-              </h3>
+              <h3 className="text-[15px] font-semibold text-on-surface">Communication profile</h3>
               <p className="text-xs text-on-surface-variant mt-1">Auto: terse internal agent traffic, natural prose for user-facing output, ponytail code discipline on work and review. Off disables all style clauses.</p>
             </div>
             
-            <div className="mt-2">
+            <div>
               <select
                 aria-label="Communication profile"
-                className="w-full sm:w-auto bg-surface-container-highest border border-white/10 rounded-md px-3 py-2 text-sm text-on-surface focus:outline-none focus-visible:ring-1 focus-visible:ring-primary-fixed-dim focus:border-primary transition-colors"
+                className={`${FIELD} w-full sm:w-auto`}
                 value={commProfile === "off" ? "off" : "auto"}
                 onChange={(e) => setCommProfile.mutate(e.target.value as CommProfile)}
               >
@@ -333,10 +313,11 @@ export function AIModelsTab() {
               <SaveError error={setCommProfile.error} />
             </div>
 
-            <div className="mt-4 flex items-center gap-3">
+            <div className="flex items-start gap-3">
               <input
                 id="self-improve"
                 type="checkbox"
+                className="mt-1"
                 checked={selfImprove === "true"}
                 onChange={(e) => setSelfImprove.mutate(e.target.checked ? "true" : "")}
               />
@@ -349,11 +330,11 @@ export function AIModelsTab() {
             </div>
             <SaveError error={setSelfImprove.error} />
           </div>
-          <div className="space-y-6">
-            <div className="ml-2">
-              <h3 className="text-xs font-code-sm text-on-surface-variant/50">Optional provider API keys</h3>
-              <p className="text-xs text-on-surface-variant/70 mt-1 max-w-3xl">
-                These are not how VibeOps talks to AI. The normal path is signing in to each CLI under AI Accounts above. Keys here are an optional fallback, passed through as environment variables to any agent CLI that is not signed in through its own subscription. Leave them empty unless a CLI needs one.
+          <div className="space-y-4">
+            <div className="pt-2">
+              <h3 className="text-[15px] font-semibold text-on-surface">Optional provider API keys</h3>
+              <p className="text-xs text-on-surface-variant mt-1 max-w-3xl">
+                These are not how VibeOps talks to AI. The normal path is signing in to each agent under Agent logins above. Keys here are an optional fallback, passed through as environment variables to any agent CLI that is not signed in through its own subscription. Leave them empty unless a CLI needs one.
               </p>
             </div>
             <ProviderCard 
@@ -361,53 +342,29 @@ export function AIModelsTab() {
               name="Anthropic"
               subtitle="Claude 5 & Opus 4.8"
               placeholder="sk-ant-..."
-              borderColorClass="[#D97757]/40"
-              icon={
-                <div className="w-12 h-12 bg-[#D97757]/20 rounded-xl flex items-center justify-center">
-                  <span className="font-serif text-2xl text-[#D97757]">C</span>
-                </div>
-              }
             />
             <ProviderCard 
               settingKey="openai.api_key"
               name="OpenAI / Codex"
               subtitle="GPT-5.6 Sol & Codex"
               placeholder="sk-..."
-              borderColorClass="white/20"
-              icon={
-                <div className="w-12 h-12 bg-white/10 rounded-xl flex items-center justify-center">
-                  <span className="text-white text-2xl material-symbols-outlined">psychology</span>
-                </div>
-              }
             />
             <ProviderCard 
               settingKey="google.api_key"
               name="Google"
               subtitle="Antigravity & Gemini 3.8"
               placeholder="AIza..."
-              borderColorClass="[#4285F4]/40"
-              icon={
-                <div className="w-12 h-12 bg-[#4285F4]/20 rounded-xl flex items-center justify-center">
-                  <span className="material-symbols-outlined text-2xl text-[#4285F4]">memory</span>
-                </div>
-              }
             />
             <ProviderCard 
               settingKey="kimi.api_key"
               name="Moonshot AI / Kimi"
               subtitle="Kimi K3 & K2.7"
               placeholder="sk-..."
-              borderColorClass="white/20"
-              icon={
-                <div className="w-12 h-12 bg-white/10 rounded-xl flex items-center justify-center">
-                  <span className="material-symbols-outlined text-2xl text-white">auto_awesome</span>
-                </div>
-              }
             />
 
-            <div className="ml-2 pt-2">
-              <h3 className="text-xs font-code-sm text-on-surface-variant/50">Embeddings (used by VibeOps)</h3>
-              <p className="text-xs text-on-surface-variant/70 mt-1 max-w-3xl">
+            <div className="pt-2">
+              <h3 className="text-[15px] font-semibold text-on-surface">Embeddings (used by VibeOps)</h3>
+              <p className="text-xs text-on-surface-variant mt-1 max-w-3xl">
                 Unlike the passthrough keys above, VibeOps itself uses this key, for semantic search over your tickets and knowledge. The key is optional. Without it, everything is embedded on this computer. With it, the text of notes, documents, indexed sessions and chats is sent to Voyage for better vectors. Search questions never leave this computer.
               </p>
             </div>
@@ -416,19 +373,13 @@ export function AIModelsTab() {
               name="Voyage AI"
               subtitle="Knowledge embeddings"
               placeholder="pa-..."
-              borderColorClass="[#8B5CF6]/40"
               note="Used only for search vectors of notes, documents, indexed sessions and chats. Optional. Without it, or when Voyage cannot be reached, this computer makes them."
               extra={<VoyageModelSelect />}
-              icon={
-                <div className="w-12 h-12 bg-[#8B5CF6]/20 rounded-xl flex items-center justify-center">
-                  <span className="material-symbols-outlined text-2xl text-[#8B5CF6]">explore</span>
-                </div>
-              }
             />
 
-            <div className="ml-2 pt-2">
-              <h3 className="text-xs font-code-sm text-on-surface-variant/50">Chat (used by VibeOps)</h3>
-              <p className="text-xs text-on-surface-variant/70 mt-1 max-w-3xl">
+            <div className="pt-2">
+              <h3 className="text-[15px] font-semibold text-on-surface">Chat (used by VibeOps)</h3>
+              <p className="text-xs text-on-surface-variant mt-1 max-w-3xl">
                 VibeOps chat calls OpenRouter directly with this key. Pick the openrouter lane in the chat model picker and its model catalog loads automatically. Chat, tools on tool-capable models, and the plan/review pipeline stages. The work stage still needs an agent CLI.
               </p>
             </div>
@@ -437,12 +388,6 @@ export function AIModelsTab() {
               name="OpenRouter"
               subtitle="Any model, your key"
               placeholder="sk-or-..."
-              borderColorClass="[#6467F2]/40"
-              icon={
-                <div className="w-12 h-12 bg-[#6467F2]/20 rounded-xl flex items-center justify-center">
-                  <span className="material-symbols-outlined text-2xl text-[#6467F2]">hub</span>
-                </div>
-              }
             />
           </div>
         </div>

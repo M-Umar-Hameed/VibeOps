@@ -13,7 +13,7 @@ export function SandboxViolationAlert({
     <div className="rounded-lg border border-amber-500/40 bg-amber-500/10 p-4 space-y-3">
       <div className="text-sm font-semibold text-amber-300">Protected-path policy violation</div>
       <div className="text-xs text-on-surface-variant">
-        This run modified files that control how the project is built or tested. Allowing them unblocks promotion for this run only — the next run on any ticket is blocked again.
+        This run modified files that control how the project is built or tested. Allowing them unblocks promotion for this run only. The next run on any ticket is blocked again.
       </div>
       <ul className="text-xs font-code-label text-amber-200 list-disc pl-5">
         {violations.map((p) => <li key={p}>{p}</li>)}

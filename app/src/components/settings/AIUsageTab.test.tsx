@@ -67,7 +67,7 @@ test("renders real accounts and observed tokens from /system/agents", async () =
 test("antigravity shows an em dash when it exposes no token counts", async () => {
   render(wrap(<AIUsageTab />));
   await waitFor(() => expect(screen.getByText("dev@example.com")).toBeInTheDocument());
-  expect(screen.getAllByText("—").length).toBeGreaterThan(0);
+  expect(screen.getAllByText("None").length).toBeGreaterThan(0);
 });
 
 test("shows an honest empty state instead of mock usage numbers", async () => {

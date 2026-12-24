@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
+import { BTN } from "../lib/ui.js";
 
 export type MenuItemSpec = {
   key: string;
@@ -89,11 +90,11 @@ export function ContextMenu({ items, x, y, label, onClose }: {
             {error && <div className="text-xs text-error font-code-sm">{error}</div>}
             <div className="flex gap-2 pt-1">
               <button type="button" onClick={() => void run(confirming)} disabled={pending}
-                className={`flex-1 px-2 py-1 rounded text-xs font-medium disabled:opacity-50 border ${confirming.danger ? "bg-error/10 hover:bg-error/20 text-error border-error/30" : "bg-primary/10 hover:bg-primary/20 text-primary border-primary/30"}`}>
+                className={`${BTN} flex-1 ${confirming.danger ? "!text-error" : ""}`}>
                 {confirming.confirm.confirmLabel}
               </button>
               <button type="button" onClick={() => { setConfirmKey(null); setError(""); }} disabled={pending}
-                className="px-3 py-1 rounded bg-white/10 hover:bg-white/20 text-xs text-on-surface disabled:opacity-50">Cancel</button>
+                className={BTN}>Cancel</button>
             </div>
           </div>
         ) : (
@@ -124,7 +125,7 @@ export function ContextMenu({ items, x, y, label, onClose }: {
               </button>
             ))}
             {error && <div className="px-3 py-1.5 text-xs text-error font-code-sm">{error}</div>}
-            {notice && <div role="status" className="px-3 py-1.5 text-xs text-on-surface-variant font-code-sm animate-in fade-in bg-primary/10 rounded-sm">{notice}</div>}
+            {notice && <div role="status" className="px-3 py-1.5 text-xs text-on-surface-variant">{notice}</div>}
           </>
         )}
       </div>

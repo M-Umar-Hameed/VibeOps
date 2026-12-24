@@ -77,8 +77,8 @@ test("lane shows model, URL, and latest stored check steps with pass/fail, detai
   expect(screen.getByText("4.2 tok/s < 10")).toBeInTheDocument();
   expect(screen.getByText("42 ms")).toBeInTheDocument();
   expect(screen.getByText("3100 ms")).toBeInTheDocument();
-  expect(screen.getAllByText("pass").length).toBeGreaterThanOrEqual(1);
-  expect(screen.getAllByText("fail").length).toBeGreaterThanOrEqual(1);
+  expect(screen.getAllByText("Pass").length).toBeGreaterThanOrEqual(1);
+  expect(screen.getAllByText("Fail").length).toBeGreaterThanOrEqual(1);
 });
 
 test("without a stored check the row says Not checked yet", async () => {

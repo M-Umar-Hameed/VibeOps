@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { api } from "../../lib/api.js";
+import { BTN, FIELD } from "../../lib/ui.js";
 
 export type AccountState = { exhaustedUntil?: string; lastError?: string; lastUsed?: string; loginOk?: boolean; loginCheckedAt?: string; limitHits?: number };
 type Login = { command: string; then?: string };
@@ -11,7 +12,6 @@ export type AccountsData = { runsActive: boolean; lanes: AccountLane[] };
 
 export const ACCOUNTS_KEY = ["relay", "accounts"];
 const RUNS_ACTIVE_TITLE = "Wait until runs finish";
-const btn = "px-2 py-1 text-xs rounded-lg border border-white/10 hover:border-white/20 text-on-surface disabled:opacity-50 disabled:cursor-not-allowed";
 const when = (iso?: string | null) => (iso ? new Date(iso).toLocaleString() : "");
 
 export async function fetchAccounts(): Promise<AccountsData> {
@@ -25,16 +25,13 @@ export function AccountsCard() {
   const lanes = data?.lanes ?? [];
   const runsActive = data?.runsActive ?? false;
   return (
-    <div className="card rounded-xl border border-white/10 p-6 flex flex-col gap-4">
+    <div className="card rounded-xl p-6 flex flex-col gap-4">
       <div>
-        <h3 className="text-[15px] font-semibold text-on-surface flex items-center gap-2">
-          <span className="material-symbols-outlined text-primary text-xl">group</span>
-          Accounts
-        </h3>
-        <p className="text-xs text-on-surface-variant/70 mt-1">Subscription logins per lane. Runs use the first account and move to the next one when it hits its usage limit.</p>
+        <h3 className="text-[15px] font-semibold text-on-surface">Accounts</h3>
+        <p className="text-xs text-on-surface-variant mt-1">Subscription logins per lane. Runs use the first account and move to the next one when it hits its usage limit.</p>
       </div>
       {runsActive && <div className="text-xs text-on-surface-variant">Wait until runs finish to change accounts.</div>}
-      {error && <div className="text-error text-xs">{(error as Error).message}</div>}
+      {error && <div className="text-error text-xs break-words">{(error as Error).message}</div>}
       <div className="space-y-6">
         {lanes.map((lane) => <LaneAccounts key={lane.agent} lane={lane} runsActive={runsActive} />)}
         {lanes.length === 0 && !error && <div className="text-sm text-on-surface-variant ">No subscription lanes</div>}
@@ -93,14 +90,14 @@ function LaneAccounts({ lane, runsActive }: { lane: AccountLane; runsActive: boo
           Last runs: {lane.recent.map((r) => `${r.role} on ${labelOf(r.account)} (${when(r.startedAt)})`).join(" · ")}
         </div>
       )}
-      <div className="p-3 rounded-lg border border-white/5 space-y-2">
+      <div className="space-y-2">
         <div className="flex gap-2 flex-wrap items-center">
           <input aria-label={`New account label for ${lane.agent}`} value={label} onChange={(e) => setLabel(e.target.value)} placeholder="Label"
-            className="bg-surface-container-highest border border-white/10 rounded-lg px-2 py-1 text-sm text-on-surface focus:outline-none focus-visible:ring-1 focus-visible:ring-primary-fixed-dim focus:border-primary" />
+            className={FIELD} />
           <input aria-label={`Folder for ${lane.agent}`} value={folder} onChange={(e) => setFolder(e.target.value)} placeholder={`Default: ~/.vibeops/accounts/${lane.agent}/<id>`}
-            className="flex-1 bg-surface-container-highest border border-white/10 rounded-lg px-2 py-1 text-sm text-on-surface font-code-sm focus:outline-none focus-visible:ring-1 focus-visible:ring-primary-fixed-dim focus:border-primary" />
+            className={`${FIELD} flex-1 min-w-48 font-code-sm`} />
           <button type="button" onClick={() => add.mutate()} disabled={runsActive || !label.trim() || add.isPending}
-            title={runsActive ? RUNS_ACTIVE_TITLE : undefined} className={btn}>Add account</button>
+            title={runsActive ? RUNS_ACTIVE_TITLE : undefined} className={BTN}>Add account</button>
         </div>
         {lane.copiesClaudeSettings && (
           <label className="flex items-center gap-2 text-xs text-on-surface">
@@ -129,33 +126,36 @@ function AccountRow({ lane, account: a, index, runsActive, onUp, onDown }: {
   const remove = useMutation({ mutationFn: () => api.del(base, { deleteFolder }), onSuccess: () => { setConfirming(false); invalidate(); } });
   const s = a.state;
   const exhausted = s.exhaustedUntil && Date.parse(s.exhaustedUntil) > Date.now() ? s.exhaustedUntil : undefined;
-  const login = s.loginOk === true ? "logged_in" : s.loginOk === false ? "not_logged_in" : "unchecked";
-  const pill = s.loginOk === true ? "bg-green-500/20 text-green-400" : s.loginOk === false ? "bg-red-500/20 text-red-400" : "text-on-surface-variant";
+  const login = s.loginOk === true ? "Logged in" : s.loginOk === false ? "Not logged in" : "Not checked";
+  const dot = s.loginOk === true ? "bg-green-500" : s.loginOk === false ? "bg-red-500" : "bg-outline";
   const lock = runsActive ? RUNS_ACTIVE_TITLE : undefined;
   const err = (toggle.error ?? check.error ?? remove.error) as Error | null;
   return (
-    <div className={`p-3 rounded-lg border border-white/5 space-y-1 ${a.disabled ? "opacity-60" : ""}`}>
+    <div className={`p-3 rounded-lg border border-white/10 space-y-1 ${a.disabled ? "opacity-60" : ""}`}>
       <div className="flex items-center gap-2 flex-wrap">
         <span className="text-sm font-semibold text-on-surface">{a.label || a.id}</span>
-        <span className="text-xs  text-primary">{index === 0 ? "Primary" : `Backup ${index}`}</span>
-        <span className={`text-xs  px-1.5 rounded ${pill}`}>{login}</span>
-        {a.disabled && <span className="text-xs  text-on-surface-variant">disabled</span>}
-        <div className="ml-auto flex gap-1">
-          <button type="button" aria-label={`Move ${a.label} up`} onClick={onUp} disabled={!onUp || runsActive} title={lock} className={btn}>
+        <span className="text-xs text-on-surface-variant">{index === 0 ? "Primary" : `Backup ${index}`}</span>
+        <span className="inline-flex items-center gap-1.5 text-xs text-on-surface-variant">
+          <span className={`w-2 h-2 rounded-full ${dot}`} />
+          {login}
+        </span>
+        {a.disabled && <span className="text-xs text-on-surface-variant">Disabled</span>}
+        <div className="ml-auto flex gap-1 flex-wrap">
+          <button type="button" aria-label={`Move ${a.label} up`} onClick={onUp} disabled={!onUp || runsActive} title={lock} className={BTN}>
             <span className="material-symbols-outlined text-base">arrow_upward</span>
           </button>
-          <button type="button" aria-label={`Move ${a.label} down`} onClick={onDown} disabled={!onDown || runsActive} title={lock} className={btn}>
+          <button type="button" aria-label={`Move ${a.label} down`} onClick={onDown} disabled={!onDown || runsActive} title={lock} className={BTN}>
             <span className="material-symbols-outlined text-base">arrow_downward</span>
           </button>
-          <button type="button" onClick={() => toggle.mutate()} disabled={runsActive || toggle.isPending} title={lock} className={btn}>
+          <button type="button" onClick={() => toggle.mutate()} disabled={runsActive || toggle.isPending} title={lock} className={BTN}>
             {a.disabled ? "Enable" : "Disable"}
           </button>
           {lane.canCheckLogin && (
-            <button type="button" onClick={() => check.mutate()} disabled={check.isPending} className={btn}>
+            <button type="button" onClick={() => check.mutate()} disabled={check.isPending} className={BTN}>
               {check.isPending && <span className="material-symbols-outlined text-sm animate-spin">progress_activity</span>} Check login
             </button>
           )}
-          <button type="button" aria-label={`Remove ${a.label}`} onClick={() => setConfirming(true)} disabled={runsActive} title={lock} className={btn}>Remove</button>
+          <button type="button" aria-label={`Remove ${a.label}`} onClick={() => setConfirming(true)} disabled={runsActive} title={lock} className={BTN}>Remove</button>
         </div>
       </div>
       <div className="font-code-sm text-xs text-on-surface-variant break-all">{a.configDir}</div>
@@ -179,8 +179,8 @@ function AccountRow({ lane, account: a, index, runsActive, onUp, onDown }: {
             <input type="checkbox" checked={deleteFolder} onChange={(e) => setDeleteFolder(e.target.checked)} aria-label={`Also delete the folder of ${a.label}`} />
             Also delete the folder
           </label>
-          <button type="button" aria-label={`Confirm remove ${a.label}`} onClick={() => remove.mutate()} disabled={runsActive || remove.isPending} title={lock} className={btn}>Confirm</button>
-          <button type="button" onClick={() => { setConfirming(false); setDeleteFolder(false); }} className={btn}>Cancel</button>
+          <button type="button" aria-label={`Confirm remove ${a.label}`} onClick={() => remove.mutate()} disabled={runsActive || remove.isPending} title={lock} className={BTN}>Confirm</button>
+          <button type="button" onClick={() => { setConfirming(false); setDeleteFolder(false); }} className={BTN}>Cancel</button>
         </div>
       )}
       {err && <div className="text-error text-xs">{err.message}</div>}

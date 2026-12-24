@@ -18,11 +18,7 @@ type AgentInfo = {
   tokens: AgentTokens | null;
 };
 
-const AGENT_META: Record<string, { label: string; icon: React.ReactNode }> = {
-  claude: { label: "Claude Code", icon: <span className="text-sm font-semibold text-on-surface-variant">C</span> },
-  antigravity: { label: "Antigravity", icon: <span className="material-symbols-outlined text-[18px] text-on-surface-variant">memory</span> },
-  codex: { label: "Codex", icon: <span className="material-symbols-outlined text-[18px] text-on-surface-variant">psychology</span> },
-};
+const AGENT_LABEL: Record<string, string> = { claude: "Claude Code", antigravity: "Antigravity", codex: "Codex" };
 
 function formatTokens(n: number): string {
   if (n >= 1_000_000) return `${(n / 1_000_000).toFixed(1)}M`;
@@ -61,13 +57,13 @@ export function AIUsageTab() {
     : null;
 
   if (isLoading) {
-    return <div className="text-on-surface-variant font-code-sm">Loading use</div>;
+    return <div className="text-on-surface-variant text-sm">Loading usage</div>;
   }
 
   const loadError = (!realUsageData && usageError) || (!agentsData && agentsError);
   if (loadError) {
     return (
-      <div className="card rounded-xl p-6 border border-white/5 flex items-center justify-between gap-4 max-w-4xl">
+      <div className="card rounded-xl p-6 flex items-center justify-between gap-4 max-w-4xl">
         <p className="text-error text-xs">Usage unavailable: {loadError.message}</p>
         <button
           type="button"
@@ -81,7 +77,7 @@ export function AIUsageTab() {
   }
 
   return (
-    <div className="space-y-6 max-w-4xl animate-in fade-in duration-300">
+    <div className="space-y-6 max-w-4xl">
       
       <div className="flex items-baseline gap-3">
         <span className="text-xs text-outline">Tokens observed ({sinceDays}d)</span>
@@ -102,27 +98,20 @@ export function AIUsageTab() {
       {/* Coding Agents — real accounts + observed tokens from /system/agents */}
       <div className="divide-y divide-white/5">
         {agentsLoading ? (
-          <div className="text-on-surface-variant font-code-sm">Loading agents</div>
+          <div className="text-on-surface-variant text-sm">Loading agents</div>
         ) : agents.length === 0 ? (
-          <div className="card rounded-xl p-6 border border-white/5 text-on-surface-variant font-code-sm text-center">
+          <div className="py-3 text-sm text-on-surface-variant">
             No coding agents detected
           </div>
         ) : (
           agents.map((agent) => {
-            const meta = AGENT_META[agent.agent] ?? {
-              label: agent.agent,
-              icon: <span className="material-symbols-outlined text-xl text-on-surface-variant">smart_toy</span>,
-            };
             const accountLine = !agent.connected ? "Not connected" : agent.account || agent.note || "Signed in";
             return (
               <div key={agent.agent} className="py-3 flex items-center justify-between gap-4">
-                <div className="flex items-center gap-3">
-                  <div className="w-10 h-10 rounded-lg bg-surface-container-highest flex items-center justify-center border border-white/5">
-                    {meta.icon}
-                  </div>
+                <div>
                   <div>
                     <div className="flex items-center gap-2">
-                      <h4 className="text-[15px] font-semibold text-on-surface text-on-surface">{meta.label}</h4>
+                      <h4 className="text-[15px] font-semibold text-on-surface">{AGENT_LABEL[agent.agent] ?? agent.agent}</h4>
                       {agent.plan && (
                         <span className="text-xs bg-white/10 text-on-surface-variant px-1.5 py-0.5 rounded">
                           {agent.plan}
@@ -134,7 +123,7 @@ export function AIUsageTab() {
                 </div>
                 <div className="text-right">
                   <div className="text-sm font-semibold text-on-surface font-code-sm">
-                    {agent.tokens ? formatTokens(agent.tokens.totalTokens) : "—"}
+                    {agent.tokens ? formatTokens(agent.tokens.totalTokens) : "None"}
                   </div>
                   {agent.tokens && agent.tokens.freshTokens !== undefined && agent.tokens.cacheReadTokens !== undefined ? (
                     <div className="text-xs text-on-surface-variant/70 font-code-sm mt-0.5">
@@ -154,13 +143,13 @@ export function AIUsageTab() {
         )}
       </div>
 
-      <p className="text-xs text-on-surface-variant/60 mt-3 ml-1">
+      <p className="text-xs text-outline mt-3">
         Usage observed by VibeOps from local session logs, across all projects. Provider quotas and reset times are not visible here
       </p>
 
       <h3 className="text-[15px] font-semibold text-on-surface pt-4 border-t border-white/10">Subscription accounts</h3>
       {accountLanes.length === 0 ? (
-        <div className="text-sm text-on-surface-variant ml-1">No accounts</div>
+        <div className="text-sm text-on-surface-variant">No accounts</div>
       ) : (
         <div className="divide-y divide-white/5">
           {accountLanes.flatMap((lane) => lane.accounts.map((a) => (
@@ -176,7 +165,7 @@ export function AIUsageTab() {
 
       {realUsageData?.perTicket && realUsageData.perTicket.length > 0 && (
         <div className="mb-6">
-          <h4 className="font-code-sm text-on-surface-variant/70 text-xs mb-2 ml-1">By ticket</h4>
+          <h4 className="text-on-surface-variant text-xs mb-2">By ticket</h4>
           <div className="divide-y divide-white/5">
             {realUsageData.perTicket.map((row: any) => (
               <div key={row.ticketId} className="py-2 flex justify-between items-center text-sm">

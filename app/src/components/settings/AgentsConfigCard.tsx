@@ -1,4 +1,4 @@
-import { BTN } from "../../lib/ui.js";
+import { BTN, FIELD } from "../../lib/ui.js";
 import { useState, useEffect } from "react";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { api } from "../../lib/api.js";
@@ -21,20 +21,17 @@ export function AgentsConfigCard() {
   });
 
   return (
-    <div className="card rounded-xl border border-white/10 p-6 flex flex-col gap-4">
+    <div className="card rounded-xl p-6 flex flex-col gap-4">
       <div>
-        <h3 className="text-[15px] font-semibold text-on-surface flex items-center gap-2">
-          <span className="material-symbols-outlined text-primary text-xl">smart_toy</span>
-          Agents
-        </h3>
+        <h3 className="text-[15px] font-semibold text-on-surface">Agents</h3>
         <p className="text-xs text-on-surface-variant mt-1">
-          Configure agent roles and models. To add a new agent or edit the command template (cmd), you must manually edit the configuration file at <code>~/.vibeops/relay.json</code>.
+          Roles and models of each agent. New agents and their command are added in <code className="font-code-sm">~/.vibeops/relay.json</code>.
         </p>
       </div>
 
       {error && (
-        <div className="border border-error/50 bg-error-container/20 rounded-lg px-4 py-3 text-error font-code-sm text-sm flex items-center justify-between gap-4">
-          <span>{(error as Error).message}</span>
+        <div className="border border-error/50 bg-error-container/20 rounded-lg px-4 py-3 text-error text-sm flex flex-col items-start gap-3">
+          <span className="break-all">{(error as Error).message}</span>
           <button
             onClick={async () => {
               try {
@@ -44,9 +41,9 @@ export function AgentsConfigCard() {
                 // ignore
               }
             }}
-            className={`${BTN} shrink-0 text-error`}
+            className={BTN}
           >
-            Auto-Repair Config
+            Repair config
           </button>
         </div>
       )}
@@ -155,8 +152,8 @@ function AgentEditor({ agent, queryClient }: { agent: AgentConfig; queryClient: 
   };
 
   return (
-    <div className="flex flex-col border border-white/5 bg-surface-container-lowest/30 rounded-lg p-4">
-      <div className="sticky top-0 z-10 bg-background flex items-center justify-between mb-4 -mt-4 pt-4 pb-2">
+    <div className="flex flex-col border border-white/10 rounded-lg p-4">
+      <div className="sticky top-0 z-10 bg-surface-container flex items-center justify-between mb-4 -mt-4 pt-4 pb-2">
         <h4 className="text-sm font-semibold text-on-surface">{agent.name}</h4>
         <button
           onClick={handleSave}
@@ -188,7 +185,7 @@ function AgentEditor({ agent, queryClient }: { agent: AgentConfig; queryClient: 
             <label
               key={r}
               title={workOnly ? "The SDK lane runs the work stage only" : undefined}
-              className={`flex items-center gap-2 text-sm text-on-surface ${workOnly ? "cursor-not-allowed" : "cursor-pointer"}`}
+              className={`flex items-center gap-2 text-sm text-on-surface capitalize ${workOnly ? "cursor-not-allowed" : "cursor-pointer"}`}
             >
               <input
                 type="checkbox"
@@ -217,7 +214,7 @@ function AgentEditor({ agent, queryClient }: { agent: AgentConfig; queryClient: 
                   aria-label={`Model ${idx + 1} for ${agent.name}`}
                   value={m.name}
                   onChange={e => handleModelNameChange(idx, e.target.value)}
-                  className="flex-1 bg-surface-container-highest border border-white/10 rounded-lg px-2 py-1 text-sm text-on-surface focus:outline-none focus-visible:ring-1 focus-visible:ring-primary-fixed-dim focus:border-primary"
+                  className={`${FIELD} flex-1 min-w-0`}
                 >
                   {!catalogModels.some((c: any) => (c.id || c.name) === m.name) && (
                     <option value={m.name}>{m.name}</option>
@@ -230,7 +227,7 @@ function AgentEditor({ agent, queryClient }: { agent: AgentConfig; queryClient: 
                   value={m.tier} 
                   aria-label={`Tier for model ${idx + 1} of ${agent.name}`}
                   onChange={e => updateModel(idx, "tier", e.target.value)}
-                  className="bg-surface-container-highest border border-white/10 rounded-lg px-2 py-1 text-sm text-on-surface focus:outline-none focus-visible:ring-1 focus-visible:ring-primary-fixed-dim focus:border-primary"
+                  className={FIELD}
                 >
                   <option value="free">free</option>
                   <option value="cheap">cheap</option>
@@ -240,13 +237,15 @@ function AgentEditor({ agent, queryClient }: { agent: AgentConfig; queryClient: 
                   value={m.quality} 
                   aria-label={`Quality for model ${idx + 1} of ${agent.name}`}
                   onChange={e => updateModel(idx, "quality", parseInt(e.target.value))}
-                  className="bg-surface-container-highest border border-white/10 rounded-lg px-2 py-1 text-sm text-on-surface focus:outline-none focus-visible:ring-1 focus-visible:ring-primary-fixed-dim focus:border-primary"
+                  className={FIELD}
                 >
                   {[1, 2, 3, 4, 5].map(q => <option key={q} value={q}>Q{q}</option>)}
                 </select>
-                <button 
+                <button
+                  type="button"
+                  aria-label={`Remove model ${idx + 1} of ${agent.name}`}
                   onClick={() => removeModel(idx)}
-                  className="text-on-surface-variant hover:text-error px-1"
+                  className="h-9 w-9 shrink-0 flex items-center justify-center rounded-lg text-on-surface-variant hover:bg-white/5 hover:text-on-surface cursor-pointer"
                 >
                   <span className="material-symbols-outlined text-[18px]">close</span>
                 </button>
@@ -273,9 +272,9 @@ function AgentEditor({ agent, queryClient }: { agent: AgentConfig; queryClient: 
                     setIsDirty(true);
                   }
                 }}
-                className="text-xs bg-surface-container-highest/80 hover:bg-surface-container-highest border border-white/10 rounded-lg px-2 py-1 text-primary focus:outline-none focus-visible:ring-1 focus-visible:ring-primary-fixed-dim cursor-pointer"
+                className={`${FIELD} max-w-full cursor-pointer`}
               >
-                <option value="">+ Add model from dropdown...</option>
+                <option value="">Add a model</option>
                 {catalogModels.map((c: any) => (
                   <option key={c.id || c.name} value={c.id || c.name}>{modelLabel(c)}{c.tier ? ` (${c.tier})` : ""}</option>
                 ))}
@@ -285,9 +284,9 @@ function AgentEditor({ agent, queryClient }: { agent: AgentConfig; queryClient: 
           {!chatOnly && models.length === 0 && known.length > 0 && (
             <button
               onClick={addRecommendedModels}
-              className="text-xs text-primary/80 hover:text-primary flex items-center gap-1 cursor-pointer"
+              className={BTN}
             >
-              <span className="material-symbols-outlined text-sm">playlist_add</span> Add recommended models
+              Add recommended models
             </button>
           )}
         </div>
@@ -334,7 +333,7 @@ function RoleDefaultSelect({ role, agents }: { role: "plan" | "work" | "review";
         aria-label={`Default model for ${role}`}
         value={data ?? ""}
         onChange={e => save.mutate(e.target.value)}
-        className="flex-1 bg-surface-container-highest border border-white/10 rounded-lg px-2 py-1 text-sm text-on-surface focus:outline-none focus-visible:ring-1 focus-visible:ring-primary-fixed-dim focus:border-primary"
+        className={`${FIELD} flex-1 min-w-0`}
       >
         <option value="">Auto (routing strategy)</option>
         {options.map(o => <option key={o.value} value={o.value}>{o.label}</option>)}

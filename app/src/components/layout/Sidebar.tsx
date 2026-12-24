@@ -3,7 +3,7 @@ import { Link, useLocation } from "@tanstack/react-router";
 import { useProject } from "../../context/project.js";
 import { projects as projectsApi } from "../../api/projects.js";
 import { api } from "../../lib/api.js";
-import { BTN } from "../../lib/ui.js";
+import { BTN, FIELD } from "../../lib/ui.js";
 import { pickFolder, dialogAvailable } from "../../lib/native-dialog.js";
 import { ImportFromFolder } from "../projects/ImportFromFolder.js";
 import { ProjectContextMenu } from "./ProjectContextMenu.js";
@@ -185,7 +185,7 @@ export function Sidebar({ setIsOpen = (_v: boolean) => {} }) {
                   onChange={handleNameChange}
                   disabled={isSubmitting || !!needsGitInitFor}
                   required
-                  className="w-full bg-surface-container-lowest/50 border border-white/10 rounded-lg px-2 py-1.5 text-sm text-on-surface focus:border-primary outline-none focus-visible:ring-1 focus-visible:ring-primary-fixed-dim"
+                  className={`${FIELD} w-full shrink-0`}
                 />
                 <input
                   type="text"
@@ -194,16 +194,16 @@ export function Sidebar({ setIsOpen = (_v: boolean) => {} }) {
                   onChange={(e) => { setAddKey(e.target.value); setKeyTouched(true); }}
                   disabled={isSubmitting || !!needsGitInitFor}
                   required
-                  className="w-full bg-surface-container-lowest/50 border border-white/10 rounded-lg px-2 py-1.5 text-sm text-on-surface focus:border-primary outline-none focus-visible:ring-1 focus-visible:ring-primary-fixed-dim font-code-sm"
+                  className={`${FIELD} w-full shrink-0 font-code-sm`}
                 />
                 <div className="flex gap-2">
                   <input
                     type="text"
-                    placeholder="Choose a folder... (optional)"
+                    placeholder="Folder"
                     value={addPath}
                     onChange={(e) => setAddPath(e.target.value)}
                     disabled={isSubmitting || !!needsGitInitFor}
-                    className="flex-1 min-w-0 bg-surface-container-lowest/50 border border-white/10 rounded-lg px-2 py-1.5 text-sm text-on-surface focus:border-primary outline-none focus-visible:ring-1 focus-visible:ring-primary-fixed-dim"
+                    className={`${FIELD} flex-1 min-w-0`}
                   />
                   {canBrowse && (
                     <button

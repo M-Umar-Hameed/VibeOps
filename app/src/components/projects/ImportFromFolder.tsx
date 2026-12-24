@@ -1,4 +1,4 @@
-import { BTN } from "../../lib/ui.js";
+import { BTN, FIELD } from "../../lib/ui.js";
 import { useState, useEffect, type FormEvent } from "react";
 import { api } from "../../lib/api.js";
 import { pickFolder, dialogAvailable } from "../../lib/native-dialog.js";
@@ -125,7 +125,7 @@ export function ImportFromFolder() {
           value={folderPath}
           onChange={(e) => setFolderPath(e.target.value)}
           disabled={busy}
-          className="flex-1 min-w-0 bg-surface-container-lowest/50 border border-white/10 rounded-lg px-2 py-1.5 text-sm text-on-surface focus:border-primary outline-none focus-visible:ring-1 focus-visible:ring-primary-fixed-dim"
+          className={`${FIELD} flex-1 min-w-0`}
         />
         {canBrowse ? (
           <button type="button" onClick={handleBrowse} disabled={busy} className={`${BTN} shrink-0`}>
@@ -138,19 +138,19 @@ export function ImportFromFolder() {
         )}
       </form>
 
-      {error && <div className="text-xs text-error font-code-sm">{error}</div>}
+      {error && <div className="text-xs text-error">{error}</div>}
 
       {(entries || selfInfo) && (
         <div className="flex flex-col gap-2">
           {selfInfo && (
-            <label className="flex items-center gap-2 text-sm text-on-surface bg-primary/10 border border-primary/30 rounded px-2 py-1.5">
+            <label className="flex items-center gap-2 text-sm text-on-surface border border-white/10 rounded-lg px-2 py-1.5">
               <input
                 type="checkbox"
                 checked={checked.has(folderPath)}
                 disabled={selfInfo.alreadyProject}
                 onChange={() => toggle(folderPath)}
               />
-              <span className="flex-1">This folder is a git repository — import it as one project</span>
+              <span className="flex-1">This folder is a git repository. Import it as one project.</span>
               {selfInfo.alreadyProject && (
                 <span className="text-xs text-on-surface-variant">already imported</span>
               )}
@@ -161,7 +161,7 @@ export function ImportFromFolder() {
             <button
               type="button"
               onClick={() => setShowSubfolders((v) => !v)}
-              className="text-xs text-on-surface-variant hover:text-primary text-left"
+              className="text-xs text-on-surface-variant hover:text-on-surface text-left cursor-pointer"
             >
               {showSubfolders ? "Hide subfolders" : "Show subfolders anyway"}
             </button>

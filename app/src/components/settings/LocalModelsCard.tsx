@@ -1,4 +1,4 @@
-import { BTN } from "../../lib/ui.js";
+import { BTN, FIELD } from "../../lib/ui.js";
 import { useEffect, useState } from "react";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { api } from "../../lib/api.js";
@@ -73,11 +73,6 @@ const STEP_LABELS: Record<string, string> = {
   task: "edit task",
 };
 
-const btnClass =
-  "px-2 py-1 text-xs rounded-lg border border-white/10 hover:border-white/20 text-on-surface disabled:opacity-50 disabled:cursor-not-allowed inline-flex items-center gap-1";
-const inputClass =
-  "bg-surface-container-highest border border-white/10 rounded-lg px-2 py-1 text-sm text-on-surface focus:outline-none focus:border-primary focus-visible:ring-1 focus-visible:ring-primary-fixed-dim";
-
 function parseCheckResult(raw: unknown): LocalCheckResult | null {
   if (typeof raw !== "string" || !raw.trim()) return null;
   try {
@@ -91,12 +86,9 @@ function parseCheckResult(raw: unknown): LocalCheckResult | null {
 
 function StatusPill({ ok }: { ok: boolean }) {
   return (
-    <span
-      className={`text-xs   px-1.5 rounded ${
-        ok ? "bg-green-500/20 text-green-400" : "bg-red-500/20 text-red-400"
-      }`}
-    >
-      {ok ? "pass" : "fail"}
+    <span className="inline-flex items-center gap-1.5 text-xs text-on-surface-variant">
+      <span className={`w-2 h-2 rounded-full ${ok ? "bg-green-500" : "bg-red-500"}`} />
+      {ok ? "Pass" : "Fail"}
     </span>
   );
 }
@@ -205,20 +197,17 @@ export function LocalModelsCard() {
   const checking = checkMutation.isPending ? checkMutation.variables : null;
 
   return (
-    <div className="card rounded-xl border border-white/10 p-6 flex flex-col gap-4">
+    <div className="card rounded-xl p-6 flex flex-col gap-4">
       <div>
-        <h3 className="text-[15px] font-semibold text-on-surface flex items-center gap-2">
-          <span className="material-symbols-outlined text-primary text-xl">memory</span>
-          Local models
-        </h3>
+        <h3 className="text-[15px] font-semibold text-on-surface">Local models</h3>
         <p className="text-xs text-on-surface-variant mt-1">
-          Configure local OpenAI-compatible model servers for the work stage.
+          Model servers on this computer with an OpenAI-compatible address, for the work stage
         </p>
       </div>
 
-      <div role="group" aria-label="Add model file" className="p-3 rounded-lg border border-white/5 space-y-3">
-        <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
-          <div className="flex flex-col gap-1 md:col-span-2">
+      <div role="group" aria-label="Add model file" className="space-y-3 border-t border-white/10 pt-4">
+        <div className="grid grid-cols-1 @2xl:grid-cols-3 gap-3">
+          <div className="flex flex-col gap-1 @2xl:col-span-2">
             <label htmlFor="engine-lane-path" className="text-xs font-semibold text-on-surface-variant">
               Model file (.gguf path)
             </label>
@@ -231,7 +220,7 @@ export function LocalModelsCard() {
                 if (!nameTouched) setEngineName(laneNameFromPath(v));
               }}
               placeholder="F:\models\model.gguf"
-              className={`${inputClass} font-code-sm`}
+              className={`${FIELD} font-code-sm`}
             />
           </div>
           <div className="flex flex-col gap-1">
@@ -246,7 +235,7 @@ export function LocalModelsCard() {
                 setEngineName(e.target.value);
               }}
               placeholder="qwen4-35b"
-              className={`${inputClass} font-code-sm`}
+              className={`${FIELD} font-code-sm`}
             />
           </div>
           <div className="flex flex-col gap-1">
@@ -260,7 +249,7 @@ export function LocalModelsCard() {
               max={1440}
               value={idleMinutes}
               onChange={(e) => setIdleMinutes(e.target.value)}
-              className={`${inputClass} font-code-sm`}
+              className={`${FIELD} font-code-sm`}
             />
           </div>
         </div>
@@ -280,8 +269,8 @@ export function LocalModelsCard() {
         </div>
       </div>
 
-      <div role="group" aria-label="Add server" className="p-3 rounded-lg border border-white/5 space-y-3">
-        <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+      <div role="group" aria-label="Add server" className="space-y-3 border-t border-white/10 pt-4">
+        <div className="grid grid-cols-1 @2xl:grid-cols-2 gap-3">
           <div className="flex flex-col gap-1">
             <label htmlFor="local-lane-name" className="text-xs font-semibold text-on-surface-variant">
               Lane name
@@ -291,7 +280,7 @@ export function LocalModelsCard() {
               value={name}
               onChange={(e) => setName(e.target.value)}
               placeholder="local-qwen"
-              className={`${inputClass} font-code-sm`}
+              className={`${FIELD} font-code-sm`}
             />
           </div>
           <div className="flex flex-col gap-1">
@@ -303,7 +292,7 @@ export function LocalModelsCard() {
               value={baseUrl}
               onChange={(e) => setBaseUrl(e.target.value)}
               placeholder="http://127.0.0.1:8080/v1"
-              className={`${inputClass} font-code-sm`}
+              className={`${FIELD} font-code-sm`}
             />
           </div>
           <div className="flex flex-col gap-1">
@@ -315,7 +304,7 @@ export function LocalModelsCard() {
               value={model}
               onChange={(e) => setModel(e.target.value)}
               placeholder="qwen2.5-coder"
-              className={`${inputClass} font-code-sm`}
+              className={`${FIELD} font-code-sm`}
             />
           </div>
           <div className="flex flex-col gap-1">
@@ -329,7 +318,7 @@ export function LocalModelsCard() {
               value={contextTokens}
               onChange={(e) => setContextTokens(e.target.value)}
               placeholder="65536"
-              className={`${inputClass} font-code-sm`}
+              className={`${FIELD} font-code-sm`}
             />
           </div>
         </div>
@@ -496,7 +485,7 @@ function LaneRow({
                 onClick={() => startMutation.mutate()}
                 disabled={startMutation.isPending}
                 title={startMutation.isPending ? "Starting model" : undefined}
-                className={btnClass}
+                className={BTN}
               >
                 {startMutation.isPending && (
                   <span className="material-symbols-outlined text-sm animate-spin">
@@ -511,7 +500,7 @@ function LaneRow({
                 onClick={() => stopMutation.mutate(false)}
                 disabled={stopMutation.isPending}
                 title={stopMutation.isPending ? "Stopping model" : undefined}
-                className={btnClass}
+                className={BTN}
               >
                 Stop
               </button>
@@ -523,7 +512,7 @@ function LaneRow({
             onClick={onCheck}
             disabled={checkDisabled}
             title={checkTitle}
-            className={btnClass}
+            className={BTN}
           >
             {isChecking && (
               <span className="material-symbols-outlined text-sm animate-spin">
@@ -537,7 +526,7 @@ function LaneRow({
               type="button"
               aria-label={"Remove " + lane.name}
               onClick={() => setConfirming(true)}
-              className={btnClass}
+              className={BTN}
             >
               Remove
             </button>
@@ -548,7 +537,7 @@ function LaneRow({
                 onClick={() => removeMutation.mutate()}
                 disabled={removeMutation.isPending}
                 title={removeMutation.isPending ? "Removing lane" : undefined}
-                className={btnClass}
+                className={BTN}
               >
                 Confirm remove
               </button>
@@ -557,7 +546,7 @@ function LaneRow({
                 onClick={() => setConfirming(false)}
                 disabled={removeMutation.isPending}
                 title={removeMutation.isPending ? "Removing lane" : undefined}
-                className={btnClass}
+                className={BTN}
               >
                 Cancel
               </button>
@@ -581,7 +570,7 @@ function LaneRow({
             onClick={() => stopMutation.mutate(true)}
             disabled={stopMutation.isPending}
             title={stopMutation.isPending ? "Stopping runs and model" : undefined}
-            className={btnClass}
+            className={BTN}
           >
             Stop runs and model
           </button>
@@ -590,7 +579,7 @@ function LaneRow({
             onClick={() => setConfirmStop(null)}
             disabled={stopMutation.isPending}
             title={stopMutation.isPending ? "Stopping runs and model" : undefined}
-            className={btnClass}
+            className={BTN}
           >
             Cancel
           </button>
@@ -604,7 +593,7 @@ function LaneRow({
             onClick={() => resumeMutation.mutate(resumeTickets)}
             disabled={resumeMutation.isPending}
             title={resumeMutation.isPending ? "Resuming runs" : undefined}
-            className={btnClass}
+            className={BTN}
           >
             Resume {resumeTickets.length} runs that stopped with the model
           </button>

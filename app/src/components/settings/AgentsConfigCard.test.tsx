@@ -247,7 +247,7 @@ test("auto-repair button calls /relay/bootstrap when error is displayed", async 
   render(<QueryClientProvider client={client}><AgentsConfigCard /></QueryClientProvider>);
 
   await waitFor(() => expect(screen.getByText(/can only have the "work" role/)).toBeInTheDocument());
-  const repairBtn = screen.getByText("Auto-Repair Config");
+  const repairBtn = screen.getByText("Repair config");
   expect(repairBtn).toBeInTheDocument();
   fireEvent.click(repairBtn);
   await waitFor(() => expect(bootstrapCalled).toBe(true));

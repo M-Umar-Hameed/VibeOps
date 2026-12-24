@@ -642,7 +642,7 @@ export function KnowledgeScreen() {
           <div key={`${activeSource?.kind}:${activeSource?.ref}`} className="flex-1 overflow-y-auto p-8 custom-scrollbar">
             {sourceQuery.isPending && activeSource ? (
               <div className="flex flex-col items-center justify-center h-40 opacity-50">
-                <span className="material-symbols-outlined animate-spin text-3xl text-primary-fixed-dim mb-4">sync</span>
+                <span className="material-symbols-outlined animate-spin text-xl text-on-surface-variant mb-4">sync</span>
                 <p className="font-code-label text-code-label text-primary-fixed-dim">Loading source</p>
               </div>
             ) : sourceQuery.isError ? (

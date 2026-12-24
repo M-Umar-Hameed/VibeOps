@@ -1,4 +1,4 @@
-import { BTN } from "../../lib/ui.js";
+import { BTN, FIELD } from "../../lib/ui.js";
 import { useState, useEffect, type FormEvent } from "react";
 import { actors } from "../../api/actors.js";
 import type { Actor } from "../../api/types.js";
@@ -63,27 +63,22 @@ export function ActorsCard() {
   }
 
   return (
-    <div className="card rounded-xl overflow-clip border border-white/10 flex flex-col group hover:border-primary/30 transition-colors duration-300">
-      <div className="p-6 border-b border-white/5 bg-surface-container/30 flex items-center gap-4">
-        <div className="w-10 h-10 bg-primary/20 rounded-full flex items-center justify-center">
-          <span className="material-symbols-outlined text-primary">badge</span>
-        </div>
-        <div>
-          <h3 className="text-[15px] font-semibold text-on-surface">Actors</h3>
-          <p className="text-xs text-on-surface-variant">Identities and API keys. Every human and AI agent acts under an actor: its key authenticates REST/MCP calls, every ticket change is attributed to it in the audit trail, and its role (admin/member) gates powerful actions. Mint one key per agent; revoke any key to cut that agent off. Applies to ALL projects. These are VibeOps API keys for agents/humans calling VibeOps itself — not AI provider accounts. To connect an AI CLI (Claude, Codex, Antigravity, etc.), see Settings &gt; AI Models &gt; AI Accounts.</p>
-        </div>
+    <div className="card rounded-xl p-6 flex flex-col gap-4">
+      <div>
+        <h3 className="text-[15px] font-semibold text-on-surface">Actors</h3>
+        <p className="text-xs text-on-surface-variant mt-1">Every person and every agent has a key of its own. The key decides what they may do, and each change of a ticket is recorded under its name. Revoke a key to lock that agent out.</p>
       </div>
 
-      <div className="p-6 flex-1 flex flex-col gap-4">
+      <div className="flex-1 flex flex-col gap-4">
         {listError && (
-          <div className="bg-error-container/20 border border-error p-4 rounded-lg text-error text-sm font-code-sm">
+          <div className="bg-error-container/20 border border-error p-4 rounded-lg text-error text-sm">
             {listError}
           </div>
         )}
 
         <div className="flex flex-col">
           {revokeError && (
-            <div className="bg-error-container/20 border border-error p-3 rounded-lg text-error text-xs font-code-sm mb-2">
+            <div className="bg-error-container/20 border border-error p-3 rounded-lg text-error text-xs mb-2">
               {revokeError}
             </div>
           )}
@@ -94,12 +89,12 @@ export function ActorsCard() {
                 <span className="text-xs text-on-surface-variant">{a.kind}</span>
                 <span className="text-xs text-on-surface-variant">{a.role}</span>
                 {a.revoked ? (
-                  <span className="text-xs text-on-surface-variant/60">revoked</span>
+                  <span className="text-xs text-outline">revoked</span>
                 ) : a.name !== "owner" ? (
                   <button
                     type="button"
                     onClick={() => onRevoke(a.id)}
-                    className="text-xs px-2 py-1 rounded bg-error-container/20 hover:bg-error-container/40 text-error font-medium transition-colors"
+                    className={BTN}
                   >
                     {confirmingId === a.id ? "Confirm revoke?" : "Revoke"}
                   </button>
@@ -109,13 +104,13 @@ export function ActorsCard() {
           ))}
         </div>
 
-        <form onSubmit={onSubmit} className="sticky bottom-0 z-10 bg-background flex flex-col gap-3 py-4 border-t border-white/5">
-          <label className="text-xs font-code-sm text-on-surface-variant/70 block">New agent key</label>
+        <form onSubmit={onSubmit} className="sticky bottom-0 z-10 bg-surface-container flex flex-col gap-1 pt-4 border-t border-white/10">
+          <label className="text-xs text-on-surface-variant block">New agent key</label>
           <div className="flex gap-2">
             <input
               type="text"
               required
-              className="flex-1 bg-surface-container-lowest/50 border border-white/10 rounded-lg px-3 py-2 text-sm text-on-surface font-code-sm outline-none focus-visible:ring-1 focus-visible:ring-primary-fixed-dim"
+              className={`${FIELD} flex-1 min-w-0`}
               aria-label="Agent name"
               placeholder="Agent name"
               value={name}
@@ -129,18 +124,18 @@ export function ActorsCard() {
               {creating ? "Creating..." : "Create"}
             </button>
           </div>
-          {createError && <div className="text-xs text-error font-code-sm">{createError}</div>}
+          {createError && <div className="text-xs text-error">{createError}</div>}
         </form>
 
         {newKey && (
-          <div className="bg-surface-container-highest/50 rounded-xl p-4 border border-white/5 flex flex-col gap-2">
+          <div className="flex flex-col gap-2">
             <div className="flex gap-2">
               <input
                 type="text"
                 readOnly
                 aria-label="Generated agent key"
                 value={newKey}
-                className="flex-1 bg-surface-container-lowest/50 border border-white/10 rounded-lg px-3 py-2 text-xs text-on-surface font-code-sm outline-none focus-visible:ring-1 focus-visible:ring-primary-fixed-dim"
+                className={`${FIELD} flex-1 min-w-0 font-code-sm`}
               />
               <button
                 type="button"
@@ -151,7 +146,7 @@ export function ActorsCard() {
                 {copied ? "Copied" : "Copy"}
               </button>
             </div>
-            <p className="text-xs text-error font-code-sm">Store it now — it cannot be retrieved later.</p>
+            <p className="text-xs text-on-surface">Store it now. It cannot be retrieved later.</p>
           </div>
         )}
       </div>

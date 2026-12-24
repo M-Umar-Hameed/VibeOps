@@ -1,4 +1,4 @@
-import { BTN } from "../../lib/ui.js";
+import { BTN, FIELD } from "../../lib/ui.js";
 import { useState, useEffect, type FormEvent } from "react";
 import { api } from "../../lib/api.js";
 
@@ -110,40 +110,40 @@ export function PluginsTab() {
 
   if (loading) {
     return (
-      <div className="animate-in fade-in duration-500">
+      <div>
         <div className="text-sm text-on-surface-variant p-4">Loading plugins</div>
       </div>
     );
   }
 
   return (
-    <div className="animate-in fade-in slide-in-from-bottom-2 duration-500">
+    <div className="max-w-4xl">
       <div className="mb-8 border-b border-white/10 pb-6">
         <h2 className="text-[15px] font-semibold text-on-surface mb-2">Plugins</h2>
         <p className="text-on-surface-variant text-sm max-w-2xl">
-          Manage skill marketplaces and install/uninstall agent skills.
+          Skills your agents can use, and the places to get them from
         </p>
       </div>
 
       {listError && (
-        <div className="bg-error-container/20 border border-error p-4 rounded-lg text-error text-sm font-code-sm mb-6">
+        <div className="bg-error-container/20 border border-error p-4 rounded-lg text-error text-sm mb-6">
           {listError}
         </div>
       )}
 
-      <div className="card rounded-xl overflow-hidden border border-white/10 flex flex-col group mb-6">
-        <div className="p-6 border-b border-white/5 bg-surface-container/30">
+      <div className="card rounded-xl flex flex-col mb-6">
+        <div className="px-6 pt-6">
           <h3 className="text-[15px] font-semibold text-on-surface">Installed skills</h3>
         </div>
-        <div className="p-6 flex flex-col">
+        <div className="px-6 pt-4 pb-6 flex flex-col">
           {localSkills.length > 0 && (
             <div className="mb-4 pb-4 border-b border-white/5">
-              <div className="text-xs font-code-sm text-on-surface-variant/60 mb-2">
-                Detected in ~/.claude/skills (what your agents load today)
+              <div className="text-xs text-on-surface-variant mb-2">
+                Found in <code className="font-code-sm">~/.claude/skills</code>, which your agents load today
               </div>
               <div className="flex flex-wrap gap-2">
                 {localSkills.map((s) => (
-                  <span key={s.name} className={`px-2 py-1 rounded text-xs border ${s.managed ? "border-primary/40 text-primary" : "border-white/10 text-on-surface-variant"}`}>
+                  <span key={s.name} className={`px-2 py-1 rounded-lg text-xs border border-white/10 ${s.managed ? "text-on-surface" : "text-on-surface-variant"}`}>
                     {s.name}{s.managed ? "" : " (unmanaged)"}
                   </span>
                 ))}
@@ -175,11 +175,11 @@ export function PluginsTab() {
                     <button
                       onClick={() => handleAction(actionKey, () => api.post("/skills/uninstall", { name: skill.name }))}
                       disabled={busy !== null}
-                      className={`${BTN} text-error`}
+                      className={BTN}
                     >
                       {busy === actionKey ? "Removing..." : "Uninstall"}
                     </button>
-                    {rowError?.key === actionKey && <div className="text-xs text-error font-code-sm">{rowError.message}</div>}
+                    {rowError?.key === actionKey && <div className="text-xs text-error">{rowError.message}</div>}
                   </div>
                 </div>
               );
@@ -188,15 +188,15 @@ export function PluginsTab() {
         </div>
       </div>
 
-      <div className="card rounded-xl overflow-hidden border border-white/10 flex flex-col group mb-6">
-        <div className="p-6 bg-surface-container/30">
+      <div className="card rounded-xl flex flex-col mb-6">
+        <div className="p-6">
           <form onSubmit={handleAddMarketplace} className="flex flex-col gap-3">
-            <label className="text-xs font-code-sm text-on-surface-variant/70 block">Add marketplace</label>
+            <label className="text-xs text-on-surface-variant block">Add marketplace</label>
             <div className="flex gap-2">
               <input
                 type="text"
                 required
-                className="flex-1 bg-surface-container-lowest/50 border border-white/10 rounded-lg px-3 py-2 text-sm text-on-surface font-code-sm outline-none focus-visible:ring-1 focus-visible:ring-primary-fixed-dim"
+                className={`${FIELD} flex-1 min-w-0`}
                 aria-label="Marketplace address" placeholder="https://github.com/owner/repo"
                 value={newUrl}
                 onChange={(e) => setNewUrl(e.target.value)}
@@ -209,21 +209,21 @@ export function PluginsTab() {
                 {busy === "add-marketplace" ? "Adding..." : "Add"}
               </button>
             </div>
-            {addError && <div className="text-xs text-error font-code-sm">{addError}</div>}
+            {addError && <div className="text-xs text-error">{addError}</div>}
           </form>
         </div>
       </div>
 
-      <div className="card rounded-xl overflow-hidden border border-white/10 flex flex-col group mb-6">
-        <div className="p-6 border-b border-white/5 bg-surface-container/30">
+      <div className="card rounded-xl flex flex-col mb-6">
+        <div className="px-6 pt-6">
           <h3 className="text-[15px] font-semibold text-on-surface">Search the skills.sh registry</h3>
-          <p className="text-on-surface-variant text-xs mt-1">Ranked by installs. Installing clones the source repo and adds the skill to ~/.claude/skills.</p>
+          <p className="text-on-surface-variant text-xs mt-1">Ranked by installs. Installing clones the source repository and adds the skill to <code className="font-code-sm">~/.claude/skills</code>.</p>
         </div>
-        <div className="p-6 flex flex-col">
+        <div className="px-6 pt-4 pb-6 flex flex-col">
           <form onSubmit={handleSearch} className="flex gap-2 mb-4">
             <input
               type="text"
-              className="flex-1 bg-surface-container-lowest/50 border border-white/10 rounded-lg px-3 py-2 text-sm text-on-surface font-code-sm outline-none focus-visible:ring-1 focus-visible:ring-primary-fixed-dim"
+              className={`${FIELD} flex-1 min-w-0`}
               aria-label="Search skills" placeholder="Search skills (e.g. testing, deploy, react)"
               value={query}
               onChange={(e) => setQuery(e.target.value)}
@@ -236,7 +236,7 @@ export function PluginsTab() {
               {busy === "search-registry" ? "Searching..." : "Search"}
             </button>
           </form>
-          {searchError && <div className="text-xs text-error font-code-sm mb-2">{searchError}</div>}
+          {searchError && <div className="text-xs text-error mb-2">{searchError}</div>}
           {results !== null && results.length === 0 && (
             <p className="text-sm text-on-surface-variant">No skills found.</p>
           )}
@@ -262,7 +262,7 @@ export function PluginsTab() {
                       {busy === key ? "Installing..." : "Install"}
                     </button>
                   )}
-                  {rowError?.key === key && <div className="text-xs text-error font-code-sm">{rowError.message}</div>}
+                  {rowError?.key === key && <div className="text-xs text-error">{rowError.message}</div>}
                 </div>
               </div>
             );
@@ -276,8 +276,8 @@ export function PluginsTab() {
           const removeKey = `remove:${mkt.url}`;
 
           return (
-            <div key={mkt.url} className="card rounded-xl overflow-hidden border border-white/10 flex flex-col group">
-              <div className="p-6 border-b border-white/5 bg-surface-container/30 flex items-center justify-between gap-4">
+            <div key={mkt.url} className="card rounded-xl flex flex-col">
+              <div className="px-6 pt-6 flex items-center justify-between gap-4">
                 <h3 className="text-[15px] font-semibold text-on-surface truncate" title={mkt.url}>{mkt.url}</h3>
                 <div className="flex items-center gap-2 flex-shrink-0">
                   <button
@@ -290,17 +290,17 @@ export function PluginsTab() {
                   <button
                     onClick={() => handleAction(removeKey, () => api.del("/skills/marketplaces", { url: mkt.url }))}
                     disabled={busy !== null}
-                    className={`${BTN} text-error`}
+                    className={BTN}
                   >
                     {busy === removeKey ? "Removing..." : "Remove"}
                   </button>
                 </div>
               </div>
               
-              {rowError?.key === refreshKey && <div className="px-6 pt-4 text-xs text-error font-code-sm">{rowError.message}</div>}
-              {rowError?.key === removeKey && <div className="px-6 pt-4 text-xs text-error font-code-sm">{rowError.message}</div>}
+              {rowError?.key === refreshKey && <div className="px-6 pt-4 text-xs text-error">{rowError.message}</div>}
+              {rowError?.key === removeKey && <div className="px-6 pt-4 text-xs text-error">{rowError.message}</div>}
 
-              <div className="p-6 flex flex-col">
+              <div className="px-6 pt-4 pb-6 flex flex-col">
                 {mkt.skills.length === 0 ? (
                   <p className="text-sm text-on-surface-variant">No skills found.</p>
                 ) : (
@@ -324,7 +324,7 @@ export function PluginsTab() {
                               <button
                                 onClick={() => handleAction(actionKey, () => api.post("/skills/uninstall", { name: skill.name }))}
                                 disabled={busy !== null}
-                                className={`${BTN} text-error`}
+                                className={BTN}
                               >
                                 {busy === actionKey ? "Removing..." : "Uninstall"}
                               </button>
@@ -338,7 +338,7 @@ export function PluginsTab() {
                               {busy === actionKey ? "Installing..." : "Install"}
                             </button>
                           )}
-                          {rowError?.key === actionKey && <div className="text-xs text-error font-code-sm">{rowError.message}</div>}
+                          {rowError?.key === actionKey && <div className="text-xs text-error">{rowError.message}</div>}
                         </div>
                       </div>
                     );

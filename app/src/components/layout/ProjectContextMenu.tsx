@@ -52,7 +52,7 @@ export function ProjectContextMenu({ project, x, y, onClose }: {
       key: "delete", label: "Delete project", danger: true,
       confirm: {
         title: "Delete project",
-        message: `Delete "${project.name}"? Removes the project and all its tickets, comments, notes, and indexed knowledge from VibeOps. Files on disk are NOT touched.`,
+        message: `Delete "${project.name}"? Removes the project and all its tickets, comments, notes, and indexed knowledge from VibeOps. Files on disk are not touched.`,
         confirmLabel: "Delete",
       },
       onSelect: async () => {

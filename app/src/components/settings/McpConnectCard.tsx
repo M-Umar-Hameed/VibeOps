@@ -1,4 +1,4 @@
-import { BTN } from "../../lib/ui.js";
+import { BTN, FIELD } from "../../lib/ui.js";
 import { useState } from "react";
 import { useQuery, useMutation } from "@tanstack/react-query";
 import { apiFetch } from "../../api/client.js";
@@ -25,13 +25,13 @@ function InstallRow({ label, client }: { label: string; client: InstallableClien
       <div>
         <div className="text-sm text-on-surface font-medium">{label}</div>
         {install.isSuccess && (
-          <div className="text-xs text-on-surface-variant font-code-sm mt-1">
+          <div className="text-xs text-on-surface-variant mt-1 break-all">
             Wrote {install.data.path}
             {install.data.backedUp ? " (backed up existing config)" : ""}
           </div>
         )}
         {install.isError && (
-          <div className="text-xs text-error font-code-sm mt-1">
+          <div className="text-xs text-error mt-1">
             {install.error instanceof Error ? install.error.message : "Install failed"}
           </div>
         )}
@@ -60,21 +60,13 @@ export function McpConnectCard() {
   }
 
   return (
-    <div className="card rounded-xl overflow-hidden border border-white/10 flex flex-col group hover:border-primary/30 transition-colors duration-300">
-      <div className="p-6 border-b border-white/5 bg-surface-container/30 flex items-center gap-4">
-        <div className="w-10 h-10 bg-primary/20 rounded-full flex items-center justify-center">
-          <span className="material-symbols-outlined text-primary">hub</span>
-        </div>
-        <div>
-          <h3 className="text-[15px] font-semibold text-on-surface">Connect an Agent</h3>
-          <p className="text-xs text-on-surface-variant">Model Context Protocol (MCP)</p>
-        </div>
-      </div>
+    <div className="card rounded-xl p-6 flex flex-col gap-4">
+      <h3 className="text-[15px] font-semibold text-on-surface">Connect an agent</h3>
 
-      <div className="p-6 flex-1 flex flex-col gap-4">
-        {configQ.isLoading && <div className="text-sm text-on-surface-variant font-code-sm">Loading</div>}
+      <div className="flex-1 flex flex-col gap-4">
+        {configQ.isLoading && <div className="text-sm text-on-surface-variant">Loading</div>}
         {configQ.isError && (
-          <div className="bg-error-container/20 border border-error p-4 rounded-lg text-error text-sm font-code-sm">
+          <div className="bg-error-container/20 border border-error p-4 rounded-lg text-error text-sm">
             {configQ.error instanceof Error ? configQ.error.message : "Failed to load MCP config"}
           </div>
         )}
@@ -84,19 +76,19 @@ export function McpConnectCard() {
             <p className="text-xs text-on-surface-variant">The agent gets a member key. It cannot approve or promote.</p>
 
             <div>
-              <label className="text-xs font-code-sm text-on-surface-variant/70 mb-1 block">MCP URL</label>
-              <div className="w-full bg-surface-container-lowest/50 border border-white/10 rounded-lg px-3 py-2 text-sm text-on-surface font-code-sm">
+              <label className="text-xs text-on-surface-variant mb-1 block">MCP address</label>
+              <div className="w-full bg-surface-container-lowest border border-white/10 rounded-lg px-3 py-2 text-sm text-on-surface font-code-sm break-all">
                 {configQ.data.url}
               </div>
             </div>
 
             <div>
-              <label className="text-xs font-code-sm text-on-surface-variant/70 mb-1 block">Claude Code</label>
+              <label className="text-xs text-on-surface-variant mb-1 block">Claude Code</label>
               <div className="flex gap-2">
                 <input
                   type="text"
                   readOnly
-                  className="flex-1 bg-surface-container-lowest/50 border border-white/10 rounded-lg px-3 py-2 text-xs text-on-surface font-code-sm outline-none focus-visible:ring-1 focus-visible:ring-primary-fixed-dim"
+                  className={`${FIELD} flex-1 min-w-0 font-code-sm`}
                   aria-label="Claude Code command" value={configQ.data.claudeCode.command}
                 />
                 <button

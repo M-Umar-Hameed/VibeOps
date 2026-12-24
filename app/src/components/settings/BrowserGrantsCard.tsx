@@ -1,4 +1,4 @@
-import { BTN } from "../../lib/ui.js";
+import { BTN, FIELD } from "../../lib/ui.js";
 import { useState } from "react";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { api } from "../../lib/api.js";
@@ -31,18 +31,15 @@ export function BrowserGrantsCard() {
   const remove = (o: string) => save.mutate(grants.filter((g) => g.origin !== o));
 
   return (
-    <div className="card p-6 md:p-8 rounded-2xl border border-white/5">
-      <h4 className="text-sm font-semibold text-on-surface mb-2 flex items-center gap-2">
-        <span className="material-symbols-outlined text-sm text-primary">lock_open</span>
-        Browser act grants
-      </h4>
+    <div className="card p-6 rounded-xl">
+      <h4 className="text-[15px] font-semibold text-on-surface mb-1">Sites the browser agent may act on</h4>
       <p className="text-xs text-on-surface-variant leading-relaxed mb-4">
-        Origins the browser agent may click/type/select/press on. Reads work without a grant.
+        On these sites the agent may click, type and select. It can read every page without this.
       </p>
       <div className="flex gap-2 mb-4">
         <input
           type="text"
-          className="flex-1 bg-surface-container-lowest/50 border border-white/10 rounded-lg px-3 py-2 text-sm text-on-surface focus:border-primary outline-none focus-visible:ring-1 focus-visible:ring-primary-fixed-dim"
+          className={`${FIELD} flex-1 min-w-0 font-code-sm`}
           aria-label="Origin"
           placeholder="https://github.com"
           value={origin}
@@ -53,17 +50,17 @@ export function BrowserGrantsCard() {
           disabled={save.isPending}
           className={BTN}
         >
-          Grant act
+          Allow
         </button>
       </div>
       {grants.length === 0 ? (
-        <p className="text-xs text-on-surface-variant/60 ">No act grants yet.</p>
+        <p className="text-xs text-outline">No sites yet</p>
       ) : (
         <ul className="flex flex-col gap-2">
           {grants.map((g) => (
-            <li key={g.origin} className="flex items-center justify-between text-sm text-on-surface bg-surface-container-highest/40 rounded-lg px-3 py-2">
-              <span className="font-code-sm truncate">{g.origin} · {g.mode}</span>
-              <button onClick={() => remove(g.origin)} className="text-error text-xs hover:underline">Remove</button>
+            <li key={g.origin} className="flex items-center justify-between text-sm text-on-surface border border-white/10 rounded-lg h-11 px-3">
+              <span className="font-code-sm truncate">{g.origin}{g.mode === "read" ? " · read only" : ""}</span>
+              <button onClick={() => remove(g.origin)} className="text-on-surface-variant text-xs hover:text-on-surface cursor-pointer">Remove</button>
             </li>
           ))}
         </ul>

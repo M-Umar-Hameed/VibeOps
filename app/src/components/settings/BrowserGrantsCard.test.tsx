@@ -21,10 +21,10 @@ test("lists existing grants and PATCHes on add", async () => {
     return {};
   });
   render(<Wrap><BrowserGrantsCard /></Wrap>);
-  await waitFor(() => expect(screen.getByText(/https:\/\/github\.com · act/)).toBeInTheDocument());
+  await waitFor(() => expect(screen.getByText(/https:\/\/github\.com/)).toBeInTheDocument());
 
   fireEvent.change(screen.getByRole("textbox"), { target: { value: "https://EXAMPLE.com" } });
-  fireEvent.click(screen.getByRole("button", { name: "Grant act" }));
+  fireEvent.click(screen.getByRole("button", { name: "Allow" }));
 
   await waitFor(() => {
     const patch = apiFetch.mock.calls.find(([p, o]) => p === "/settings/browserGrants" && o?.method === "PATCH");

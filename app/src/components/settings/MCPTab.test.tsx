@@ -19,7 +19,7 @@ beforeEach(() => {
 
 test("renders the connect card with no mock server grid", async () => {
   render(wrap(<MCPTab />));
-  expect(screen.getByText("Connect an Agent")).toBeInTheDocument();
+  expect(screen.getByText("Connect an agent")).toBeInTheDocument();
   await waitFor(() => expect(screen.getByText("http://localhost:8787/mcp")).toBeInTheDocument());
   expect(screen.queryByText("Figma Design System")).not.toBeInTheDocument();
   expect(screen.queryByText("Add Custom Server")).not.toBeInTheDocument();

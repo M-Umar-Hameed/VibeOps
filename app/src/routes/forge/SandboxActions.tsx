@@ -55,7 +55,7 @@ export function SandboxActions({
             : runActiveForTicket
               ? "Pipeline run in progress for this ticket"
               : lastVerdict !== "pass"
-                ? "Needs a passing review — inspect the diff, then use Approve override"
+                ? "Needs a passing review. Inspect the diff, then use Approve override"
                 : undefined
         }
         className={lastVerdict === "pass" ? BTN_MAIN : BTN}

@@ -36,7 +36,7 @@ export function SettingsScreen() {
             key={tab.id}
             onClick={() => setActiveTab(tab.id)}
             aria-pressed={activeTab === tab.id}
-            className={`flex-shrink-0 xl:w-full flex items-center gap-3 h-9 px-3 rounded-lg text-sm transition-colors duration-150 cursor-pointer ${
+            className={`flex-shrink-0 xl:w-full flex items-center gap-2 xl:gap-3 h-9 px-2 xl:px-3 rounded-lg text-sm transition-colors duration-150 cursor-pointer ${
               activeTab === tab.id ? "bg-surface-container-highest text-on-surface" : "text-on-surface-variant hover:bg-white/5 hover:text-on-surface"
             }`}
           >

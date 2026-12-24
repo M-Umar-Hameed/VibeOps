@@ -1,4 +1,4 @@
-import { BTN_MAIN } from "../lib/ui.js";
+import { BTN, BTN_MAIN, FIELD } from "../lib/ui.js";
 import { useState, useEffect } from "react";
 import { useNavigate } from "@tanstack/react-router";
 import { useQuery } from "@tanstack/react-query";
@@ -78,16 +78,16 @@ export function Wizard({ onComplete }: { onComplete: () => void }) {
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 ">
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/80">
       <div className="card p-8 max-w-lg w-full flex flex-col gap-6">
-        <h2 className="text-2xl font-semibold text-primary">Welcome to VibeOps</h2>
+        <h2 className="text-[20px] font-semibold text-on-surface">Welcome to VibeOps</h2>
         {step === 1 && (
           <form onSubmit={handleCreateProject} className="flex flex-col gap-4">
-            <p className="text-on-surface-variant">Step 1: Let's set up your first project workspace.</p>
-            <input required placeholder="Project name" value={name} onChange={e => setName(e.target.value)} className="bg-surface-container border border-white/10 p-2 rounded-lg text-on-surface" />
+            <p className="text-on-surface-variant">Step 1 of 3: name your first project</p>
+            <input required aria-label="Project name" placeholder="Project name" value={name} onChange={e => setName(e.target.value)} className={FIELD} />
             <div className="flex gap-2">
-              <input placeholder="Choose a folder... (optional)" value={path} onChange={e => setPath(e.target.value)} className="bg-surface-container border border-white/10 p-2 rounded-lg text-on-surface flex-1" />
-              {canBrowse && <button type="button" onClick={async () => { const dir = await pickFolder(); if (dir) setPath(dir); }} className={BTN_MAIN}>Browse</button>}
+              <input aria-label="Project folder" placeholder="Folder (optional)" value={path} onChange={e => setPath(e.target.value)} className={`${FIELD} flex-1 min-w-0`} />
+              {canBrowse && <button type="button" onClick={async () => { const dir = await pickFolder(); if (dir) setPath(dir); }} className={BTN}>Browse</button>}
             </div>
             {createErr && <p className="text-error">{createErr}</p>}
             <button type="submit" disabled={!name || isSubmitting} className={BTN_MAIN}>Create project</button>
@@ -95,9 +95,9 @@ export function Wizard({ onComplete }: { onComplete: () => void }) {
         )}
         {step === 2 && (
           <div className="flex flex-col gap-4">
-            <p className="text-on-surface-variant">Step 2: Detecting local agent CLIs for your pipeline.</p>
+            <p className="text-on-surface-variant">Step 2 of 3: find the agents on this computer</p>
             {docQ.isLoading ? (
-              <div className="animate-pulse text-primary-fixed-dim">Detecting agents</div>
+              <div className="text-sm text-on-surface-variant">Looking for agents</div>
             ) : (
               <div className="flex flex-col gap-2">
                 {((docQ.data as DoctorStatus[]) || []).map((s: DoctorStatus) => (
@@ -109,14 +109,14 @@ export function Wizard({ onComplete }: { onComplete: () => void }) {
               </div>
             )}
             {bootstrapErr && <p className="text-error">{bootstrapErr}</p>}
-            <button onClick={handleBootstrap} disabled={isSubmitting || docQ.isLoading} className={BTN_MAIN}>Generate relay.json & Continue</button>
+            <button onClick={handleBootstrap} disabled={isSubmitting || docQ.isLoading} className={BTN_MAIN}>Set up agents</button>
           </div>
         )}
         {step === 3 && (
           <form onSubmit={handleCreateTicket} className="flex flex-col gap-4">
-            <p className="text-on-surface-variant">Step 3: Create your first ticket to trigger the Forge.</p>
-            <input required placeholder="Title" value={title} onChange={e => setTitle(e.target.value)} className="bg-surface-container border border-white/10 p-2 rounded-lg text-on-surface" />
-            <textarea required placeholder="Description" value={body} onChange={e => setBody(e.target.value)} className="bg-surface-container border border-white/10 p-2 rounded-lg text-on-surface min-h-[100px]" />
+            <p className="text-on-surface-variant">Step 3 of 3: create your first ticket</p>
+            <input required aria-label="Title" placeholder="Title" value={title} onChange={e => setTitle(e.target.value)} className={FIELD} />
+            <textarea required aria-label="Description" placeholder="Description" value={body} onChange={e => setBody(e.target.value)} className={`${FIELD} h-auto py-2 min-h-[100px]`} />
             {ticketErr && <p className="text-error">{ticketErr}</p>}
             <button type="submit" disabled={!title || !body || isSubmitting} className={BTN_MAIN}>Start</button>
           </form>

@@ -39,8 +39,8 @@ test("lists accounts with priority, folder, login and limit status", async () =>
   expect(screen.getByText("Primary")).toBeInTheDocument();
   expect(screen.getByText("Backup 1")).toBeInTheDocument();
   expect(screen.getByText("C:/b")).toBeInTheDocument();
-  expect(screen.getByText("logged_in")).toBeInTheDocument();
-  expect(screen.getByText("unchecked")).toBeInTheDocument();
+  expect(screen.getByText("Logged in")).toBeInTheDocument();
+  expect(screen.getByText("Not checked")).toBeInTheDocument();
   expect(screen.getByText(/Exhausted until/)).toBeInTheDocument();
   expect(screen.getByText(/Last runs: work on Main/)).toBeInTheDocument();
   expect(screen.getByText('$env:CLAUDE_CONFIG_DIR="C:/b"; claude')).toBeInTheDocument();

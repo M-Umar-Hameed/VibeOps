@@ -1,4 +1,4 @@
-import { BTN } from "../../lib/ui.js";
+import { BTN, FIELD } from "../../lib/ui.js";
 import { useState, useEffect, type FormEvent } from "react";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { api } from "../../lib/api.js";
@@ -132,7 +132,7 @@ export function ProjectWorkspaceRow({ project }: { project: Project }) {
       <form onSubmit={handleSave} className="flex gap-2">
         <input
           type="text"
-          className="flex-1 min-w-0 bg-surface-container-lowest/50 border border-white/10 rounded-lg px-3 py-2 text-sm text-on-surface focus:border-primary outline-none focus-visible:ring-1 focus-visible:ring-primary-fixed-dim transition-colors"
+          className={`${FIELD} flex-1 min-w-0`}
           aria-label="Workspace folder"
           placeholder="Choose a folder..."
           value={editValue}
@@ -159,12 +159,12 @@ export function ProjectWorkspaceRow({ project }: { project: Project }) {
         </button>
       </form>
 
-      <div className="flex items-center gap-3 mt-1">
+      <div className="flex flex-wrap items-center gap-2 mt-1">
         {project.isGit ? (
-          <span className="text-xs text-green-400">git</span>
+          <span className="inline-flex items-center gap-1.5 text-xs text-on-surface-variant"><span className="w-2 h-2 rounded-full bg-green-500" />Git repository</span>
         ) : project.repoPath ? (
           <>
-            <span className="text-xs text-amber-400">not git</span>
+            <span className="inline-flex items-center gap-1.5 text-xs text-on-surface-variant"><span className="w-2 h-2 rounded-full bg-outline" />Not a git repository</span>
             <button
               type="button"
               onClick={handleInitGit}
@@ -175,7 +175,7 @@ export function ProjectWorkspaceRow({ project }: { project: Project }) {
             </button>
           </>
         ) : (
-          <span className="text-xs text-on-surface-variant">default workdir</span>
+          <span className="text-xs text-on-surface-variant">Default folder</span>
         )}
         {project.repoPath && (
           <>
@@ -210,27 +210,27 @@ export function ProjectWorkspaceRow({ project }: { project: Project }) {
       </div>
 
       {project.repoPath && (
-        <div className="text-xs text-on-surface-variant/70">
+        <div className="text-xs text-outline">
           Index docs: re-read this project's docs into knowledge search
         </div>
       )}
 
       {error && (
-        <div className="text-xs text-error font-code-sm">{error}</div>
+        <div className="text-xs text-error">{error}</div>
       )}
       {indexing ? (
         <JobProgress job={indexing} />
       ) : indexResult ? (
-        <div className="text-xs text-on-surface-variant font-code-sm">{indexResult}</div>
+        <div className="text-xs text-on-surface-variant">{indexResult}</div>
       ) : job?.state === "done" && job.result ? (
-        <div className="text-xs text-on-surface-variant font-code-sm">
+        <div className="text-xs text-on-surface-variant">
           {indexSummary(job.result as any)}
         </div>
       ) : job?.state === "failed" ? (
         <JobProgress job={job} />
       ) : null}
       {briefNotice && (
-        <div role="status" className="text-xs text-on-surface-variant font-code-sm">{briefNotice}</div>
+        <div role="status" className="text-xs text-on-surface-variant">{briefNotice}</div>
       )}
     </div>
   );
@@ -243,25 +243,20 @@ export function WorkspacesCard() {
   });
 
   return (
-    <div className="card rounded-xl overflow-hidden border border-white/10 flex flex-col group hover:border-primary/30 transition-colors duration-300">
-      <div className="p-6 border-b border-white/5 bg-surface-container/30 flex items-center justify-between gap-4">
-        <div className="flex items-center gap-4">
-          <div className="w-10 h-10 bg-primary/20 rounded-full flex items-center justify-center">
-            <span className="material-symbols-outlined text-primary">folder</span>
-          </div>
-          <div>
-            <h3 className="text-[15px] font-semibold text-on-surface">Workspaces</h3>
-            <p className="text-xs text-on-surface-variant">Local repositories for projects</p>
-          </div>
+    <div className="card rounded-xl p-6 flex flex-col gap-4">
+      <div className="flex flex-wrap items-center justify-between gap-4">
+        <div>
+          <h3 className="text-[15px] font-semibold text-on-surface">Workspaces</h3>
+          <p className="text-xs text-on-surface-variant">Local repositories for projects</p>
         </div>
         <div className="w-64">
           <ImportFromFolder />
         </div>
       </div>
 
-      <div className="p-6 flex-1 flex flex-col gap-4">
+      <div className="flex-1 flex flex-col gap-4">
         {fetchError && (
-          <div className="bg-error-container/20 border border-error p-4 rounded-lg text-error text-sm font-code-sm">
+          <div className="bg-error-container/20 border border-error p-4 rounded-lg text-error text-sm">
             {fetchError instanceof Error ? fetchError.message : "Failed to load projects"}
           </div>
         )}

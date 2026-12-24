@@ -8,28 +8,9 @@ import { WINDOW_ORIGINS } from "./app.js";
 import { installShutdown, requestShutdown } from "./shutdown.js";
 import { vibeopsHome } from "../runtime/home.js";
 import type { EmbeddedDbOpenError } from "../db/lifecycle.js";
+import { diskFull } from "../db/disk-full.js";
 
-const PROBE_MB = 32;
 const RETRY_MS = 30_000;
-
-// PGlite only says "Aborted()", so a test write decides.
-export function diskFull(dir: string): boolean {
-  const probe = join(dir, `.vibeops-probe-${process.pid}`);
-  let fd: number | undefined;
-  try {
-    fd = fs.openSync(probe, "w");
-    const block = Buffer.alloc(1024 * 1024, 1);
-    for (let i = 0; i < PROBE_MB; i++) if (fs.writeSync(fd, block) < block.length) return true;
-    fs.fsyncSync(fd);
-    return false;
-  } catch (e) {
-    const code = (e as NodeJS.ErrnoException).code;
-    return code === "ENOSPC" || code === "EDQUOT";
-  } finally {
-    if (fd !== undefined) fs.closeSync(fd);
-    fs.rmSync(probe, { force: true });
-  }
-}
 
 function ownerKey(header: string): boolean {
   try {

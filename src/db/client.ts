@@ -1,6 +1,6 @@
 import { resolveEmbeddedDataDir } from "../runtime/home.js";
 import { mkdirSync, existsSync, readFileSync } from "node:fs";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import postgres from "postgres";
 import { drizzle as drizzlePg } from "drizzle-orm/postgres-js";
@@ -58,8 +58,11 @@ async function makeDb(): Promise<void> {
     // degraded diagnostic so the failure reaches the user, not just stderr.
     if (e instanceof EmbeddedDbOpenError) {
       embeddedDbError = e;
-      const { markRecoveryPending } = await import("./recovery.js");
-      markRecoveryPending(e.message, new Date().toISOString().replace(/[:.]/g, "-"));
+      const { diskFull } = await import("./disk-full.js");
+      if (!diskFull(dirname(dataDir))) {
+        const { markRecoveryPending } = await import("./recovery.js");
+        markRecoveryPending(e.message, new Date().toISOString().replace(/[:.]/g, "-"));
+      }
       return;
     }
     throw e;

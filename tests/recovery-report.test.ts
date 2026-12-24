@@ -1,4 +1,4 @@
-import { expect, test } from "vitest";
+import { expect, test, vi } from "vitest";
 import { mkdtempSync, mkdirSync, writeFileSync, existsSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -43,6 +43,35 @@ test("reportAndClearRecovery diffs live vs newest export, reports discard, clear
     await client.close();
   } finally {
     delete process.env.VIBEOPS_HOME;
+    rmSync(home, { recursive: true, force: true });
+  }
+});
+
+test("failed open skips recovery-pending when disk is full and writes it when space is available", async () => {
+  const saved = { home: process.env.VIBEOPS_HOME, url: process.env.DATABASE_URL, emb: process.env.VIBEOPS_TEST_EMBEDDED };
+  const home = mkdtempSync(join(tmpdir(), "vibeops-rec-"));
+  process.env.VIBEOPS_HOME = home;
+  delete process.env.DATABASE_URL;
+  process.env.VIBEOPS_TEST_EMBEDDED = "1";
+  try {
+    for (const full of [true, false]) {
+      vi.resetModules();
+      vi.doMock("../src/db/disk-full.js", () => ({ diskFull: () => full }));
+      vi.doMock("../src/db/lifecycle.js", async () => {
+        const actual = await vi.importActual<typeof import("../src/db/lifecycle.js")>("../src/db/lifecycle.js");
+        return { ...actual, openEmbedded: async (dir: string) => { throw new actual.EmbeddedDbOpenError(dir, null, new Error("Aborted()")); } };
+      });
+      await import("../src/db/client.js");
+      const { recoveryMarkerPath } = await import("../src/db/recovery.js");
+      expect(existsSync(recoveryMarkerPath())).toBe(!full);
+    }
+  } finally {
+    vi.doUnmock("../src/db/disk-full.js");
+    vi.doUnmock("../src/db/lifecycle.js");
+    vi.resetModules();
+    for (const [k, v] of [["VIBEOPS_HOME", saved.home], ["DATABASE_URL", saved.url], ["VIBEOPS_TEST_EMBEDDED", saved.emb]] as const) {
+      if (v === undefined) delete process.env[k]; else process.env[k] = v;
+    }
     rmSync(home, { recursive: true, force: true });
   }
 });

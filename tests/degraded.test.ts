@@ -3,7 +3,8 @@ import fs from "node:fs";
 import { mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { degradedApp, diskFull } from "../src/api/degraded.js";
+import { degradedApp } from "../src/api/degraded.js";
+import { diskFull } from "../src/db/disk-full.js";
 import { setShutdownHandler } from "../src/api/shutdown.js";
 import { EmbeddedDbOpenError } from "../src/db/lifecycle.js";
 

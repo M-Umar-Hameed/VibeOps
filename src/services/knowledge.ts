@@ -435,14 +435,18 @@ export async function repairFallbackRows(
       const rows = page.filter((r, i) => (chars += r.padded ? r.content.length : 0) <= REPAIR_CHARS || i === 0);
       next.id = rows.length ? rows[rows.length - 1].id : FIRST_ID;
       if (!rows.length) break;
-      const texts = rows.filter((r) => r.padded).map((r) => redactSecrets(r.content).slice(0, REPAIR_CHARS));
+      const texts = rows.filter((r) => r.padded).map((r) => {
+        const safe = redactSecrets(r.content);
+        // The end of a text that was cut can hold half a secret, and masking moves that end forward.
+        return r.content.length > REPAIR_CHARS ? safe.slice(0, Math.min(REPAIR_CHARS, safe.length - 1000)) : safe;
+      });
       const vecs = texts.length ? await primary.embed(texts, true) : [];
       // Several texts and none accepted: the texts are not the reason, so do not send the rest.
       const stop = vecs.length > 1 && vecs.every((v) => !v.length);
       // One row per statement: each one writes to the vector index (see WRITE_BATCH).
       for (const r of rows) {
         const embedding = r.padded ? vecs.shift()! : null;
-        if (embedding?.length === 0) continue; // refused: only its exact words find it
+        if (embedding?.length === 0) continue; // refused: at most its exact words find it
         await db.update(embeddings).set(embedding ? { ...label, embedding } : label).where(eq(embeddings.id, r.id));
         done++;
       }

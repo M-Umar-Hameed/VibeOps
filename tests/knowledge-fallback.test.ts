@@ -205,9 +205,27 @@ test("a secret in the text is masked before it is sent", async () => {
   expect(await repairFallbackRows(w)).toBe(2);
 
   const texts = sent.mock.calls.flatMap(([t]) => t);
-  expect(texts.sort()).toEqual(contents.map((c) => redactSecrets(c).slice(0, 20_000)).sort());
+  expect(texts.sort()).toEqual([redactSecrets(contents[0]), redactSecrets(contents[1]).slice(0, -1_000)].sort());
   expect(texts).toContain(`${uniq} use [redacted] here`);
   expect(texts.join("\n")).not.toContain(letters.slice(0, 8));
+});
+
+test("masking that shortens a text does not bring half a secret from its end into the request", async () => {
+  const { uniq, local, sent, w } = setup();
+  const ref = `half-${uniq}`;
+  const key = `-----BEGIN PRIVATE KEY-----\n${"k1K2".repeat(400)}\n-----END PRIVATE KEY-----\n`;
+  const token = "ghp_" + "a1B2".repeat(9);
+  // The repair reads 21,000 characters, and the token begins 20 before that.
+  const content = `${`${key}${uniq} `.padEnd(20_979, "word ")} ${token} end`;
+  expect(content.indexOf(token)).toBe(20_980);
+  await seed("repo", ref, local.model, await local.embed([content]), [content]);
+
+  expect(await repairFallbackRows(w)).toBe(1);
+
+  const [text] = sent.mock.calls[0][0];
+  expect(text).toContain("[redacted]");
+  expect(text).toContain("word word");
+  expect(text).not.toContain(token.slice(0, 8));
 });
 
 test("one request holds at most 20,000 characters", async () => {

@@ -158,6 +158,38 @@ test("a document that was cut off while it was written is indexed again", async 
   }
 });
 
+test("a write that the database refuses keeps the old rows, and the next run completes it", async () => {
+  const ref = uniqRef("inc-refused");
+  const parts = (word: string, from: number, to: number) => Array.from({ length: to - from }, (_, i) => `# H${from + i}\n${word}`);
+  const stored = async () => (await rows("repo", ref)).sort((a, b) => a.chunkIndex - b.chunkIndex).map((r) => r.content);
+  await upsertSourceDoc("repo", ref, parts("old", 0, 30).join("\n\n"), emb);
+
+  // Shorter, and every part has changed. Part 0 is written last, and its vector has the wrong length.
+  const text = parts("new", 0, 15).join("\n\n");
+  const bad = { model: "fake", dim: 1024, embed: async (texts: string[]) => [[1, 2, 3], ...(await emb.embed(texts.slice(1)))] };
+  await expect(upsertSourceDoc("repo", ref, text, bad)).rejects.toThrow();
+  expect(await stored()).toEqual([...parts("old", 0, 10), ...parts("new", 10, 15), ...parts("old", 15, 30)]);
+
+  await upsertSourceDoc("repo", ref, text, emb);
+  expect(await stored()).toEqual(parts("new", 0, 15));
+});
+
+test("a late write of an older text fails and leaves the newer rows", async () => {
+  const ref = uniqRef("inc-late");
+  await upsertSourceDoc("session", ref, doc(["first"]), emb);
+  // While the older text embeds, the newer one is written.
+  const slow = {
+    model: "fake",
+    dim: 1024,
+    embed: async (texts: string[]) => {
+      await upsertSourceDoc("session", ref, doc(["newer"]), emb);
+      return emb.embed(texts);
+    },
+  };
+  await expect(upsertSourceDoc("session", ref, doc(["older"]), slow)).rejects.toThrow();
+  expect((await rows("session", ref)).map((r) => r.content)).toEqual(["# H0\nnewer"]);
+});
+
 test("other queries run while a large append is written", async () => {
   const ref = uniqRef("inc-append-interleave");
   await upsertSourceDoc("session", ref, doc(["first"]), emb);

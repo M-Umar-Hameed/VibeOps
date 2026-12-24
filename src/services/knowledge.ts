@@ -109,7 +109,7 @@ export async function prepareSourceDoc(
   ref: string;
   hash: string;
   scopeId: string | null;
-  newChunks: { index: number; content: string }[];
+  newChunks: { index: number; content: string; oldId?: string }[];
   reuseIds: string[];
   deadIds: string[];
 }> {
@@ -133,14 +133,15 @@ export async function prepareSourceDoc(
 
   const incoming = chunks.map((c) => ({ index: c.index, content: redactSecrets(c.content) }));
   const reuseIds: string[] = [];
-  const reusedIndexes = new Set<number>();
-  const newChunks: { index: number; content: string }[] = [];
+  const newChunks: { index: number; content: string; oldId?: string }[] = [];
   for (const c of incoming) {
     const prev = existingByIndex.get(c.index);
-    if (prev && prev.digest === md5(c.content)) { reuseIds.push(prev.id); reusedIndexes.add(c.index); }
-    else newChunks.push(c);
+    existingByIndex.delete(c.index);
+    if (prev && prev.digest === md5(c.content)) reuseIds.push(prev.id);
+    else newChunks.push({ ...c, oldId: prev?.id });
   }
-  const deadIds = existing.filter((r) => !reusedIndexes.has(r.chunkIndex)).map((r) => r.id);
+  // What is left lies past the new end.
+  const deadIds = [...existingByIndex.values()].map((r) => r.id);
 
   // S5 moved scope from query-time (the old predicate resolved notes via a subquery
   // on every read, so it was right no matter who wrote the row) to WRITE time, which
@@ -163,7 +164,7 @@ export async function writeSourceDoc(
     ref: string;
     hash: string;
     scopeId: string | null;
-    newChunks: { index: number; content: string }[];
+    newChunks: { index: number; content: string; oldId?: string }[];
     reuseIds: string[];
     deadIds: string[];
   },
@@ -182,33 +183,37 @@ export async function writeSourceDoc(
     projectId: prep.scopeId,
   }));
   // Not one transaction: embedded PGlite blocks every other query until it ends, so a
-  // whole document would stall reads. Each statement is at most WRITE_BATCH rows. Chunk 0
-  // is written last, and the "already indexed" checks read chunk 0, so a write cut off
-  // halfway is indexed again by the next run.
-  // Delete dead rows first; reused rows get this hash and scope. Reused rows that already
-  // carry both are skipped by the update guard: rewriting an unchanged row re-inserts its
-  // vector into the HNSW index.
+  // whole document would stall reads. Each step writes at most WRITE_BATCH rows and deletes
+  // the rows they replace in the same transaction, so a step that the database refuses leaves
+  // the old rows. By id: when another write has replaced them meanwhile, the unique index
+  // refuses this one. Chunk 0 is written in the last step, and the "already indexed" checks
+  // read chunk 0, so a write cut off halfway is indexed again by the next run.
   const slices = <T>(xs: T[]) => {
     const out: T[][] = [];
     for (let i = 0; i < xs.length; i += WRITE_BATCH) out.push(xs.slice(i, i + WRITE_BATCH));
     return out;
   };
-  const runUpdate = (ids: string[]) => db.update(embeddings).set({ contentHash: prep.hash, projectId: prep.scopeId }).where(and(
-    inArray(embeddings.id, ids),
-    or(ne(embeddings.contentHash, prep.hash), dsql`${embeddings.projectId} is distinct from ${prep.scopeId}`),
-  ));
-  // newChunks and reuseIds are in chunk order, so chunk 0 is the first entry of whichever
-  // list holds it. It goes into the last statement: reversed slices, first slice last.
-  for (const ids of slices(prep.deadIds)) await db.delete(embeddings).where(inArray(embeddings.id, ids));
-  const updates = slices(prep.reuseIds);
-  const inserts = slices(rows);
-  if (prep.newChunks[0]?.index === 0) {
-    for (const ids of updates) await runUpdate(ids);
-    for (const slice of inserts.reverse()) await db.insert(embeddings).values(slice);
-  } else {
-    for (const slice of inserts) await db.insert(embeddings).values(slice);
-    for (const ids of updates.reverse()) await runUpdate(ids);
-  }
+  const oldIds = slices(prep.newChunks.map((c) => c.oldId));
+  const inserts = slices(rows).map((slice, i) => async (tx: Executor) => {
+    await tx.delete(embeddings).where(inArray(embeddings.id, oldIds[i].flatMap((id) => id ?? [])));
+    await tx.insert(embeddings).values(slice);
+  });
+  // Reused rows get this hash and scope. Those that already carry both are skipped by the
+  // guard: rewriting an unchanged row re-inserts its vector into the HNSW index.
+  const updates = slices(prep.reuseIds).map((ids) => async (tx: Executor) => {
+    await tx.update(embeddings).set({ contentHash: prep.hash, projectId: prep.scopeId }).where(and(
+      inArray(embeddings.id, ids),
+      or(ne(embeddings.contentHash, prep.hash), dsql`${embeddings.projectId} is distinct from ${prep.scopeId}`),
+    ));
+  });
+  // newChunks and reuseIds are in chunk order, so chunk 0 is in the first slice of whichever list holds it.
+  const steps = prep.newChunks[0]?.index === 0 ? [...updates, ...inserts.reverse()] : [...inserts, ...updates.reverse()];
+  const last = steps.pop();
+  for (const step of steps) await db.transaction(step);
+  await db.transaction(async (tx) => {
+    for (const ids of slices(prep.deadIds)) await tx.delete(embeddings).where(inArray(embeddings.id, ids));
+    await last?.(tx);
+  });
   bump("embed.chunks", vecs.length);
   return vecs.length;
 }

@@ -242,7 +242,10 @@ test("cancelled indexRepoDocs does not delete stale rows", async () => {
   }
 });
 
-test("a document that could not be saved keeps its old rows, and the reason is logged", async () => {
+test.each([
+  ["the embedder fails", async (): Promise<number[][]> => { throw new Error("model is offline"); }, "model is offline"],
+  ["the database refuses it", async (texts: string[]) => texts.map(() => [1, 2, 3]), "expected 1024 dimensions, not 3"],
+])("a document that could not be saved keeps its old rows, and the reason is logged: %s", async (_when, embedding, reason) => {
   const root = mkdtempSync(join(tmpdir(), "repo-index-fail-"));
   const embed = vi.spyOn(FakeEmbedder.prototype, "embed");
   const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
@@ -254,12 +257,12 @@ test("a document that could not be saved keeps its old rows, and the reason is l
     expect((await indexRepoDocs(p.id)).indexed).toBe(2);
 
     writeFileSync(join(root, "b.md"), "# B\nchanged");
-    embed.mockRejectedValue(new Error("model is offline"));
+    embed.mockImplementation(embedding);
     expect(await indexRepoDocs(p.id)).toEqual({ indexed: 1, skipped: 0, removed: 0 });
     const rows = await db.select({ content: embeddings.content }).from(embeddings)
       .where(and(eq(embeddings.sourceKind, "repo"), eq(embeddings.sourceRef, `${p.id}:b.md`)));
     expect(rows).toEqual([{ content: "# B\nbravo" }]);
-    expect(warn.mock.calls).toEqual([[`doc ${p.id}:b.md failed: model is offline`]]);
+    expect(warn.mock.calls).toEqual([[`doc ${p.id}:b.md failed: ${reason}`]]);
   } finally {
     embed.mockRestore();
     warn.mockRestore();

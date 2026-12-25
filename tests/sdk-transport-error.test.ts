@@ -17,6 +17,12 @@ describe("isSdkTransportClosedError", () => {
     expect(isSdkTransportClosedError(sdkErr("ECONNRESET", SDK_STACK))).toBe(true);
     expect(isSdkTransportClosedError(sdkErr("ERR_STREAM_DESTROYED", SDK_STACK))).toBe(true);
   });
+  it("true for a write after the end, which stopped the server on 2026-12-25, and for the SDK's own refusals", () => {
+    expect(isSdkTransportClosedError(sdkErr("ERR_STREAM_WRITE_AFTER_END", SDK_STACK))).toBe(true);
+    const e = new Error("ProcessTransport is not ready for writing");
+    e.stack = SDK_STACK;
+    expect(isSdkTransportClosedError(e)).toBe(true);
+  });
   it("false for EPIPE from elsewhere", () => {
     expect(isSdkTransportClosedError(sdkErr("EPIPE", "Error: write EPIPE\n    at Socket.write (node:net:1)"))).toBe(false);
   });

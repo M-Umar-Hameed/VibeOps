@@ -53,6 +53,42 @@ describe("buildSnapshot", () => {
       const snap = buildSnapshot(doc, "inst1");
       expect(snap.nodes[0].name).toBe("From aria");
     });
+
+    it("slotted text in open shadow root gives button name", () => {
+      const doc = dom("<my-btn>Connect</my-btn>");
+      const host = doc.querySelector("my-btn")!;
+      const shadow = host.attachShadow({ mode: "open" });
+      shadow.innerHTML = "<button><slot></slot></button>";
+      const snap = buildSnapshot(doc, "inst1");
+      expect(snap.nodes[0]).toMatchObject({ role: "button", name: "Connect" });
+    });
+
+    it("host aria-label gives name to inner button without text", () => {
+      const doc = dom('<my-btn aria-label="Run all"></my-btn>');
+      const host = doc.querySelector("my-btn")!;
+      const shadow = host.attachShadow({ mode: "open" });
+      shadow.innerHTML = "<button></button>";
+      const snap = buildSnapshot(doc, "inst1");
+      expect(snap.nodes[0]).toMatchObject({ role: "button", name: "Run all" });
+    });
+
+    it("button title fallback when text is empty", () => {
+      const doc = dom('<button title="Close"></button>');
+      const snap = buildSnapshot(doc, "inst1");
+      expect(snap.nodes[0].name).toBe("Close");
+    });
+
+    it("button text wins over title attribute", () => {
+      const doc = dom('<button title="x">Save</button>');
+      const snap = buildSnapshot(doc, "inst1");
+      expect(snap.nodes[0].name).toBe("Save");
+    });
+
+    it("img alt fallback when button text and title are empty", () => {
+      const doc = dom('<button><img src="x.png" alt="Delete"></button>');
+      const snap = buildSnapshot(doc, "inst1");
+      expect(snap.nodes[0].name).toBe("Delete");
+    });
   });
 
   describe("value and state", () => {

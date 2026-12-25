@@ -126,8 +126,32 @@ function getAccessibleName(el, doc, ctx) {
   }
 
   // 3. textContent
-  const text = (el.textContent || "").replace(/\s+/g, " ").trim();
-  return text;
+  const collapse = (s) => (s || "").replace(/\s+/g, " ").trim();
+  const text = collapse(el.textContent);
+  if (text) return text;
+
+  // 4. Fallback for empty text: slotted nodes, shadow host, title, first img alt
+  const slotText = collapse(
+    Array.from(el.querySelectorAll("slot"))
+      .flatMap((slot) => slot.assignedNodes({ flatten: true }))
+      .map((n) => n.textContent || "")
+      .join(" ")
+  );
+  if (slotText) return slotText;
+
+  const host = el.getRootNode?.().host;
+  if (host) {
+    const hostName =
+      collapse(host.getAttribute?.("aria-label")) ||
+      collapse(host.getAttribute?.("title")) ||
+      collapse(host.textContent);
+    if (hostName) return hostName;
+  }
+
+  const title = collapse(el.getAttribute("title"));
+  if (title) return title;
+
+  return collapse(el.querySelector("img")?.getAttribute("alt"));
 }
 
 // Autocomplete tokens that mark a field as secret even when a "show password" toggle has switched its type to "text".

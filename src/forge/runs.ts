@@ -67,7 +67,7 @@ export function resolveLaneMaxActive(
 }
 
 const MAX_EXTRA_PROMPT = 10_000;
-const MAX_OPERATOR_NOTES = MAX_EXTRA_PROMPT + 2000; // holds the instructions for the worker too
+const MAX_OPERATOR_NOTES = MAX_EXTRA_PROMPT + 2500; // the instructions for the worker with their heading, and 2,000 characters of notes
 const LANE_PAUSE_MS = 60 * 60_000;
 
 async function countFailedReviews(ticketId: string): Promise<number> {

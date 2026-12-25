@@ -17,6 +17,8 @@ function isolateHome(): void {
     const root = join(userInfo().homedir, ".cache", "vibeops-test-homes");
     mkdirSync(root, { recursive: true });
     const home = mkdtempSync(join(root, "home-"));
+    // Without it PowerShell writes Microsoft/Windows/PowerShell/ModuleAnalysisCache into the working folder.
+    mkdirSync(join(home, "AppData", "Local"), { recursive: true });
     // The embedding model weights are a public download cache; link it rather
     // than download ~25 MB into every throwaway home.
     const models = join(userInfo().homedir, ".vibeops", "models");

@@ -29,7 +29,7 @@ import { eq } from "drizzle-orm";
 import { resolveChecks, runChecks, formatChecks, selectChecks, filterCheckOutputToChanged, environmentFailure, resolveRequiredTools, missingRequiredTools, resolveCheckTimeoutMs, type CheckResult } from "./checks.js";
 import { declaredFullPaths, overlappingDeclared, plannedFiles, missingPlannedFiles } from "./gate.js";
 import { isImpactOn, buildImpactBlock } from "./impact-list.js";
-import { parseAcceptanceTest, checkAcceptance, runAcceptanceTest, resolveAcceptanceRunner, withBaseSource, healBaseSource, type AcceptanceSpec, type AcceptanceOutcome } from "./acceptance.js";
+import { parseAcceptanceTest, withTicketAcceptance, checkAcceptance, runAcceptanceTest, resolveAcceptanceRunner, withBaseSource, healBaseSource, type AcceptanceSpec, type AcceptanceOutcome } from "./acceptance.js";
 import { type Run, type Stage, append, enterStage, recordSpawn, recordChecksSpawn, setCause, settle, bounce, setStatus, activeRuns } from "./run-state.js";
 import { track, noteAccount, modelOf, applyVerification, plannerFailure, withFailureLine } from "./run-agents.js";
 import { knowledgeQuery, getKnowledgeSafe, getMemorySafe } from "./run-knowledge.js";
@@ -418,6 +418,7 @@ export async function pipeline(
       applyVerification(res, run.agents.plan, run, config);
       if (!res.ok) { const f = plannerFailure(res); await bounce(run, actorId, f.why, f.text); setCause(run, "planner", withFailureLine(f.why, [res.stderrTail ?? "", res.output].join("\n"))); settle(run, "failed"); return true; }
       if (!res.output.trim()) { await bounce(run, actorId, "planner returned an empty plan", ""); setCause(run, "planner", "planner returned an empty plan"); settle(run, "failed"); return true; }
+      res = { ...res, output: withTicketAcceptance(res.output, ticket.body ?? "") };
       return false;
     };
     if (await planRound()) return;

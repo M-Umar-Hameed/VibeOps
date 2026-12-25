@@ -63,6 +63,20 @@ export function parseAcceptanceTest(plan: string): AcceptanceSpec {
   return { kind: "test", path, name };
 }
 
+// A single valid ACCEPTANCE-TEST line written by the ticket author wins over the plan's line.
+export function withTicketAcceptance(plan: string, ticketBody: string): string {
+  const own = ticketBody.split(/\r?\n/).filter((l) => ACCEPTANCE_LINE.test(l));
+  if (own.length !== 1) return plan;
+  const kind = parseAcceptanceTest(own[0]).kind;
+  if (kind !== "test" && kind !== "none") return plan;
+  const line = own[0].trim();
+  const lines = plan.split(/\r?\n/);
+  let last = -1;
+  lines.forEach((l, i) => { if (ACCEPTANCE_LINE.test(l)) last = i; });
+  if (last === -1) return [...lines, line].join("\n");
+  return lines.flatMap((l, i) => (i === last ? [line] : ACCEPTANCE_LINE.test(l) ? [] : [l])).join("\n");
+}
+
 export type AcceptanceRunner = "vitest" | "node";
 
 export function resolveAcceptanceRunner(raw: string | null | undefined): AcceptanceRunner {

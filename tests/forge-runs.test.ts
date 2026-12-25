@@ -3299,6 +3299,20 @@ describe("protected paths named in the plan", () => {
     expect(readFileSync(promptOut, "utf-8")).toContain("ACCEPTANCE-TEST: tests/a.test.ts::it's broken");
   });
 
+  it("the acceptance line of the ticket saves the correction round", async () => {
+    const { actorId, ticket } = await seedTicket("Ticket acceptance line");
+    await updateTicket(actorId, ticket.id, ticket.version, { body: "spec\nACCEPTANCE-TEST: none (only a test is added)" });
+    setScript("plan-no-acceptance,work,review-pass", true);
+    const { runId } = await startPipeline(actorId, relayConfig(), {
+      ticketId: ticket.id, planAgent: "fake", workAgent: "fake", reviewAgent: "fake",
+    });
+    const persisted = await waitForPersistedRun(runId);
+    expect(persisted.status).toBe("passed");
+    expect(modes().slice(0, 2)).toEqual(["plan-no-acceptance", "work"]);
+    const planComments = (await listComments(ticket.id)).filter((c) => c.kind === "plan");
+    expect(planComments[0].body).toContain("ACCEPTANCE-TEST: none (only a test is added)");
+  });
+
   it("a second invalid acceptance line fails the run", async () => {
     const { actorId, ticket } = await seedTicket("Second invalid acceptance line");
     setScript("plan-bad-acceptance,plan-bad-acceptance,work,review-pass", true);

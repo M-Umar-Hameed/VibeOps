@@ -16,6 +16,7 @@ import {
   resolveAcceptanceRunner,
   runAcceptanceTest,
   withBaseSource,
+  withTicketAcceptance,
 } from "../src/forge/acceptance.js";
 import * as checks from "../src/forge/checks.js";
 import * as sandbox from "../src/forge/sandbox.js";
@@ -727,5 +728,28 @@ describe("failureDetailFromReport", () => {
         }),
       ),
     ).toBe("");
+  });
+});
+
+describe("withTicketAcceptance", () => {
+  it("the line of the ticket replaces the line of the plan", () => {
+    const plan = "Plan\nACCEPTANCE-TEST: tests/a.test.ts::does the thing\nSkills: none";
+    const body = "spec\nACCEPTANCE-TEST: none (only a test is added)\n";
+    const out = withTicketAcceptance(plan, body);
+    expect(out).toBe("Plan\nACCEPTANCE-TEST: none (only a test is added)\nSkills: none");
+    expect(parseAcceptanceTest(out)).toEqual({ kind: "none", reason: "only a test is added" });
+  });
+
+  it("a plan without such a line gets the line of the ticket", () => {
+    const out = withTicketAcceptance("Plan\nSkills: none", "ACCEPTANCE-TEST: none (doc only)");
+    expect(out).toBe("Plan\nSkills: none\nACCEPTANCE-TEST: none (doc only)");
+    expect(parseAcceptanceTest(out)).toEqual({ kind: "none", reason: "doc only" });
+  });
+
+  it("the plan stays as it is when the ticket has no line, an invalid line or two lines", () => {
+    const plan = "Plan\nACCEPTANCE-TEST: tests/a.test.ts::does the thing";
+    expect(withTicketAcceptance(plan, "just a spec")).toBe(plan);
+    expect(withTicketAcceptance(plan, "ACCEPTANCE-TEST: none")).toBe(plan);
+    expect(withTicketAcceptance(plan, "ACCEPTANCE-TEST: none (a)\nACCEPTANCE-TEST: none (b)")).toBe(plan);
   });
 });

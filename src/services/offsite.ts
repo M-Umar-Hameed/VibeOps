@@ -1,7 +1,7 @@
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { copyFile, cp, mkdir, readdir, rename, rm } from "node:fs/promises";
 import { basename, dirname, isAbsolute, join, relative, resolve } from "node:path";
-import { vibeopsHome } from "../runtime/home.js";
+import { dataDirPath, vibeopsHome } from "../runtime/home.js";
 import { latestGoodSnapshot } from "../db/snapshots.js";
 import { OFFSITE_TIERS, pruneBackups } from "./backup.js";
 import { getSetting } from "./settings.js";
@@ -17,7 +17,7 @@ export type BackupStatus = {
 export const OFFSITE_SNAPSHOT_KEEP = 3;
 
 const msg = (e: unknown) => (e instanceof Error ? e.message : String(e));
-const dataDirDefault = () => join(vibeopsHome(), ".vibeops", "data"); // string only, never opened
+const dataDirDefault = dataDirPath; // string only, never opened
 
 export function backupStatusPath(): string {
   return join(vibeopsHome(), ".vibeops", "backup-status.json");

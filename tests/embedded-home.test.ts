@@ -1,5 +1,5 @@
 import { expect, test, vi } from "vitest";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync } from "node:fs";
 import { tmpdir, userInfo } from "node:os";
 import { join } from "node:path";
 import { resolveEmbeddedDataDir } from "../src/runtime/home.js";
@@ -12,6 +12,22 @@ test("embedded data dir resolves under VIBEOPS_HOME (throwaway), never real home
     expect(resolveEmbeddedDataDir()).toBe(join(home, ".vibeops", "data"));
   } finally {
     if (prev === undefined) delete process.env.VIBEOPS_HOME; else process.env.VIBEOPS_HOME = prev;
+    rmSync(home, { recursive: true, force: true });
+  }
+});
+
+test("a link at the place of the database folder leads to the real folder", () => {
+  const prev = process.env.VIBEOPS_HOME;
+  const home = realpathSync.native(mkdtempSync(join(tmpdir(), "vibeops-home-")));
+  process.env.VIBEOPS_HOME = home;
+  try {
+    mkdirSync(join(home, ".vibeops"));
+    mkdirSync(join(home, "other-drive"));
+    symlinkSync(join(home, "other-drive"), join(home, ".vibeops", "data"), "junction");
+    expect(resolveEmbeddedDataDir()).toBe(join(home, "other-drive"));
+  } finally {
+    if (prev === undefined) delete process.env.VIBEOPS_HOME; else process.env.VIBEOPS_HOME = prev;
+    rmSync(join(home, ".vibeops", "data"), { force: true });
     rmSync(home, { recursive: true, force: true });
   }
 });

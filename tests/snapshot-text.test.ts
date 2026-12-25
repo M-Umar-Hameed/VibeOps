@@ -98,3 +98,10 @@ describe("formatActSnapshot", () => {
     ].join("\n"));
   });
 });
+
+it("one element with a very long text does not hide the others", () => {
+  const nodes = [{ ref: "ref1", role: "link", name: "x".repeat(20_000) }, { ref: "ref2", role: "button", name: "Buy" }];
+  const text = snapshotText({ origin: "https://a.test", nodes });
+  expect(text.split("\n")).toHaveLength(3);
+  expect(text).toContain('ref2 button "Buy"');
+});

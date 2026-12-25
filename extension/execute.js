@@ -6,9 +6,16 @@ import { keyCodeName, keyCodeNumber, parseKeyCombo, usesCdp, centrePoint, frameO
 
 const MUTATING_VERBS = new Set(["click", "type", "insert", "select", "press", "clickAt"]);
 
+// The focused element itself: activeElement of a document stops at a shadow host or a frame.
 function focusedTarget(doc) {
-  const el = doc.activeElement;
-  if (!el || el === doc.body) {
+  let el = doc.activeElement;
+  for (;;) {
+    let inner = null;
+    try { inner = el?.shadowRoot?.activeElement ?? el?.contentDocument?.activeElement ?? null; } catch { inner = null; } // cross-origin frame
+    if (!inner) break;
+    el = inner;
+  }
+  if (!el || el === el.ownerDocument.body) {
     return { ok: false, error: "nothing has the focus - click into the editor or field first", code: "no_focus" };
   }
   return { el };
@@ -216,6 +223,7 @@ function prepareTrusted(doc, refMap, step) {
   if (step.verb === "insert") {
     const t = focusedTarget(doc);
     if (!t.el) return t;
+    if (tryPasteInCodeEditor(t.el, t.el.ownerDocument.defaultView, step.text)) return { ok: true };
     return { ok: true, cdp: { verb: "insert", text: step.text } };
   }
   if (step.verb === "clickAt") {
@@ -322,6 +330,7 @@ function runMutation(doc, refMap, step) {
     if (!t.el) return t;
     const el = t.el;
     const edoc = el.ownerDocument || doc;
+    if (tryPasteInCodeEditor(el, edoc.defaultView, step.text)) return { ok: true };
     let inserted = false;
     try { inserted = !!(edoc.execCommand && edoc.execCommand("insertText", false, step.text)); } catch { inserted = false; }
     if (!inserted && typeof el.value !== "string") return { ok: false, error: "the focused element takes no text - click into the editor or field first", code: "no_focus" };

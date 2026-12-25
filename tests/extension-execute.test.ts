@@ -823,6 +823,21 @@ describe("type into code editors", () => {
     expect(out.results[0]).toEqual({ ok: true, cdp: { verb: "type", text: TEXT } });
   });
 
+  it("finds the editor around a field in a shadow root", async () => {
+    const doc = editorDoc('<div class="monaco-editor"><x-input></x-input></div>');
+    const root = doc.querySelector("x-input").attachShadow({ mode: "open" });
+    root.innerHTML = "<textarea></textarea>";
+    const seen: string[] = [];
+    root.querySelector("textarea").addEventListener("paste", (e: any) => { e.preventDefault(); seen.push(e.clipboardData.getData("text/plain")); });
+    expect((await run(doc, true)).results[0]).toEqual({ ok: true });
+    expect(seen).toEqual([TEXT]);
+    // insert goes to the field with the focus, not to the shadow host
+    root.querySelector("textarea").focus();
+    const out = await executeSteps(doc, [{ verb: "insert", text: TEXT }], "act", "https://a.test", { trusted: true }) as any;
+    expect(out.results[0]).toEqual({ ok: true });
+    expect(seen).toEqual([TEXT, TEXT]);
+  });
+
   it("single-line text in an editor is not pasted", async () => {
     const doc = editorDoc(MONACO);
     const seen = listen(doc, true);

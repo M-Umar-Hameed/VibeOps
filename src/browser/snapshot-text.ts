@@ -12,6 +12,9 @@ type SnapshotLike = {
   nodes?: SnapshotNodeLike[];
 };
 
+// Longest name or value of one element: a clickable card can hold a whole article.
+const CUT = 200;
+
 export function snapshotText(snapshot: unknown, max = 12_000): string {
   if (!snapshot || typeof snapshot !== "object") return "";
   const s = snapshot as SnapshotLike;
@@ -26,9 +29,9 @@ export function snapshotText(snapshot: unknown, max = 12_000): string {
 
   for (let i = 0; i < nodes.length; i++) {
     const node = nodes[i] ?? {};
-    const parts = [node.ref ?? "", node.role ?? "", JSON.stringify(node.name ?? "")];
+    const parts = [node.ref ?? "", node.role ?? "", JSON.stringify((node.name ?? "").slice(0, CUT))];
     if (typeof node.value === "string" && node.value.length > 0) {
-      parts.push(`=${JSON.stringify(node.value.slice(0, 200))}`);
+      parts.push(`=${JSON.stringify(node.value.slice(0, CUT))}`);
     }
     if (Array.isArray(node.state) && node.state.length > 0) {
       parts.push(`[${node.state.join(", ")}]`);

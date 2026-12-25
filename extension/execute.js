@@ -1,7 +1,7 @@
 // Batch executor — Epic C §1.2
 // Pure functions operating on a passed document node; no chrome globals.
 
-import { collectInteractive, buildSnapshot } from "./snapshot.js";
+import { collectInteractive, buildSnapshot, refOf, roleOf, getAccessibleName } from "./snapshot.js";
 import { keyCodeName, keyCodeNumber, parseKeyCombo, usesCdp, centrePoint, frameOffset } from "./cdp.js";
 
 const MUTATING_VERBS = new Set(["click", "type", "insert", "select", "press", "clickAt"]);
@@ -34,10 +34,13 @@ function liveRef(refMap, ref) {
 function buildRefMap(doc) {
   const interactive = collectInteractive(doc);
   const map = new Map();
-  interactive.forEach((item, i) => {
-    map.set(`ref${i + 1}`, item.element);
-  });
+  for (const item of interactive) map.set(refOf(item.element, doc), item.element);
   return map;
+}
+
+// what a click landed on: role and accessible name, so the caller can see a wrong target
+function clickTarget(el, doc) {
+  return `${roleOf(el)} "${getAccessibleName(el, doc).slice(0, 80)}"`;
 }
 
 function waitForText(doc, text) {
@@ -228,7 +231,7 @@ function prepareTrusted(doc, refMap, step) {
         if (top !== fe) return { ok: false, error: `element ${step.ref} is covered at (${Math.round(px)},${Math.round(py)})${top ? ` by <${top.tagName.toLowerCase()}>` : ""} - scroll, close the overlay, or take a fresh snapshot`, code: "not_hittable" };
         w = pdoc.defaultView;
       }
-      return { ok: true, cdp: { verb: "click", ...centrePoint(r, frameOffset(eview)) } };
+      return { ok: true, on: clickTarget(el, doc), cdp: { verb: "click", ...centrePoint(r, frameOffset(eview)) } };
     }
     if (step.verb === "type") {
       el.focus();
@@ -318,7 +321,7 @@ function runMutation(doc, refMap, step) {
     } else {
       el.click();
     }
-    return { ok: true };
+    return { ok: true, on: clickTarget(el, doc) };
   }
   if (step.verb === "type") {
     if (el.isContentEditable || el.getAttribute("contenteditable") !== null) {

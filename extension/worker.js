@@ -278,7 +278,7 @@ async function executeBatch(batch) {
                   (method, params) => timer.time(`cdp.${method}${params?.type ? "." + params.type : ""}`, () => chrome.debugger.sendCommand({ tabId }, method, params)),
                   r.cdp,
                 ));
-                r = { ok: true, path: "cdp" };
+                r = { ok: true, ...(r.on !== undefined ? { on: r.on } : {}), path: "cdp" };
               } catch (err) {
                 r = { ok: false, error: `trusted input failed: ${String(err)}`, code: "cdp_failed", path: "cdp" };
               }

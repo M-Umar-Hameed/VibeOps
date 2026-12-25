@@ -35,7 +35,17 @@ const ROLE_SELECTORS = [
 ];
 const INTERACTIVE = ROLE_SELECTORS.map(([, s]) => s).join(", ");
 
-function roleOf(el) {
+// document -> { ids: element -> ref, last }: a ref is given once and kept while the element lives
+const docRefs = new WeakMap();
+export function refOf(el, doc) {
+  let e = docRefs.get(doc);
+  if (!e) docRefs.set(doc, e = { ids: new WeakMap(), last: 0 });
+  let ref = e.ids.get(el);
+  if (!ref) e.ids.set(el, ref = `ref${++e.last}`);
+  return ref;
+}
+
+export function roleOf(el) {
   for (const [role, sel] of ROLE_SELECTORS) if (el.matches(sel)) return role;
   return null;
 }
@@ -80,7 +90,7 @@ export function collectInteractive(doc) {
  * @param {Document} doc
  * @returns {string}
  */
-function getAccessibleName(el, doc, ctx) {
+export function getAccessibleName(el, doc, ctx = {}) {
   // 1. aria-label
   const ariaLabel = el.getAttribute("aria-label");
   if (ariaLabel && ariaLabel.trim()) {
@@ -303,7 +313,7 @@ export function buildSnapshot(doc, instanceId) {
   const nodes = interactive.map((item, i) => {
     const { element, role } = item;
     const node = {
-      ref: `ref${i + 1}`,
+      ref: refOf(element, doc),
       role,
       name: getAccessibleName(element, doc, ctx),
       anchor: getAnchor(element, doc, ctx),

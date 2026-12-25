@@ -1,6 +1,34 @@
 import { describe, it, expect, vi } from "vitest";
 import { JSDOM } from "jsdom";
 import { executeSteps, WAIT_TUNING } from "../extension/execute.js";
+import { buildSnapshot } from "../extension/snapshot.js";
+
+describe("stable refs", () => {
+  const page = () => domAt('<button id="a">A</button><button id="b">B</button>', "https://github.com/");
+
+  it("click keeps target ref after inserting element before it and reports on", async () => {
+    const doc = page();
+    const refB = buildSnapshot(doc, "inst1").nodes.find((n: any) => n.name === "B")!.ref;
+    const hits: string[] = [];
+    for (const id of ["a", "b"]) doc.getElementById(id)!.addEventListener("click", () => hits.push(id));
+    const c = doc.createElement("button");
+    c.id = "c";
+    c.textContent = "C";
+    c.addEventListener("click", () => hits.push("c"));
+    doc.body.insertBefore(c, doc.getElementById("a"));
+    const result = await executeSteps(doc, [{ verb: "click", ref: refB }], "act", "https://github.com");
+    expect(hits).toEqual(["b"]);
+    expect(result.results[0]).toEqual({ ok: true, on: 'button "B"' });
+  });
+
+  it("a removed element's ref is stale_ref", async () => {
+    const doc = page();
+    const refB = buildSnapshot(doc, "inst1").nodes.find((n: any) => n.name === "B")!.ref;
+    doc.getElementById("b")!.remove();
+    const result = await executeSteps(doc, [{ verb: "click", ref: refB }], "act", "https://github.com");
+    expect(result.results[0]).toMatchObject({ ok: false, code: "stale_ref" });
+  });
+});
 
 function dom(html: string) {
   return new JSDOM(html).window.document;
@@ -77,7 +105,7 @@ describe("executeSteps", () => {
       let clicked = false;
       doc.querySelector("#b1")!.addEventListener("click", () => { clicked = true; });
       const result = await executeSteps(doc, [{ verb: "click", ref: "ref1" }], "act", "https://github.com");
-      expect(result.results[0]).toEqual({ ok: true });
+      expect(result.results[0]).toEqual({ ok: true, on: 'button "Go"' });
       expect(clicked).toBe(true);
     });
 
@@ -147,7 +175,7 @@ describe("executeSteps", () => {
         opt.addEventListener(t, () => events.push(t));
       }
       const result = await executeSteps(doc, [{ verb: "click", ref: "ref1" }], "act", "https://github.com");
-      expect(result.results[0]).toEqual({ ok: true });
+      expect(result.results[0]).toEqual({ ok: true, on: 'option "Free"' });
       expect(events).toEqual(["mousedown", "mouseup", "click"]);
     });
   });
@@ -183,7 +211,7 @@ describe("executeSteps", () => {
       stubLocation(doc, "https://github.com", assign);
       const result = await executeSteps(
         doc,
-        [{ verb: "navigate", url: "https://github.com/org/repo" }, { verb: "read", ref: "ref1" }],
+        [{ verb: "navigate", url: "https://github.com/org/repo" }, { verb: "read", ref: "ref2" }],
         "act",
         "https://github.com",
       );
@@ -425,7 +453,7 @@ describe("trusted mode (CDP prepare)", () => {
       { trusted: true }
     )) as any;
     expect(out.results.length).toBe(1);
-    expect(out.results[0]).toEqual({ ok: true, cdp: { verb: "click", x: 60, y: 40 } });
+    expect(out.results[0]).toEqual({ ok: true, on: 'button "Go"', cdp: { verb: "click", x: 60, y: 40 } });
     expect(clicked).toBe(false);
     expect(out.snapshot).toBeNull();
   });
@@ -469,7 +497,7 @@ describe("trusted mode (CDP prepare)", () => {
       { trusted: true }
     )) as any;
     expect(out.results.length).toBe(1);
-    expect(out.results[0]).toEqual({ ok: true, cdp: { verb: "click", x: 60, y: 40 } });
+    expect(out.results[0]).toEqual({ ok: true, on: 'button "Go"', cdp: { verb: "click", x: 60, y: 40 } });
   });
 
   it("elementFromPoint returning null returns not_hittable", async () => {
@@ -505,7 +533,7 @@ describe("trusted mode (CDP prepare)", () => {
       { trusted: true }
     )) as any;
     expect(clicked).toBe(true);
-    expect(out.results[0]).toEqual({ ok: true });
+    expect(out.results[0]).toEqual({ ok: true, on: 'button "Go"' });
     expect(out.results[0].cdp).toBeUndefined();
   });
 
@@ -717,7 +745,7 @@ describe("trusted mode (CDP prepare)", () => {
       { trusted: true }
     )) as any;
 
-    expect(out.results[0]).toEqual({ ok: true, fallback: "scroll_unsettled" });
+    expect(out.results[0]).toEqual({ ok: true, on: 'button "Go"', fallback: "scroll_unsettled" });
     expect(out.results[0].cdp).toBeUndefined();
     expect(clicked).toBe(true);
     expect(out.snapshot).not.toBeNull();

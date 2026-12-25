@@ -192,6 +192,19 @@ describe("buildSnapshot", () => {
     expect(snap.nodes.map((n: any) => n.ref)).toEqual(["ref1", "ref2", "ref3"]);
   });
 
+  it("an element keeps its ref across snapshots; a new element gets an unused number", () => {
+    const doc = dom(`<button>A</button><button>B</button>`);
+    const first = buildSnapshot(doc, "inst1");
+    const c = doc.createElement("button");
+    c.textContent = "C";
+    doc.body.insertBefore(c, doc.body.firstChild);
+    const second = buildSnapshot(doc, "inst1");
+    const refs = (s: any) => Object.fromEntries(s.nodes.map((n: any) => [n.name, n.ref]));
+    expect(refs(second).A).toBe(refs(first).A);
+    expect(refs(second).B).toBe(refs(first).B);
+    expect(Object.values(refs(first))).not.toContain(refs(second).C);
+  });
+
   it("identity is null, origin is string", () => {
     const doc = dom("<button>X</button>");
     const snap = buildSnapshot(doc, "inst1");

@@ -3313,7 +3313,7 @@ describe("protected paths named in the plan", () => {
       tail: "",
       timedOut: false,
     });
-    setScript("work,review-pass", true);
+    setScript("work,work,review-pass", true);
 
     try {
       const { runId } = await startPipeline(actorId, relayConfig(), {
@@ -3323,10 +3323,34 @@ describe("protected paths named in the plan", () => {
 
       expect(persisted.status).toBe("rejected");
       expect(persisted.cause).toBe("acceptance_test");
-      expect(modes()).toEqual(["work"]);
+      expect(modes()).toEqual(["work", "work"]);
       const reviewComments = (await listComments(ticket.id)).filter((c) => c.kind === "review");
       expect(reviewComments).toHaveLength(1);
       expect(reviewComments[0].body).toMatch(/VERDICT: FAIL$/);
+    } finally {
+      spy.mockRestore();
+    }
+  });
+
+  it("acceptance test passing on base triggers one repair and passes when fixed", async () => {
+    const { actorId, ticket } = await seedTicket("Acceptance repair fixes the test");
+    await addComment(actorId, ticket.id, "1. do the thing\nTouches: forge-made.txt\nACCEPTANCE-TEST: tests/a.test.ts::does the thing", "plan");
+    await updateTicket(actorId, ticket.id, ticket.version, { status: "planned" });
+    const spy = vi.spyOn(acceptanceMod, "runAcceptanceTest")
+      .mockResolvedValueOnce({ command: "npx vitest run", code: 0, tail: "", timedOut: false })
+      .mockResolvedValueOnce({ command: "npx vitest run", code: 0, tail: "", timedOut: false })
+      .mockResolvedValueOnce({ command: "npx vitest run", code: 1, tail: "", timedOut: false })
+      .mockResolvedValueOnce({ command: "npx vitest run", code: 0, tail: "", timedOut: false });
+    setScript("work,echo-prompt,review-pass", true);
+
+    try {
+      const { runId } = await startPipeline(actorId, relayConfig(), {
+        ticketId: ticket.id, planAgent: "fake", workAgent: "fake", reviewAgent: "fake",
+      });
+      const persisted = await waitForPersistedRun(runId);
+      expect(persisted.status).toBe("passed");
+      expect(modes()).toEqual(["work", "echo-prompt", "review-pass"]);
+      expect(getRunOutput(runId, 0)?.chunk ?? "").toContain("does not prove the change");
     } finally {
       spy.mockRestore();
     }
@@ -3366,8 +3390,10 @@ describe("protected paths named in the plan", () => {
     await updateTicket(actorId, ticket.id, ticket.version, { status: "planned" });
     const spy = vi.spyOn(acceptanceMod, "runAcceptanceTest")
       .mockResolvedValueOnce({ command: "npx vitest run", code: 1, tail: "", timedOut: false })
+      .mockResolvedValueOnce({ command: "npx vitest run", code: 1, tail: "boom", timedOut: false })
+      .mockResolvedValueOnce({ command: "npx vitest run", code: 1, tail: "", timedOut: false })
       .mockResolvedValueOnce({ command: "npx vitest run", code: 1, tail: "boom", timedOut: false });
-    setScript("work,review-pass", true);
+    setScript("work,work,review-pass", true);
 
     try {
       const { runId } = await startPipeline(actorId, relayConfig(), {
@@ -3376,7 +3402,7 @@ describe("protected paths named in the plan", () => {
       const persisted = await waitForPersistedRun(runId);
       expect(persisted.status).toBe("rejected");
       expect(persisted.cause).toBe("acceptance_test");
-      expect(modes()).toEqual(["work"]);
+      expect(modes()).toEqual(["work", "work"]);
       const reviewComments = (await listComments(ticket.id)).filter((c) => c.kind === "review");
       expect(reviewComments).toHaveLength(1);
       expect(reviewComments[0].body).toMatch(/VERDICT: FAIL$/);
@@ -3591,14 +3617,14 @@ describe("protected paths named in the plan", () => {
       if (args[3] === "review") throw new Error("comment store down");
       return original(...args);
     });
-    setScript("work,review-pass", true);
+    setScript("work,work,review-pass", true);
 
     try {
       const { runId } = await startPipeline(actorId, relayConfig(), { ticketId: ticket.id, ...picks });
       const persisted = await waitForPersistedRun(runId);
       expect(persisted.status).toBe("failed");
       expect(persisted.cause).toBe("pipeline_error");
-      expect(modes()).toEqual(["work"]);
+      expect(modes()).toEqual(["work", "work"]);
     } finally {
       comment.mockRestore();
       spy.mockRestore();

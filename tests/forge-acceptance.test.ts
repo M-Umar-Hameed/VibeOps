@@ -86,7 +86,10 @@ describe("checkAcceptance", () => {
     });
     expect(calls).toEqual(["base", "branch"]);
     expect(res.ok).toBe(false);
-    if (!res.ok) expect(res.reason).toContain("passes on the base commit");
+    if (!res.ok) {
+      expect(res.reason).toContain("passes on the base commit");
+      expect(res.base).toBe("green");
+    }
   });
 
   it("rejects when base fails and branch fails", async () => {
@@ -97,7 +100,10 @@ describe("checkAcceptance", () => {
     });
     expect(calls).toEqual(["base", "branch"]);
     expect(res.ok).toBe(false);
-    if (!res.ok) expect(res.reason).toContain("fails on the work branch");
+    if (!res.ok) {
+      expect(res.reason).toContain("fails on the work branch");
+      expect(res.base).toBe("red");
+    }
   });
 
   it("passes when base fails (1) and branch passes (0)", async () => {

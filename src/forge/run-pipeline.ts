@@ -839,7 +839,16 @@ export async function pipeline(
   await addComment(actorId, ticket.id, redactSecrets(workReport), "report");
 
   // A crashed worker skips the test run; a "none" line still reaches the reviewer.
-  const gate: { ended: boolean; text?: string } = crashed && parseAcceptanceTest(plan).kind === "test" ? { ended: false, text: "ACCEPTANCE-TEST: not run (the worker crashed)" } : await acceptanceGate(run, actorId, ticket, plan, workdir, sandbox, () => settleIfInterrupted("WIP"));
+  const gate: { ended: boolean; text?: string } = crashed && parseAcceptanceTest(plan).kind === "test" ? { ended: false, text: "ACCEPTANCE-TEST: not run (the worker crashed)" } : await acceptanceGate(run, actorId, ticket, plan, workdir, sandbox, () => settleIfInterrupted("WIP"), async (findings) => {
+    await retryWork("acceptance", composeWorkPrompt({
+      ticket, plan, knowledge, workdir: sandbox, memory,
+      skills: selectedSkills.bodies,
+      operatorEvidence: workEv.length ? workEv : undefined,
+      allowedCommands: (await loadWall(ticket.projectId, true, sandbox)).allowed,
+      checks: workCheckCmds,
+      rework: { findings },
+    }), `${ticket.title} (acceptance test)`);
+  });
   if (gate.ended) return;
 
   ticket = await setStatus(actorId, ticket.id, "review");
@@ -859,6 +868,7 @@ export async function pipeline(
 async function acceptanceGate(
   run: Run, actorId: string, ticket: Ticket, plan: string, workdir: string, sandbox: string,
   interrupted: () => Promise<boolean>,
+  repair?: (findings: string) => Promise<void>,
 ): Promise<{ ended: boolean; text?: string }> {
   const accSpec: AcceptanceSpec = parseAcceptanceTest(plan);
   if (accSpec.kind === "none") return { ended: false, text: `ACCEPTANCE-TEST: none (${accSpec.reason})` };
@@ -895,6 +905,14 @@ async function acceptanceGate(
     setCause(run, "environment", out.reason);
     settle(run, "failed");
     return { ended: true };
+  }
+  if (out.cause !== "acceptance_timeout" && repair) {
+    append(run, `\n[forge: ${out.reason}; running one local repair before the verdict]\n`);
+    await repair(`${out.text}\n\n${out.base === "green"
+      ? "This test passes on the old code too, so it does not prove the change. Change the test (same file, same name) so that it fails without your source change and passes with it: assert the new behaviour itself. Leave other tests alone."
+      : "This test fails with your change. Repair the source or the test; it must still fail on the old code."}`);
+    if (await interrupted()) return { ended: true };
+    return acceptanceGate(run, actorId, ticket, plan, workdir, sandbox, interrupted);
   }
   await addComment(actorId, ticket.id, redactSecrets(`forge: ${out.reason}\n\n${out.text}\nVERDICT: FAIL`), "review");
   await setStatus(actorId, ticket.id, "planned");

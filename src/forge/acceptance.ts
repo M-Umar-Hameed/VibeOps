@@ -232,7 +232,7 @@ export async function runAcceptanceTest(
 
 export type AcceptanceOutcome =
   | { ok: true; text: string }
-  | { ok: false; reason: string; text: string; cause?: "acceptance_test" | "acceptance_timeout" | "environment" };
+  | { ok: false; reason: string; text: string; cause?: "acceptance_test" | "acceptance_timeout" | "environment"; base?: "green" | "red" };
 
 type Attempt = CheckResult | AcceptanceReportMissing;
 
@@ -294,6 +294,7 @@ export async function checkAcceptance(
       ok: false,
       reason: `acceptance test passes on the base commit, so it does not prove the change: ${spec.path}::${spec.name}`,
       text,
+      base: "green",
     };
   }
   if (branch.timedOut) {
@@ -309,6 +310,7 @@ export async function checkAcceptance(
       ok: false,
       reason: `acceptance test fails on the work branch: ${spec.path}::${spec.name}`,
       text,
+      base: "red",
     };
   }
   return { ok: true, text };

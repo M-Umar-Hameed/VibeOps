@@ -1,5 +1,5 @@
 import { resolveEmbeddedDataDir } from "../runtime/home.js";
-import { mkdirSync, existsSync, readFileSync } from "node:fs";
+import { mkdirSync, existsSync, lstatSync, readFileSync, readlinkSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import postgres from "postgres";
@@ -35,7 +35,14 @@ async function makeDb(): Promise<void> {
   const { openEmbedded, EmbeddedDbOpenError, EmbeddedDbLockedError, closeEmbedded, yieldBetweenStatements, reopenOnWasmFault } = await import("./lifecycle.js");
   // PGlite's mkdir is not recursive; create the data dir (and ~/.vibeops) first.
   const dataDir = resolveEmbeddedDataDir();
-  mkdirSync(dataDir, { recursive: true, mode: 0o700 });
+  try {
+    mkdirSync(dataDir, { recursive: true, mode: 0o700 });
+  } catch (e) {
+    // The folder is a link and its drive is not there: shown like a database that does not open.
+    const link = lstatSync(dataDir, { throwIfNoEntry: false })?.isSymbolicLink();
+    embeddedDbError = new EmbeddedDbOpenError(dataDir, null, link ? new Error(`its folder is a link to ${readlinkSync(dataDir)}, which is not there`) : e);
+    return;
+  }
   // Clean-shutdown signal must be read BEFORE new PGlite writes a fresh
   // postmaster.pid. Absent pid == prior close went through closeEmbedded.
   embeddedPrevShutdownClean = !existsSync(join(dataDir, "postmaster.pid"));

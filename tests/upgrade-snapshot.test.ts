@@ -1,6 +1,6 @@
 import { expect, test } from "vitest";
 import { spawnSync } from "node:child_process";
-import { cpSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -71,5 +71,24 @@ test("a pending upgrade is copied before it runs, once", { timeout: 180_000 }, a
   expect(message).toMatch(/the upgrade failed: .*nothing_like_this/);
   expect(backup).toBe(join(home, ".vibeops", copies(home).sort().at(-1)!));
   expect(await count(dataDir)).toBe(journal.entries.length + 1);
+  rmSync(home, { recursive: true, force: true });
+});
+
+test("the database works on another drive behind a link; a missing drive is named and gets no new database", { timeout: 180_000 }, () => {
+  const home = mkdtempSync(join(tmpdir(), "vibeops-link-"));
+  const drive = join(home, "drive"), link = join(home, ".vibeops", "data");
+  mkdirSync(join(home, ".vibeops"));
+  mkdirSync(join(drive, "data"), { recursive: true });
+  symlinkSync(join(drive, "data"), link, "junction");
+  const res = start(home);
+  expect(res.status, res.stderr).toBe(0);
+  expect(existsSync(join(drive, "data", "PG_VERSION"))).toBe(true);
+  const copy = readdirSync(drive).find((f) => f.startsWith("data.good-"))!;
+  expect(existsSync(join(drive, copy, "PG_VERSION"))).toBe(true);
+
+  renameSync(drive, join(home, "away"));
+  const gone = start(home, {}, `const c = await import("./src/db/client.ts"); console.log(c.embeddedDbError?.message); process.exit(0);`);
+  expect(gone.stdout).toContain("which is not there");
+  expect(existsSync(drive)).toBe(false);
   rmSync(home, { recursive: true, force: true });
 });

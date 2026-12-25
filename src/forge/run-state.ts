@@ -152,7 +152,7 @@ export function settle(run: Run, status: Status): void {
   const tampered = run.settleGuard?.() ?? [];
   if (tampered.length) {
     append(run, `\n[forge: SANDBOX-ESCAPE - changed while the run was active; each was restored and the run is failed]\n${tampered.map((p) => `  - ${p}`).join("\n")}\n`);
-    setCause(run, "sandbox_escape", "sandbox escape: changed while the run was active");
+    setCause(run, "sandbox_escape", `sandbox escape: ${tampered.join(", ")} changed while the run was active`);
     status = "failed";
   }
   run.status = status;

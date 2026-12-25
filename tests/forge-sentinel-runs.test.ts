@@ -203,6 +203,7 @@ describe("forge sandbox-escape sentinel (integration through runs.ts)", () => {
     await run.persisted;
     expect(run.status).toBe("failed");
     expect(run.cause).toBe("sandbox_escape");
+    expect(run.causeDetail).toBe("sandbox escape: hooks/pre-commit (added; removed) changed while the run was active");
     expect(run.output).toContain("hooks/pre-commit");
   });
 });

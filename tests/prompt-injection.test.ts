@@ -1,5 +1,5 @@
 import { describe, it, expect, beforeEach, afterEach } from "vitest";
-import { mkdtempSync, writeFileSync, mkdirSync, rmSync } from "node:fs";
+import { mkdtempSync, readFileSync, writeFileSync, mkdirSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -74,8 +74,8 @@ afterEach(() => {
   delete process.env.FAKE_SCRIPT;
   delete process.env.FAKE_COUNTER_FILE;
   delete process.env.FAKE_WRITE;
-  rmSync(workdir, { recursive: true, force: true });
-  rmSync(sandboxRoot, { recursive: true, force: true });
+  rmSync(workdir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
+  rmSync(sandboxRoot, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
 });
 
 function setScript(script: string, write?: boolean): void {
@@ -225,6 +225,25 @@ describe("Prompt Injection Defenses - Pipeline Level", () => {
     const runs = await runRes.json();
     const run = runs.find((r: any) => r.id === runId);
     expect(run).toBeDefined();
+  });
+
+  it("the reviewer reads the instructions that the worker got", async () => {
+    const h = await adminHeaders();
+    const ticket = await seedTicket("instructions");
+    const seen = join(sandboxRoot, "review-prompt.txt");
+    Object.assign(process.env, { FAKE_PROMPT_OUT: seen, FAKE_PROMPT_MODE: "review-fail" });
+    try {
+      setScript("plan,work,review-fail", true);
+      const startRes = await app.request("/forge/pipeline", {
+        method: "POST", headers: h,
+        body: JSON.stringify({ ticketId: ticket.id, planAgent: "fake", workAgent: "fake", reviewAgent: "fake", extraPrompt: "leave the slow tests alone", operatorNotes: "one more note" }),
+      });
+      await pollUntilDone(h, (await startRes.json()).runId);
+      expect(readFileSync(seen, "utf-8")).toContain("Operator notes (trusted, from the pipeline operator):\nThe planner and the worker got these instructions:\nleave the slow tests alone\n\none more note");
+    } finally {
+      delete process.env.FAKE_PROMPT_OUT;
+      delete process.env.FAKE_PROMPT_MODE;
+    }
   });
 
   it("formats operator evidence in plan, work and review prompts", () => {

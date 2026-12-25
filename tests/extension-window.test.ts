@@ -189,6 +189,7 @@ describe("needsDebugger", () => {
   it("returns true for screenshot step, true for act + click, false for act + snapshot, false for null grant + click", () => {
     expect(needsDebugger(null, [{ verb: "screenshot" }])).toBe(true);
     expect(needsDebugger("act", [{ verb: "click" }])).toBe(true);
+    expect(needsDebugger("act", [{ verb: "navigate" }])).toBe(true); // the page may ask because of unsaved text
     expect(needsDebugger("act", [{ verb: "snapshot" }])).toBe(false);
     expect(needsDebugger(null, [{ verb: "click" }])).toBe(false);
   });
@@ -272,5 +273,11 @@ describe("keepPageLive", () => {
     await expect(keepPageLive(send)).resolves.toBeUndefined();
     expect(send).toHaveBeenCalledWith("Emulation.setFocusEmulationEnabled", { enabled: true });
     expect(send).toHaveBeenCalledWith("Page.setWebLifecycleState", { state: "active" });
+  });
+
+  it("does not wait for a page that stands still behind an open question", async () => {
+    const send = vi.fn((method: string) => (method === "Page.enable" ? new Promise(() => {}) : Promise.resolve({})));
+    await expect(keepPageLive(send)).resolves.toBeUndefined();
+    expect(send).toHaveBeenCalledWith("Page.enable");
   });
 });

@@ -9,7 +9,7 @@ export function wantsPaint(batch) {
 }
 
 export function needsDebugger(grant, steps) {
-  return steps.some((s) => s?.verb === "screenshot") || (grant === "act" && steps.some(usesCdp));
+  return steps.some((s) => s?.verb === "screenshot") || (grant === "act" && steps.some((s) => usesCdp(s) || s?.verb === "navigate")); // a page with unsaved text asks before it leaves
 }
 
 // ponytail: one attachment per worker, kept for DEBUGGER_IDLE_MS after the last batch; the banner stays up that long. Upgrade: make it a per-tab Map if batches ever run concurrently.
@@ -71,7 +71,8 @@ export async function withPaintableWindow(windows, windowId, wanted, run) {
 
 // Keeps timers, focus handlers and rendering unthrottled while attached. Best-effort.
 export async function keepPageLive(send) {
-  try { await send("Page.enable"); } catch { /* questions of the page then wait for the owner */ }
+  // Tells about questions of the page. Not awaited: it does not come back while one is already open.
+  void send("Page.enable").catch(() => { /* they then wait for the owner */ });
   try { await send("Emulation.setFocusEmulationEnabled", { enabled: true }); } catch { /* unsupported */ }
   try { await send("Page.setWebLifecycleState", { state: "active" }); } catch { /* unsupported */ }
 }

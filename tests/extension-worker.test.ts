@@ -113,6 +113,7 @@ function actStub(execScript: (opts: any) => Promise<any>) {
   };
 }
 
+// poll(batch) gives one more batch after the first ones and waits for its answer.
 async function runBatches(batches: any[], sendCommand?: (stub: any, method: string, params: any) => void) {
   vi.resetModules();
   const calls: any[] = [];
@@ -127,13 +128,14 @@ async function runBatches(batches: any[], sendCommand?: (stub: any, method: stri
   if (sendCommand) stub.debugger.sendCommand = vi.fn(async (_tab: any, method: string, params: any) => { sendCommand(stub, method, params); });
   vi.stubGlobal("chrome", stub);
   const queue = [...batches];
+  let more: (r: any) => void = () => {};
   const payloads: any[] = [];
   vi.stubGlobal("fetch", vi.fn(async (url: string | URL | Request, init?: RequestInit) => {
     const u = String(url);
     if (u.includes("/browser/instances/register")) return { ok: true, status: 201, json: async () => ({ instanceId: "i1" }) };
     if (u.includes("/browser/poll")) {
       const b = queue.shift();
-      return b ? { ok: true, status: 200, json: async () => b } : new Promise(() => {});
+      return b ? { ok: true, status: 200, json: async () => b } : new Promise((resolve) => { more = resolve; });
     }
     if (u.includes("/browser/results")) {
       payloads.push(JSON.parse(init!.body as string));
@@ -143,7 +145,13 @@ async function runBatches(batches: any[], sendCommand?: (stub: any, method: stri
   }));
   await import("../extension/worker.js");
   await vi.waitFor(() => expect(payloads.length).toBe(batches.length));
-  return { payloads, calls, stub };
+  const poll = async (b: any) => {
+    const n = payloads.length;
+    more({ ok: true, status: 200, json: async () => b });
+    await vi.waitFor(() => expect(payloads.length).toBe(n + 1));
+    await new Promise((r) => setTimeout(r));
+  };
+  return { payloads, calls, stub, poll };
 }
 
 const clickBatch = (extra: object = {}, batchId = "b1") => ({
@@ -162,24 +170,39 @@ test("untimed act batch result is byte-identical and page args unchanged", async
   for (const c of calls) expect(c.args.length).toBe(5);
 });
 
+const askOn = (type: string, question: object) => (stub: any, _method: string, params: any) => {
+  if (params?.type === type) stub.debugger.onEvent.addListener.mock.calls[0][0]({ tabId: 2 }, "Page.javascriptDialogOpening", { type: "confirm", message: "Delete it?", url: "http://x/list", ...question });
+};
+const answers = (stub: any) => stub.debugger.sendCommand.mock.calls.filter((c: any[]) => c[1] === "Page.handleJavaScriptDialog").map((c: any[]) => [c[0].tabId, c[2].accept]);
+const accepting = (batchId: string) => clickBatch({ steps: [{ verb: "acceptDialogs" }, { verb: "click", ref: "e1" }] }, batchId);
+
 test("a question of the page gets Cancel, or OK after acceptDialogs, and the agent reads its text", async () => {
-  const click = { verb: "click", ref: "e1" };
-  const { payloads, stub } = await runBatches(
-    [clickBatch(), clickBatch({ steps: [{ verb: "acceptDialogs" }, click] }, "b2"), clickBatch({}, "b3")],
-    (s, method, params) => {
-      if (params?.type === "mouseReleased") s.debugger.onEvent.addListener.mock.calls[0][0]({ tabId: 2 }, "Page.javascriptDialogOpening", { type: "confirm", message: "Delete it?" });
-    },
-  );
-  expect(payloads.map((p) => p.result.results.at(-1))).toEqual(["Cancel", "OK", "Cancel"].map((a) => ({ ok: true, path: "cdp", asked: [`confirm "Delete it?", answered with ${a}`] })));
-  const answers = stub.debugger.sendCommand.mock.calls.filter((c: any[]) => c[1] === "Page.handleJavaScriptDialog");
-  expect(answers.map((c: any[]) => [c[0], c[2]])).toEqual([false, true, false].map((accept) => [{ tabId: 2 }, { accept }]));
+  const { payloads, stub } = await runBatches([clickBatch(), accepting("b2"), clickBatch({}, "b3")], askOn("mouseReleased", {}));
+  expect(payloads.map((p) => p.result.asked)).toEqual(["Cancel", "OK", "Cancel"].map((a) => [`confirm "Delete it?", answered with ${a}`]));
+  expect(payloads.map((p) => p.result.results.at(-1))).toEqual([1, 2, 3].map(() => ({ ok: true, path: "cdp" })));
+  expect(answers(stub)).toEqual([[2, false], [2, true], [2, false]]);
 });
 
-test("a question outside of a batch stays for the owner", async () => {
-  const { stub } = await runBatches([clickBatch()]);
-  await vi.waitFor(() => expect(stub.debugger.detach).toHaveBeenCalled(), { timeout: 5000 }).catch(() => {});
-  stub.debugger.onEvent.addListener.mock.calls[0][0]({ tabId: 2 }, "Page.javascriptDialogOpening", { type: "confirm", message: "Leave?" });
-  expect(stub.debugger.sendCommand.mock.calls.some((c: any[]) => c[1] === "Page.handleJavaScriptDialog")).toBe(false);
+test("acceptDialogs does not answer OK for another site", async () => {
+  const { payloads } = await runBatches([accepting("b1")], askOn("mouseReleased", { url: "http://bank/" }));
+  expect(payloads[0].result.asked).toEqual(['confirm "Delete it?", answered with Cancel']);
+});
+
+test("a question after the batch waits for the owner, the next batch answers it first", async () => {
+  const batches = [clickBatch()];
+  const { payloads, stub, poll } = await runBatches(batches);
+  await new Promise((r) => setTimeout(r)); // the batch is over
+  const ask = stub.debugger.onEvent.addListener.mock.calls[0][0];
+  const late = { type: "beforeunload", message: "", url: "http://x/" };
+  ask({ tabId: 2 }, "Page.javascriptDialogOpening", late);
+  expect(answers(stub)).toEqual([]);
+  ask({ tabId: 2 }, "Page.javascriptDialogClosed", {}); // the owner has answered
+  await poll(clickBatch({}, "b2"));
+  expect(answers(stub)).toEqual([]);
+  ask({ tabId: 2 }, "Page.javascriptDialogOpening", late);
+  await poll(clickBatch({}, "b3"));
+  expect(answers(stub)).toEqual([[2, false]]);
+  expect(payloads.map((p) => p.result.asked)).toEqual([undefined, undefined, ["leave the page and lose unsaved text?, answered with Cancel"]]);
 });
 
 test("timed act batch adds timings only", async () => {
@@ -274,6 +297,22 @@ test("closeTab removes the tab and the agent goes on in the active tab", async (
   expect(stub.tabs.remove).toHaveBeenCalledWith(2);
   expect(session.agentTabId).toBe(3);
   expect(execIds.at(-1)).toBe(3);
+});
+
+test("closeTab answers the question because of unsaved text", async () => {
+  const tabs = [
+    { id: 2, windowId: 1, active: true, url: "http://x/", status: "complete" },
+    { id: 3, windowId: 1, active: false, url: "http://x/form", status: "complete" },
+  ];
+  let stub: any;
+  const remove = vi.fn(async () => {
+    stub = (globalThis as any).chrome;
+    expect(stub.debugger.attach).toHaveBeenCalledWith({ tabId: 3 }, "1.3");
+    stub.debugger.onEvent.addListener.mock.calls[0][0]({ tabId: 3 }, "Page.javascriptDialogOpening", { type: "beforeunload", message: "", url: "http://x/form" });
+  });
+  const { payloads } = await runTabBatches(tabs, { agentWindowId: 1, agentTabId: 2 }, [tabBatch([{ verb: "acceptDialogs" }, { verb: "closeTab", tabId: 3 }])], false, { remove });
+  expect(payloads[0].result.asked).toEqual(["leave the page and lose unsaved text?, answered with OK"]);
+  expect(answers(stub)).toEqual([[3, true]]);
 });
 
 test("closeTab needs the permission for the site of the tab", async () => {

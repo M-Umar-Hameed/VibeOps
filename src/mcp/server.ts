@@ -16,7 +16,7 @@ import { recordBrowserCall } from "../browser/pending-grants.js";
 import { proposeInChat, chatSink, cliSinks } from "../chat/proposals.js";
 import { fenceUntrusted } from "../relay/prompts.js";
 import { runMarks, marksAsText } from "../browser/marks-run.js";
-import { snapshotText, formatActSnapshot } from "../browser/snapshot-text.js";
+import { snapshotText, formatActSnapshot, refusalText, withAsked } from "../browser/snapshot-text.js";
 import { randomUUID } from "node:crypto";
 import { ConflictError, NotFoundError, clientError, errorStack } from "../services/errors.js";
 import { redactSecrets } from "../forge/redact.js";
@@ -278,10 +278,10 @@ export async function buildServer(apiKey: string, turn?: string) {
     const s = failed ?? result.results[result.results.length - 1];
     if (!s?.ok) {
       recordBrowserCall(sessionId, { name, summary: `refused: ${humanizeBrowserError(s?.error, s?.code)}` });
-      return `browser refused: ${humanizeBrowserError(s?.error, s?.code)}`;
+      return refusalText(result, s);
     }
     recordBrowserCall(sessionId, { name, summary: "ok" });
-    return fenceUntrusted("web", typeof s.value === "string" ? s.value : result.snapshot != null ? snapshotText(result.snapshot) : JSON.stringify(s.value ?? "").slice(0, 4000));
+    return fenceUntrusted("web", withAsked(result, typeof s.value === "string" ? s.value : result.snapshot != null ? snapshotText(result.snapshot) : JSON.stringify(s.value ?? "").slice(0, 4000)));
   };
 
   server.registerTool("browser_snapshot",
@@ -350,7 +350,7 @@ refs: ${refs}` }] };
       const failed = result.results.find((r) => !r.ok);
       if (failed) {
         recordBrowserCall(sessionId, { name: "browser_act", summary: `refused: ${humanizeBrowserError(failed.error, failed.code)}` });
-        return { content: [{ type: "text", text: `browser refused: ${humanizeBrowserError(failed.error, failed.code)}` }] };
+        return { content: [{ type: "text", text: refusalText(result, failed) }] };
       }
       recordBrowserCall(sessionId, { name: "browser_act", summary: "ok" });
       return { content: [{ type: "text", text: fenceUntrusted("web", formatActSnapshot(result, v.steps)) }] };

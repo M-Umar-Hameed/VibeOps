@@ -66,7 +66,7 @@ Prompt injection via untrusted text (ticket bodies, synced comments, RAG knowled
 - repoPath/workdir validated absolute with no `..` segments before any git operation;
 - Export filenames stripped of CR/LF/quotes/non-ASCII;
 - No `dangerouslySetInnerHTML` anywhere in `app/src`.
-- Operator notes travel via `operatorNotes` API field only, rendered trusted/unfenced in the review prompt; nothing derived from ticket body, comments, or worker output ever populates it. Workers no longer need to relay supervisor context through REPORT: the operator sets it once via the pipeline start call.
+- Operator notes travel via the `operatorNotes` field and the operator prompt (`extraPrompt`) of the pipeline start call only, which needs an admin key, and are rendered trusted/unfenced in the review prompt; nothing derived from ticket body, comments, or worker output ever populates it. Workers no longer need to relay supervisor context through REPORT: the operator sets it once via the pipeline start call.
 
 ## Best-effort, not guaranteed
 Fencing and reviewer instructions raise the bar but a sufficiently crafted injection can still degrade WORK quality or bias a model's narrative. This is a property of LLMs reading text, not something a string wrapper can fully close.

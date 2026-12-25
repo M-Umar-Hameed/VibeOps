@@ -176,7 +176,7 @@ async function agentTab() {
 }
 
 async function attachDebugger(tabId) { try { await chrome.debugger.attach({ tabId }, "1.3"); return true; } catch { return false; } }
-async function detachDebugger(tabId) { try { await chrome.debugger.detach({ tabId }); } catch { /* already detached */ } }
+async function detachDebugger(tabId) { if (questions.waiting) await answerQuestion(questions.waiting); try { await chrome.debugger.detach({ tabId }); } catch { /* already detached */ } }
 
 const dbgLease = createDebuggerLease({
   attach: attachDebugger,
@@ -184,23 +184,32 @@ const dbgLease = createDebuggerLease({
   keepLive: (tabId) => keepPageLive((m, p) => chrome.debugger.sendCommand({ tabId }, m, p)),
 });
 // Banner cancelled, tab closed, or DevTools took over: forget it so the next batch re-attaches.
-chrome.debugger.onDetach.addListener((source) => dbgLease.dropped(source.tabId));
+chrome.debugger.onDetach.addListener((source) => { questions.waiting = null; dbgLease.dropped(source.tabId); });
 
-// A question of the page (confirm, prompt, alert, unsaved text) stops every script in the tab until it is
-// answered. During a batch it gets Cancel at once, or OK after an acceptDialogs step, and the agent gets its text.
-let dialogs = null;
+// A question of the page (confirm, prompt, alert, unsaved text) stops every script in the tab until it is answered.
+// During a batch it gets Cancel at once, after an acceptDialogs step OK, but only for the site of the permission.
+// One that opens later waits for the owner, until the next batch begins or the debugger leaves the tab.
+// The agent gets the text with its next answer, beside the results: it is text of the page.
+const questions = { batch: false, okFor: null, waiting: null, asked: [] };
+
+async function answerQuestion({ source, params }) {
+  questions.waiting = null;
+  let site = null;
+  try { site = new URL(params.url).origin; } catch { /* a page without an address */ }
+  const accept = params.type === "alert" || (site !== null && site === questions.okFor);
+  const text = params.type === "beforeunload" ? "leave the page and lose unsaved text?" : `${params.type} ${JSON.stringify(params.message.slice(0, 300))}`;
+  questions.asked.push(`${text}, answered with ${accept ? "OK" : "Cancel"}`);
+  try { await chrome.debugger.sendCommand(source, "Page.handleJavaScriptDialog", { accept, promptText: params.defaultPrompt }); } catch { /* the owner was faster */ }
+}
+
 chrome.debugger.onEvent.addListener((source, method, params) => {
-  if (method !== "Page.javascriptDialogOpening" || !dialogs) return;
-  const accept = params.type === "alert" || dialogs.accept;
-  dialogs.seen.push(`${params.type} ${JSON.stringify(params.message.slice(0, 300))}, answered with ${accept ? "OK" : "Cancel"}`);
-  chrome.debugger.sendCommand(source, "Page.handleJavaScriptDialog", { accept }).catch(() => { /* the owner was faster */ });
+  if (method === "Page.javascriptDialogClosed") questions.waiting = null;
+  if (method !== "Page.javascriptDialogOpening") return;
+  if (questions.batch) void answerQuestion({ source, params });
+  else questions.waiting = { source, params };
 });
 
-function withQuestions(r) {
-  if (!dialogs?.seen.length) return r;
-  const asked = dialogs.seen.splice(0);
-  return r.ok ? { ...r, asked: [...(r.asked ?? []), ...asked] } : { ...r, error: `${r.error} (the page asked: ${asked.join("; ")})` };
-}
+const takeAsked = () => (questions.asked.length ? { asked: questions.asked.splice(0) } : {});
 
 // Injected via chrome.scripting.executeScript (serialized by toString): must not reference module scope.
 async function runInPage(steps, grant, targetOrigin, trusted, resume, timed) {
@@ -225,7 +234,6 @@ let prevTail = null;
 // first failure, same as execute.js does within a page.
 async function executeBatch(batch) {
   const results = new Array(batch.steps.length);
-  dialogs = { accept: false, seen: [] };
   let snapshot = { instanceId, origin: "", identity: null, nodes: [] };
   const timer = createPhaseTimer(batch.timings === true);
   const prev = prevTail;
@@ -258,11 +266,13 @@ async function executeBatch(batch) {
   await withPaintableWindow(windows, first.windowId, wantsPaint(batch), async () => {
     try {
       let failed = false;
+      questions.batch = true;
+      if (questions.waiting) await answerQuestion(questions.waiting);
       for (const seg of splitSegments(batch.steps)) {
         if (failed) break;
         const tab = await timer.time("agentTab", agentTab);
         if (seg.kind === "tab") {
-          const r = withQuestions(await runTabStep(seg.step, batch.grant ?? null, batch.targetOrigin ?? null, tab.windowId));
+          const r = await runTabStep(seg.step, batch.grant ?? null, batch.targetOrigin ?? null, tab.windowId);
           results[seg.start] = r;
           if (!r.ok) failed = true;
           continue;
@@ -311,7 +321,7 @@ async function executeBatch(batch) {
             } else if (r.ok && usesCdp(step)) {
               r = { ...r, path: "synthetic" };
             }
-            results[seg.start + i + j] = withQuestions(r);
+            results[seg.start + i + j] = r;
             if (!r.ok) failed = true;
           }
           i += result.results.length;
@@ -335,9 +345,7 @@ async function executeBatch(batch) {
         snapshot = segSnap ?? snapshot;
       }
       snapshot.instanceId = instanceId;
-      const done = results.filter((r) => r !== undefined);
-      if (done.length) done.push(withQuestions(done.pop())); // one that came after its step
-      const payload = { results: done, snapshot };
+      const payload = { results: results.filter((r) => r !== undefined), snapshot, ...takeAsked() };
       if (timer.on) payload.timings = { ...timer.result(), total: Math.round((performance.now() - t0) * 10) / 10, ...(prev ? { prev } : {}) };
       await timer.time("submit", () => submitResult(batch.batchId, payload));
     } catch (err) {
@@ -345,9 +353,11 @@ async function executeBatch(batch) {
       await submitResult(batch.batchId, {
         results: [{ ok: false, error: String(err) }],
         snapshot: { instanceId, origin: "", identity: null, nodes: [] },
+        ...takeAsked(),
       });
     } finally {
-      dialogs = null;
+      questions.batch = false;
+      questions.okFor = null;
       dbgLease.release();
     }
   });
@@ -380,7 +390,7 @@ async function runTabStep(step, grant, targetOrigin, windowId) {
   }
   if (step.verb === "acceptDialogs") {
     if (grant !== "act") return { ok: false, error: "no act grant", code: "no_grant" };
-    dialogs.accept = true;
+    questions.okFor = targetOrigin;
     return { ok: true };
   }
   if (step.verb === "switchTab") {
@@ -403,6 +413,7 @@ async function runTabStep(step, grant, targetOrigin, windowId) {
     if (dest !== targetOrigin) return { ok: false, error: `origin mismatch: newTab ${dest} != granted ${targetOrigin}`, code: "origin_mismatch" };
     const tab = await chrome.tabs.create({ windowId, url: step.url, active: true });
     await chrome.storage.session.set({ agentTabId: tab.id });
+    void dbgLease.acquire(tab.id); // not awaited: a page can ask while it loads, and that stops everything else
     const loaded = await waitForTabLoad(tab.id);
     if (!loaded) {
       return await chrome.tabs.get(tab.id).then(() => true, () => false)
@@ -423,12 +434,12 @@ async function runTabStep(step, grant, targetOrigin, windowId) {
     if (grant !== "act") return { ok: false, error: `no act grant for ${site ?? tab.url}`, code: "no_grant" };
     if (site && site !== targetOrigin) return { ok: false, error: `origin mismatch: closeTab ${site} != granted ${targetOrigin}`, code: "origin_mismatch" };
     if ((await chrome.tabs.query({ windowId })).length <= 1) return { ok: false, error: "the last tab of the VibeOps window stays open" };
-    // Chrome asks the owner first when the page has unsaved text, and answers only when the tab is gone.
+    // Chrome asks first when the page has unsaved text, and answers only when the tab is gone.
     const closed = await Promise.race([
-      chrome.tabs.remove(step.tabId).then(() => true, () => false),
+      dbgLease.acquire(step.tabId).then(() => chrome.tabs.remove(step.tabId)).then(() => true, () => false),
       new Promise((resolve) => setTimeout(resolve, CLOSE_TAB_MS, false)),
     ]);
-    if (!closed) return { ok: false, error: "the tab is still open - the page may ask the owner because of unsaved text" };
+    if (!closed) return { ok: false, error: "the tab is still open - the page may ask because of unsaved text; to close it anyway put acceptDialogs before closeTab" };
     const { agentTabId } = await chrome.storage.session.get("agentTabId");
     if (agentTabId === step.tabId) {
       const remaining = await chrome.tabs.query({ windowId });

@@ -380,8 +380,10 @@ export function registerForgeRoutes(app: Hono<AppEnv>): void {
     }
 
     try {
+      // The reviewer must know the instructions of the owner, or it refuses work that follows them.
+      const notes = [extraPrompt?.trim() && `The planner and the worker got these instructions:\n${extraPrompt.trim()}`, operatorNotes].filter(Boolean).join("\n\n");
       const { runId, doctorWarnings } = await startPipeline(c.get("actor").id, forgeConfig(), {
-        ticketId, planAgent, workAgent, reviewAgent, extraPrompt, planModel, workModel, reviewModel, force, operatorNotes, effort,
+        ticketId, planAgent, workAgent, reviewAgent, extraPrompt, planModel, workModel, reviewModel, force, operatorNotes: notes || undefined, effort,
       });
       return c.json({ runId, doctorWarnings }, 201);
     } catch (e) {

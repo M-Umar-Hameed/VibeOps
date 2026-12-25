@@ -1,3 +1,6 @@
+import { fenceUntrusted } from "../relay/prompts.js";
+import { humanizeBrowserError } from "./refusal.js";
+
 type SnapshotNodeLike = {
   ref?: string;
   role?: string;
@@ -69,16 +72,28 @@ export function snapshotText(snapshot: unknown, max = 12_000): string {
   return out.join("\n");
 }
 
-// What the steps gave (what was clicked, the id of a new tab, a text that was read), then the page.
-export function formatActSnapshot(result: { results: Array<{ ok: boolean; on?: unknown; value?: unknown; asked?: unknown }>; snapshot: unknown }, steps: Array<{ verb: string; ref?: unknown }>): string {
+const askedLines = (asked: unknown) => (Array.isArray(asked) ? asked.map((q) => `the page asked: ${q}`) : []);
+
+// What a read step gave, behind the questions of the page.
+export function withAsked(result: { asked?: unknown }, value: string): string {
+  return [...askedLines(result.asked), value].join("\n");
+}
+
+// A question is text of the page: it stays inside the fence, also when a step failed.
+export function refusalText(result: { asked?: unknown }, step?: { error?: string; code?: string }): string {
+  const asked = askedLines(result.asked);
+  return `browser refused: ${humanizeBrowserError(step?.error, step?.code)}` + (asked.length ? `\n${fenceUntrusted("web", asked.join("\n"))}` : "");
+}
+
+// What the steps gave (what was clicked, the id of a new tab, a text that was read), the questions of the page, then the page.
+export function formatActSnapshot(result: { results: Array<{ ok: boolean; on?: unknown; value?: unknown }>; snapshot: unknown; asked?: unknown }, steps: Array<{ verb: string; ref?: unknown }>): string {
   const gave = result.results.flatMap((r, i) => {
     if (!r.ok) return [];
-    const asked = Array.isArray(r.asked) ? r.asked.map((q) => `the page asked: ${q}`) : [];
-    if (typeof r.on === "string" && r.on.length > 0) return [`clicked ${r.on}`, ...asked];
-    if (typeof r.value !== "string" || r.value.startsWith("data:image")) return asked;
+    if (typeof r.on === "string" && r.on.length > 0) return [`clicked ${r.on}`];
+    if (typeof r.value !== "string" || r.value.startsWith("data:image")) return [];
     const { verb, ref } = steps[i];
-    return [...asked, `${verb === "newTab" ? "newTab tabId" : verb}${typeof ref === "string" ? ` ${ref}` : ""} ${quoted(r.value, 4000)}`];
+    return [`${verb === "newTab" ? "newTab tabId" : verb}${typeof ref === "string" ? ` ${ref}` : ""} ${quoted(r.value, 4000)}`];
   });
   const snap = result.snapshot != null ? snapshotText(result.snapshot) : "";
-  return [...gave, ...(snap ? [snap] : [])].join("\n");
+  return [...gave, ...askedLines(result.asked), ...(snap ? [snap] : [])].join("\n");
 }

@@ -7,7 +7,7 @@ import { ACT_DESCRIPTION, SNAPSHOT_DESCRIPTION, validateSteps } from "../browser
 import { hasActGrant, noActGrantReason } from "../browser/grants.js";
 import { humanizeBrowserError } from "../browser/refusal.js";
 import { runMarks, marksAsText } from "../browser/marks-run.js";
-import { snapshotText, formatActSnapshot } from "../browser/snapshot-text.js";
+import { snapshotText, formatActSnapshot, refusalText, withAsked } from "../browser/snapshot-text.js";
 import { listComments } from "../services/comments.js";
 import { listRunsWithHistory, getRunOutput, getSettledRunOutput } from "../forge/run-queries.js";
 import { fenceUntrusted } from "../relay/prompts.js";
@@ -92,7 +92,7 @@ async function browserStep(
   const step = result.results.find((r) => !r.ok) ?? result.results[result.results.length - 1];
   if (!step?.ok) {
     rec(name, { instanceId }, `refused: ${step?.error ?? "unknown"}`);
-    return text(`browser refused: ${humanizeBrowserError(step?.error, step?.code)}`);
+    return text(refusalText(result, step));
   }
   rec(name, { instanceId }, "ok");
   const val = typeof step.value === "string"
@@ -100,7 +100,7 @@ async function browserStep(
     : result.snapshot != null
       ? snapshotText(result.snapshot)
       : JSON.stringify(step.value ?? "").slice(0, 4000);
-  return text(fenceUntrusted("web", val));
+  return text(fenceUntrusted("web", withAsked(result, val)));
 }
 
 export function buildChatTools(actor: Actor, calls: ToolCall[], projectId?: string, sessionId?: string, hooks?: ToolHooks) {
@@ -275,7 +275,7 @@ export function buildChatTools(actor: Actor, calls: ToolCall[], projectId?: stri
         const failed = result.results.find((r) => !r.ok);
         if (failed) {
           rec("browser_act", { instanceId, targetOrigin }, `refused: ${failed.error ?? "unknown"}`);
-          return text(`browser refused: ${humanizeBrowserError(failed.error, failed.code)}`);
+          return text(refusalText(result, failed));
         }
         rec("browser_act", { instanceId, targetOrigin }, "ok");
         return text(fenceUntrusted("web", formatActSnapshot(result, v.steps)));

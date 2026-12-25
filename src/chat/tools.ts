@@ -199,9 +199,9 @@ export function buildChatTools(actor: Actor, calls: ToolCall[], projectId?: stri
     ),
     tool(
       "browser_read",
-      "Read an element by ref (read-only). instanceId optional when one browser is connected.",
-      { instanceId: z.string().optional(), ref: z.string() },
-      async ({ instanceId, ref }) => browserStep(instanceId, [{ verb: "read", ref }], "browser_read", rec),
+      "Read one element by ref, or without a ref the whole text that the page shows (read-only). instanceId optional when one browser is connected.",
+      { instanceId: z.string().optional(), ref: z.string().optional() },
+      async ({ instanceId, ref }) => browserStep(instanceId, [ref === undefined ? { verb: "read" } : { verb: "read", ref }], "browser_read", rec),
     ),
     tool(
       "browser_wait",

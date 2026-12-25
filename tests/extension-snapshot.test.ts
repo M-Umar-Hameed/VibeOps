@@ -104,6 +104,27 @@ describe("buildSnapshot", () => {
       expect(snap.nodes[0].value).toBe("v");
     });
 
+    it("the field of a code editor shows the lines of the editor", () => {
+      const monaco = dom(
+        '<div class="monaco-editor"><textarea></textarea><div class="view-lines"><div class="view-line" style="top: 20px">print(\u00a0"hi"\u200b)</div><div class="view-line" style="top: 0px">x\u00a0=\u200b\u00a01</div></div></div>',
+      );
+      expect(buildSnapshot(monaco, "inst1").nodes[0].value).toBe('x = 1\nprint( "hi")');
+
+      const cm5 = dom(
+        '<div class="CodeMirror"><textarea></textarea><div class="CodeMirror-code"><pre class="CodeMirror-line">def\u00a0f():\u200b</pre><pre class="CodeMirror-line">\u00a0\u00a0return\u00a01</pre></div></div>',
+      );
+      expect(buildSnapshot(cm5, "inst1").nodes[0].value).toBe("def f():\n  return 1");
+
+      const cm6 = dom(
+        '<div class="cm-editor"><div class="cm-content" contenteditable="true"><div class="cm-line">a\u00a0+\u200b\u00a0b</div><div class="cm-line">c</div></div></div>',
+      );
+      expect(buildSnapshot(cm6, "inst1").nodes[0].value).toBe("a + b\nc");
+
+      const empty = dom('<div class="monaco-editor"><textarea></textarea></div>');
+      (empty.querySelector("textarea") as HTMLTextAreaElement).value = "fallback";
+      expect(buildSnapshot(empty, "inst1").nodes[0].value).toBe("fallback");
+    });
+
     it("never returns the value of a password field", () => {
       const doc = dom('<label for="p">Password</label><input id="p" type="password">');
       (doc.getElementById("p") as HTMLInputElement).value = "hunter2-secret";

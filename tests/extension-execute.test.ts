@@ -232,6 +232,29 @@ describe("executeSteps", () => {
     const result = (await executeSteps(doc, [{ verb: "read", ref: "ref1" }])) as any;
     expect(result.results[0].value).toBe("spaced");
   });
+
+  it("read without a ref gives the text of the page, also from shadow roots", async () => {
+    const doc = dom("<body><p>Main text</p><x-empty></x-empty><x-a></x-a><x-b></x-b></body>");
+    doc.querySelector("x-empty")!.attachShadow({ mode: "open" }).innerHTML = "   ";
+    const sa = doc.querySelector("x-a")!.attachShadow({ mode: "open" });
+    sa.innerHTML = '<style>.a{color:red}</style>Plain<span>Shadow A</span><i style="display:none">hidden</i><x-nested></x-nested>';
+    sa.querySelector("x-nested")!.attachShadow({ mode: "open" }).innerHTML = "<span>Nested</span>";
+    doc.querySelector("x-b")!.attachShadow({ mode: "open" }).innerHTML = "<span>Shadow B</span>";
+    const result = (await executeSteps(doc, [{ verb: "read" }])) as any;
+    expect(result.results[0]).toEqual({ ok: true, value: "Main text\nPlain\nShadow A\nNested\nShadow B" });
+  });
+
+  it("wait finds a text that stands behind the part that read shows", async () => {
+    const doc = dom(`<body><p>${"a".repeat(20500)}</p><p>the end</p></body>`);
+    expect(((await executeSteps(doc, [{ verb: "wait", text: "the end" }])) as any).results[0]).toEqual({ ok: true });
+  });
+
+  it("a very long page text is cut and says so", async () => {
+    const long = "a".repeat(20500);
+    const doc = dom(`<body><p>${long}</p></body>`);
+    const result = (await executeSteps(doc, [{ verb: "read" }])) as any;
+    expect(result.results[0]).toEqual({ ok: true, value: `${"a".repeat(20000)} (20000 of 20500 characters)` });
+  });
 });
 
 describe("rich editors and real key events", () => {
@@ -364,6 +387,18 @@ describe("rich editors and real key events", () => {
       const never = (await executeSteps(doc, [{ verb: "wait", text: "Nope" }])) as any;
       expect(never.results[0].code).toBe("wait_timeout");
       expect(spy).toHaveBeenCalledTimes(1);
+    } finally {
+      Object.assign(WAIT_TUNING, saved);
+    }
+  });
+  it("wait finds a text that stands only in the name of a button", async () => {
+    const saved = { ...WAIT_TUNING };
+    WAIT_TUNING.timeoutMs = 2000;
+    try {
+      const doc = dom('<body><button id="b" aria-label="Saving"></button></body>');
+      setTimeout(() => { doc.getElementById("b")!.setAttribute("aria-label", "All changes saved"); }, 20);
+      const ok = (await executeSteps(doc, [{ verb: "wait", text: "All changes saved" }])) as any;
+      expect(ok.results[0]).toEqual({ ok: true });
     } finally {
       Object.assign(WAIT_TUNING, saved);
     }

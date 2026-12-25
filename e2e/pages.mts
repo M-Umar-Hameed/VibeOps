@@ -141,7 +141,12 @@ try {
     const { body } = await batch(steps, SITE);
     return { r: (body?.results ?? [body]) as any[], asked: String(body?.asked ?? ""), text: body?.snapshot ? snapshotText(body.snapshot) : "" };
   };
-  const open = (path: string, ...more: object[]) => act({ verb: "newTab", url: SITE + path }, ...more, { verb: "snapshot" });
+  // A page that is slow to load stays open: go on in it.
+  const open = async (path: string, ...more: object[]) => {
+    let got = await act({ verb: "newTab", url: SITE + path }, ...more, { verb: "snapshot" });
+    for (let i = 0; i < 4 && ["navigation_timeout", "wait_timeout"].includes(got.r.at(-1)?.code); i++) got = await act(...more, { verb: "snapshot" });
+    return got;
+  };
   const refOf = (text: string, re: RegExp) => text.split("\n").find((l) => re.test(l))?.split(" ")[0] ?? "";
   const page = (path: string): Page => browser.pages().find((p) => p.url().includes(path))!;
   const tabs = async () => JSON.parse((await batch([{ verb: "tabs" }])).body.results[0].value) as Array<{ id: number; url?: string; title?: string }>;
@@ -153,6 +158,8 @@ try {
     const first = await open(`/${name}`, { verb: "wait", text: "editor ready" });
     const field = refOf(first.text, /textbox/);
     if (!field) { ok(`${name}: the field of the editor is in the list`, false, [first.r, first.text]); continue; }
+    const shown = String((await batch([{ verb: "read", ref: field }])).body.results[0].value);
+    ok(`${name}: the field shows the lines of the editor before a click`, /^old (line 0\nold line 1\n|1\nold 2)/.test(shown), shown.slice(0, 80));
     const text = async () => String(await page(`/${name}`).evaluate(value)).replace(/\r/g, "");
     const becomes = (want: (t: string) => boolean) => until(name, async () => want(await text()), 3000).catch(() => false);
     const typeInto = async (t: string) => act({ verb: "type", ref: refOf((await act({ verb: "snapshot" })).text, /textbox/), text: t });
@@ -188,10 +195,13 @@ try {
   const slot = await open("/slot");
   await act({ verb: "click", ref: refOf(slot.text, /Move down/) });
   ok("a button whose icon comes through a slot is clicked", await titled("/slot", "moved"), slot.text);
+  ok("wait finds the name of a button", (await batch([{ verb: "wait", text: "Move down" }])).body.results[0].ok);
   const cover = await open("/cover");
   await act({ verb: "click", ref: refOf(cover.text, /Wide/) });
   ok("a small bar over the middle does not stop a click", await titled("/cover", "wide"), cover.text);
   const dialog = await open("/dialog");
+  const whole = String((await batch([{ verb: "read" }])).body.results[0].value);
+  ok("read without a ref gives the text of the page", whole.includes("Behind") && whole.includes("OK") && !whole.includes("customElements"), whole);
   ok("the list says that a button stands in a dialog", /in dialog\[Replace all\?\]:\n\S+ button "OK"/.test(dialog.text), dialog.text);
 
   const del = refOf((await open("/confirm")).text, /Delete/);

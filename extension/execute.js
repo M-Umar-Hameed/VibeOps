@@ -1,7 +1,7 @@
 // Batch executor — Epic C §1.2
 // Pure functions operating on a passed document node; no chrome globals.
 
-import { collectInteractive, buildSnapshot, refOf, roleOf, getAccessibleName, getValue, drawnParent } from "./snapshot.js";
+import { collectInteractive, buildSnapshot, refOf, roleOf, getAccessibleName, getValue, drawnParent, editorOf } from "./snapshot.js";
 import { keyCodeName, keyCodeNumber, parseKeyCombo, usesCdp, visiblePart, frameOffset } from "./cdp.js";
 
 const MUTATING_VERBS = new Set(["click", "type", "insert", "select", "press", "clickAt"]);
@@ -54,14 +54,67 @@ function clickTarget(el, doc) {
   return `${roleOf(el)} ${JSON.stringify(getAccessibleName(el, doc).slice(0, 80))}`;
 }
 
+const PAGE_TEXT_MAX = 20000;
+
+// Everything the page shows: innerText does not look into shadow roots, and the text of a root also holds its styles.
+function shownPageText(doc) {
+  const parts = [];
+  const push = (s) => {
+    const t = (s ?? "").trim();
+    if (t) parts.push(t);
+  };
+  push(doc.body?.innerText ?? doc.body?.textContent ?? "");
+  const visit = (root) => {
+    const w = doc.createTreeWalker(root, 1 /* NodeFilter.SHOW_ELEMENT */);
+    for (let el = w.nextNode(); el; el = w.nextNode()) {
+      if (el.shadowRoot) {
+        for (const c of el.shadowRoot.childNodes) {
+          const shown = c.nodeType === 3 || (c.nodeType === 1 && !/^(style|script|template)$/i.test(c.tagName) && doc.defaultView.getComputedStyle(c).display !== "none");
+          if (shown) push(c.innerText ?? c.textContent);
+        }
+        visit(el.shadowRoot);
+      }
+    }
+  };
+  if (doc.documentElement) visit(doc.documentElement);
+  return parts.join("\n");
+}
+
+function pageText(doc) {
+  const text = shownPageText(doc);
+  return text.length > PAGE_TEXT_MAX ? `${text.slice(0, PAGE_TEXT_MAX)} (${PAGE_TEXT_MAX} of ${text.length} characters)` : text;
+}
+
 function waitForText(doc, text) {
   const view = doc.defaultView;
-  const has = () => (doc.body?.innerText ?? doc.body?.textContent ?? "").includes(text);
-  if (has()) return Promise.resolve(true);
+  const hasPage = () => shownPageText(doc).includes(text);
+  const hasNames = () => {
+    const ctx = {};
+    return collectInteractive(doc).some((item) => getAccessibleName(item.element, doc, ctx).includes(text));
+  };
+  if (hasPage() || hasNames()) return Promise.resolve(true);
+  let lastNamesCheck = Date.now();
+  let retryTimer = null;
   return new Promise((resolve) => {
-    const finish = (ok) => { obs.disconnect(); view.clearTimeout(timer); resolve(ok); };
-    const obs = new view.MutationObserver(() => { if (has()) finish(true); });
-    const timer = view.setTimeout(() => finish(has()), WAIT_TUNING.timeoutMs);
+    const finish = (ok) => {
+      obs.disconnect();
+      view.clearTimeout(timer);
+      if (retryTimer !== null) { view.clearTimeout(retryTimer); retryTimer = null; }
+      resolve(ok);
+    };
+    const check = (forceNames = false) => {
+      if (hasPage()) { finish(true); return; }
+      if (forceNames) { lastNamesCheck = Date.now(); if (hasNames()) finish(true); return; }
+      const elapsed = Date.now() - lastNamesCheck;
+      if (elapsed >= 250) {
+        lastNamesCheck = Date.now();
+        if (hasNames()) finish(true);
+      } else if (retryTimer === null) {
+        retryTimer = view.setTimeout(() => { retryTimer = null; check(true); }, 250 - elapsed);
+      }
+    };
+    const obs = new view.MutationObserver(() => check());
+    const timer = view.setTimeout(() => finish(hasPage() || hasNames()), WAIT_TUNING.timeoutMs);
     obs.observe(doc.documentElement, { childList: true, subtree: true, characterData: true, attributes: true });
   });
 }
@@ -107,11 +160,15 @@ export async function executeSteps(doc, steps, grant, targetOrigin, opts = {}) {
     } else if (step.verb === "snapshot") {
       result = { ok: true };
     } else if (step.verb === "read") {
-      const el = liveRef(refMap, step.ref);
-      if (!el) {
-        result = { ok: false, error: "that element reference is stale - take a fresh snapshot and use its refs", code: "stale_ref" };
+      if (step.ref === undefined) {
+        result = { ok: true, value: pageText(doc) };
       } else {
-        result = { ok: true, value: getValue(el, roleOf(el)) ?? (el.textContent || "").trim() };
+        const el = liveRef(refMap, step.ref);
+        if (!el) {
+          result = { ok: false, error: "that element reference is stale - take a fresh snapshot and use its refs", code: "stale_ref" };
+        } else {
+          result = { ok: true, value: getValue(el, roleOf(el)) ?? (el.textContent || "").trim() };
+        }
       }
     } else if (step.verb === "wait") {
       if (await waitForText(doc, step.text)) {
@@ -188,17 +245,6 @@ function clickAtPoint(doc, view, step) {
   return { vx, vy, target };
 }
 
-const CODE_EDITOR_SELECTOR = ".monaco-editor, .cm-editor, .CodeMirror, .ace_editor";
-
-function editorOf(el) {
-  for (let cur = el; cur; ) {
-    const editor = typeof cur.closest === "function" ? cur.closest(CODE_EDITOR_SELECTOR) : null;
-    if (editor) return editor;
-    const root = typeof cur.getRootNode === "function" ? cur.getRootNode() : null;
-    cur = root && root.host && root.host !== cur ? root.host : null;
-  }
-  return null;
-}
 const isInCodeEditor = (el) => editorOf(el) !== null;
 
 function selectAllElement(el) {

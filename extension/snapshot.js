@@ -168,6 +168,30 @@ export function getAccessibleName(el, doc, ctx = {}) {
 // Autocomplete tokens that mark a field as secret even when a "show password" toggle has switched its type to "text".
 const SECRET_AUTOCOMPLETE = new Set(["current-password", "new-password", "one-time-code", "cc-number", "cc-csc"]);
 
+export const CODE_EDITOR_SELECTOR = ".monaco-editor, .cm-editor, .CodeMirror, .ace_editor";
+
+export function editorOf(el) {
+  for (let cur = el; cur; ) {
+    const editor = typeof cur.closest === "function" ? cur.closest(CODE_EDITOR_SELECTOR) : null;
+    if (editor) return editor;
+    const root = typeof cur.getRootNode === "function" ? cur.getRootNode() : null;
+    cur = root && root.host && root.host !== cur ? root.host : null;
+  }
+  return null;
+}
+
+function editorLinesValue(editor) {
+  let lines = Array.from(editor.querySelectorAll(".view-lines .view-line"));
+  if (lines.length > 0) {
+    lines.sort((a, b) => (parseFloat(a.style.top) || 0) - (parseFloat(b.style.top) || 0));
+  } else {
+    lines = Array.from(editor.querySelectorAll(".CodeMirror-code pre.CodeMirror-line"));
+    if (lines.length === 0) lines = Array.from(editor.querySelectorAll(".cm-content .cm-line"));
+  }
+  if (lines.length === 0) return undefined;
+  return lines.map((line) => (line.textContent ?? "").replace(/\u00a0/g, " ").replace(/\u200b/g, "")).join("\n");
+}
+
 /**
  * Get value for inputs/textarea/select. Secret inputs (password, or secret autocomplete) return undefined.
  * @param {Element} el
@@ -179,6 +203,13 @@ export function getValue(el, role) {
     if (String(el.type).toLowerCase() === "password") return undefined;
     const ac = (el.getAttribute("autocomplete") || "").toLowerCase().split(/\s+/);
     if (ac.some((t) => SECRET_AUTOCOMPLETE.has(t))) return undefined;
+  }
+  if (role === "textbox") {
+    const editor = editorOf(el);
+    if (editor) {
+      const lines = editorLinesValue(editor);
+      if (lines !== undefined) return lines;
+    }
   }
   if (role === "textbox" || role === "combobox") {
     return el.value !== undefined ? String(el.value) : undefined;

@@ -297,9 +297,9 @@ export async function buildServer(apiKey: string, turn?: string) {
       { verb: "tabs" as const }) }] }));
 
   server.registerTool("browser_read",
-    { description: "Read an element by ref (read-only). instanceId optional when one browser is connected.",
-      inputSchema: { instanceId: z.string().optional(), ref: z.string() } },
-    async ({ instanceId, ref }) => ({ content: [{ type: "text", text: await readOnly("browser_read", instanceId, { verb: "read", ref }) }] }));
+    { description: "Read one element by ref, or without a ref the whole text that the page shows (read-only). instanceId optional when one browser is connected.",
+      inputSchema: { instanceId: z.string().optional(), ref: z.string().optional() } },
+    async ({ instanceId, ref }) => ({ content: [{ type: "text", text: await readOnly("browser_read", instanceId, ref === undefined ? { verb: "read" } : { verb: "read", ref }) }] }));
 
   server.registerTool("browser_wait",
     { description: "Wait until text appears on the page, up to a few seconds (read-only). Use after a click or navigate that loads content asynchronously. instanceId optional when one browser is connected.",

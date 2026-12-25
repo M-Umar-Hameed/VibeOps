@@ -158,6 +158,15 @@ describe("validateSteps - scroll", () => {
   });
 });
 
+describe("validateSteps - read", () => {
+  it("accepts read with or without ref and rejects non-string ref or extra keys", () => {
+    expect(validateSteps([{ verb: "read" }]).ok).toBe(true);
+    expect(validateSteps([{ verb: "read", ref: "ref1" }]).ok).toBe(true);
+    expect(validateSteps([{ verb: "read", ref: 123 }])).toEqual({ ok: false, error: "read.ref must be a string" });
+    expect(validateSteps([{ verb: "read", extra: "x" }]).ok).toBe(false);
+  });
+});
+
 describe("validateSteps - insert", () => {
   it("accepts insert with a text", () => {
     expect(validateSteps([{ verb: "insert", text: "abc" }]).ok).toBe(true);

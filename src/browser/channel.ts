@@ -19,7 +19,7 @@ export type ActionStep =
   | { verb: "press"; key: string }
   | { verb: "snapshot" }
   | { verb: "screenshot" }
-  | { verb: "read"; ref: string }
+  | { verb: "read"; ref?: string }
   | { verb: "navigate"; url: string }
   | { verb: "clickAt"; x: number; y: number }
   | { verb: "tabs" }

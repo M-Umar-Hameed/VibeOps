@@ -178,6 +178,36 @@ function clickAtPoint(doc, view, step) {
   return { vx, vy, target };
 }
 
+const CODE_EDITOR_SELECTOR = ".monaco-editor, .cm-editor, .CodeMirror, .ace_editor";
+
+function isInCodeEditor(el) {
+  for (let cur = el; cur; ) {
+    if (typeof cur.closest === "function" && cur.closest(CODE_EDITOR_SELECTOR)) return true;
+    const root = typeof cur.getRootNode === "function" ? cur.getRootNode() : null;
+    cur = root && root.host && root.host !== cur ? root.host : null;
+  }
+  return false;
+}
+
+function selectAllElement(el) {
+  if (el.isContentEditable || el.getAttribute("contenteditable") !== null) {
+    el.ownerDocument.getSelection()?.selectAllChildren(el);
+  } else if (typeof el.select === "function") {
+    el.select();
+  }
+}
+
+// Code editors auto-indent after a typed line break; a paste event carries the text unchanged.
+// True when a handler took the paste (preventDefault).
+function tryPasteInCodeEditor(el, view, text) {
+  if (!/[\r\n]/.test(text) || !isInCodeEditor(el)) return false;
+  if (!view || typeof view.ClipboardEvent !== "function" || typeof view.DataTransfer !== "function") return false;
+  const clipboardData = new view.DataTransfer();
+  clipboardData.setData("text/plain", text);
+  const event = new view.ClipboardEvent("paste", { clipboardData, bubbles: true, cancelable: true, composed: true });
+  return !el.dispatchEvent(event);
+}
+
 function prepareTrusted(doc, refMap, step) {
   const view = doc.defaultView;
   if (step.verb === "press") {
@@ -235,11 +265,8 @@ function prepareTrusted(doc, refMap, step) {
     }
     if (step.verb === "type") {
       el.focus();
-      if (el.isContentEditable || el.getAttribute("contenteditable") !== null) {
-        edoc.getSelection()?.selectAllChildren(el);
-      } else if (typeof el.select === "function") {
-        el.select();
-      }
+      selectAllElement(el);
+      if (tryPasteInCodeEditor(el, eview, step.text)) return { ok: true };
       return { ok: true, cdp: { verb: "type", text: step.text } };
     }
   }
@@ -324,11 +351,15 @@ function runMutation(doc, refMap, step) {
     return { ok: true, on: clickTarget(el, doc) };
   }
   if (step.verb === "type") {
+    el.scrollIntoView?.({ block: "center" });
+    el.focus();
+    if (/[\r\n]/.test(step.text) && isInCodeEditor(el)) {
+      selectAllElement(el);
+      if (tryPasteInCodeEditor(el, view, step.text)) return { ok: true };
+    }
     if (el.isContentEditable || el.getAttribute("contenteditable") !== null) {
-      el.scrollIntoView?.({ block: "center" });
-      // Rich editors have no .value: focus, then insert text the way a keyboard
+      // Rich editors have no .value: insert text the way a keyboard
       // would so the editor's own input handling sees it.
-      el.focus();
       let inserted = false;
       try { inserted = el.ownerDocument.execCommand && el.ownerDocument.execCommand("insertText", false, step.text); } catch { inserted = false; }
       if (!inserted) {
@@ -337,8 +368,6 @@ function runMutation(doc, refMap, step) {
       }
       return { ok: true };
     }
-    el.scrollIntoView?.({ block: "center" });
-    el.focus();
     let proto = Object.getPrototypeOf(el);
     let setter;
     while (proto) {

@@ -767,3 +767,76 @@ describe("trusted mode (CDP prepare)", () => {
     expect((out.results[0].cdp as any).y).toBeUndefined();
   });
 });
+
+describe("type into code editors", () => {
+  const TEXT = "for i in range(3):\n    print(i)\nprint(2)";
+  function editorDoc(html: string) {
+    const doc = domAt(html, "https://a.test/") as any;
+    const w = doc.defaultView;
+    if (typeof w.DataTransfer !== "function") {
+      w.DataTransfer = class {
+        d: Record<string, string> = {};
+        setData(t: string, v: string) { this.d[t] = v; }
+        getData(t: string) { return this.d[t] ?? ""; }
+      };
+    }
+    if (typeof w.ClipboardEvent !== "function") {
+      w.ClipboardEvent = class extends w.Event {
+        clipboardData: any;
+        constructor(type: string, init: any = {}) { super(type, init); this.clipboardData = init.clipboardData; }
+      };
+    }
+    return doc;
+  }
+  function listen(doc: any, prevent: boolean) {
+    const seen: string[] = [];
+    doc.querySelector("textarea").addEventListener("paste", (e: any) => {
+      seen.push(e.clipboardData.getData("text/plain"));
+      if (prevent) e.preventDefault();
+    });
+    return seen;
+  }
+  const run = (doc: any, trusted: boolean, text = TEXT) =>
+    executeSteps(doc, [{ verb: "type", ref: "ref1", text }], "act", "https://a.test", trusted ? { trusted: true } : undefined) as any;
+  const MONACO = '<div class="monaco-editor"><textarea></textarea></div>';
+
+  it("trusted type with line breaks inside monaco-editor pastes unchanged without cdp", async () => {
+    const doc = editorDoc(MONACO);
+    const seen = listen(doc, true);
+    const out = await run(doc, true);
+    expect(out.results[0]).toEqual({ ok: true });
+    expect(out.results[0].cdp).toBeUndefined();
+    expect(seen).toEqual([TEXT]);
+  });
+
+  it("without a handler taking the paste, trusted type still gives the cdp step", async () => {
+    const doc = editorDoc(MONACO);
+    const out = await run(doc, true);
+    expect(out.results[0]).toEqual({ ok: true, cdp: { verb: "type", text: TEXT } });
+  });
+
+  it("textarea outside an editor gets no paste event", async () => {
+    const doc = editorDoc("<div><textarea></textarea></div>");
+    const seen = listen(doc, true);
+    const out = await run(doc, true);
+    expect(seen).toEqual([]);
+    expect(out.results[0]).toEqual({ ok: true, cdp: { verb: "type", text: TEXT } });
+  });
+
+  it("single-line text in an editor is not pasted", async () => {
+    const doc = editorDoc(MONACO);
+    const seen = listen(doc, true);
+    const out = await run(doc, true, "x = 1");
+    expect(seen).toEqual([]);
+    expect(out.results[0].cdp).toEqual({ verb: "type", text: "x = 1" });
+  });
+
+  it("untrusted type pastes and leaves the value alone", async () => {
+    const doc = editorDoc(MONACO);
+    const seen = listen(doc, true);
+    const out = await run(doc, false);
+    expect(out.results[0]).toEqual({ ok: true });
+    expect(seen).toEqual([TEXT]);
+    expect(doc.querySelector("textarea").value).toBe("");
+  });
+});

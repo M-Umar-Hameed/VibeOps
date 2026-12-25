@@ -273,7 +273,7 @@ type GuardProc = {
 export function installSdkTransportGuard(proc: GuardProc = process): void {
   proc.on("uncaughtException", (err: Error) => {
     if (isSdkTransportClosedError(err)) {
-      console.warn(`sdk transport closed: ${(err as NodeJS.ErrnoException).code}`);
+      console.warn(`sdk transport closed: ${(err as NodeJS.ErrnoException).code || err.message}`);
       return;
     }
     console.error(err);

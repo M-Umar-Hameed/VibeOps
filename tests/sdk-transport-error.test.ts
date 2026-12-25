@@ -44,6 +44,17 @@ describe("installSdkTransportGuard", () => {
     expect(warn).toHaveBeenCalledWith("sdk transport closed: EPIPE");
     warn.mockRestore();
   });
+  it("swallows SDK refusal without code and logs message", () => {
+    const proc = fakeProc();
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    installSdkTransportGuard(proc);
+    const err = new Error("ProcessTransport is not ready for writing");
+    err.stack = SDK_STACK;
+    proc.emit("uncaughtException", err);
+    expect(proc.exit).not.toHaveBeenCalled();
+    expect(warn).toHaveBeenCalledWith("sdk transport closed: ProcessTransport is not ready for writing");
+    warn.mockRestore();
+  });
   it("exits 1 on any other error", () => {
     const proc = fakeProc();
     const error = vi.spyOn(console, "error").mockImplementation(() => {});

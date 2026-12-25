@@ -15,7 +15,7 @@ test("agentTab throwing reports the error via /browser/results", async () => {
       onMessage: { addListener: vi.fn() },
       onInstalled: { addListener: vi.fn() },
     },
-    debugger: { onDetach: { addListener: vi.fn() } },
+    debugger: { onDetach: { addListener: vi.fn() }, onEvent: { addListener: vi.fn() } },
     alarms: {
       create: vi.fn(),
       onAlarm: { addListener: vi.fn() },
@@ -107,12 +107,13 @@ function actStub(execScript: (opts: any) => Promise<any>) {
       detach: vi.fn(async () => {}),
       sendCommand: vi.fn(async () => ({})),
       onDetach: { addListener: vi.fn() },
+      onEvent: { addListener: vi.fn() },
     },
     scripting: { executeScript: execScript },
   };
 }
 
-async function runBatches(batches: any[]) {
+async function runBatches(batches: any[], sendCommand?: (stub: any, method: string, params: any) => void) {
   vi.resetModules();
   const calls: any[] = [];
   const execScript = vi.fn(async (opts: any) => {
@@ -122,7 +123,9 @@ async function runBatches(batches: any[]) {
       ? [{ result: { results: [{ ok: true, cdp: { verb: "click", x: 10, y: 20 } }], snapshot: null, ...timed } }]
       : [{ result: { results: [], snapshot: { origin: "http://x", identity: null, nodes: [] }, ...timed } }];
   });
-  vi.stubGlobal("chrome", actStub(execScript));
+  const stub: any = actStub(execScript);
+  if (sendCommand) stub.debugger.sendCommand = vi.fn(async (_tab: any, method: string, params: any) => { sendCommand(stub, method, params); });
+  vi.stubGlobal("chrome", stub);
   const queue = [...batches];
   const payloads: any[] = [];
   vi.stubGlobal("fetch", vi.fn(async (url: string | URL | Request, init?: RequestInit) => {
@@ -140,7 +143,7 @@ async function runBatches(batches: any[]) {
   }));
   await import("../extension/worker.js");
   await vi.waitFor(() => expect(payloads.length).toBe(batches.length));
-  return { payloads, calls };
+  return { payloads, calls, stub };
 }
 
 const clickBatch = (extra: object = {}, batchId = "b1") => ({
@@ -157,6 +160,26 @@ test("untimed act batch result is byte-identical and page args unchanged", async
     '{"batchId":"b1","result":{"results":[{"ok":true,"path":"cdp"}],"snapshot":{"origin":"http://x","identity":null,"nodes":[],"instanceId":"i1"}}}',
   );
   for (const c of calls) expect(c.args.length).toBe(5);
+});
+
+test("a question of the page gets Cancel, or OK after acceptDialogs, and the agent reads its text", async () => {
+  const click = { verb: "click", ref: "e1" };
+  const { payloads, stub } = await runBatches(
+    [clickBatch(), clickBatch({ steps: [{ verb: "acceptDialogs" }, click] }, "b2"), clickBatch({}, "b3")],
+    (s, method, params) => {
+      if (params?.type === "mouseReleased") s.debugger.onEvent.addListener.mock.calls[0][0]({ tabId: 2 }, "Page.javascriptDialogOpening", { type: "confirm", message: "Delete it?" });
+    },
+  );
+  expect(payloads.map((p) => p.result.results.at(-1))).toEqual(["Cancel", "OK", "Cancel"].map((a) => ({ ok: true, path: "cdp", asked: [`confirm "Delete it?", answered with ${a}`] })));
+  const answers = stub.debugger.sendCommand.mock.calls.filter((c: any[]) => c[1] === "Page.handleJavaScriptDialog");
+  expect(answers.map((c: any[]) => [c[0], c[2]])).toEqual([false, true, false].map((accept) => [{ tabId: 2 }, { accept }]));
+});
+
+test("a question outside of a batch stays for the owner", async () => {
+  const { stub } = await runBatches([clickBatch()]);
+  await vi.waitFor(() => expect(stub.debugger.detach).toHaveBeenCalled(), { timeout: 5000 }).catch(() => {});
+  stub.debugger.onEvent.addListener.mock.calls[0][0]({ tabId: 2 }, "Page.javascriptDialogOpening", { type: "confirm", message: "Leave?" });
+  expect(stub.debugger.sendCommand.mock.calls.some((c: any[]) => c[1] === "Page.handleJavaScriptDialog")).toBe(false);
 });
 
 test("timed act batch adds timings only", async () => {
@@ -300,6 +323,12 @@ test("a new tab that turns into a download leaves the agent in its window", asyn
   } finally {
     vi.useRealTimers();
   }
+});
+
+test("acceptDialogs needs a permission", async () => {
+  const tabs = [{ id: 2, windowId: 1, active: true, url: "http://x/", status: "complete" }];
+  const { payloads } = await runTabBatches(tabs, { agentWindowId: 1, agentTabId: 2 }, [{ batchId: "a", steps: [{ verb: "acceptDialogs" }] }]);
+  expect(payloads[0].result.results[0]).toMatchObject({ ok: false, code: "no_grant" });
 });
 
 test("closeTab refuses a tab of another window", async () => {

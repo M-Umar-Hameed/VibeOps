@@ -1,8 +1,8 @@
 // Batch executor — Epic C §1.2
 // Pure functions operating on a passed document node; no chrome globals.
 
-import { collectInteractive, buildSnapshot, refOf, roleOf, getAccessibleName, getValue } from "./snapshot.js";
-import { keyCodeName, keyCodeNumber, parseKeyCombo, usesCdp, centrePoint, visiblePart, frameOffset } from "./cdp.js";
+import { collectInteractive, buildSnapshot, refOf, roleOf, getAccessibleName, getValue, drawnParent } from "./snapshot.js";
+import { keyCodeName, keyCodeNumber, parseKeyCombo, usesCdp, visiblePart, frameOffset } from "./cdp.js";
 
 const MUTATING_VERBS = new Set(["click", "type", "insert", "select", "press", "clickAt"]);
 
@@ -275,14 +275,18 @@ async function prepareTrusted(doc, refMap, step) {
         return null;
       }
       const seen = visiblePart(r, eview);
-      const local = centrePoint(seen);
       // Hit-test in the element's own root: a document-level hit retargets to the shadow host.
       const root = el.getRootNode();
       const hitRoot = typeof root.elementFromPoint === "function" ? root : edoc;
-      const hit = hitRoot.elementFromPoint(local.x, local.y);
       // The field of a code editor lies behind the lines that it draws.
       const editor = editorOf(el);
-      if (!hit || (hit !== el && !el.contains(hit) && !editor?.contains(hit))) {
+      const lands = (hit) => { for (let n = hit; n; n = drawnParent(n)) if (n === el || n === editor) return true; return false; };
+      // The middle first; a small toolbar can lie over it and leave the rest free.
+      const spots = [[0.5, 0.5], [0.25, 0.5], [0.75, 0.5], [0.5, 0.25], [0.5, 0.75]].map(([x, y]) => ({ x: seen.left + seen.width * x, y: seen.top + seen.height * y }));
+      const free = spots.find((p) => lands(hitRoot.elementFromPoint(p.x, p.y)));
+      const local = free ?? spots[0];
+      if (!free) {
+        const hit = hitRoot.elementFromPoint(local.x, local.y);
         const r2 = el.getBoundingClientRect();
         if (r2.left !== r.left || r2.top !== r.top) {
           return { ...await runMutation(doc, refMap, step), fallback: "scroll_unsettled" };
@@ -302,7 +306,8 @@ async function prepareTrusted(doc, refMap, step) {
         if (top !== fe) return { ok: false, error: `element ${step.ref} is covered at (${Math.round(px)},${Math.round(py)})${top ? ` by <${top.tagName.toLowerCase()}>` : ""} - scroll, close the overlay, or take a fresh snapshot`, code: "not_hittable" };
         w = pdoc.defaultView;
       }
-      return { ok: true, on: clickTarget(el, doc), cdp: { verb: "click", ...centrePoint(seen, frameOffset(eview)) } };
+      const offset = frameOffset(eview);
+      return { ok: true, on: clickTarget(el, doc), cdp: { verb: "click", x: local.x + offset.x, y: local.y + offset.y } };
     }
     if (step.verb === "type") {
       el.focus();

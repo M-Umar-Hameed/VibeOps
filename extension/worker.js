@@ -186,6 +186,22 @@ const dbgLease = createDebuggerLease({
 // Banner cancelled, tab closed, or DevTools took over: forget it so the next batch re-attaches.
 chrome.debugger.onDetach.addListener((source) => dbgLease.dropped(source.tabId));
 
+// A question of the page (confirm, prompt, alert, unsaved text) stops every script in the tab until it is
+// answered. During a batch it gets Cancel at once, or OK after an acceptDialogs step, and the agent gets its text.
+let dialogs = null;
+chrome.debugger.onEvent.addListener((source, method, params) => {
+  if (method !== "Page.javascriptDialogOpening" || !dialogs) return;
+  const accept = params.type === "alert" || dialogs.accept;
+  dialogs.seen.push(`${params.type} ${JSON.stringify(params.message.slice(0, 300))}, answered with ${accept ? "OK" : "Cancel"}`);
+  chrome.debugger.sendCommand(source, "Page.handleJavaScriptDialog", { accept }).catch(() => { /* the owner was faster */ });
+});
+
+function withQuestions(r) {
+  if (!dialogs?.seen.length) return r;
+  const asked = dialogs.seen.splice(0);
+  return r.ok ? { ...r, asked: [...(r.asked ?? []), ...asked] } : { ...r, error: `${r.error} (the page asked: ${asked.join("; ")})` };
+}
+
 // Injected via chrome.scripting.executeScript (serialized by toString): must not reference module scope.
 async function runInPage(steps, grant, targetOrigin, trusted, resume, timed) {
   const t0 = performance.now();
@@ -209,6 +225,7 @@ let prevTail = null;
 // first failure, same as execute.js does within a page.
 async function executeBatch(batch) {
   const results = new Array(batch.steps.length);
+  dialogs = { accept: false, seen: [] };
   let snapshot = { instanceId, origin: "", identity: null, nodes: [] };
   const timer = createPhaseTimer(batch.timings === true);
   const prev = prevTail;
@@ -245,7 +262,7 @@ async function executeBatch(batch) {
         if (failed) break;
         const tab = await timer.time("agentTab", agentTab);
         if (seg.kind === "tab") {
-          const r = await runTabStep(seg.step, batch.grant ?? null, batch.targetOrigin ?? null, tab.windowId);
+          const r = withQuestions(await runTabStep(seg.step, batch.grant ?? null, batch.targetOrigin ?? null, tab.windowId));
           results[seg.start] = r;
           if (!r.ok) failed = true;
           continue;
@@ -294,7 +311,7 @@ async function executeBatch(batch) {
             } else if (r.ok && usesCdp(step)) {
               r = { ...r, path: "synthetic" };
             }
-            results[seg.start + i + j] = r;
+            results[seg.start + i + j] = withQuestions(r);
             if (!r.ok) failed = true;
           }
           i += result.results.length;
@@ -318,7 +335,9 @@ async function executeBatch(batch) {
         snapshot = segSnap ?? snapshot;
       }
       snapshot.instanceId = instanceId;
-      const payload = { results: results.filter((r) => r !== undefined), snapshot };
+      const done = results.filter((r) => r !== undefined);
+      if (done.length) done.push(withQuestions(done.pop())); // one that came after its step
+      const payload = { results: done, snapshot };
       if (timer.on) payload.timings = { ...timer.result(), total: Math.round((performance.now() - t0) * 10) / 10, ...(prev ? { prev } : {}) };
       await timer.time("submit", () => submitResult(batch.batchId, payload));
     } catch (err) {
@@ -328,6 +347,7 @@ async function executeBatch(batch) {
         snapshot: { instanceId, origin: "", identity: null, nodes: [] },
       });
     } finally {
+      dialogs = null;
       dbgLease.release();
     }
   });
@@ -357,6 +377,11 @@ async function runTabStep(step, grant, targetOrigin, windowId) {
   if (step.verb === "tabs") {
     const tabs = await chrome.tabs.query({ windowId });
     return { ok: true, value: JSON.stringify(tabs.map((t) => ({ id: t.id, url: t.url, title: t.title, active: t.active }))) };
+  }
+  if (step.verb === "acceptDialogs") {
+    if (grant !== "act") return { ok: false, error: "no act grant", code: "no_grant" };
+    dialogs.accept = true;
+    return { ok: true };
   }
   if (step.verb === "switchTab") {
     let tab;

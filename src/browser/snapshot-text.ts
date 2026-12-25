@@ -70,13 +70,14 @@ export function snapshotText(snapshot: unknown, max = 12_000): string {
 }
 
 // What the steps gave (what was clicked, the id of a new tab, a text that was read), then the page.
-export function formatActSnapshot(result: { results: Array<{ ok: boolean; on?: unknown; value?: unknown }>; snapshot: unknown }, steps: Array<{ verb: string; ref?: unknown }>): string {
+export function formatActSnapshot(result: { results: Array<{ ok: boolean; on?: unknown; value?: unknown; asked?: unknown }>; snapshot: unknown }, steps: Array<{ verb: string; ref?: unknown }>): string {
   const gave = result.results.flatMap((r, i) => {
     if (!r.ok) return [];
-    if (typeof r.on === "string" && r.on.length > 0) return [`clicked ${r.on}`];
-    if (typeof r.value !== "string" || r.value.startsWith("data:image")) return [];
+    const asked = Array.isArray(r.asked) ? r.asked.map((q) => `the page asked: ${q}`) : [];
+    if (typeof r.on === "string" && r.on.length > 0) return [`clicked ${r.on}`, ...asked];
+    if (typeof r.value !== "string" || r.value.startsWith("data:image")) return asked;
     const { verb, ref } = steps[i];
-    return [`${verb === "newTab" ? "newTab tabId" : verb}${typeof ref === "string" ? ` ${ref}` : ""} ${quoted(r.value, 4000)}`];
+    return [...asked, `${verb === "newTab" ? "newTab tabId" : verb}${typeof ref === "string" ? ` ${ref}` : ""} ${quoted(r.value, 4000)}`];
   });
   const snap = result.snapshot != null ? snapshotText(result.snapshot) : "";
   return [...gave, ...(snap ? [snap] : [])].join("\n");

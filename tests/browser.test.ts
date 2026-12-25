@@ -1,5 +1,5 @@
 import { afterEach, expect, test, vi } from "vitest";
-import { usesCdp, keyEventParams, keySequence, centrePoint, frameOffset, wheelParams, dispatchCdp } from "../extension/cdp.js";
+import { usesCdp, keyEventParams, keySequence, frameOffset, wheelParams, dispatchCdp } from "../extension/cdp.js";
 import { createActor } from "../src/services/actors.js";
 import { app } from "../src/api/app.js";
 import { BROWSER_TUNING } from "../src/browser/channel.js";
@@ -553,10 +553,6 @@ test("cdp: keyEventParams returns expected VK and omits text property for non-te
 test("cdp: keySequence returns rawKeyDown, char, keyUp sequence for keys with text, and rawKeyDown, keyUp for keys without text", () => {
   expect(keySequence("Enter").map((p: any) => p.type)).toEqual(["rawKeyDown", "char", "keyUp"]);
   expect(keySequence("Tab").map((p: any) => p.type)).toEqual(["rawKeyDown", "keyUp"]);
-});
-
-test("cdp: centrePoint computes element centre with offset", () => {
-  expect(centrePoint({ left: 10, top: 20, width: 100, height: 40 }, { x: 5, y: 7 })).toEqual({ x: 65, y: 47 });
 });
 
 test("cdp: frameOffset walks frames, sums rects, and catches cross-origin access", () => {

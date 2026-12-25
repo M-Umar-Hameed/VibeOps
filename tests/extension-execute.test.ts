@@ -812,6 +812,22 @@ describe("what a step really reaches", () => {
     expect(out.results[0]).toMatchObject({ ok: true, cdp: { verb: "click", x: (100 + doc.defaultView.innerWidth) / 2, y: 30 } });
   });
 
+  it("a click goes beside a small bar that covers the middle", async () => {
+    const doc = domAt('<button>Wide</button><div id="bar"></div>', "https://a.test/") as any;
+    doc.querySelector("button").getBoundingClientRect = () => ({ left: 0, top: 0, width: 400, height: 40 });
+    doc.elementFromPoint = (x: number) => (x > 180 && x < 220 ? doc.getElementById("bar") : doc.querySelector("button"));
+    expect((await act(doc, [{ verb: "click", ref: "ref1" }], { trusted: true })).results[0]).toMatchObject({ ok: true, cdp: { verb: "click", x: 100, y: 20 } });
+  });
+
+  it("a click may land on an icon that the button of a component shows in its slot", async () => {
+    const doc = domAt("<x-btn><i></i></x-btn>", "https://a.test/") as any;
+    const root = doc.querySelector("x-btn").attachShadow({ mode: "open" });
+    root.innerHTML = '<button aria-label="Move down"><slot></slot></button>';
+    root.querySelector("button").getBoundingClientRect = () => ({ left: 10, top: 20, width: 40, height: 40 });
+    root.elementFromPoint = doc.elementFromPoint = () => doc.querySelector("i");
+    expect((await act(doc, [{ verb: "click", ref: "ref1" }], { trusted: true })).results[0]).toMatchObject({ ok: true, on: 'button "Move down"', cdp: { x: 30, y: 40 } });
+  });
+
   it("a click on the hidden field of a code editor may land on the lines that cover it", async () => {
     const doc = domAt('<div class="monaco-editor"><textarea></textarea><div id="line"></div></div><div id="over"></div>', "https://a.test/") as any;
     doc.querySelector("textarea").getBoundingClientRect = () => ({ left: 10, top: 20, width: 2, height: 20, right: 12, bottom: 40 });

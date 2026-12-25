@@ -3,7 +3,7 @@
 
 import { frameOffset } from "./cdp.js";
 
-const LANDMARK_TAGS = new Set(["main", "nav", "header", "footer", "aside", "form", "section"]);
+const LANDMARK_TAGS = new Set(["main", "nav", "header", "footer", "aside", "form", "section", "dialog"]);
 const LANDMARK_ROLES = new Set([
   "main",
   "navigation",
@@ -13,7 +13,14 @@ const LANDMARK_ROLES = new Set([
   "region",
   "form",
   "search",
+  "dialog",
+  "alertdialog",
 ]);
+
+// The parent as the page draws it: a child of a web component lies in the slot that shows it, a shadow root in its host.
+export function drawnParent(node) {
+  return node.assignedSlot ?? node.parentElement ?? node.getRootNode?.().host ?? null;
+}
 
 /**
  * Collect interactive elements from document in document order.
@@ -216,7 +223,7 @@ function getAnchor(el, doc, ctx) {
   const parts = [];
 
   // Walk ancestors from element up to root, collect landmarks
-  let current = el.parentElement;
+  let current = drawnParent(el);
   while (current) {
     const tag = current.tagName.toLowerCase();
     const role = current.getAttribute("role");
@@ -238,7 +245,7 @@ function getAnchor(el, doc, ctx) {
       }
     }
 
-    current = current.parentElement;
+    current = drawnParent(current);
   }
 
   if (parts.length > 0) {

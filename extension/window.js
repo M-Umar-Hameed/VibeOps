@@ -71,6 +71,7 @@ export async function withPaintableWindow(windows, windowId, wanted, run) {
 
 // Keeps timers, focus handlers and rendering unthrottled while attached. Best-effort.
 export async function keepPageLive(send) {
+  try { await send("Page.enable"); } catch { /* questions of the page then wait for the owner */ }
   try { await send("Emulation.setFocusEmulationEnabled", { enabled: true }); } catch { /* unsupported */ }
   try { await send("Page.setWebLifecycleState", { state: "active" }); } catch { /* unsupported */ }
 }

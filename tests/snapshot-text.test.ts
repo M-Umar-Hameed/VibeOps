@@ -136,6 +136,12 @@ it("one element with a very long text does not hide the others", () => {
   expect(text).toContain('ref2 button "Buy"');
 });
 
+it("tells what the page asked and which answer it got", () => {
+  const asked = ['confirm "Delete it?", answered with Cancel'];
+  const out = formatActSnapshot({ results: [{ ok: true, on: 'button "Delete"', asked }, { ok: true, asked }], snapshot: null }, [{ verb: "click" }, { verb: "press" }]);
+  expect(out.split("\n")).toEqual(['clicked button "Delete"', `the page asked: ${asked[0]}`, `the page asked: ${asked[0]}`]);
+});
+
 it("gives the id of a new tab and what a step has read, on one line each", () => {
   const out = formatActSnapshot({
     results: [{ ok: true, value: "42" }, { ok: true, value: "def f():\n    return 1" }, { ok: true, value: "data:image/png;base64,AAAA" }, { ok: false, value: "x" }],

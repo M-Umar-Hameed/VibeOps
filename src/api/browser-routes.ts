@@ -5,7 +5,7 @@ import { validateSteps } from "../browser/validate.js";
 import { hasActGrant, noActGrantReason, addActGrant, allowOnce } from "../browser/grants.js";
 import { requireAdmin } from "./auth.js";
 
-const MUTATING = new Set(["click", "type", "insert", "select", "press", "navigate", "clickAt", "newTab", "closeTab"]);
+const MUTATING = new Set(["click", "type", "insert", "select", "press", "navigate", "clickAt", "newTab", "closeTab", "acceptDialogs"]);
 
 type AppEnv = { Variables: { actor: Actor } };
 

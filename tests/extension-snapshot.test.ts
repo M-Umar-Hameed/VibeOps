@@ -170,6 +170,12 @@ describe("buildSnapshot", () => {
       expect(snap.nodes[0].anchor).toBe("main>form[Login]");
     });
 
+    it("names the dialog around a button, also through web components", () => {
+      const doc = dom('<x-dlg><button>OK</button></x-dlg><div role="alertdialog" aria-label="Sure?"><button>No</button></div>') as any;
+      doc.querySelector("x-dlg").attachShadow({ mode: "open" }).innerHTML = '<dialog open aria-label="Replace all?"><slot></slot></dialog>';
+      expect(buildSnapshot(doc, "inst1").nodes.map((n: any) => n.anchor)).toEqual(["dialog[Replace all?]", "alertdialog[Sure?]"]);
+    });
+
     it("falls back to heading when no landmark", () => {
       const doc = dom(`
         <div>

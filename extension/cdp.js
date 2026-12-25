@@ -110,13 +110,6 @@ export function visiblePart(rect, view) {
   return width > 0 && height > 0 ? { left, top, width, height } : rect;
 }
 
-export function centrePoint(rect, offset) {
-  return {
-    x: (offset?.x ?? 0) + rect.left + rect.width / 2,
-    y: (offset?.y ?? 0) + rect.top + rect.height / 2,
-  };
-}
-
 export function frameOffset(view) {
   let x = 0;
   let y = 0;

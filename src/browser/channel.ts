@@ -26,12 +26,13 @@ export type ActionStep =
   | { verb: "newTab"; url: string }
   | { verb: "switchTab"; tabId: number }
   | { verb: "closeTab"; tabId: number }
+  | { verb: "acceptDialogs" }
   | { verb: "wait"; text: string }
   | { verb: "scroll"; ref: string }
   | { verb: "scroll"; dy: number };
 
 export type BatchResult = {
-  results: Array<{ ok: boolean; value?: string; error?: string; code?: string; path?: "cdp" | "synthetic" }>;
+  results: Array<{ ok: boolean; value?: string; error?: string; code?: string; path?: "cdp" | "synthetic"; asked?: string[] }>;
   snapshot: unknown; // Snapshot (§1.1); untrusted page data, stored/returned verbatim, never introspected here
 };
 

@@ -3,7 +3,7 @@
 // moment, tab verbs run worker-side between them. Pure, so the split is
 // testable without a browser.
 
-export const TAB_VERBS = new Set(["tabs", "newTab", "switchTab", "closeTab"]);
+export const TAB_VERBS = new Set(["tabs", "newTab", "switchTab", "closeTab", "acceptDialogs"]);
 
 /**
  * @param {{verb: string}[]} steps

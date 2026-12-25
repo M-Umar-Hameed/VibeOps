@@ -95,8 +95,8 @@ describe("executeSteps", () => {
       const input = doc.querySelector("input") as any;
       const result = await executeSteps(doc, [{ verb: "type", ref: "ref1", text: "injected" }], "act", "https://github.com");
       expect(result.results[0].ok).toBe(false);
-      expect(result.results[0].error).toContain("https://evil.com");
-      expect(result.results[0].error).toContain("https://github.com");
+      expect((result.results[0] as any).error).toContain("https://evil.com");
+      expect((result.results[0] as any).error).toContain("https://github.com");
       expect(input.value).toBe("original");
     });
 
@@ -164,7 +164,7 @@ describe("executeSteps", () => {
     it("refuses clickAt without a grant with no_grant, not unsupported_verb", async () => {
       const doc = domAt('<button id="b">Go</button>', "https://github.com/");
       const result = await executeSteps(doc, [{ verb: "clickAt", x: 1, y: 1 }], undefined, undefined);
-      expect(result.results[0].code).toBe("no_grant");
+      expect((result.results[0] as any).code).toBe("no_grant");
     });
 
     it("executes click on role=option with mousedown, mouseup, and click events", async () => {
@@ -196,7 +196,7 @@ describe("executeSteps", () => {
       stubLocation(doc, "https://github.com", assign);
       const result = await executeSteps(doc, [{ verb: "navigate", url: "https://evil.com/x" }], "act", "https://github.com");
       expect(result.results[0].ok).toBe(false);
-      expect(result.results[0].error).toContain("https://evil.com");
+      expect((result.results[0] as any).error).toContain("https://evil.com");
       expect(assign).not.toHaveBeenCalled();
     });
 
@@ -421,7 +421,7 @@ describe("scroll verb and scrollIntoView centering", () => {
   it("scroll with stale ref returns stale_ref", async () => {
     const doc = dom('<button id="b">A</button>');
     const result = await executeSteps(doc, [{ verb: "scroll", ref: "BOGUS" }]);
-    expect(result.results[0].code).toBe("stale_ref");
+    expect((result.results[0] as any).code).toBe("stale_ref");
   });
 
   it("click and type call scrollIntoView({ block: 'center' }) on target", async () => {

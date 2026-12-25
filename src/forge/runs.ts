@@ -171,14 +171,14 @@ export async function cleanupMergedSandboxes(config: RelayConfig): Promise<Sandb
   return { discarded, reclaimedBytes, orphans, deletedOrphans, prunedRegistrations, deletedBranches, keptBranches };
 }
 
-// Engine-managed local lanes that cannot start right now (engine not installed,
-// or blocked after a user stop / repeated crash). Auto routing skips them.
+// Engine-managed local lanes that cannot start right now (engine or the lane's own program
+// not there, or blocked after a user stop / repeated crash). Auto routing skips them.
 export async function downEngineLanes(config: RelayConfig): Promise<Set<string>> {
   const down = new Set<string>();
-  const installed = existsSync(join(engineDir(), "gate.mjs"));
   const blocked = engine.state().blocked;
   for (const name of Object.keys(config.agents)) {
-    if ((!installed || blocked === name) && (await readEngineLane(name))) down.add(name);
+    const lane = await readEngineLane(name);
+    if (lane && (blocked === name || !existsSync(lane.program ?? join(engineDir(), "gate.mjs")))) down.add(name);
   }
   return down;
 }

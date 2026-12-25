@@ -48,6 +48,7 @@ import { armExport } from "../services/export-debounce.js";
 import { startJob } from "../services/jobs.js";
 import { registerJobRoutes, respondWithJob } from "./job-routes.js";
 import { registerLocalLlmRoutes } from "../local-llm/adapter.js";
+import { parseEngineLane } from "../local-llm/engine-config.js";
 import { registerEngineRoutes } from "./engine-routes.js";
 
 export const app = new Hono<{ Variables: { actor: Actor } }>();
@@ -614,6 +615,9 @@ app.patch("/settings/:key", requireAdmin, async (c) => {
   const { value } = (parsed ?? {}) as { value?: unknown };
   if (typeof value !== "string") return c.json({ error: "value must be a string" }, 400);
   if (value.length > SETTING_VALUE_MAX) return c.json({ error: `value exceeds ${SETTING_VALUE_MAX} characters` }, 400);
+  if (c.req.param("key").startsWith("local-engine.") && value && !parseEngineLane(value)) {
+    return c.json({ error: "a local-engine setting needs modelPath; program must be the full path of a file named llama-server or llama-server.exe" }, 400);
+  }
   await setSetting(c.req.param("key"), value);
   if (c.req.param("key") === "obsidian.vault_projects") return c.json({ ok: true, moved: await applyVaultProjectMap() });
   return c.json({ ok: true });

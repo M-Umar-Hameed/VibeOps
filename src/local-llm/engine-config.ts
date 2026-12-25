@@ -37,7 +37,10 @@ function lastNonEmptyLine(text: string): string {
 
 export async function readEngineLane(name: string): Promise<EngineLane | null> {
   const raw = await getSetting("local-engine." + name);
-  if (!raw) return null;
+  return raw ? parseEngineLane(raw) : null;
+}
+
+export function parseEngineLane(raw: string): EngineLane | null {
   let parsed: unknown;
   try {
     parsed = JSON.parse(raw);

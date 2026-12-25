@@ -90,3 +90,15 @@ test("rejects when server never answers within waitMs", async () => {
     await new Promise<void>((resolve) => server.close(() => resolve()));
   }
 });
+
+test("sends a long document in slices, each with its own time limit", async () => {
+  const sizes: number[] = [];
+  vi.stubGlobal("fetch", vi.fn(async (_url: string, init: { body: string }) => {
+    const { input } = JSON.parse(init.body) as { input: string[] };
+    sizes.push(input.length);
+    return { ok: true, status: 200, json: async () => ({ data: input.map((t) => ({ embedding: [Number(t)] })) }) };
+  }));
+  const out = await new HttpEmbedder("m", 1, "http://h").embed(Array.from({ length: 33 }, (_, i) => String(i)));
+  expect(sizes).toEqual([32, 1]);
+  expect(out.map((v) => v[0])).toEqual(Array.from({ length: 33 }, (_, i) => i));
+});

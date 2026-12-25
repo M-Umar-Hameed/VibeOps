@@ -50,11 +50,17 @@ export class HttpEmbedder implements Embedder {
   ) {
     if (!baseUrl) throw new Error("http embedder requires a base url (EMBED_HTTP_URL)");
   }
+  // A whole document can have hundreds of parts: each slice has its own time limit.
   async embed(texts: string[], as?: "query", waitMs?: number): Promise<number[][]> {
+    const ms = as === "query" && waitMs !== undefined ? waitMs : 60_000;
+    const out: number[][] = [];
+    for (let i = 0; i < texts.length; i += 32) out.push(...(await this.post(texts.slice(i, i + 32), ms)));
+    return out;
+  }
+  private async post(texts: string[], ms: number): Promise<number[][]> {
     const url = `${this.baseUrl.replace(/\/$/, "")}/v1/embeddings`;
     const headers: Record<string, string> = { "content-type": "application/json" };
     if (this.apiKey) headers.authorization = `Bearer ${this.apiKey}`;
-    const ms = as === "query" && waitMs !== undefined ? waitMs : 60_000;
     let res: Response;
     let body: { data?: { embedding: number[] }[] };
     try {

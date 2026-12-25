@@ -11,7 +11,7 @@ export type AcceptanceSpec =
   | { kind: "missing" }
   | { kind: "invalid"; why: string };
 
-const ACCEPTANCE_LINE = /^\s*\*{0,2}ACCEPTANCE-TEST\*{0,2}:\*{0,2}\s*(.+)$/;
+const ACCEPTANCE_LINE = /^\s*(?:[-*]\s+)?\*{0,2}ACCEPTANCE-TEST\*{0,2}:\*{0,2}\s*(.+)$/;
 const PATH_RE = /^[\w@.\/-]+$/;
 const NAME_RE = /^[\w .,:()\/-]{1,200}$/;
 const REPORT_REL = ".forge/tmp/acceptance.json";

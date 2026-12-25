@@ -740,6 +740,11 @@ describe("withTicketAcceptance", () => {
     expect(parseAcceptanceTest(out)).toEqual({ kind: "none", reason: "only a test is added" });
   });
 
+  it("the line may stand in a list", () => {
+    expect(parseAcceptanceTest("- ACCEPTANCE-TEST: tests/a.test.ts::does the thing")).toEqual({ kind: "test", path: "tests/a.test.ts", name: "does the thing" });
+    expect(parseAcceptanceTest(withTicketAcceptance("Plan\nACCEPTANCE-TEST: tests/a.test.ts::t", "## Acceptance criteria\n- ACCEPTANCE-TEST: none (a review)"))).toEqual({ kind: "none", reason: "a review" });
+  });
+
   it("a plan without such a line gets the line of the ticket", () => {
     const out = withTicketAcceptance("Plan\nSkills: none", "ACCEPTANCE-TEST: none (doc only)");
     expect(out).toBe("Plan\nSkills: none\nACCEPTANCE-TEST: none (doc only)");

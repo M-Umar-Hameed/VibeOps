@@ -29,6 +29,6 @@ describe("splitSegments", () => {
   });
 
   it("the verb set matches what the worker handles", () => {
-    expect([...TAB_VERBS].sort()).toEqual(["newTab", "switchTab", "tabs"]);
+    expect([...TAB_VERBS].sort()).toEqual(["closeTab", "newTab", "switchTab", "tabs"]);
   });
 });

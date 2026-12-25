@@ -290,9 +290,12 @@ export async function buildServer(apiKey: string, turn?: string) {
     async ({ instanceId }) => ({ content: [{ type: "text", text: await readOnly("browser_snapshot", instanceId, { verb: "snapshot" }) }] }));
 
   server.registerTool("browser_tabs",
-    { description: "List the open browser tabs (id, url, title, active), optionally switching to one first by tabId (read-only; page actions then apply to the active tab). To open a URL in a NEW tab use browser_act with a newTab step.",
-      inputSchema: { instanceId: z.string().optional(), switchTo: z.number().int().nonnegative().optional() } },
-    async ({ instanceId, switchTo }) => ({ content: [{ type: "text", text: await readOnly("browser_tabs", instanceId, ...(switchTo === undefined ? [{ verb: "tabs" } as const] : [{ verb: "switchTab", tabId: switchTo } as const, { verb: "tabs" } as const])) }] }));
+    { description: "List the open browser tabs (id, url, title, active), optionally switching to one first by tabId (page actions then apply to the active tab). close closes that tab of the VibeOps window (not the last one) and then lists the tabs. To open a URL in a NEW tab use browser_act with a newTab step.",
+      inputSchema: { instanceId: z.string().optional(), switchTo: z.number().int().nonnegative().optional(), close: z.number().int().nonnegative().optional() } },
+    async ({ instanceId, switchTo, close }) => ({ content: [{ type: "text", text: await readOnly("browser_tabs", instanceId,
+      ...(close === undefined ? [] : [{ verb: "closeTab" as const, tabId: close }]),
+      ...(switchTo === undefined ? [] : [{ verb: "switchTab" as const, tabId: switchTo }]),
+      { verb: "tabs" as const }) }] }));
 
   server.registerTool("browser_read",
     { description: "Read an element by ref (read-only). instanceId optional when one browser is connected.",

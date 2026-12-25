@@ -19,6 +19,7 @@ const SHAPES: Record<string, Record<string, "string" | "number">> = {
   tabs: {},
   newTab: { url: "string" },
   switchTab: { tabId: "number" },
+  closeTab: { tabId: "number" },
   wait: { text: "string" },
   scroll: {}, // shape is "exactly one of ref|dy", checked below
 };
@@ -35,7 +36,7 @@ export function validateSteps(
     }
     const s = step as Record<string, unknown>;
     if (typeof s.verb !== "string" || !(s.verb in SHAPES)) {
-      return { ok: false, error: `there is no browser action called "${String(s.verb)}" - use one of: click, type, insert, select, press, snapshot, screenshot, read, navigate, clickAt, tabs, newTab, switchTab, wait, scroll` };
+      return { ok: false, error: `there is no browser action called "${String(s.verb)}" - use one of: click, type, insert, select, press, snapshot, screenshot, read, navigate, clickAt, tabs, newTab, switchTab, closeTab, wait, scroll` };
     }
     if (s.verb === "scroll") {
       const keys = Object.keys(s).filter((k) => k !== "verb");
@@ -73,9 +74,9 @@ export function validateSteps(
         return { ok: false, error: `${s.verb}.url scheme not allowed: ${u.protocol} (http/https only)` };
       }
     }
-    if (s.verb === "switchTab") {
+    if (s.verb === "switchTab" || s.verb === "closeTab") {
       const id = s.tabId as number;
-      if (!Number.isInteger(id) || id < 0) return { ok: false, error: "switchTab.tabId must be a non-negative integer" };
+      if (!Number.isInteger(id) || id < 0) return { ok: false, error: `${s.verb}.tabId must be a non-negative integer` };
     }
   }
   return { ok: true, steps: steps as ActionStep[] };

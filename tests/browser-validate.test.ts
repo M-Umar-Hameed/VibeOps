@@ -90,6 +90,12 @@ describe("validateSteps - tab verbs", () => {
     expect(validateSteps([{ verb: "newTab", url: "javascript:alert(1)" }]).ok).toBe(false);
     expect(validateSteps([{ verb: "newTab", url: "/relative" }]).ok).toBe(false);
   });
+  it("accepts closeTab with a number and rejects string or negative", () => {
+    expect(validateSteps([{ verb: "closeTab", tabId: 42 }]).ok).toBe(true);
+    expect(validateSteps([{ verb: "closeTab", tabId: "3" }]).ok).toBe(false);
+    expect(validateSteps([{ verb: "closeTab", tabId: -1 }]).ok).toBe(false);
+  });
+
   it("rejects switchTab with a non-integer or negative id", () => {
     expect(validateSteps([{ verb: "switchTab", tabId: 1.5 }]).ok).toBe(false);
     expect(validateSteps([{ verb: "switchTab", tabId: -1 }]).ok).toBe(false);
@@ -126,7 +132,7 @@ describe("validateSteps - scroll", () => {
   it("lists scroll in the unknown-verb error", () => {
     const r = validateSteps([{ verb: "bogus" }]) as { ok: false; error: string };
     expect(r.error).toBe(
-      'there is no browser action called "bogus" - use one of: click, type, insert, select, press, snapshot, screenshot, read, navigate, clickAt, tabs, newTab, switchTab, wait, scroll',
+      'there is no browser action called "bogus" - use one of: click, type, insert, select, press, snapshot, screenshot, read, navigate, clickAt, tabs, newTab, switchTab, closeTab, wait, scroll',
     );
   });
 });

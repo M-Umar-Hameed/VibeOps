@@ -211,11 +211,15 @@ export function buildChatTools(actor: Actor, calls: ToolCall[], projectId?: stri
     ),
     tool(
       "browser_tabs",
-      "List the open browser tabs (id, url, title, active), optionally switching to one first by tabId (read-only; page actions then apply to the active tab). To open a URL in a NEW tab use browser_act with a newTab step.",
-      { instanceId: z.string().optional(), switchTo: z.number().int().nonnegative().optional() },
-      async ({ instanceId, switchTo }) => browserStep(
+      "List the open browser tabs (id, url, title, active), optionally switching to one first by tabId (page actions then apply to the active tab). close closes that tab of the VibeOps window (not the last one) and then lists the tabs. To open a URL in a NEW tab use browser_act with a newTab step.",
+      { instanceId: z.string().optional(), switchTo: z.number().int().nonnegative().optional(), close: z.number().int().nonnegative().optional() },
+      async ({ instanceId, switchTo, close }) => browserStep(
         instanceId,
-        switchTo === undefined ? [{ verb: "tabs" }] : [{ verb: "switchTab", tabId: switchTo }, { verb: "tabs" }],
+        [
+          ...(close === undefined ? [] : [{ verb: "closeTab" as const, tabId: close }]),
+          ...(switchTo === undefined ? [] : [{ verb: "switchTab" as const, tabId: switchTo }]),
+          { verb: "tabs" as const },
+        ],
         "browser_tabs", rec,
       ),
     ),

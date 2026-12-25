@@ -367,10 +367,28 @@ async function runTabStep(step, grant, targetOrigin, windowId) {
     if (grant !== "act") return { ok: false, error: `no act grant for ${dest ?? step.url}`, code: "no_grant" };
     if (dest !== targetOrigin) return { ok: false, error: `origin mismatch: newTab ${dest} != granted ${targetOrigin}`, code: "origin_mismatch" };
     const tab = await chrome.tabs.create({ windowId, url: step.url, active: true });
-    const loaded = await waitForTabLoad(tab.id);
-    if (!loaded) return { ok: false, error: "new tab did not finish loading", code: "navigation_timeout" };
     await chrome.storage.session.set({ agentTabId: tab.id });
+    const loaded = await waitForTabLoad(tab.id);
+    if (!loaded) return { ok: false, error: "the new tab is still loading - it is open and selected, wait for a text on it or take a snapshot", code: "navigation_timeout" };
     return { ok: true, value: String(tab.id) };
+  }
+  if (step.verb === "closeTab") {
+    let tab;
+    try {
+      tab = await chrome.tabs.get(step.tabId);
+    } catch (err) {
+      return { ok: false, error: `no tab ${step.tabId}: ${String(err)}` };
+    }
+    if (tab.windowId !== windowId) return { ok: false, error: "that tab is not in the VibeOps window" };
+    if ((await chrome.tabs.query({ windowId })).length <= 1) return { ok: false, error: "the last tab of the VibeOps window stays open" };
+    await chrome.tabs.remove(step.tabId);
+    const { agentTabId } = await chrome.storage.session.get("agentTabId");
+    if (agentTabId === step.tabId) {
+      const remaining = await chrome.tabs.query({ windowId });
+      const next = remaining.find((t) => t.active) ?? remaining[0];
+      if (next) await chrome.storage.session.set({ agentTabId: next.id });
+    }
+    return { ok: true };
   }
   return { ok: false, error: `unknown tab verb: ${step.verb}`, code: "unsupported_verb" };
 }

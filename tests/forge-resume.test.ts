@@ -93,7 +93,7 @@ function setScript(script: string, write?: boolean): void {
   else delete process.env.FAKE_WRITE;
 }
 
-async function waitForStage(runId: string, stage: string, timeoutMs = 5000): Promise<void> {
+async function waitForStage(runId: string, stage: string, timeoutMs = 20_000): Promise<void> {
   const start = Date.now();
   while (Date.now() - start < timeoutMs) {
     if (getRunOutput(runId, 0)?.stage === stage) return;
@@ -105,7 +105,7 @@ async function waitForStage(runId: string, stage: string, timeoutMs = 5000): Pro
 // waitForStage flips when the work agent is spawned, which on a loaded runner is
 // BEFORE the fixture writes its partial file. Poll the file so the stop always
 // lands on a dirty tree (the WIP commit git reset HEAD~1 later depends on).
-async function waitForFile(path: string, timeoutMs = 5000): Promise<void> {
+async function waitForFile(path: string, timeoutMs = 20_000): Promise<void> {
   const start = Date.now();
   while (Date.now() - start < timeoutMs) {
     if (existsSync(path)) return;
@@ -119,7 +119,7 @@ async function waitForFile(path: string, timeoutMs = 5000): Promise<void> {
 // Same race, one step earlier: the INSERT itself is fire-and-forget, so a fixed
 // sleep before markInterruptedRuns is a coin flip on a loaded runner — it read an
 // empty table on Linux CI and returned somebody else's row.
-async function waitForPersistedRow(runId: string, timeoutMs = 5000) {
+async function waitForPersistedRow(runId: string, timeoutMs = 20_000) {
   const start = Date.now();
   for (;;) {
     const [row] = await db.select().from(forgeRuns).where(eq(forgeRuns.id, runId));
@@ -129,7 +129,7 @@ async function waitForPersistedRow(runId: string, timeoutMs = 5000) {
   }
 }
 
-async function waitForPersistedStatus(runId: string, timeoutMs = 5000) {
+async function waitForPersistedStatus(runId: string, timeoutMs = 20_000) {
   const start = Date.now();
   for (;;) {
     const [row] = await db.select().from(forgeRuns).where(eq(forgeRuns.id, runId));

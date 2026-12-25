@@ -38,7 +38,7 @@ async function seedTicket(title: string) {
   return { actorId: actor.id, ticket };
 }
 
-async function waitForPersistedRun(runId: string, timeoutMs = 5000) {
+async function waitForPersistedRun(runId: string, timeoutMs = 20_000) {
   const start = Date.now();
   for (;;) {
     const [row] = await db.select().from(forgeRuns).where(eq(forgeRuns.id, runId));

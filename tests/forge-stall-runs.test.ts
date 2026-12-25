@@ -72,7 +72,7 @@ function setScript(script: string, write?: boolean) {
   process.env.FAKE_SCRIPT = script; process.env.FAKE_COUNTER_FILE = counterFile;
   if (write) process.env.FAKE_WRITE = "1"; else delete process.env.FAKE_WRITE;
 }
-async function waitForStage(runId: string, stage: string, timeoutMs = 5000) {
+async function waitForStage(runId: string, stage: string, timeoutMs = 20_000) {
   const start = Date.now();
   while (Date.now() - start < timeoutMs) {
     if (getRunOutput(runId, 0)?.stage === stage) return;
@@ -80,7 +80,7 @@ async function waitForStage(runId: string, stage: string, timeoutMs = 5000) {
   }
   throw new Error(`timed out waiting for stage "${stage}"`);
 }
-async function waitForPid(runId: string, timeoutMs = 5000, stage = "work") {
+async function waitForPid(runId: string, timeoutMs = 20_000, stage = "work") {
   const start = Date.now();
   for (;;) {
     const [row] = await db.select().from(forgeRuns).where(eq(forgeRuns.id, runId));
@@ -89,7 +89,7 @@ async function waitForPid(runId: string, timeoutMs = 5000, stage = "work") {
     await new Promise((r) => setTimeout(r, 20));
   }
 }
-async function waitForFile(path: string, timeoutMs = 5000) {
+async function waitForFile(path: string, timeoutMs = 20_000) {
   const start = Date.now();
   while (Date.now() - start < timeoutMs) {
     if (existsSync(path)) return;

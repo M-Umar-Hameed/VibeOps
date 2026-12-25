@@ -31,7 +31,7 @@ function sleeper(): number {
 
 function kill(pid: number) { try { process.kill(pid); } catch { /* already gone */ } }
 
-async function poll(fn: () => boolean, timeoutMs = 5000) {
+async function poll(fn: () => boolean, timeoutMs = 20_000) {
   const start = Date.now();
   while (!fn()) {
     if (Date.now() - start > timeoutMs) throw new Error("poll timed out");

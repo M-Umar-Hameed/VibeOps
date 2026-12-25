@@ -65,7 +65,7 @@ afterAll(() => {
   else process.env.VIBEOPS_RELAY_CONFIG = prevRelayEnv;
 });
 
-async function waitForStatus(id: string, statuses: string[], timeoutMs = 5_000) {
+async function waitForStatus(id: string, statuses: string[], timeoutMs = 20_000) {
   const start = Date.now();
   while (Date.now() - start < timeoutMs) {
     const c = getCouncil(id);

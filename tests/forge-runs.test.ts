@@ -3208,6 +3208,21 @@ describe("missing planned files retry", () => {
     expect(modes()).toContain("review-pass");
   });
 
+  it("the reviewer and the ticket also get the report of the second pass", async () => {
+    const { actorId, ticket } = await seedTicket("Report of the second pass");
+    process.env.FAKE_PROMPT_MODE = "review-pass";
+    try {
+      setScript("plan-files,work,work,review-pass", true);
+      const { runId } = await startPipeline(actorId, relayConfig(), { ticketId: ticket.id, planAgent: "fake", workAgent: "fake", reviewAgent: "fake" });
+      await awaitRun(runId);
+      const both = /REPORT: changed x[\s\S]*the worker ran once more \(missing-files\) and reports:\][\s\S]*REPORT: changed x/;
+      expect(readFileSync(promptOut, "utf-8")).toMatch(both);
+      expect((await listComments(ticket.id)).find((c) => c.kind === "report")?.body).toMatch(both);
+    } finally {
+      delete process.env.FAKE_PROMPT_MODE;
+    }
+  });
+
   it("no retry when every planned file changed", async () => {
     const { actorId, ticket } = await seedTicket("All planned files changed");
     setScript("plan-files-ok,work,review-pass", true);
@@ -3351,6 +3366,8 @@ describe("protected paths named in the plan", () => {
       expect(persisted.status).toBe("passed");
       expect(modes()).toEqual(["work", "echo-prompt", "review-pass"]);
       expect(getRunOutput(runId, 0)?.chunk ?? "").toContain("does not prove the change");
+      const reports = (await listComments(ticket.id)).filter((c) => c.kind === "report").map((c) => c.body.includes("the worker ran once more (acceptance)"));
+      expect(reports).toEqual([false, true]);
     } finally {
       spy.mockRestore();
     }

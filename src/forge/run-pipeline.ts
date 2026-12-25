@@ -585,6 +585,8 @@ export async function pipeline(
 
   // One local work retry before review (pre-review check failure, missing planned files).
   // Never fails the run: an agent error is logged and the pipeline continues to review.
+  // What such a retry reports; without it the reviewer sees changes that the report does not name.
+  let laterReports = "";
   const retryWork = async (label: string, prompt: string, commitTitle: string): Promise<void> => {
     const retryPrompt = prompt + NARRATION + "\n\nDo NOT run git commit; the supervisor commits for you.";
     try {
@@ -592,7 +594,10 @@ export async function pipeline(
         runAgent({ ...agents.work, write: true, projectId: ticket.projectId, liftedRules, ...evidenceDirs }, retryPrompt, sandbox, onData,
           (child) => recordSpawn(run, child), (abort) => { run.abort = abort; },
           modelOf(run.agents.work), run.logPath).then((r) => noteAccount(run, "work", r)));
-      if (retryRes.ok) await forgeCommit(ticket.id, commitTitle);
+      if (retryRes.ok) {
+        laterReports += `\n\n[forge: the worker ran once more (${label}) and reports:]\n${retryRes.output}`;
+        await forgeCommit(ticket.id, commitTitle);
+      }
     } catch (e) { append(run, `\nforge: ${label} retry skipped: ${(e as Error).message}\n`); }
   };
 
@@ -836,7 +841,7 @@ export async function pipeline(
       }
     }
   }
-  await addComment(actorId, ticket.id, redactSecrets(workReport), "report");
+  await addComment(actorId, ticket.id, redactSecrets(workReport + laterReports), "report");
 
   // A crashed worker skips the test run; a "none" line still reaches the reviewer.
   const gate: { ended: boolean; text?: string } = crashed && parseAcceptanceTest(plan).kind === "test" ? { ended: false, text: "ACCEPTANCE-TEST: not run (the worker crashed)" } : await acceptanceGate(run, actorId, ticket, plan, workdir, sandbox, () => settleIfInterrupted("WIP"), async (findings) => {
@@ -848,6 +853,7 @@ export async function pipeline(
       checks: workCheckCmds,
       rework: { findings },
     }), `${ticket.title} (acceptance test)`);
+    await addComment(actorId, ticket.id, redactSecrets(workReport + laterReports), "report");
   });
   if (gate.ended) return;
 
@@ -860,7 +866,7 @@ export async function pipeline(
   const amendments = !planRegenerated && adminPart.kept.length ? redactSecrets(adminText) : undefined;
   const report = crashed
     ? `WORKER CRASHED before finishing (${crashed}). The diff may be incomplete: check every plan step and acceptance criterion against the diff, not against the report; FAIL if any step is missing.\n\n${workReport}`
-    : workReport;
+    : workReport + laterReports;
   await reviewStage(run, actorId, agents.review, workdir, sandbox, ticket, plan, report, styleSetting, config, amendments, selectSkills(plan, agents.review.skillAllowlist).bodies, operatorEvidence, gate.text, fastPath);
   await captureOnPass(run, actorId, ticket, workReport, onClaudeLogin(agents.work));
 }

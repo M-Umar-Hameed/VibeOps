@@ -17,6 +17,12 @@ type SnapshotLike = {
 // Longest name or value of one element: a clickable card can hold a whole article.
 const CUT = 200;
 
+// The middle of the part that the window shows, of the whole when it shows none.
+function middle(from: number, size: number, start = from, length = size): number {
+  const a = Math.max(from, start), b = Math.min(from + size, start + length);
+  return Math.round(b > a ? (a + b) / 2 : from + size / 2);
+}
+
 export function snapshotText(snapshot: unknown, max = 12_000): string {
   if (!snapshot || typeof snapshot !== "object") return "";
   const s = snapshot as SnapshotLike;
@@ -40,7 +46,7 @@ export function snapshotText(snapshot: unknown, max = 12_000): string {
     if (Array.isArray(node.state) && node.state.length > 0) {
       parts.push(`[${node.state.join(", ")}]`);
     }
-    if (node.rect) parts.push(`@${Math.round(node.rect.x + node.rect.w / 2)},${Math.round(node.rect.y + node.rect.h / 2)}`);
+    if (node.rect) parts.push(`@${middle(node.rect.x, node.rect.w, v?.scrollX, v?.viewportW)},${middle(node.rect.y, node.rect.h, v?.scrollY, v?.viewportH)}`);
     // Text of the page: on one line, or it could look like further elements.
     const anchor = typeof node.anchor === "string" ? node.anchor.replace(/\s+/g, " ").slice(0, CUT) : "";
     const nodeLines = anchor !== lastAnchor ? [`in ${anchor || "no section"}:`, parts.join(" ")] : [parts.join(" ")];

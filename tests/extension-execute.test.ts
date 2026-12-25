@@ -1,6 +1,6 @@
 import { describe, it, expect, vi } from "vitest";
 import { JSDOM } from "jsdom";
-import { executeSteps, WAIT_TUNING } from "../extension/execute.js";
+import { executeSteps, WAIT_TUNING, PASTE_TUNING } from "../extension/execute.js";
 import { buildSnapshot } from "../extension/snapshot.js";
 
 describe("stable refs", () => {
@@ -804,6 +804,14 @@ describe("what a step really reaches", () => {
     expect(out.results[0]).toEqual({ ok: true, on: 'button "Follow\\nref9 button"' });
   });
 
+  it("a click goes to the part of a very wide field that the window shows", async () => {
+    const doc = domAt('<input type="text">', "https://a.test/") as any;
+    doc.querySelector("input").getBoundingClientRect = () => ({ left: 100, top: 20, width: 77_000, height: 20 });
+    doc.elementFromPoint = (x: number) => x < doc.defaultView.innerWidth ? doc.querySelector("input") : null;
+    const out = await act(doc, [{ verb: "click", ref: "ref1" }], { trusted: true });
+    expect(out.results[0]).toMatchObject({ ok: true, cdp: { verb: "click", x: (100 + doc.defaultView.innerWidth) / 2, y: 30 } });
+  });
+
   it("a click on the hidden field of a code editor may land on the lines that cover it", async () => {
     const doc = domAt('<div class="monaco-editor"><textarea></textarea><div id="line"></div></div><div id="over"></div>', "https://a.test/") as any;
     doc.querySelector("textarea").getBoundingClientRect = () => ({ left: 10, top: 20, width: 2, height: 20, right: 12, bottom: 40 });
@@ -834,11 +842,12 @@ describe("type into code editors", () => {
     }
     return doc;
   }
+  const show = (doc: any, e: any) => doc.querySelector(".monaco-editor")?.append(e.clipboardData.getData("text/plain"));
   function listen(doc: any, prevent: boolean) {
     const seen: string[] = [];
     doc.querySelector("textarea").addEventListener("paste", (e: any) => {
       seen.push(e.clipboardData.getData("text/plain"));
-      if (prevent) e.preventDefault();
+      if (prevent) { e.preventDefault(); show(doc, e); }
     });
     return seen;
   }
@@ -861,9 +870,40 @@ describe("type into code editors", () => {
       const order: string[] = [];
       const ta = doc.querySelector("textarea");
       ta.addEventListener("keydown", (e: any) => order.push(`${e.ctrlKey || e.metaKey ? "Control+" : ""}${e.key} ${e.keyCode}`));
-      ta.addEventListener("paste", (e: any) => { order.push("paste"); e.preventDefault(); });
+      ta.addEventListener("paste", (e: any) => { order.push("paste"); e.preventDefault(); show(doc, e); });
       await run(doc, trusted);
       expect(order).toEqual(["Control+a 65", "paste"]);
+    }
+  });
+
+  it("a paste that waits for the editor's helpers is ended by its button, and the step waits for the text", async () => {
+    for (const trusted of [true, false]) {
+      const doc = editorDoc(MONACO);
+      const editor = doc.querySelector(".monaco-editor");
+      doc.querySelector("textarea").addEventListener("paste", (e: any) => {
+        e.preventDefault();
+        const text = e.clipboardData.getData("text/plain");
+        setTimeout(() => {
+          const b = doc.createElement("div");
+          b.className = "inline-progress-widget";
+          b.addEventListener("click", () => { b.remove(); editor.append(text); });
+          editor.append(b);
+        }, 120);
+      });
+      expect((await run(doc, trusted)).results[0]).toEqual({ ok: true });
+      expect(editor.textContent).toBe(TEXT);
+    }
+  });
+
+  it("a paste that never arrives is an error, not ok", async () => {
+    const saved = { ...PASTE_TUNING };
+    PASTE_TUNING.timeoutMs = 200;
+    try {
+      const doc = editorDoc(MONACO);
+      doc.querySelector("textarea").addEventListener("paste", (e: any) => e.preventDefault());
+      expect((await run(doc, true)).results[0]).toMatchObject({ ok: false, code: "paste_pending" });
+    } finally {
+      Object.assign(PASTE_TUNING, saved);
     }
   });
 
@@ -886,7 +926,7 @@ describe("type into code editors", () => {
     const root = doc.querySelector("x-input").attachShadow({ mode: "open" });
     root.innerHTML = "<textarea></textarea>";
     const seen: string[] = [];
-    root.querySelector("textarea").addEventListener("paste", (e: any) => { e.preventDefault(); seen.push(e.clipboardData.getData("text/plain")); });
+    root.querySelector("textarea").addEventListener("paste", (e: any) => { e.preventDefault(); show(doc, e); seen.push(e.clipboardData.getData("text/plain")); });
     expect((await run(doc, true)).results[0]).toEqual({ ok: true });
     expect(seen).toEqual([TEXT]);
     // insert goes to the field with the focus, not to the shadow host

@@ -99,6 +99,8 @@ function live(inst: Instance | undefined, now: number): Instance | undefined {
 export function register(input: { browserChannel: string; profileId: string; profileLabel: string; version?: string }): string {
   const instanceId = randomUUID();
   const now = Date.now();
+  // The same browser after a reload of the extension: its old entry would stand beside the new one for 90 seconds.
+  for (const [id, { meta }] of instances) if (meta.profileId === input.profileId && meta.browserChannel === input.browserChannel) instances.delete(id);
   instances.set(instanceId, {
     meta: {
       instanceId,

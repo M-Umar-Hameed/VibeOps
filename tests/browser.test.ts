@@ -64,7 +64,7 @@ test("an extension without a version gets no key combination, one with a version
   });
   expect((await (await press(old, "Control+Enter")).json()).results[0].error).toContain("older than VibeOps");
   const reg = await app.request("/browser/instances/register", {
-    method: "POST", headers: h, body: JSON.stringify({ browserChannel: "stable", profileId: "p1", profileLabel: "Work", version: "0.1.14" }),
+    method: "POST", headers: h, body: JSON.stringify({ browserChannel: "stable", profileId: "p2", profileLabel: "Work", version: "0.1.14" }),
   });
   for (const [id, key] of [[old, "Enter"], [(await reg.json()).instanceId, "Control+Enter"]]) {
     const answer = press(id, key);
@@ -79,6 +79,18 @@ test("closeTab needs an act grant", async () => {
     method: "POST", headers: h, body: JSON.stringify({ instanceId: await registerInstance(h), tenant: "t", targetOrigin: "https://nogrant.test", steps: [{ verb: "closeTab", tabId: 3 }] }),
   });
   expect(res.status).toBe(403);
+});
+
+test("the same browser after a reload of the extension replaces its old entry", async () => {
+  const h = await memberHeaders();
+  const reg = async (profileId: string) => (await (await app.request("/browser/instances/register", {
+    method: "POST", headers: h, body: JSON.stringify({ browserChannel: "chrome", profileId, profileLabel: "Default" }),
+  })).json()).instanceId as string;
+  const [a, other, b] = [await reg("reload-a"), await reg("reload-b"), await reg("reload-a")];
+  const ids = (await (await app.request("/browser/instances", { headers: h })).json()).map((i: any) => i.instanceId);
+  expect(ids).toContain(other);
+  expect(ids).toContain(b);
+  expect(ids).not.toContain(a);
 });
 
 test("instance expires after its TTL", async () => {

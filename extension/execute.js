@@ -2,7 +2,7 @@
 // Pure functions operating on a passed document node; no chrome globals.
 
 import { collectInteractive, buildSnapshot, refOf, roleOf, getAccessibleName, getValue } from "./snapshot.js";
-import { keyCodeName, keyCodeNumber, parseKeyCombo, usesCdp, centrePoint, frameOffset } from "./cdp.js";
+import { keyCodeName, keyCodeNumber, parseKeyCombo, usesCdp, centrePoint, visiblePart, frameOffset } from "./cdp.js";
 
 const MUTATING_VERBS = new Set(["click", "type", "insert", "select", "press", "clickAt"]);
 
@@ -27,6 +27,9 @@ function focusedTarget(doc) {
 export const NAV_TUNING = { loadTimeoutMs: 15000 };
 
 export const WAIT_TUNING = { timeoutMs: 10000 };
+
+// settledMs: VS Code's editor shows its progress button half a second after the paste.
+export const PASTE_TUNING = { pollMs: 50, settledMs: 700, timeoutMs: 5000 };
 
 // A ref whose element left the document is stale, same as an unknown ref.
 function liveRef(refMap, ref) {
@@ -99,7 +102,7 @@ export async function executeSteps(doc, steps, grant, targetOrigin, opts = {}) {
       } else if (origin !== targetOrigin) {
         result = { ok: false, error: `origin mismatch: page ${origin} != granted ${targetOrigin}`, code: "origin_mismatch" };
       } else {
-        result = (opts.trusted && usesCdp(step) ? prepareTrusted(doc, refMap, step) : null) ?? runMutation(doc, refMap, step);
+        result = (opts.trusted && usesCdp(step) ? await prepareTrusted(doc, refMap, step) : null) ?? await runMutation(doc, refMap, step);
       }
     } else if (step.verb === "snapshot") {
       result = { ok: true };
@@ -187,14 +190,16 @@ function clickAtPoint(doc, view, step) {
 
 const CODE_EDITOR_SELECTOR = ".monaco-editor, .cm-editor, .CodeMirror, .ace_editor";
 
-function isInCodeEditor(el) {
+function editorOf(el) {
   for (let cur = el; cur; ) {
-    if (typeof cur.closest === "function" && cur.closest(CODE_EDITOR_SELECTOR)) return true;
+    const editor = typeof cur.closest === "function" ? cur.closest(CODE_EDITOR_SELECTOR) : null;
+    if (editor) return editor;
     const root = typeof cur.getRootNode === "function" ? cur.getRootNode() : null;
     cur = root && root.host && root.host !== cur ? root.host : null;
   }
-  return false;
+  return null;
 }
+const isInCodeEditor = (el) => editorOf(el) !== null;
 
 function selectAllElement(el) {
   if (isInCodeEditor(el)) {
@@ -212,17 +217,36 @@ function selectAllElement(el) {
 }
 
 // Code editors auto-indent after a typed line break; a paste event carries the text unchanged.
-// True when a handler took the paste (preventDefault).
-function tryPasteInCodeEditor(el, view, text) {
-  if (!/[\r\n]/.test(text) || !isInCodeEditor(el)) return false;
-  if (!view || typeof view.ClipboardEvent !== "function" || typeof view.DataTransfer !== "function") return false;
+// The result of the step when a handler took the paste (preventDefault), otherwise null.
+async function pasteInCodeEditor(el, view, text) {
+  if (!/[\r\n]/.test(text) || !isInCodeEditor(el)) return null;
+  if (!view || typeof view.ClipboardEvent !== "function" || typeof view.DataTransfer !== "function") return null;
+  const editor = editorOf(el);
+  const before = shownText(editor);
   const clipboardData = new view.DataTransfer();
   clipboardData.setData("text/plain", text);
   const event = new view.ClipboardEvent("paste", { clipboardData, bubbles: true, cancelable: true, composed: true });
-  return !el.dispatchEvent(event);
+  if (el.dispatchEvent(event)) return null;
+  // Taken is not arrived: Google Colab first asks helpers that wait for a runtime. The editor then
+  // shows a button that pastes at once.
+  const last = plain(text.trimEnd().split(/[\r\n]+/).at(-1));
+  for (let waited = 0; ; waited += PASTE_TUNING.pollMs) {
+    const button = editor.querySelector(".inline-progress-widget");
+    if (button) button.click();
+    else {
+      const now = shownText(editor);
+      if (now.includes(last) && (now !== before || waited >= PASTE_TUNING.settledMs)) return { ok: true };
+    }
+    if (waited >= PASTE_TUNING.timeoutMs) return { ok: false, error: "the editor took the text but does not show it - take a fresh snapshot and look", code: "paste_pending" };
+    await new Promise((resolve) => view.setTimeout(resolve, PASTE_TUNING.pollMs));
+  }
 }
 
-function prepareTrusted(doc, refMap, step) {
+// Without white space: editors draw dots and arrows for it in a selection.
+const plain = (text) => text.replace(/[\s\u00b7\u2192\u200b\u200c]/g, "");
+const shownText = (editor) => plain(editor.textContent ?? "");
+
+async function prepareTrusted(doc, refMap, step) {
   const view = doc.defaultView;
   if (step.verb === "press") {
     return { ok: true, cdp: { verb: "press", key: step.key } };
@@ -230,8 +254,7 @@ function prepareTrusted(doc, refMap, step) {
   if (step.verb === "insert") {
     const t = focusedTarget(doc);
     if (!t.el) return t;
-    if (tryPasteInCodeEditor(t.el, t.el.ownerDocument.defaultView, step.text)) return { ok: true };
-    return { ok: true, cdp: { verb: "insert", text: step.text } };
+    return await pasteInCodeEditor(t.el, t.el.ownerDocument.defaultView, step.text) ?? { ok: true, cdp: { verb: "insert", text: step.text } };
   }
   if (step.verb === "clickAt") {
     const p = clickAtPoint(doc, view, step);
@@ -251,17 +274,18 @@ function prepareTrusted(doc, refMap, step) {
         // ponytail: zero-size/hidden targets keep the synthetic path
         return null;
       }
-      const local = centrePoint(r);
+      const seen = visiblePart(r, eview);
+      const local = centrePoint(seen);
       // Hit-test in the element's own root: a document-level hit retargets to the shadow host.
       const root = el.getRootNode();
       const hitRoot = typeof root.elementFromPoint === "function" ? root : edoc;
       const hit = hitRoot.elementFromPoint(local.x, local.y);
       // The field of a code editor lies behind the lines that it draws.
-      const editor = el.closest(CODE_EDITOR_SELECTOR);
+      const editor = editorOf(el);
       if (!hit || (hit !== el && !el.contains(hit) && !editor?.contains(hit))) {
         const r2 = el.getBoundingClientRect();
         if (r2.left !== r.left || r2.top !== r.top) {
-          return { ...runMutation(doc, refMap, step), fallback: "scroll_unsettled" };
+          return { ...await runMutation(doc, refMap, step), fallback: "scroll_unsettled" };
         }
         return { ok: false, error: `element ${step.ref} is covered at (${Math.round(local.x)},${Math.round(local.y)})${hit ? ` by <${hit.tagName.toLowerCase()}>` : ""} - scroll, close the overlay, or take a fresh snapshot`, code: "not_hittable" };
       }
@@ -278,19 +302,18 @@ function prepareTrusted(doc, refMap, step) {
         if (top !== fe) return { ok: false, error: `element ${step.ref} is covered at (${Math.round(px)},${Math.round(py)})${top ? ` by <${top.tagName.toLowerCase()}>` : ""} - scroll, close the overlay, or take a fresh snapshot`, code: "not_hittable" };
         w = pdoc.defaultView;
       }
-      return { ok: true, on: clickTarget(el, doc), cdp: { verb: "click", ...centrePoint(r, frameOffset(eview)) } };
+      return { ok: true, on: clickTarget(el, doc), cdp: { verb: "click", ...centrePoint(seen, frameOffset(eview)) } };
     }
     if (step.verb === "type") {
       el.focus();
       selectAllElement(el);
-      if (tryPasteInCodeEditor(el, eview, step.text)) return { ok: true };
-      return { ok: true, cdp: { verb: "type", text: step.text } };
+      return await pasteInCodeEditor(el, eview, step.text) ?? { ok: true, cdp: { verb: "type", text: step.text } };
     }
   }
   return null;
 }
 
-function runMutation(doc, refMap, step) {
+async function runMutation(doc, refMap, step) {
   let view = doc.defaultView;
   if (step.verb === "press") {
     const el = doc.activeElement || doc.body;
@@ -339,7 +362,8 @@ function runMutation(doc, refMap, step) {
     if (!t.el) return t;
     const el = t.el;
     const edoc = el.ownerDocument || doc;
-    if (tryPasteInCodeEditor(el, edoc.defaultView, step.text)) return { ok: true };
+    const pasted = await pasteInCodeEditor(el, edoc.defaultView, step.text);
+    if (pasted) return pasted;
     let inserted = false;
     try { inserted = !!(edoc.execCommand && edoc.execCommand("insertText", false, step.text)); } catch { inserted = false; }
     if (!inserted && typeof el.value !== "string") return { ok: false, error: "the focused element takes no text - click into the editor or field first", code: "no_focus" };
@@ -374,7 +398,8 @@ function runMutation(doc, refMap, step) {
     el.focus();
     if (/[\r\n]/.test(step.text) && isInCodeEditor(el)) {
       selectAllElement(el);
-      if (tryPasteInCodeEditor(el, view, step.text)) return { ok: true };
+      const pasted = await pasteInCodeEditor(el, view, step.text);
+      if (pasted) return pasted;
     }
     if (el.isContentEditable || el.getAttribute("contenteditable") !== null) {
       // Rich editors have no .value: insert text the way a keyboard

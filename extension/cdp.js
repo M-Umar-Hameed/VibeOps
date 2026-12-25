@@ -102,6 +102,14 @@ export function keySequence(keySpec) {
   return seq;
 }
 
+// The part of an element that the window shows: the field of a code editor can be 77,000 pixels wide.
+export function visiblePart(rect, view) {
+  const left = Math.max(rect.left, 0), top = Math.max(rect.top, 0);
+  const width = Math.min(rect.left + rect.width, view.innerWidth) - left;
+  const height = Math.min(rect.top + rect.height, view.innerHeight) - top;
+  return width > 0 && height > 0 ? { left, top, width, height } : rect;
+}
+
 export function centrePoint(rect, offset) {
   return {
     x: (offset?.x ?? 0) + rect.left + rect.width / 2,

@@ -74,6 +74,18 @@ describe("snapshotText", () => {
     expect(out).toBe('page https://example.com view 1280x720 scroll 0,300 scale 1.25\nref1 button "Go" @61,330\nref2 link "Hidden"');
   });
 
+  it("gives the middle of the part that the window shows", () => {
+    const out = snapshotText({
+      origin: "https://example.com",
+      viewport: { dpr: 1, scrollX: 0, scrollY: 1000, viewportW: 900, viewportH: 600 },
+      nodes: [
+        { ref: "ref1", role: "textbox", name: "Editor content", rect: { x: 100, y: 1100, w: 77_000, h: 20 } },
+        { ref: "ref2", role: "button", name: "Above", rect: { x: 100, y: 10, w: 20, h: 20 } },
+      ],
+    });
+    expect(out.split("\n").slice(1)).toEqual(['ref1 textbox "Editor content" @500,1110', 'ref2 button "Above" @110,20']);
+  });
+
   it("emits an anchor line once for a group of nodes, and one for elements outside of all sections", () => {
     const out = snapshotText({
       origin: "https://example.com",

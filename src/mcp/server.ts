@@ -353,7 +353,7 @@ refs: ${refs}` }] };
         return { content: [{ type: "text", text: `browser refused: ${humanizeBrowserError(failed.error, failed.code)}` }] };
       }
       recordBrowserCall(sessionId, { name: "browser_act", summary: "ok" });
-      return { content: [{ type: "text", text: fenceUntrusted("web", formatActSnapshot(result)) }] };
+      return { content: [{ type: "text", text: fenceUntrusted("web", formatActSnapshot(result, v.steps)) }] };
     });
 
   return server;

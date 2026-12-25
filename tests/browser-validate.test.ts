@@ -95,6 +95,10 @@ describe("validateSteps - tab verbs", () => {
     for (const key of ["Ctrl+a", "Cmd+Enter", "control+a", "Control+", "Control++", ""]) expect(validateSteps([{ verb: "press", key }]).ok, key).toBe(false);
   });
 
+  it("says where the action of a step stands when it is missing", () => {
+    expect(validateSteps([{ action: "newTab", url: "https://a.test" }])).toEqual({ ok: false, error: 'each step names its action under "verb", for example {"verb":"click","ref":"ref12"}' });
+  });
+
   it("refuses the keys of the clipboard", () => {
     for (const key of ["Control+v", "Control+C", "Meta+x", "Control+Shift+v", "Control+Insert", "Shift+Insert", "Shift+Delete", "Paste", "Copy"]) {
       expect(validateSteps([{ verb: "press", key }]), key).toMatchObject({ ok: false, error: expect.stringContaining("clipboard") });

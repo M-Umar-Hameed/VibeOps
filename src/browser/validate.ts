@@ -26,7 +26,7 @@ const SHAPES: Record<string, Record<string, "string" | "number">> = {
 
 // What an agent reads about the tools, over MCP and in the chat.
 export const SNAPSHOT_DESCRIPTION = "Snapshot the connected browser (read-only): one line per element with ref, role, \"name\", =\"value\", [state] and @x,y, its centre in page pixels. instanceId optional when one browser is connected.";
-export const ACT_DESCRIPTION = "Run mutating steps on a browser instance; requires an act grant for targetOrigin. Steps: click {ref}; type {ref, text} replaces the text of a field; insert {text} types at the cursor of the focused element, use it after a click in a code editor; select {ref, option}; press {key}, also combinations such as \"Control+Enter\"; clickAt {x, y} in page pixels; scroll {ref} or {dy}; wait {text}; navigate {url}; newTab {url} opens it in a new active tab, and later steps in the same batch run there; closeTab {tabId}. navigate and newTab need an act grant for the DESTINATION origin (http/https only), closeTab for the site of that tab.";
+export const ACT_DESCRIPTION = "Run mutating steps on a browser instance; requires an act grant for targetOrigin. Each step names its action under \"verb\", for example [{\"verb\":\"click\",\"ref\":\"ref12\"},{\"verb\":\"insert\",\"text\":\"x = 1\"}]. Actions: click {ref}; type {ref, text} replaces the text of a field; insert {text} types at the cursor of the focused element, use it after a click in a code editor; both keep line breaks and indentation; read {ref}; select {ref, option}; press {key}, also combinations such as \"Control+Enter\"; clickAt {x, y} in page pixels; scroll {ref} or {dy}; wait {text}; navigate {url}; newTab {url} opens it in a new active tab and gives its tabId, and later steps in the same batch run there; closeTab {tabId}. navigate and newTab need an act grant for the DESTINATION origin (http/https only), closeTab for the site of that tab.";
 
 const MODIFIERS = new Set(["Control", "Alt", "Shift", "Meta"]);
 
@@ -54,8 +54,9 @@ export function validateSteps(
       return { ok: false, error: "each step must be an object" };
     }
     const s = step as Record<string, unknown>;
-    if (typeof s.verb !== "string" || !(s.verb in SHAPES)) {
-      return { ok: false, error: `there is no browser action called "${String(s.verb)}" - use one of: click, type, insert, select, press, snapshot, screenshot, read, navigate, clickAt, tabs, newTab, switchTab, closeTab, wait, scroll` };
+    if (typeof s.verb !== "string") return { ok: false, error: 'each step names its action under "verb", for example {"verb":"click","ref":"ref12"}' };
+    if (!(s.verb in SHAPES)) {
+      return { ok: false, error: `there is no browser action called "${s.verb}" - use one of: click, type, insert, select, press, snapshot, screenshot, read, navigate, clickAt, tabs, newTab, switchTab, closeTab, wait, scroll` };
     }
     if (s.verb === "scroll") {
       const keys = Object.keys(s).filter((k) => k !== "verb");

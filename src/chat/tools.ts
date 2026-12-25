@@ -278,7 +278,7 @@ export function buildChatTools(actor: Actor, calls: ToolCall[], projectId?: stri
           return text(`browser refused: ${humanizeBrowserError(failed.error, failed.code)}`);
         }
         rec("browser_act", { instanceId, targetOrigin }, "ok");
-        return text(fenceUntrusted("web", formatActSnapshot(result)));
+        return text(fenceUntrusted("web", formatActSnapshot(result, v.steps)));
       },
     ),
   ];

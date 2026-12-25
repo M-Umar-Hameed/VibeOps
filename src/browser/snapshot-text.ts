@@ -17,6 +17,8 @@ type SnapshotLike = {
 // Longest name or value of one element: a clickable card can hold a whole article.
 const CUT = 200;
 
+const quoted = (text: string, max: number) => JSON.stringify(text.slice(0, max)) + (text.length > max ? ` (${max} of ${text.length} characters)` : "");
+
 // The middle of the part that the window shows, of the whole when it shows none.
 function middle(from: number, size: number, start = from, length = size): number {
   const a = Math.max(from, start), b = Math.min(from + size, start + length);
@@ -41,7 +43,7 @@ export function snapshotText(snapshot: unknown, max = 12_000): string {
     const node = nodes[i] ?? {};
     const parts = [node.ref ?? "", node.role ?? "", JSON.stringify((node.name ?? "").slice(0, CUT))];
     if (typeof node.value === "string" && node.value.length > 0) {
-      parts.push(`=${JSON.stringify(node.value.slice(0, CUT))}${node.value.length > CUT ? ` (${CUT} of ${node.value.length} characters)` : ""}`);
+      parts.push(`=${quoted(node.value, CUT)}`);
     }
     if (Array.isArray(node.state) && node.state.length > 0) {
       parts.push(`[${node.state.join(", ")}]`);
@@ -67,10 +69,15 @@ export function snapshotText(snapshot: unknown, max = 12_000): string {
   return out.join("\n");
 }
 
-export function formatActSnapshot(result: { results: Array<{ ok: boolean; on?: unknown }>; snapshot: unknown }): string {
-  const clicked = result.results
-    .filter((r) => r.ok && typeof r.on === "string" && r.on.length > 0)
-    .map((r) => `clicked ${r.on}`);
+// What the steps gave (what was clicked, the id of a new tab, a text that was read), then the page.
+export function formatActSnapshot(result: { results: Array<{ ok: boolean; on?: unknown; value?: unknown }>; snapshot: unknown }, steps: Array<{ verb: string; ref?: unknown }>): string {
+  const gave = result.results.flatMap((r, i) => {
+    if (!r.ok) return [];
+    if (typeof r.on === "string" && r.on.length > 0) return [`clicked ${r.on}`];
+    if (typeof r.value !== "string" || r.value.startsWith("data:image")) return [];
+    const { verb, ref } = steps[i];
+    return [`${verb === "newTab" ? "newTab tabId" : verb}${typeof ref === "string" ? ` ${ref}` : ""} ${quoted(r.value, 4000)}`];
+  });
   const snap = result.snapshot != null ? snapshotText(result.snapshot) : "";
-  return [...clicked, ...(snap ? [snap] : [])].join("\n");
+  return [...gave, ...(snap ? [snap] : [])].join("\n");
 }

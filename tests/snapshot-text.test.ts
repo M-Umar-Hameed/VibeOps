@@ -119,7 +119,7 @@ describe("formatActSnapshot", () => {
         origin: "https://example.com",
         nodes: [{ ref: "ref1", role: "button", name: "Done" }],
       },
-    });
+    }, [{ verb: "click", ref: "ref7" }, { verb: "press" }, { verb: "click", ref: "ref8" }]);
     expect(out).toBe([
       'clicked button "Run"',
       'clicked link "Docs"',
@@ -134,4 +134,12 @@ it("one element with a very long text does not hide the others", () => {
   const text = snapshotText({ origin: "https://a.test", nodes });
   expect(text.split("\n")).toHaveLength(3);
   expect(text).toContain('ref2 button "Buy"');
+});
+
+it("gives the id of a new tab and what a step has read, on one line each", () => {
+  const out = formatActSnapshot({
+    results: [{ ok: true, value: "42" }, { ok: true, value: "def f():\n    return 1" }, { ok: true, value: "data:image/png;base64,AAAA" }, { ok: false, value: "x" }],
+    snapshot: null,
+  }, [{ verb: "newTab" }, { verb: "read", ref: "ref9" }, { verb: "screenshot" }, { verb: "read", ref: "ref10" }]);
+  expect(out).toBe('newTab tabId "42"\nread ref9 "def f():\\n    return 1"');
 });

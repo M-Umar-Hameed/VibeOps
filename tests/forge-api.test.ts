@@ -91,6 +91,7 @@ afterEach(async () => {
   delete process.env.FAKE_WRITE_PATH;
   delete process.env.FAKE_WRITE_STRAY;
   delete process.env.FAKE_PROMPT_OUT;
+  delete process.env.FAKE_PROMPT_MODE;
   delete process.env.FAKE_CWD_OUT;
   // Deregister any worktree a stopped/undiscarded run left behind BEFORE removing the
   // base repo. On Windows, rmSync of the base while a worktree is still registered in
@@ -513,6 +514,8 @@ describe("forge API", () => {
       // echo-prompt only edits a file when FAKE_WRITE_PATH is set; without a commit the run fails.
       // The path must be in the plan's declared file set or the file-set gate blocks the run.
       process.env.FAKE_WRITE_PATH = "forge-made.txt";
+      const seen = join(sandboxRoot, "sendback-review-prompt.txt");
+      Object.assign(process.env, { FAKE_PROMPT_OUT: seen, FAKE_PROMPT_MODE: "review-pass" });
       const res = await sendBack(h, ticket.id, { findings: "- Critical: SENDBACK-XYZZY broken", planAgent: "fake", workAgent: "fake", reviewAgent: "fake" });
       expect(res.status).toBe(201);
       const { runId } = await res.json();
@@ -525,6 +528,7 @@ describe("forge API", () => {
       expect(out.chunk).not.toContain("=== FORGE plan");
       expect(out.chunk).toContain("SENDBACK-XYZZY");
       expect(out.chunk).toContain("supersedes any earlier PASS");
+      expect(readFileSync(seen, "utf-8")).toMatch(/Operator notes \(trusted[^]*They are its scope[^]*SENDBACK-XYZZY broken/);
 
       const reviews = (await listComments(ticket.id)).filter((c) => c.kind === "review");
       // The run's own review PASS lands after the FAIL, so locate the FAIL by its findings.

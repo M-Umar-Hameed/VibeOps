@@ -864,6 +864,7 @@ export function registerForgeRoutes(app: Hono<AppEnv>): void {
         ticketId, ...picks,
         resumeStage: "work",
         extraPrompt: `${REWORK_INSTRUCTION}\nThe newest review is a checkpoint FAIL that supersedes any earlier PASS.`,
+        operatorNotes: `This round was sent back with these points. They are its scope: the report need not repeat ticket points that are not named here.\n${findings}`,
       });
       return c.json({ runId, doctorWarnings }, 201);
     } catch (e) {

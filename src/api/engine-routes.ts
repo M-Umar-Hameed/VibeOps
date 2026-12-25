@@ -1,15 +1,17 @@
 import { execFile } from "node:child_process";
 import { statSync } from "node:fs";
+import { basename, isAbsolute } from "node:path";
 import type { Hono } from "hono";
 import type { Actor } from "../db/schema.js";
 import { activeRuns } from "../forge/run-state.js";
 import { stopRun } from "../forge/runs.js";
-import { enginePort, readEngineLane } from "../local-llm/engine-config.js";
+import { enginePort, hasBuiltInEngine, readEngineLane } from "../local-llm/engine-config.js";
 import { engine } from "../local-llm/engine.js";
 import { addLocalLane, DEFAULT_LOCAL_CONTEXT_TOKENS } from "../relay/local-lane.js";
 import { setSetting } from "../services/settings.js";
 import { requireAdmin } from "./auth.js";
 
+const PROGRAM_ERROR = "program must be the full path of an existing llama-server or llama-server.exe";
 const resumeTickets = new Map<string, Set<string>>();
 
 function readGpuMiB(): Promise<number | null> {
@@ -37,6 +39,15 @@ function isExistingGguf(path: unknown): path is string {
   }
 }
 
+function isExistingLlamaServer(path: string): boolean {
+  if (!isAbsolute(path) || !/^llama-server(\.exe)?$/i.test(basename(path))) return false;
+  try {
+    return statSync(path).isFile();
+  } catch {
+    return false;
+  }
+}
+
 export function registerEngineRoutes(app: Hono<{ Variables: { actor: Actor } }>): void {
   app.get("/local-engine", async (c) => {
     const s = engine.state();
@@ -49,6 +60,7 @@ export function registerEngineRoutes(app: Hono<{ Variables: { actor: Actor } }>)
       inFlight: s.inFlight,
       blocked: s.blocked,
       gpuMiB,
+      builtIn: hasBuiltInEngine(),
     });
   });
 
@@ -70,6 +82,16 @@ export function registerEngineRoutes(app: Hono<{ Variables: { actor: Actor } }>)
     ) {
       return c.json({ error: "idleMinutes must be an integer from 1 to 1440" }, 400);
     }
+    if (body.program !== undefined && typeof body.program !== "string") {
+      return c.json({ error: PROGRAM_ERROR }, 400);
+    }
+    const program = typeof body.program === "string" && body.program.trim() ? body.program.trim() : undefined;
+    if (program !== undefined && !isExistingLlamaServer(program)) {
+      return c.json({ error: PROGRAM_ERROR }, 400);
+    }
+    if (program === undefined && !hasBuiltInEngine()) {
+      return c.json({ error: "this installation has no built-in engine: enter the path of llama-server" }, 400);
+    }
     const port = await enginePort();
     const r = await addLocalLane({
       name,
@@ -82,7 +104,14 @@ export function registerEngineRoutes(app: Hono<{ Variables: { actor: Actor } }>)
     }
     const laneName = r.body.name as string;
     // ponytail: if setSetting throws, surface the 500 rather than adding rollback machinery
-    await setSetting("local-engine." + laneName, JSON.stringify({ modelPath: path, idleMinutes }));
+    await setSetting(
+      "local-engine." + laneName,
+      JSON.stringify(
+        program
+          ? { modelPath: path, idleMinutes, program, args: ["-c", String(DEFAULT_LOCAL_CONTEXT_TOKENS)] }
+          : { modelPath: path, idleMinutes },
+      ),
+    );
     return c.json({ name: laneName }, 201);
   });
 

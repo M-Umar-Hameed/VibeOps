@@ -67,6 +67,7 @@ let ggufFile: string;
 let txtFile: string;
 let prevHome: string | undefined;
 let prevRelayConfig: string | undefined;
+let prevEngineDir: string | undefined;
 
 function seedRelayConfig(extraAgents: Record<string, unknown> = {}): void {
   writeFileSync(
@@ -110,6 +111,7 @@ function makeRun(overrides: Partial<Run> = {}): Run {
 beforeEach(() => {
   prevHome = process.env.VIBEOPS_HOME;
   prevRelayConfig = process.env.VIBEOPS_RELAY_CONFIG;
+  prevEngineDir = process.env.VIBEOPS_ENGINE_DIR;
   tempRoot = mkdtempSync(join(tmpdir(), "vibeops-engine-routes-"));
   tempHome = join(tempRoot, "home");
   mkdirSync(tempHome, { recursive: true });
@@ -134,13 +136,82 @@ afterEach(async () => {
   await deleteSetting("local-engine.x").catch(() => {});
   if (prevHome === undefined) delete process.env.VIBEOPS_HOME;
   else process.env.VIBEOPS_HOME = prevHome;
+  if (prevEngineDir === undefined) delete process.env.VIBEOPS_ENGINE_DIR;
+  else process.env.VIBEOPS_ENGINE_DIR = prevEngineDir;
   if (prevRelayConfig === undefined) delete process.env.VIBEOPS_RELAY_CONFIG;
   else process.env.VIBEOPS_RELAY_CONFIG = prevRelayConfig;
   if (existsSync(tempRoot)) rmSync(tempRoot, { recursive: true, force: true });
 });
 
 describe("local engine routes", () => {
+  function engineDirWith(gate: boolean): string {
+    const dir = join(tempRoot, gate ? "engine" : "no-engine");
+    mkdirSync(dir, { recursive: true });
+    if (gate) writeFileSync(join(dir, "gate.mjs"), "");
+    return dir;
+  }
+
+  it("a lane can have its own program", async () => {
+    process.env.VIBEOPS_ENGINE_DIR = engineDirWith(false);
+    const program = join(tempRoot, "llama-server.exe");
+    writeFileSync(program, "x");
+    const headers = await adminHeaders();
+    const res = await app.request("/local-engine/lanes", {
+      method: "POST",
+      headers,
+      body: JSON.stringify({ path: ggufFile, name: "q4", idleMinutes: 20, program }),
+    });
+    expect(res.status).toBe(201);
+    expect(JSON.parse((await getSetting("local-engine.q4")) ?? "null")).toEqual({
+      modelPath: ggufFile,
+      idleMinutes: 20,
+      program,
+      args: ["-c", "65536"],
+    });
+  });
+
+  it("refuses a program that does not exist or has another name", async () => {
+    process.env.VIBEOPS_ENGINE_DIR = engineDirWith(true);
+    const headers = await adminHeaders();
+    for (const program of [join(tempRoot, "llama-server.exe"), txtFile]) {
+      const res = await app.request("/local-engine/lanes", {
+        method: "POST",
+        headers,
+        body: JSON.stringify({ path: ggufFile, name: "q4", program }),
+      });
+      expect(res.status).toBe(400);
+      expect(await res.json()).toEqual({
+        error: "program must be the full path of an existing llama-server or llama-server.exe",
+      });
+    }
+    expect(readRelayConfig().agents.q4).toBeUndefined();
+  });
+
+  it("needs a program when there is no built-in engine", async () => {
+    process.env.VIBEOPS_ENGINE_DIR = engineDirWith(false);
+    const headers = await adminHeaders();
+    const res = await app.request("/local-engine/lanes", {
+      method: "POST",
+      headers,
+      body: JSON.stringify({ path: ggufFile, name: "q4", program: "  " }),
+    });
+    expect(res.status).toBe(400);
+    expect(await res.json()).toEqual({
+      error: "this installation has no built-in engine: enter the path of llama-server",
+    });
+    expect(readRelayConfig().agents.q4).toBeUndefined();
+  });
+
+  it("GET /local-engine tells whether there is a built-in engine", async () => {
+    const headers = await adminHeaders();
+    process.env.VIBEOPS_ENGINE_DIR = engineDirWith(false);
+    expect((await (await app.request("/local-engine", { headers })).json()).builtIn).toBe(false);
+    process.env.VIBEOPS_ENGINE_DIR = engineDirWith(true);
+    expect((await (await app.request("/local-engine", { headers })).json()).builtIn).toBe(true);
+  });
+
   it("POST /local-engine/lanes registers a lane and its engine setting", async () => {
+    process.env.VIBEOPS_ENGINE_DIR = engineDirWith(true);
     const headers = await adminHeaders();
     const res = await app.request("/local-engine/lanes", {
       method: "POST",

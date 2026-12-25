@@ -20,6 +20,8 @@ Once logged in, open **Settings > AI models**. The **Agent logins** card has a *
 
 Optional: **Settings > AI models** also has provider API-key fields under *Optional provider API keys*. These are a fallback that VibeOps passes through to a CLI that is not signed in above. The normal path needs none of them, and they can stay empty. The Voyage key is the one key VibeOps itself uses, for embeddings. It is optional. Without it, everything is embedded on this computer by the local model voyage-4-nano. It is downloaded once (about 243 MB), runs in its own process with low priority and uses about 700 MB of memory while it works. With a key saved in the **Embeddings (used by VibeOps)** section, the text of notes, documents, indexed sessions and chats is sent to Voyage for better vectors. Search questions never leave this computer. When Voyage fails, the local model does the work.
 
+A model file (.gguf) under **Settings > AI models > Local models** needs a llama.cpp program (`llama-server`) built for your graphics card. Enter its full path when you add the model file; VibeOps starts and stops it by itself when work needs it. The built-in engine is only for old NVIDIA cards and is not part of the installer.
+
 After an update from an older version, old parts of the search index are converted in the background, with a key through Voyage. The **System status** list on the **Board** shows how many parts are left. Until then only exact words find notes and documents of that time, and nothing finds old session text.
 
 ## Your first ticket

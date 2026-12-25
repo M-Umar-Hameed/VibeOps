@@ -482,6 +482,53 @@ test("add model file submits path, name, and idleMinutes", async () => {
   );
 });
 
+test("add model file sends the program when it is filled in", async () => {
+  mockEngine({
+    agents: [],
+    post: (path) => {
+      if (path === "/local-engine/lanes") return Promise.resolve({ name: "q4" });
+      return Promise.resolve({ ok: true, steps: [] });
+    },
+  });
+  render(wrap(<LocalModelsCard />));
+  const form = within(screen.getByRole("group", { name: "Add model file" }));
+  fireEvent.change(form.getByLabelText("Model file (.gguf path)"), { target: { value: "F:\\m\\q4.gguf" } });
+  fireEvent.change(form.getByLabelText("Lane name"), { target: { value: "q4" } });
+  fireEvent.change(form.getByLabelText("Engine program (llama-server path)"), {
+    target: { value: "  F:\\llama.cpp\\llama-server.exe  " },
+  });
+  fireEvent.click(form.getByRole("button", { name: "Add model file" }));
+  await waitFor(() =>
+    expect(apiFetch).toHaveBeenCalledWith("/local-engine/lanes", {
+      method: "POST",
+      body: { path: "F:\\m\\q4.gguf", name: "q4", idleMinutes: 15, program: "F:\\llama.cpp\\llama-server.exe" },
+    }),
+  );
+  await waitFor(() =>
+    expect((form.getByLabelText("Engine program (llama-server path)") as HTMLInputElement).value).toBe(""),
+  );
+});
+
+test("without a built-in engine the program is required and the download link is shown", async () => {
+  mockEngine({
+    agents: [],
+    engine: { lane: null, status: "off", since: 0, reason: null, inFlight: 0, blocked: null, gpuMiB: null, builtIn: false },
+  });
+  render(wrap(<LocalModelsCard />));
+  const form = within(screen.getByRole("group", { name: "Add model file" }));
+  fireEvent.change(form.getByLabelText("Model file (.gguf path)"), { target: { value: "F:\\m\\q4.gguf" } });
+  fireEvent.change(form.getByLabelText("Lane name"), { target: { value: "q4" } });
+  const link = await form.findByRole("link", { name: "llama.cpp downloads" });
+  expect(link).toHaveAttribute("href", "https://github.com/ggml-org/llama.cpp/releases");
+  const button = form.getByRole("button", { name: "Add model file" });
+  expect(button).toBeDisabled();
+  expect(button).toHaveAttribute("title", "Enter the path of llama-server");
+  fireEvent.change(form.getByLabelText("Engine program (llama-server path)"), {
+    target: { value: "F:\\llama.cpp\\llama-server.exe" },
+  });
+  expect(button).toBeEnabled();
+});
+
 test("add model file shows server error inline under the form", async () => {
   mockEngine({
     agents: [],

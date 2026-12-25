@@ -24,8 +24,9 @@ type EngineState = {
   inFlight: number;
   blocked: string | null;
   gpuMiB: number | null;
+  builtIn?: boolean;
 };
-type EngineLaneSetting = { modelPath: string; idleMinutes: number };
+type EngineLaneSetting = { modelPath: string; idleMinutes: number; program?: string };
 
 function laneNameFromPath(p: string): string {
   const base = p.split(/[/\\]/).pop() ?? "";
@@ -40,7 +41,8 @@ function parseEngineLane(raw: unknown): EngineLaneSetting | null {
     const parsed = JSON.parse(raw);
     if (!parsed || typeof parsed !== "object" || typeof parsed.modelPath !== "string") return null;
     const idleMinutes = typeof parsed.idleMinutes === "number" ? parsed.idleMinutes : 15;
-    return { modelPath: parsed.modelPath, idleMinutes };
+    const program = typeof parsed.program === "string" && parsed.program.trim() ? parsed.program : undefined;
+    return { modelPath: parsed.modelPath, idleMinutes, ...(program ? { program } : {}) };
   } catch {
     return null;
   }
@@ -104,6 +106,7 @@ export function LocalModelsCard() {
   const [engineName, setEngineName] = useState("");
   const [nameTouched, setNameTouched] = useState(false);
   const [idleMinutes, setIdleMinutes] = useState("15");
+  const [program, setProgram] = useState("");
 
   const { data: agents, error } = useQuery({
     queryKey: ["forge", "agents"],
@@ -141,7 +144,7 @@ export function LocalModelsCard() {
   });
 
   const createEngineMutation = useMutation({
-    mutationFn: (payload: { path: string; name: string; idleMinutes: number }) =>
+    mutationFn: (payload: { path: string; name: string; idleMinutes: number; program?: string }) =>
       api.post("/local-engine/lanes", payload),
     onSuccess: (_data, vars) => {
       queryClient.invalidateQueries({ queryKey: ["forge", "agents"] });
@@ -149,18 +152,25 @@ export function LocalModelsCard() {
       setEngineName("");
       setNameTouched(false);
       setIdleMinutes("15");
+      setProgram("");
       checkMutation.mutate(vars.name);
     },
   });
 
   const trimmedPath = modelPath.trim();
   const trimmedEngineName = engineName.trim();
-  const canSubmitEngine = Boolean(trimmedPath && trimmedEngineName) && !createEngineMutation.isPending;
+  const trimmedProgram = program.trim();
+  const hasBuiltIn = engine?.builtIn ?? true;
+  const needsProgram = !hasBuiltIn && !trimmedProgram;
+  const canSubmitEngine =
+    Boolean(trimmedPath && trimmedEngineName) && !needsProgram && !createEngineMutation.isPending;
   const engineDisabledTitle = createEngineMutation.isPending
     ? "Adding model file"
     : !trimmedPath || !trimmedEngineName
       ? "Enter model file path and lane name"
-      : undefined;
+      : needsProgram
+        ? "Enter the path of llama-server"
+        : undefined;
 
   const handleEngineSubmit = () => {
     if (!canSubmitEngine) return;
@@ -168,6 +178,7 @@ export function LocalModelsCard() {
       path: trimmedPath,
       name: trimmedEngineName,
       idleMinutes: Number(idleMinutes),
+      ...(trimmedProgram ? { program: trimmedProgram } : {}),
     });
   };
 
@@ -252,6 +263,36 @@ export function LocalModelsCard() {
               className={`${FIELD} font-code-sm`}
             />
           </div>
+        </div>
+        <div className="flex flex-col gap-1">
+          <label htmlFor="engine-lane-program" className="text-xs font-semibold text-on-surface-variant">
+            Engine program (llama-server path)
+          </label>
+          <input
+            id="engine-lane-program"
+            value={program}
+            onChange={(e) => setProgram(e.target.value)}
+            placeholder="F:\llama.cpp\llama-server.exe"
+            className={`${FIELD} font-code-sm`}
+          />
+          <p className="text-xs text-on-surface-variant">
+            {hasBuiltIn ? (
+              "Leave this empty to use the built-in engine for old NVIDIA cards."
+            ) : (
+              <>
+                This installation has no built-in engine. Get llama.cpp for your graphics card, unpack it and enter
+                the path of llama-server.{" "}
+                <a
+                  href="https://github.com/ggml-org/llama.cpp/releases"
+                  target="_blank"
+                  rel="noreferrer"
+                  className="text-on-surface underline"
+                >
+                  llama.cpp downloads
+                </a>
+              </>
+            )}
+          </p>
         </div>
         <div className="flex items-center gap-3 flex-wrap">
           <button
@@ -475,6 +516,9 @@ function LaneRow({
         {modelName && <span className="text-xs text-on-surface-variant">{modelName}</span>}
         {lane.baseUrl && (
           <span className="font-code-sm text-xs text-on-surface-variant">{lane.baseUrl}</span>
+        )}
+        {engineLane?.program && (
+          <span className="font-code-sm text-xs text-on-surface-variant">{engineLane.program}</span>
         )}
         <div className="ml-auto flex items-center gap-2">
           {engineLane && (

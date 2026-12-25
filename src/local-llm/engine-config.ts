@@ -76,8 +76,12 @@ export function engineDir(): string {
   return join(dirname(fileURLToPath(import.meta.url)), "..", "engine", "win-x64");
 }
 
+export function hasBuiltInEngine(dir: string = engineDir()): boolean {
+  return existsSync(join(dir, "gate.mjs"));
+}
+
 export function runGate(dir: string, modelPath: string): Promise<GateResult> {
-  if (!existsSync(join(dir, "gate.mjs"))) {
+  if (!hasBuiltInEngine(dir)) {
     return Promise.resolve({ ok: false, message: "engine not installed at " + dir });
   }
   return new Promise((resolve) => {

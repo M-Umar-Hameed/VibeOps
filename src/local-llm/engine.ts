@@ -46,7 +46,7 @@ export type EngineChild = {
 
 export type EngineDeps = {
   runGate(modelPath: string): Promise<GateResult>;
-  spawnServer(args: string[], env: Record<string, string>, logPath: string): EngineChild;
+  spawnServer(args: string[], env: Record<string, string>, logPath: string, program?: string): EngineChild;
   waitHealthy(port: number, child: EngineChild, timeoutMs: number): Promise<void>;
   killChild(child: EngineChild): Promise<void>;
   logTail(logPath: string): string;
@@ -163,7 +163,8 @@ export function createEngineManager(deps: EngineDeps): {
     if (epoch !== myEpoch) throw cancelled(name);
     idleMinutes = lane.idleMinutes;
     set({ lane: name, status: "loading", reason: null });
-    const gate = await deps.runGate(lane.modelPath);
+    // The check knows only the built-in engine; the settings of an own program are the owner's.
+    const gate: GateResult = lane.program ? { ok: true, args: [], env: {}, message: "own program" } : await deps.runGate(lane.modelPath);
     if (epoch !== myEpoch) throw cancelled(name);
     if (!gate.ok) {
       epoch++;
@@ -175,7 +176,7 @@ export function createEngineManager(deps: EngineDeps): {
     const args = buildServeArgs(name, lane, gate, port);
     const logPath = engineLogPath(name);
     curLogPath = logPath;
-    const spawned = deps.spawnServer(args, childEnv(gate.env), logPath);
+    const spawned = deps.spawnServer(args, childEnv(gate.env), logPath, lane.program);
     child = spawned;
     spawned.on("exit", (code) => onExit(spawned, code));
     const killSpawned = async () => {

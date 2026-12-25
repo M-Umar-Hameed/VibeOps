@@ -1,4 +1,6 @@
 import { EventEmitter } from "node:events";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { createEngineManager, type EngineChild, type EngineDeps } from "../src/local-llm/engine.js";
 import { withSetting, withSettings } from "./helpers/settings.js";
@@ -54,6 +56,19 @@ it("two concurrent acquires run the gate and spawn once", async () => {
     r1();
     r2();
     expect(m.state()).toMatchObject({ status: "ready", inFlight: 0 });
+  });
+});
+
+it("a lane with its own program starts that program and skips the check of the built-in engine", async () => {
+  const program = join(tmpdir(), "own", "llama-server.exe");
+  await withSettings({ ...Q_SETTINGS, "local-engine.own": JSON.stringify({ modelPath: "F:/d.gguf", program, args: ["-c", "8192"] }) }, async () => {
+    const { deps } = makeFakeDeps();
+    const m = createEngineManager(deps);
+    (await m.acquire("own"))();
+    expect(deps.runGate).not.toHaveBeenCalled();
+    const [args, , , exe] = vi.mocked(deps.spawnServer).mock.calls[0];
+    expect(exe).toBe(program);
+    expect(args.slice(0, 4)).toEqual(["-c", "8192", "-m", "F:/d.gguf"]);
   });
 });
 

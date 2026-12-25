@@ -53,6 +53,18 @@ it("readEngineLane ignores a non-string-array args", async () => {
   });
 });
 
+it("readEngineLane takes an own llama-server program, and only a full path to one", async () => {
+  const program = join(tmpdir(), "own", "llama-server.exe");
+  await withSetting("local-engine.own", JSON.stringify({ modelPath: "F:/m.gguf", program, args: ["-c", "8192"] }), async () => {
+    expect(await readEngineLane("own")).toEqual({ modelPath: "F:/m.gguf", idleMinutes: 15, program, args: ["-c", "8192"] });
+  });
+  for (const wrong of ["llama-server.exe", join(tmpdir(), "cmd.exe"), 5]) {
+    await withSetting("local-engine.own", JSON.stringify({ modelPath: "F:/m.gguf", program: wrong }), async () => {
+      expect(await readEngineLane("own")).toBeNull();
+    });
+  }
+});
+
 it("enginePort defaults to 8090", async () => {
   const key = "local-engine-port";
   const had = hasOverride(key);

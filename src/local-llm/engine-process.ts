@@ -15,11 +15,12 @@ export function spawnServer(
   args: string[],
   env: Record<string, string>,
   logPath: string,
+  program?: string,
 ): ChildProcess {
   mkdirSync(dirname(logPath), { recursive: true });
   const fd = openSync(logPath, "w");
   // ponytail: test seam, remove if plan 3 adds a fake engine dir
-  const exe = process.env.VIBEOPS_ENGINE_EXE ?? join(engineDir(), "bin", "llama-server.exe");
+  const exe = program ?? process.env.VIBEOPS_ENGINE_EXE ?? join(engineDir(), "bin", "llama-server.exe");
   try {
     const child = spawn(exe, args, {
       env,

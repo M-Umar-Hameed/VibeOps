@@ -1,11 +1,12 @@
 import { execFile } from "node:child_process";
 import { existsSync } from "node:fs";
-import { dirname, join } from "node:path";
+import { basename, dirname, isAbsolute, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { vibeopsHome } from "../runtime/home.js";
 import { getSetting } from "../services/settings.js";
 
-export type EngineLane = { modelPath: string; idleMinutes: number; args?: string[] };
+// program: full path of an own llama-server build for a model that the built-in engine does not know.
+export type EngineLane = { modelPath: string; idleMinutes: number; args?: string[]; program?: string };
 
 export type GateResult =
   | { ok: true; args: string[]; env: Record<string, string>; message: string }
@@ -52,6 +53,11 @@ export async function readEngineLane(name: string): Promise<EngineLane | null> {
       : DEFAULT_IDLE_MINUTES;
   const lane: EngineLane = { modelPath: obj.modelPath, idleMinutes };
   if (isStringArray(obj.args)) lane.args = obj.args;
+  if (obj.program !== undefined) {
+    // The name matters: a left-over engine is only ended when its process is a llama-server.
+    if (typeof obj.program !== "string" || !isAbsolute(obj.program) || !/^llama-server(\.exe)?$/i.test(basename(obj.program))) return null;
+    lane.program = obj.program;
+  }
   return lane;
 }
 

@@ -311,6 +311,7 @@ describe("local engine routes", () => {
       await setSetting("local-engine.q4", JSON.stringify({ modelPath: ggufFile, idleMinutes: 15 }));
       const manager = createEngineManager({
         runGate: async () => ({ ok: true, args: [], env: {}, message: "ok" }),
+        clearStale: async () => {},
         spawnServer: () => ({ pid: 1234, on: () => {} }),
         waitHealthy: async () => {},
         killChild: async () => {},

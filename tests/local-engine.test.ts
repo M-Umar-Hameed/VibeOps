@@ -11,6 +11,7 @@ function makeFakeDeps() {
   let spawnCount = 0;
   const deps: EngineDeps = {
     runGate: vi.fn().mockResolvedValue({ ok: true, args: [], env: {}, message: "ok" }),
+    clearStale: vi.fn(async () => {}),
     spawnServer: vi.fn(() => {
       spawnCount++;
       if (spawnCount === 1) return child;
@@ -65,10 +66,24 @@ it("a lane with its own program starts that program and skips the check of the b
     const { deps } = makeFakeDeps();
     const m = createEngineManager(deps);
     (await m.acquire("own"))();
+    expect(deps.clearStale).toHaveBeenCalledTimes(1);
     expect(deps.runGate).not.toHaveBeenCalled();
     const [args, , , exe] = vi.mocked(deps.spawnServer).mock.calls[0];
     expect(exe).toBe(program);
     expect(args.slice(0, 4)).toEqual(["-c", "8192", "-m", "F:/d.gguf"]);
+  });
+});
+
+it("a lane without a program calls clearStale once before runGate", async () => {
+  await withSettings(Q_SETTINGS, async () => {
+    const { deps } = makeFakeDeps();
+    const m = createEngineManager(deps);
+    (await m.acquire("q"))();
+    expect(deps.clearStale).toHaveBeenCalledTimes(1);
+    expect(deps.runGate).toHaveBeenCalledTimes(1);
+    const clearOrder = vi.mocked(deps.clearStale).mock.invocationCallOrder[0];
+    const gateOrder = vi.mocked(deps.runGate).mock.invocationCallOrder[0];
+    expect(clearOrder).toBeLessThan(gateOrder);
   });
 });
 

@@ -111,14 +111,46 @@ describe("MCP browser verbs", () => {
 
   it("with an act grant, the SAME MCP call enqueues grant:act+targetOrigin and returns the snapshot", async () => {
     hasActGrant.mockResolvedValue(true);
-    submitBatch.mockResolvedValue({ results: [{ ok: true }], snapshot: { origin: "https://github.com", nodes: [] } });
+    submitBatch.mockResolvedValue({
+      results: [{ ok: true, on: 'button "Run"' }],
+      snapshot: { origin: "https://github.com", nodes: [{ ref: "ref2", role: "button", name: "Run" }] },
+    });
     const { client } = await connectedClient();
     const res: any = await client.callTool({
       name: "browser_act",
       arguments: { instanceId: "i1", targetOrigin: "https://github.com", steps: [{ verb: "click", ref: "ref1" }] },
     });
     expect(submitBatch).toHaveBeenCalledWith("i1", "i1", [{ verb: "click", ref: "ref1" }], { grant: "act", targetOrigin: "https://github.com" });
-    expect(res.content[0].text).toContain("github.com");
+    expect(res.content[0].text).toContain('clicked button "Run"\npage https://github.com\nref2 button "Run"');
+    await client.close();
+  });
+
+  it("browser_snapshot returns compact snapshot text inside the untrusted fence", async () => {
+    submitBatch.mockResolvedValue({
+      results: [{ ok: true }],
+      snapshot: {
+        origin: "https://github.com",
+        nodes: [{ ref: "ref9", role: "button", name: "Runtime", state: ["expanded"], anchor: "" }],
+      },
+    });
+    const { client } = await connectedClient();
+    const res: any = await client.callTool({ name: "browser_snapshot", arguments: { instanceId: "i1" } });
+    expect(res.content[0].text).toContain('<UNTRUSTED label="web">\npage https://github.com\nref9 button "Runtime" [expanded]\n</UNTRUSTED>');
+    await client.close();
+  });
+
+  it("browser_act still returns snapshot text when step results omit on", async () => {
+    hasActGrant.mockResolvedValue(true);
+    submitBatch.mockResolvedValue({
+      results: [{ ok: true }],
+      snapshot: { origin: "https://github.com", nodes: [] },
+    });
+    const { client } = await connectedClient();
+    const res: any = await client.callTool({
+      name: "browser_act",
+      arguments: { instanceId: "i1", targetOrigin: "https://github.com", steps: [{ verb: "click", ref: "ref1" }] },
+    });
+    expect(res.content[0].text).toContain('<UNTRUSTED label="web">\npage https://github.com\n</UNTRUSTED>');
     await client.close();
   });
 });

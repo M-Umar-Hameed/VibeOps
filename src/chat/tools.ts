@@ -7,6 +7,7 @@ import { validateSteps } from "../browser/validate.js";
 import { hasActGrant, noActGrantReason } from "../browser/grants.js";
 import { humanizeBrowserError } from "../browser/refusal.js";
 import { runMarks, marksAsText } from "../browser/marks-run.js";
+import { snapshotText, formatActSnapshot } from "../browser/snapshot-text.js";
 import { listComments } from "../services/comments.js";
 import { listRunsWithHistory, getRunOutput, getSettledRunOutput } from "../forge/run-queries.js";
 import { fenceUntrusted } from "../relay/prompts.js";
@@ -96,7 +97,9 @@ async function browserStep(
   rec(name, { instanceId }, "ok");
   const val = typeof step.value === "string"
     ? step.value
-    : JSON.stringify(result.snapshot ?? step.value ?? "").slice(0, 4000);
+    : result.snapshot != null
+      ? snapshotText(result.snapshot)
+      : JSON.stringify(step.value ?? "").slice(0, 4000);
   return text(fenceUntrusted("web", val));
 }
 
@@ -272,7 +275,7 @@ export function buildChatTools(actor: Actor, calls: ToolCall[], projectId?: stri
           return text(`browser refused: ${humanizeBrowserError(failed.error, failed.code)}`);
         }
         rec("browser_act", { instanceId, targetOrigin }, "ok");
-        return text(fenceUntrusted("web", JSON.stringify(result.snapshot ?? "").slice(0, 4000)));
+        return text(fenceUntrusted("web", formatActSnapshot(result)));
       },
     ),
   ];

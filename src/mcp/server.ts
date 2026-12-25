@@ -16,6 +16,7 @@ import { recordBrowserCall } from "../browser/pending-grants.js";
 import { proposeInChat, chatSink, cliSinks } from "../chat/proposals.js";
 import { fenceUntrusted } from "../relay/prompts.js";
 import { runMarks, marksAsText } from "../browser/marks-run.js";
+import { snapshotText, formatActSnapshot } from "../browser/snapshot-text.js";
 import { randomUUID } from "node:crypto";
 import { ConflictError, NotFoundError, clientError, errorStack } from "../services/errors.js";
 import { redactSecrets } from "../forge/redact.js";
@@ -280,7 +281,7 @@ export async function buildServer(apiKey: string, turn?: string) {
       return `browser refused: ${humanizeBrowserError(s?.error, s?.code)}`;
     }
     recordBrowserCall(sessionId, { name, summary: "ok" });
-    return fenceUntrusted("web", typeof s.value === "string" ? s.value : JSON.stringify(result.snapshot ?? s.value ?? "").slice(0, 4000));
+    return fenceUntrusted("web", typeof s.value === "string" ? s.value : result.snapshot != null ? snapshotText(result.snapshot) : JSON.stringify(s.value ?? "").slice(0, 4000));
   };
 
   server.registerTool("browser_snapshot",
@@ -350,7 +351,7 @@ refs: ${refs}` }] };
         return { content: [{ type: "text", text: `browser refused: ${humanizeBrowserError(failed.error, failed.code)}` }] };
       }
       recordBrowserCall(sessionId, { name: "browser_act", summary: "ok" });
-      return { content: [{ type: "text", text: fenceUntrusted("web", JSON.stringify(result.snapshot ?? "").slice(0, 4000)) }] };
+      return { content: [{ type: "text", text: fenceUntrusted("web", formatActSnapshot(result)) }] };
     });
 
   return server;

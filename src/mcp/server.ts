@@ -9,7 +9,7 @@ import { getKnowledgeSource, searchCaveat, searchKnowledge } from "../services/k
 import { listProjects } from "../services/projects.js";
 import { fetchDocs } from "../knowledge/docs.js";
 import { exists, list, submitBatch, type ActionStep } from "../browser/channel.js";
-import { validateSteps } from "../browser/validate.js";
+import { ACT_DESCRIPTION, SNAPSHOT_DESCRIPTION, validateSteps } from "../browser/validate.js";
 import { hasActGrant, noActGrantReason } from "../browser/grants.js";
 import { humanizeBrowserError } from "../browser/refusal.js";
 import { recordBrowserCall } from "../browser/pending-grants.js";
@@ -285,15 +285,14 @@ export async function buildServer(apiKey: string, turn?: string) {
   };
 
   server.registerTool("browser_snapshot",
-    { description: "Snapshot the connected browser (read-only). instanceId optional when one browser is connected.",
+    { description: SNAPSHOT_DESCRIPTION,
       inputSchema: { instanceId: z.string().optional() } },
     async ({ instanceId }) => ({ content: [{ type: "text", text: await readOnly("browser_snapshot", instanceId, { verb: "snapshot" }) }] }));
 
   server.registerTool("browser_tabs",
-    { description: "List the open browser tabs (id, url, title, active), optionally switching to one first by tabId (page actions then apply to the active tab). close closes that tab of the VibeOps window (not the last one) and then lists the tabs. To open a URL in a NEW tab use browser_act with a newTab step.",
-      inputSchema: { instanceId: z.string().optional(), switchTo: z.number().int().nonnegative().optional(), close: z.number().int().nonnegative().optional() } },
-    async ({ instanceId, switchTo, close }) => ({ content: [{ type: "text", text: await readOnly("browser_tabs", instanceId,
-      ...(close === undefined ? [] : [{ verb: "closeTab" as const, tabId: close }]),
+    { description: "List the open browser tabs (id, url, title, active), optionally switching to one first by tabId (page actions then apply to the active tab). To open a URL in a NEW tab or to close a tab use browser_act with a newTab or closeTab step.",
+      inputSchema: { instanceId: z.string().optional(), switchTo: z.number().int().nonnegative().optional() } },
+    async ({ instanceId, switchTo }) => ({ content: [{ type: "text", text: await readOnly("browser_tabs", instanceId,
       ...(switchTo === undefined ? [] : [{ verb: "switchTab" as const, tabId: switchTo }]),
       { verb: "tabs" as const }) }] }));
 
@@ -327,7 +326,7 @@ refs: ${refs}` }] };
     });
 
   server.registerTool("browser_act",
-    { description: "Run mutating steps (click/type/insert/select/press/navigate/newTab/wait) on a browser instance; requires an act grant for targetOrigin. type replaces the text of a field; insert {text} types at the cursor of the focused element, use it after a click in a code editor. press takes combinations such as \"Control+Enter\". navigate and newTab need an act grant for the DESTINATION origin (http/https only); newTab {url} opens it in a new active tab, and later steps in the same batch run there.",
+    { description: ACT_DESCRIPTION,
       inputSchema: { instanceId: z.string().optional(), targetOrigin: z.string(), steps: z.array(z.any()) } },
     async ({ instanceId, targetOrigin, steps }) => {
       const sessionId = inChat()?.sessionId;

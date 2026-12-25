@@ -5,11 +5,13 @@ type SnapshotNodeLike = {
   value?: string;
   state?: string[];
   anchor?: string;
+  rect?: { x: number; y: number; w: number; h: number } | null;
 };
 
 type SnapshotLike = {
   origin?: string;
   nodes?: SnapshotNodeLike[];
+  viewport?: { dpr: number; scrollX: number; scrollY: number; viewportW: number; viewportH: number };
 };
 
 // Longest name or value of one element: a clickable card can hold a whole article.
@@ -20,7 +22,9 @@ export function snapshotText(snapshot: unknown, max = 12_000): string {
   const s = snapshot as SnapshotLike;
   const origin = typeof s.origin === "string" ? s.origin : "";
   const nodes = Array.isArray(s.nodes) ? s.nodes : [];
-  const header = `page ${origin}`;
+  const v = s.viewport;
+  // For clickAt after a look at a screenshot: its pixels / scale + scroll = page pixels.
+  const header = `page ${origin}${v ? ` view ${v.viewportW}x${v.viewportH} scroll ${Math.round(v.scrollX)},${Math.round(v.scrollY)} scale ${v.dpr}` : ""}`;
   if (header.length > max) return "";
 
   const out = [header];
@@ -31,13 +35,15 @@ export function snapshotText(snapshot: unknown, max = 12_000): string {
     const node = nodes[i] ?? {};
     const parts = [node.ref ?? "", node.role ?? "", JSON.stringify((node.name ?? "").slice(0, CUT))];
     if (typeof node.value === "string" && node.value.length > 0) {
-      parts.push(`=${JSON.stringify(node.value.slice(0, CUT))}`);
+      parts.push(`=${JSON.stringify(node.value.slice(0, CUT))}${node.value.length > CUT ? ` (${CUT} of ${node.value.length} characters)` : ""}`);
     }
     if (Array.isArray(node.state) && node.state.length > 0) {
       parts.push(`[${node.state.join(", ")}]`);
     }
-    const anchor = typeof node.anchor === "string" ? node.anchor : "";
-    const nodeLines = anchor !== lastAnchor && anchor !== "" ? [`in ${anchor}:`, parts.join(" ")] : [parts.join(" ")];
+    if (node.rect) parts.push(`@${Math.round(node.rect.x + node.rect.w / 2)},${Math.round(node.rect.y + node.rect.h / 2)}`);
+    // Text of the page: on one line, or it could look like further elements.
+    const anchor = typeof node.anchor === "string" ? node.anchor.replace(/\s+/g, " ").slice(0, CUT) : "";
+    const nodeLines = anchor !== lastAnchor ? [`in ${anchor || "no section"}:`, parts.join(" ")] : [parts.join(" ")];
     const block = nodeLines.join("\n");
     const remaining = nodes.length - (i + 1);
     const footerIfStopped = remaining > 0 ? `\n${remaining} more elements are not shown` : "";

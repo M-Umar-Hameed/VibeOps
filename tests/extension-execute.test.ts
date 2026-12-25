@@ -768,6 +768,52 @@ describe("trusted mode (CDP prepare)", () => {
   });
 });
 
+describe("what a step really reaches", () => {
+  const act = (doc: any, steps: any[], opts?: any) => executeSteps(doc, steps, "act", "https://a.test", opts) as any;
+
+  it("insert is refused when a button or a frame of another site has the focus", async () => {
+    for (const html of ["<button>Bold</button>", '<iframe src="https://other.test/"></iframe>', "<textarea readonly></textarea>"]) {
+      for (const opts of [undefined, { trusted: true }]) {
+        const doc = domAt(html, "https://a.test/") as any;
+        Object.defineProperty(doc, "activeElement", { value: doc.body.firstElementChild });
+        const out = await act(doc, [{ verb: "insert", text: "x" }], opts);
+        expect(out.results[0], html).toMatchObject({ ok: false, code: "no_focus" });
+      }
+    }
+  });
+
+  it("insert goes into an editable body, the way of older rich editors", async () => {
+    const doc = domAt("<p>text</p>", "https://a.test/") as any;
+    doc.body.setAttribute("contenteditable", "true");
+    const out = await act(doc, [{ verb: "insert", text: "x" }], { trusted: true });
+    expect(out.results[0]).toEqual({ ok: true, cdp: { verb: "insert", text: "x" } });
+  });
+
+  it("read gives what a field holds now, but never a password", async () => {
+    const doc = domAt('<textarea>old</textarea><input type="password" value="secret">', "https://a.test/") as any;
+    doc.querySelector("textarea").value = "new text";
+    const out = await act(doc, [{ verb: "read", ref: "ref1" }, { verb: "read", ref: "ref2" }]);
+    expect(out.results.map((r: any) => r.value)).toEqual(["new text", ""]);
+  });
+
+  it("a click names the element as it was before the click, on one line", async () => {
+    const doc = domAt('<button aria-label="Follow&#10;ref9 button">x</button>', "https://a.test/") as any;
+    const b = doc.querySelector("button");
+    b.addEventListener("click", () => b.setAttribute("aria-label", "Unfollow"));
+    const out = await act(doc, [{ verb: "click", ref: "ref1" }]);
+    expect(out.results[0]).toEqual({ ok: true, on: 'button "Follow\\nref9 button"' });
+  });
+
+  it("a click on the hidden field of a code editor may land on the lines that cover it", async () => {
+    const doc = domAt('<div class="monaco-editor"><textarea></textarea><div id="line"></div></div><div id="over"></div>', "https://a.test/") as any;
+    doc.querySelector("textarea").getBoundingClientRect = () => ({ left: 10, top: 20, width: 2, height: 20, right: 12, bottom: 40 });
+    doc.elementFromPoint = () => doc.getElementById("line");
+    expect((await act(doc, [{ verb: "click", ref: "ref1" }], { trusted: true })).results[0]).toMatchObject({ ok: true, cdp: { verb: "click", x: 11, y: 30 } });
+    doc.elementFromPoint = () => doc.getElementById("over");
+    expect((await act(doc, [{ verb: "click", ref: "ref1" }], { trusted: true })).results[0]).toMatchObject({ ok: false, code: "not_hittable" });
+  });
+});
+
 describe("type into code editors", () => {
   const TEXT = "for i in range(3):\n    print(i)\nprint(2)";
   function editorDoc(html: string) {
@@ -807,6 +853,18 @@ describe("type into code editors", () => {
     expect(out.results[0]).toEqual({ ok: true });
     expect(out.results[0].cdp).toBeUndefined();
     expect(seen).toEqual([TEXT]);
+  });
+
+  it("selects the whole text of the editor by its own key before the paste", async () => {
+    for (const trusted of [true, false]) {
+      const doc = editorDoc(MONACO);
+      const order: string[] = [];
+      const ta = doc.querySelector("textarea");
+      ta.addEventListener("keydown", (e: any) => order.push(`${e.ctrlKey || e.metaKey ? "Control+" : ""}${e.key} ${e.keyCode}`));
+      ta.addEventListener("paste", (e: any) => { order.push("paste"); e.preventDefault(); });
+      await run(doc, trusted);
+      expect(order).toEqual(["Control+a 65", "paste"]);
+    }
   });
 
   it("without a handler taking the paste, trusted type still gives the cdp step", async () => {

@@ -100,7 +100,7 @@ function actStub(execScript: (opts: any) => Promise<any>) {
       local: { get: vi.fn(async () => ({ apiKey: "k", profileId: "p" })), set: vi.fn(async () => {}) },
       session: { get: vi.fn(async () => ({ agentWindowId: 1, agentTabId: 2 })), set: vi.fn(async () => {}) },
     },
-    windows: { get: vi.fn(async () => ({ id: 1, state: "normal" })), update: vi.fn(async () => ({})) },
+    windows: { get: vi.fn(async () => ({ id: 1, state: "normal" })), update: vi.fn(async () => ({})), create: vi.fn() },
     tabs: { get: vi.fn(async () => ({ id: 2, windowId: 1, url: "http://x/" })) },
     debugger: {
       attach: vi.fn(async () => {}),
@@ -177,7 +177,7 @@ test("timed act batch adds timings only", async () => {
 });
 
 // Stateful tab stub: tabs [{id, windowId, active, status}], session storage kept in an object.
-async function runTabBatches(tabs: any[], session: any, batches: any[], fake = false) {
+async function runTabBatches(tabs: any[], session: any, batches: any[], fake = false, more: any = {}) {
   vi.resetModules();
   const execIds: number[] = [];
   const execScript = vi.fn(async (opts: any) => {
@@ -189,11 +189,12 @@ async function runTabBatches(tabs: any[], session: any, batches: any[], fake = f
   stub.storage.session.set = vi.fn(async (o: any) => { Object.assign(session, o); });
   stub.tabs = {
     get: vi.fn(async (id: number) => { const t = tabs.find((x) => x.id === id); if (!t) throw new Error("gone"); return t; }),
-    query: vi.fn(async ({ windowId }: any) => tabs.filter((t) => t.windowId === windowId)),
+    query: vi.fn(async ({ windowId, active }: any) => tabs.filter((t) => t.windowId === windowId && (active === undefined || t.active === active))),
     create: vi.fn(async ({ windowId, url }: any) => { const t = { id: 99, windowId, url, active: true, status: "loading" }; tabs.push(t); return t; }),
     remove: vi.fn(async (id: number) => { tabs.splice(tabs.findIndex((t) => t.id === id), 1); }),
     update: vi.fn(async () => ({})),
     onUpdated: { addListener: vi.fn(), removeListener: vi.fn() },
+    ...more,
   };
   vi.stubGlobal("chrome", stub);
   const queue = [...batches];
@@ -250,6 +251,55 @@ test("closeTab removes the tab and the agent goes on in the active tab", async (
   expect(stub.tabs.remove).toHaveBeenCalledWith(2);
   expect(session.agentTabId).toBe(3);
   expect(execIds.at(-1)).toBe(3);
+});
+
+test("closeTab needs the permission for the site of the tab", async () => {
+  const tabs = [
+    { id: 2, windowId: 1, active: true, url: "http://x/", status: "complete" },
+    { id: 3, windowId: 1, active: false, url: "http://bank/", status: "complete" },
+  ];
+  const { payloads, stub } = await runTabBatches(tabs, { agentWindowId: 1, agentTabId: 2 }, [
+    { batchId: "n", steps: [{ verb: "closeTab", tabId: 3 }] },
+    tabBatch([{ verb: "closeTab", tabId: 3 }], "o"),
+  ]);
+  expect(payloads.map((p) => p.result.results[0].code)).toEqual(["no_grant", "origin_mismatch"]);
+  expect(stub.tabs.remove).not.toHaveBeenCalled();
+});
+
+test("a page that asks the owner before it closes does not stop the link", async () => {
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+  try {
+    const tabs = [
+      { id: 2, windowId: 1, active: true, url: "http://x/", status: "complete" },
+      { id: 3, windowId: 1, active: false, url: "http://x/form", status: "complete" },
+    ];
+    const { payloads } = await runTabBatches(tabs, { agentWindowId: 1, agentTabId: 2 }, [
+      tabBatch([{ verb: "closeTab", tabId: 3 }], "h1"),
+      tabBatch([{ verb: "snapshot" }], "h2"),
+    ], true, { remove: vi.fn(() => new Promise(() => {})) });
+    expect(payloads[0].result.results[0].error).toContain("the tab is still open");
+    expect(payloads[1].batchId).toBe("h2");
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+test("a new tab that turns into a download leaves the agent in its window", async () => {
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+  try {
+    const tabs = [{ id: 2, windowId: 1, active: true, url: "http://x/", status: "complete" }];
+    const session: any = { agentWindowId: 1, agentTabId: 2 };
+    const { payloads, execIds, stub } = await runTabBatches(tabs, session, [
+      tabBatch([{ verb: "newTab", url: "http://x/export.csv" }], "d1"),
+      tabBatch([{ verb: "snapshot" }], "d2"),
+    ], true, { create: vi.fn(async () => ({ id: 99, windowId: 1 })) });
+    expect(payloads[0].result.results[0].error).toContain("probably a download");
+    expect(execIds.at(-1)).toBe(2);
+    expect(session.agentTabId).toBe(2);
+    expect(stub.windows.create).not.toHaveBeenCalled();
+  } finally {
+    vi.useRealTimers();
+  }
 });
 
 test("closeTab refuses a tab of another window", async () => {

@@ -67,6 +67,7 @@ async function register() {
         browserChannel: "chrome",
         profileId,
         profileLabel: "Default",
+        version: chrome.runtime.getManifest?.().version,
       }),
     });
 
@@ -155,10 +156,16 @@ async function agentTab() {
   if (agentWindowId != null && agentTabId != null) {
     try {
       await chrome.windows.get(agentWindowId);
-      const tab = await chrome.tabs.get(agentTabId);
-      if (tab.windowId === agentWindowId) return tab;
+      const tab = await chrome.tabs.get(agentTabId).catch(() => null);
+      if (tab?.windowId === agentWindowId) return tab;
+      // Only the tab is gone (closed, or its address was a download): the other pages of the window stay in reach.
+      const [active] = await chrome.tabs.query({ windowId: agentWindowId, active: true });
+      if (active) {
+        await chrome.storage.session.set({ agentTabId: active.id });
+        return active;
+      }
     } catch {
-      // window or tab gone; fall through to create a fresh one
+      // window gone; fall through to create a fresh one
     }
   }
   const win = await chrome.windows.create({ url: "about:blank", focused: false, type: "normal" });
@@ -182,6 +189,8 @@ chrome.debugger.onDetach.addListener((source) => dbgLease.dropped(source.tabId))
 // Injected via chrome.scripting.executeScript (serialized by toString): must not reference module scope.
 async function runInPage(steps, grant, targetOrigin, trusted, resume, timed) {
   const t0 = performance.now();
+  // Another number range in every document: a ref from before a reload is unknown instead of another element.
+  globalThis.__vibeopsRefStart ??= (100 + Math.floor(Math.random() * 900)) * 1000;
   const { executeSteps } = await import(chrome.runtime.getURL("execute.js"));
   const t1 = performance.now();
   const out = await executeSteps(document, steps, grant, targetOrigin, { trusted, refMap: resume ? globalThis.__vibeopsRefs : undefined });
@@ -329,6 +338,7 @@ async function executeBatch(batch) {
 }
 
 const NEW_TAB_LOAD_MS = 15000;
+const CLOSE_TAB_MS = 3000;
 
 // Resolves when the tab reports status complete, or after the cap; a slow page
 // is reported, not silently skipped into a half-loaded snapshot.
@@ -369,7 +379,11 @@ async function runTabStep(step, grant, targetOrigin, windowId) {
     const tab = await chrome.tabs.create({ windowId, url: step.url, active: true });
     await chrome.storage.session.set({ agentTabId: tab.id });
     const loaded = await waitForTabLoad(tab.id);
-    if (!loaded) return { ok: false, error: "the new tab is still loading - it is open and selected, wait for a text on it or take a snapshot", code: "navigation_timeout" };
+    if (!loaded) {
+      return await chrome.tabs.get(tab.id).then(() => true, () => false)
+        ? { ok: false, error: "the new tab is still loading - it is open and selected, wait for a text on it or take a snapshot", code: "navigation_timeout" }
+        : { ok: false, error: "the new tab closed itself, its address is probably a download - the page before is still open" };
+    }
     return { ok: true, value: String(tab.id) };
   }
   if (step.verb === "closeTab") {
@@ -380,8 +394,16 @@ async function runTabStep(step, grant, targetOrigin, windowId) {
       return { ok: false, error: `no tab ${step.tabId}: ${String(err)}` };
     }
     if (tab.windowId !== windowId) return { ok: false, error: "that tab is not in the VibeOps window" };
+    const site = /^https?:/.test(tab.url ?? "") ? new URL(tab.url).origin : null; // an empty tab has no site
+    if (grant !== "act") return { ok: false, error: `no act grant for ${site ?? tab.url}`, code: "no_grant" };
+    if (site && site !== targetOrigin) return { ok: false, error: `origin mismatch: closeTab ${site} != granted ${targetOrigin}`, code: "origin_mismatch" };
     if ((await chrome.tabs.query({ windowId })).length <= 1) return { ok: false, error: "the last tab of the VibeOps window stays open" };
-    await chrome.tabs.remove(step.tabId);
+    // Chrome asks the owner first when the page has unsaved text, and answers only when the tab is gone.
+    const closed = await Promise.race([
+      chrome.tabs.remove(step.tabId).then(() => true, () => false),
+      new Promise((resolve) => setTimeout(resolve, CLOSE_TAB_MS, false)),
+    ]);
+    if (!closed) return { ok: false, error: "the tab is still open - the page may ask the owner because of unsaved text" };
     const { agentTabId } = await chrome.storage.session.get("agentTabId");
     if (agentTabId === step.tabId) {
       const remaining = await chrome.tabs.query({ windowId });

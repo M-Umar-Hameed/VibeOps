@@ -1,10 +1,15 @@
 // CDP input helpers — trusted events via chrome.debugger
 
-export const KEY_CODES = { Enter: 13, Tab: 9, Escape: 27, Backspace: 8, ArrowUp: 38, ArrowDown: 40, ArrowLeft: 37, ArrowRight: 39, " ": 32 };
+// The code of a punctuation mark is not its character: 46 is Delete, 45 Insert, 39 the right arrow.
+export const KEY_CODES = {
+  Enter: 13, Tab: 9, Escape: 27, Backspace: 8, Delete: 46, Home: 36, End: 35, PageUp: 33, PageDown: 34,
+  ArrowUp: 38, ArrowDown: 40, ArrowLeft: 37, ArrowRight: 39, " ": 32,
+  ";": 186, "=": 187, "+": 187, ",": 188, "-": 189, ".": 190, "/": 191, "'": 222,
+};
 
 export function keyCodeNumber(key) {
   if (KEY_CODES[key] !== undefined) return KEY_CODES[key];
-  return key.length === 1 ? key.toUpperCase().charCodeAt(0) : 0;
+  return /^[a-z0-9]$/i.test(key) ? key.toUpperCase().charCodeAt(0) : 0;
 }
 
 export function keyCodeName(key) {

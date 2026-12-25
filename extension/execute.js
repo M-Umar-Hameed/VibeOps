@@ -1,12 +1,13 @@
 // Batch executor — Epic C §1.2
 // Pure functions operating on a passed document node; no chrome globals.
 
-import { collectInteractive, buildSnapshot, refOf, roleOf, getAccessibleName } from "./snapshot.js";
+import { collectInteractive, buildSnapshot, refOf, roleOf, getAccessibleName, getValue } from "./snapshot.js";
 import { keyCodeName, keyCodeNumber, parseKeyCombo, usesCdp, centrePoint, frameOffset } from "./cdp.js";
 
 const MUTATING_VERBS = new Set(["click", "type", "insert", "select", "press", "clickAt"]);
 
 // The focused element itself: activeElement of a document stops at a shadow host or a frame.
+// A frame of another site stays an IFRAME here and is refused: the permission does not cover it.
 function focusedTarget(doc) {
   let el = doc.activeElement;
   for (;;) {
@@ -15,8 +16,8 @@ function focusedTarget(doc) {
     if (!inner) break;
     el = inner;
   }
-  if (!el || el === el.ownerDocument.body) {
-    return { ok: false, error: "nothing has the focus - click into the editor or field first", code: "no_focus" };
+  if (!el || el.disabled || el.readOnly || !(el.isContentEditable || roleOf(el) === "textbox")) {
+    return { ok: false, error: "the focused element takes no text - click into the editor or field first", code: "no_focus" };
   }
   return { el };
 }
@@ -47,7 +48,7 @@ function buildRefMap(doc) {
 
 // what a click landed on: role and accessible name, so the caller can see a wrong target
 function clickTarget(el, doc) {
-  return `${roleOf(el)} "${getAccessibleName(el, doc).slice(0, 80)}"`;
+  return `${roleOf(el)} ${JSON.stringify(getAccessibleName(el, doc).slice(0, 80))}`;
 }
 
 function waitForText(doc, text) {
@@ -107,8 +108,7 @@ export async function executeSteps(doc, steps, grant, targetOrigin, opts = {}) {
       if (!el) {
         result = { ok: false, error: "that element reference is stale - take a fresh snapshot and use its refs", code: "stale_ref" };
       } else {
-        const text = (el.textContent || "").trim();
-        result = { ok: true, value: text };
+        result = { ok: true, value: getValue(el, roleOf(el)) ?? (el.textContent || "").trim() };
       }
     } else if (step.verb === "wait") {
       if (await waitForText(doc, step.text)) {
@@ -197,6 +197,13 @@ function isInCodeEditor(el) {
 }
 
 function selectAllElement(el) {
+  if (isInCodeEditor(el)) {
+    // The field is hidden and holds only a part of the text; the editor's own key selects all of it, and at once.
+    const view = el.ownerDocument.defaultView;
+    const mac = /mac/i.test(view.navigator.platform);
+    const key = new view.KeyboardEvent("keydown", { key: "a", code: "KeyA", keyCode: 65, which: 65, ctrlKey: !mac, metaKey: mac, bubbles: true, cancelable: true, composed: true });
+    if (!el.dispatchEvent(key)) return;
+  }
   if (el.isContentEditable || el.getAttribute("contenteditable") !== null) {
     el.ownerDocument.getSelection()?.selectAllChildren(el);
   } else if (typeof el.select === "function") {
@@ -249,7 +256,9 @@ function prepareTrusted(doc, refMap, step) {
       const root = el.getRootNode();
       const hitRoot = typeof root.elementFromPoint === "function" ? root : edoc;
       const hit = hitRoot.elementFromPoint(local.x, local.y);
-      if (!hit || (hit !== el && !el.contains(hit))) {
+      // The field of a code editor lies behind the lines that it draws.
+      const editor = el.closest(CODE_EDITOR_SELECTOR);
+      if (!hit || (hit !== el && !el.contains(hit) && !editor?.contains(hit))) {
         const r2 = el.getBoundingClientRect();
         if (r2.left !== r.left || r2.top !== r.top) {
           return { ...runMutation(doc, refMap, step), fallback: "scroll_unsettled" };
@@ -348,6 +357,7 @@ function runMutation(doc, refMap, step) {
   // Element verbs use the element's own realm (it may live in a same-origin frame).
   view = el.ownerDocument.defaultView;
   if (step.verb === "click") {
+    const on = clickTarget(el, doc); // the click can rename the element
     el.scrollIntoView?.({ block: "center" });
     if (el.getAttribute("role") === "option") {
       // react-select selects on mousedown in some versions; el.click() alone never fires it.
@@ -357,7 +367,7 @@ function runMutation(doc, refMap, step) {
     } else {
       el.click();
     }
-    return { ok: true, on: clickTarget(el, doc) };
+    return { ok: true, on };
   }
   if (step.verb === "type") {
     el.scrollIntoView?.({ block: "center" });

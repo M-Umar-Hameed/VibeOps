@@ -5,7 +5,7 @@ import { validateSteps } from "../browser/validate.js";
 import { hasActGrant, noActGrantReason, addActGrant, allowOnce } from "../browser/grants.js";
 import { requireAdmin } from "./auth.js";
 
-const MUTATING = new Set(["click", "type", "insert", "select", "press", "navigate", "clickAt", "newTab"]);
+const MUTATING = new Set(["click", "type", "insert", "select", "press", "navigate", "clickAt", "newTab", "closeTab"]);
 
 type AppEnv = { Variables: { actor: Actor } };
 
@@ -40,11 +40,11 @@ export function registerBrowserRoutes(app: Hono<AppEnv>): void {
 
   app.post("/browser/instances/register", async (c) => {
     const body = await c.req.json().catch(() => null);
-    const { browserChannel, profileId, profileLabel } = (body ?? {}) as Record<string, unknown>;
+    const { browserChannel, profileId, profileLabel, version } = (body ?? {}) as Record<string, unknown>;
     if (typeof browserChannel !== "string" || typeof profileId !== "string" || typeof profileLabel !== "string") {
       return c.json({ error: "browserChannel, profileId, profileLabel required" }, 400);
     }
-    return c.json({ instanceId: register({ browserChannel, profileId, profileLabel }) }, 201);
+    return c.json({ instanceId: register({ browserChannel, profileId, profileLabel, ...(typeof version === "string" && { version }) }) }, 201);
   });
 
   app.get("/browser/instances", (c) => c.json(list()));

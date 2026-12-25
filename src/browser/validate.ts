@@ -24,6 +24,25 @@ const SHAPES: Record<string, Record<string, "string" | "number">> = {
   scroll: {}, // shape is "exactly one of ref|dy", checked below
 };
 
+// What an agent reads about the tools, over MCP and in the chat.
+export const SNAPSHOT_DESCRIPTION = "Snapshot the connected browser (read-only): one line per element with ref, role, \"name\", =\"value\", [state] and @x,y, its centre in page pixels. instanceId optional when one browser is connected.";
+export const ACT_DESCRIPTION = "Run mutating steps on a browser instance; requires an act grant for targetOrigin. Steps: click {ref}; type {ref, text} replaces the text of a field; insert {text} types at the cursor of the focused element, use it after a click in a code editor; select {ref, option}; press {key}, also combinations such as \"Control+Enter\"; clickAt {x, y} in page pixels; scroll {ref} or {dy}; wait {text}; navigate {url}; newTab {url} opens it in a new active tab, and later steps in the same batch run there; closeTab {tabId}. navigate and newTab need an act grant for the DESTINATION origin (http/https only), closeTab for the site of that tab.";
+
+const MODIFIERS = new Set(["Control", "Alt", "Shift", "Meta"]);
+
+function keyProblem(spec: string): string | null {
+  const mods = spec === "+" ? [] : spec.split("+");
+  const key = spec === "+" ? spec : mods.pop() ?? "";
+  if (!key || mods.some((m) => !MODIFIERS.has(m))) {
+    return `press.key "${spec}" is not a key - write combinations like Control+Enter, the modifiers are Control, Shift, Alt and Meta`;
+  }
+  const command = mods.includes("Control") || mods.includes("Meta");
+  if (/^(copy|cut|paste)$/i.test(key) || (command && /^([cvx]|insert)$/i.test(key)) || (mods.includes("Shift") && /^(insert|delete)$/i.test(key))) {
+    return "the browser link does not use the owner's clipboard - write text with type or insert";
+  }
+  return null;
+}
+
 export function validateSteps(
   steps: unknown,
 ): { ok: true; steps: ActionStep[] } | { ok: false; error: string } {
@@ -52,6 +71,10 @@ export function validateSteps(
     }
     for (const [field, type] of Object.entries(shape)) {
       if (typeof s[field] !== type) return { ok: false, error: `${s.verb}.${field} must be a ${type}` };
+    }
+    if (s.verb === "press") {
+      const problem = keyProblem(s.key as string);
+      if (problem) return { ok: false, error: problem };
     }
     // Injection defense for navigate: only absolute http(s) URLs. javascript:/
     // data:/file:/chrome: (and relative URLs) are rejected before anything is

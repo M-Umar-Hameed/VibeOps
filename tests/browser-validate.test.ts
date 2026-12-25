@@ -90,6 +90,18 @@ describe("validateSteps - tab verbs", () => {
     expect(validateSteps([{ verb: "newTab", url: "javascript:alert(1)" }]).ok).toBe(false);
     expect(validateSteps([{ verb: "newTab", url: "/relative" }]).ok).toBe(false);
   });
+  it("takes key combinations only with known modifiers and one key", () => {
+    for (const key of ["a", "+", ".", "Enter", "Control+Enter", "Control+Shift+End", "Meta+a"]) expect(validateSteps([{ verb: "press", key }]).ok, key).toBe(true);
+    for (const key of ["Ctrl+a", "Cmd+Enter", "control+a", "Control+", "Control++", ""]) expect(validateSteps([{ verb: "press", key }]).ok, key).toBe(false);
+  });
+
+  it("refuses the keys of the clipboard", () => {
+    for (const key of ["Control+v", "Control+C", "Meta+x", "Control+Shift+v", "Control+Insert", "Shift+Insert", "Shift+Delete", "Paste", "Copy"]) {
+      expect(validateSteps([{ verb: "press", key }]), key).toMatchObject({ ok: false, error: expect.stringContaining("clipboard") });
+    }
+    expect(validateSteps([{ verb: "press", key: "Delete" }]).ok).toBe(true);
+  });
+
   it("accepts closeTab with a number and rejects string or negative", () => {
     expect(validateSteps([{ verb: "closeTab", tabId: 42 }]).ok).toBe(true);
     expect(validateSteps([{ verb: "closeTab", tabId: "3" }]).ok).toBe(false);

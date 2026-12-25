@@ -7,6 +7,7 @@ export type ConnectedInstance = {
   browserChannel: string;
   profileId: string;
   profileLabel: string;
+  version?: string; // of the extension; missing before 0.1.14
   connectedAt: string; // ISO
 };
 
@@ -95,7 +96,7 @@ function live(inst: Instance | undefined, now: number): Instance | undefined {
   return now - inst.lastSeen > BROWSER_TUNING.ttlMs ? undefined : inst;
 }
 
-export function register(input: { browserChannel: string; profileId: string; profileLabel: string }): string {
+export function register(input: { browserChannel: string; profileId: string; profileLabel: string; version?: string }): string {
   const instanceId = randomUUID();
   const now = Date.now();
   instances.set(instanceId, {
@@ -104,6 +105,7 @@ export function register(input: { browserChannel: string; profileId: string; pro
       browserChannel: input.browserChannel,
       profileId: input.profileId,
       profileLabel: input.profileLabel,
+      version: input.version,
       connectedAt: new Date(now).toISOString(),
     },
     lastSeen: now,
@@ -190,6 +192,10 @@ async function submitScreened(
   delivery?: { grant: "act"; targetOrigin: string },
   opts?: { timings?: true },
 ): Promise<BatchResult | null> {
+  // An extension before 0.1.14 presses a key with the name "Control+Enter" and reports ok.
+  if (!inst.meta.version && steps.some((s) => s.verb === "press" && s.key.length > 1 && s.key.includes("+"))) {
+    return { results: [{ ok: false, error: "the browser extension is older than VibeOps and knows no key combinations - the owner reloads it on chrome://extensions" }], snapshot: null };
+  }
   if (delivery?.grant === "act") {
     const { actRiskRefusal } = await import("./risk.js");
     const refusal = await actRiskRefusal(steps, delivery.targetOrigin);

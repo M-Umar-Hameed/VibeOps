@@ -72,6 +72,12 @@ describe("buildSnapshot", () => {
       expect(snap.nodes[0]).toMatchObject({ role: "button", name: "Run all" });
     });
 
+    it("own title wins over the host, and a host with several controls names none of them", () => {
+      const doc = dom("<x-card>Delete project Alpha</x-card>");
+      doc.querySelector("x-card")!.attachShadow({ mode: "open" }).innerHTML = '<button title="Settings"></button><button><img alt="Close"></button><button></button>';
+      expect(buildSnapshot(doc, "inst1").nodes.map((n: any) => n.name)).toEqual(["Settings", "Close", ""]);
+    });
+
     it("button title fallback when text is empty", () => {
       const doc = dom('<button title="Close"></button>');
       const snap = buildSnapshot(doc, "inst1");

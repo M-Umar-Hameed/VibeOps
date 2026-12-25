@@ -35,11 +35,12 @@ const ROLE_SELECTORS = [
 ];
 const INTERACTIVE = ROLE_SELECTORS.map(([, s]) => s).join(", ");
 
-// document -> { ids: element -> ref, last }: a ref is given once and kept while the element lives
+// document -> { ids: element -> ref, last }: a ref is given once and kept while the element lives.
+// The worker sets another start number in every page it loads, so a ref from before a reload is unknown there.
 const docRefs = new WeakMap();
 export function refOf(el, doc) {
   let e = docRefs.get(doc);
-  if (!e) docRefs.set(doc, e = { ids: new WeakMap(), last: 0 });
+  if (!e) docRefs.set(doc, e = { ids: new WeakMap(), last: globalThis.__vibeopsRefStart ?? 0 });
   let ref = e.ids.get(el);
   if (!ref) e.ids.set(el, ref = `ref${++e.last}`);
   return ref;
@@ -140,7 +141,7 @@ export function getAccessibleName(el, doc, ctx = {}) {
   const text = collapse(el.textContent);
   if (text) return text;
 
-  // 4. Fallback for empty text: slotted nodes, shadow host, title, first img alt
+  // 4. Fallback for empty text: slotted nodes, title, first img alt, and the shadow host of a lone control
   const slotText = collapse(
     Array.from(el.querySelectorAll("slot"))
       .flatMap((slot) => slot.assignedNodes({ flatten: true }))
@@ -149,19 +150,12 @@ export function getAccessibleName(el, doc, ctx = {}) {
   );
   if (slotText) return slotText;
 
-  const host = el.getRootNode?.().host;
-  if (host) {
-    const hostName =
-      collapse(host.getAttribute?.("aria-label")) ||
-      collapse(host.getAttribute?.("title")) ||
-      collapse(host.textContent);
-    if (hostName) return hostName;
-  }
+  const own = collapse(el.getAttribute("title")) || collapse(el.querySelector("img")?.getAttribute("alt"));
+  if (own) return own;
 
-  const title = collapse(el.getAttribute("title"));
-  if (title) return title;
-
-  return collapse(el.querySelector("img")?.getAttribute("alt"));
+  const shadow = el.getRootNode?.();
+  if (!shadow?.host || shadow.querySelectorAll(INTERACTIVE).length > 1) return "";
+  return collapse(shadow.host.getAttribute("aria-label")) || collapse(shadow.host.getAttribute("title")) || collapse(shadow.host.textContent);
 }
 
 // Autocomplete tokens that mark a field as secret even when a "show password" toggle has switched its type to "text".
@@ -173,7 +167,7 @@ const SECRET_AUTOCOMPLETE = new Set(["current-password", "new-password", "one-ti
  * @param {string} role
  * @returns {string|undefined}
  */
-function getValue(el, role) {
+export function getValue(el, role) {
   if (el.tagName === "INPUT") {
     if (String(el.type).toLowerCase() === "password") return undefined;
     const ac = (el.getAttribute("autocomplete") || "").toLowerCase().split(/\s+/);

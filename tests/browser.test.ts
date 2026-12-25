@@ -55,6 +55,32 @@ test("register then list shows the instance", async () => {
   expect(typeof found.connectedAt).toBe("string");
 });
 
+test("an extension without a version gets no key combination, one with a version does", async () => {
+  await setSetting("browserGrants", JSON.stringify([{ origin: "https://a.test", mode: "act" }]));
+  const h = await memberHeaders();
+  const old = await registerInstance(h);
+  const press = (instanceId: string, key: string) => app.request("/browser/batches", {
+    method: "POST", headers: h, body: JSON.stringify({ instanceId, tenant: "t", targetOrigin: "https://a.test", steps: [{ verb: "press", key }] }),
+  });
+  expect((await (await press(old, "Control+Enter")).json()).results[0].error).toContain("older than VibeOps");
+  const reg = await app.request("/browser/instances/register", {
+    method: "POST", headers: h, body: JSON.stringify({ browserChannel: "stable", profileId: "p1", profileLabel: "Work", version: "0.1.14" }),
+  });
+  for (const [id, key] of [[old, "Enter"], [(await reg.json()).instanceId, "Control+Enter"]]) {
+    const answer = press(id, key);
+    expect((await fakeClientCycle(h, id, { results: [{ ok: true }], snapshot: null })).batch.steps).toEqual([{ verb: "press", key }]);
+    expect((await (await answer).json()).results[0].ok).toBe(true);
+  }
+});
+
+test("closeTab needs an act grant", async () => {
+  const h = await memberHeaders();
+  const res = await app.request("/browser/batches", {
+    method: "POST", headers: h, body: JSON.stringify({ instanceId: await registerInstance(h), tenant: "t", targetOrigin: "https://nogrant.test", steps: [{ verb: "closeTab", tabId: 3 }] }),
+  });
+  expect(res.status).toBe(403);
+});
+
 test("instance expires after its TTL", async () => {
   BROWSER_TUNING.ttlMs = 50;
   const h = await memberHeaders();
@@ -653,15 +679,15 @@ test("cdp: dispatchCdp handles key combinations and plain plus", async () => {
     type: "rawKeyDown",
     key: "+",
     code: "+",
-    windowsVirtualKeyCode: 43,
-    nativeVirtualKeyCode: 43,
+    windowsVirtualKeyCode: 187,
+    nativeVirtualKeyCode: 187,
   });
   expect(send).toHaveBeenNthCalledWith(2, "Input.dispatchKeyEvent", {
     type: "char",
     key: "+",
     code: "+",
-    windowsVirtualKeyCode: 43,
-    nativeVirtualKeyCode: 43,
+    windowsVirtualKeyCode: 187,
+    nativeVirtualKeyCode: 187,
     text: "+",
     unmodifiedText: "+",
   });
@@ -669,8 +695,8 @@ test("cdp: dispatchCdp handles key combinations and plain plus", async () => {
     type: "keyUp",
     key: "+",
     code: "+",
-    windowsVirtualKeyCode: 43,
-    nativeVirtualKeyCode: 43,
+    windowsVirtualKeyCode: 187,
+    nativeVirtualKeyCode: 187,
   });
 });
 

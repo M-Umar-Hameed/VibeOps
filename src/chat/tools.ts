@@ -3,7 +3,7 @@ import { z } from "zod";
 import { searchCaveat, searchKnowledge, titled } from "../services/knowledge.js";
 import { listTickets, getTicket } from "../services/history.js";
 import { exists, list, submitBatch, type ActionStep } from "../browser/channel.js";
-import { validateSteps } from "../browser/validate.js";
+import { ACT_DESCRIPTION, SNAPSHOT_DESCRIPTION, validateSteps } from "../browser/validate.js";
 import { hasActGrant, noActGrantReason } from "../browser/grants.js";
 import { humanizeBrowserError } from "../browser/refusal.js";
 import { runMarks, marksAsText } from "../browser/marks-run.js";
@@ -193,7 +193,7 @@ export function buildChatTools(actor: Actor, calls: ToolCall[], projectId?: stri
     ),
     tool(
       "browser_snapshot",
-      "Snapshot the connected browser (read-only). instanceId optional when one browser is connected.",
+      SNAPSHOT_DESCRIPTION,
       { instanceId: z.string().optional() },
       async ({ instanceId }) => browserStep(instanceId, [{ verb: "snapshot" }], "browser_snapshot", rec),
     ),
@@ -211,12 +211,11 @@ export function buildChatTools(actor: Actor, calls: ToolCall[], projectId?: stri
     ),
     tool(
       "browser_tabs",
-      "List the open browser tabs (id, url, title, active), optionally switching to one first by tabId (page actions then apply to the active tab). close closes that tab of the VibeOps window (not the last one) and then lists the tabs. To open a URL in a NEW tab use browser_act with a newTab step.",
-      { instanceId: z.string().optional(), switchTo: z.number().int().nonnegative().optional(), close: z.number().int().nonnegative().optional() },
-      async ({ instanceId, switchTo, close }) => browserStep(
+      "List the open browser tabs (id, url, title, active), optionally switching to one first by tabId (page actions then apply to the active tab). To open a URL in a NEW tab or to close a tab use browser_act with a newTab or closeTab step.",
+      { instanceId: z.string().optional(), switchTo: z.number().int().nonnegative().optional() },
+      async ({ instanceId, switchTo }) => browserStep(
         instanceId,
         [
-          ...(close === undefined ? [] : [{ verb: "closeTab" as const, tabId: close }]),
           ...(switchTo === undefined ? [] : [{ verb: "switchTab" as const, tabId: switchTo }]),
           { verb: "tabs" as const },
         ],
@@ -247,7 +246,7 @@ export function buildChatTools(actor: Actor, calls: ToolCall[], projectId?: stri
     ),
     tool(
       "browser_act",
-      "Run mutating steps (click/type/select/press/navigate/newTab/wait) on a browser instance; requires an act grant for targetOrigin. navigate and newTab need an act grant for the DESTINATION origin (http/https only); newTab {url} opens it in a new active tab, and later steps in the same batch run there.",
+      ACT_DESCRIPTION,
       { instanceId: z.string().optional(), targetOrigin: z.string(), steps: z.array(z.any()) },
       async ({ instanceId: requestedId, targetOrigin, steps }) => {
         const { id: instanceId, err } = resolveInstance(requestedId);

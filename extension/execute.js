@@ -294,7 +294,8 @@ function runMutation(doc, refMap, step) {
     const edoc = el.ownerDocument || doc;
     let inserted = false;
     try { inserted = !!(edoc.execCommand && edoc.execCommand("insertText", false, step.text)); } catch { inserted = false; }
-    if (!inserted && typeof el.value === "string") {
+    if (!inserted && typeof el.value !== "string") return { ok: false, error: "the focused element takes no text - click into the editor or field first", code: "no_focus" };
+    if (!inserted) {
       const start = el.selectionStart ?? el.value.length;
       const end = el.selectionEnd ?? start;
       el.value = el.value.slice(0, start) + step.text + el.value.slice(end);

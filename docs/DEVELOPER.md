@@ -32,6 +32,8 @@ With `VIBEOPS_HOME` set, the vault folders and `relay.json` stay in `~/.vibeops`
 
 **One process only.** The embedded database must not be opened by two processes. VibeOps locks the data folder, and `npm run backup` refuses while VibeOps runs. Never open `~/.vibeops/data` with another tool while the app is running.
 
+**On another drive.** The database reads many single pages, so a hard disk makes every search slow: 8,600 pages took 0.3 seconds on an SSD and take about 100 seconds on a 5400 rpm disk, and the server answers nothing else meanwhile. The data folder may be a link to a folder on another drive. Quit VibeOps, copy `~/.vibeops/data` to the new place, rename the old folder, make the link (`mklink /J` on Windows, `ln -s` elsewhere) and start VibeOps. The copies of the database then lie beside the real folder. When the other drive is missing, the server says so and makes no new database. Versions up to 0.2.3 from 2026-12-25 cannot open a link: put the folder back before you go back to one of them.
+
 **A stopped database.** If the database engine stops and cannot be opened again, every request is answered with 503 `database_down` and the server ends, so that the app starts it again.
 
 **A full disk.** The server answers 503 with `cause: "disk_full"` and says that the disk with the VibeOps data is full. The data is not damaged. Free some space: the server tests again every 30 seconds and restarts by itself.

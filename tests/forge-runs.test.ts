@@ -3208,6 +3208,19 @@ describe("missing planned files retry", () => {
     expect(modes()).toContain("review-pass");
   });
 
+  it("the second pass for missing files knows the report of the first one", async () => {
+    const { actorId, ticket } = await seedTicket("Second pass knows first report");
+    setScript("plan-files,work,work,review-pass", true);
+    const { runId } = await startPipeline(actorId, relayConfig(), {
+      ticketId: ticket.id, planAgent: "fake", workAgent: "fake", reviewAgent: "fake",
+    });
+    await awaitRun(runId);
+    const retryPrompt = readFileSync(promptOut, "utf-8");
+    expect(retryPrompt).toMatch(/<UNTRUSTED label="first-pass-report">[\s\S]*REPORT: changed x[\s\S]*<\/UNTRUSTED>/);
+    expect(retryPrompt).toContain("A file may stay unchanged when the report of the first pass gives a reason for that or when a rule of the ticket forbids the change");
+    expect(retryPrompt).toContain("Never undo what the first pass took back on purpose.");
+  });
+
   it("the reviewer and the ticket also get the report of the second pass", async () => {
     const { actorId, ticket } = await seedTicket("Report of the second pass");
     process.env.FAKE_PROMPT_MODE = "review-pass";

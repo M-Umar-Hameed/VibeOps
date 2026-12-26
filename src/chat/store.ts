@@ -55,6 +55,17 @@ export async function getSession(id: string): Promise<ChatSession | undefined> {
   return row;
 }
 
+export async function chatExists(id: string): Promise<boolean> {
+  return !!(await getSession(id));
+}
+
+export async function chatIdPrefixExists(prefix: string): Promise<boolean> {
+  if (!/^[0-9a-f-]{1,36}$/i.test(prefix)) return false;
+  const [row] = await db.select({ id: chatSessions.id }).from(chatSessions)
+    .where(sql`${chatSessions.id}::text like ${`${prefix.toLowerCase()}%`}`).limit(1);
+  return !!row;
+}
+
 export async function projectExists(id: string): Promise<boolean> {
   if (!UUID_RE.test(id)) return false;
   const [row] = await db.select({ id: projects.id }).from(projects).where(eq(projects.id, id)).limit(1);

@@ -55,8 +55,29 @@ function linkedDirs(ticketId: string): string[] {
 const DIFF_CAP = 150_000;
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
+const CHAT_PREFIX = "chat:";
+const CHAT_BRANCH_PREFIX = "vibeops/chat-";
+
 export function assertTicketId(id: string): void {
   if (!UUID.test(id)) throw new Error(`invalid ticket id "${id}"`);
+}
+
+export function isChatKey(key: string): boolean {
+  return key.startsWith(CHAT_PREFIX);
+}
+
+export function chatKey(sessionId: string): string {
+  if (!UUID.test(sessionId)) throw new Error(`invalid chat id "${sessionId}"`);
+  return `${CHAT_PREFIX}${sessionId}`;
+}
+
+function assertKey(key: string): void {
+  if (isChatKey(key)) {
+    const id = key.slice(CHAT_PREFIX.length);
+    if (!UUID.test(id)) throw new Error(`invalid chat id "${id}"`);
+  } else {
+    assertTicketId(key);
+  }
 }
 
 export function sandboxRoot(): string {
@@ -86,7 +107,8 @@ export function diskFullMessage(d: { root: string; freeBytes: number }, minBytes
 }
 
 export function sandboxPathIn(root: string, ticketId: string): string {
-  assertTicketId(ticketId);
+  assertKey(ticketId);
+  if (isChatKey(ticketId)) return join(root, "chat", ticketId.slice(CHAT_PREFIX.length));
   return join(root, ticketId);
 }
 
@@ -95,7 +117,8 @@ export function sandboxPath(ticketId: string): string {
 }
 
 export function branchName(ticketId: string): string {
-  assertTicketId(ticketId);
+  assertKey(ticketId);
+  if (isChatKey(ticketId)) return `${CHAT_BRANCH_PREFIX}${ticketId.slice(CHAT_PREFIX.length, CHAT_PREFIX.length + 8)}`;
   return `forge/${ticketId}`;
 }
 
@@ -117,6 +140,16 @@ export function isLiveWorktree(ticketId: string): boolean {
 export function listSandboxTicketIds(): string[] {
   try {
     return readdirSync(sandboxRoot(), { withFileTypes: true })
+      .filter((e) => e.isDirectory() && UUID.test(e.name))
+      .map((e) => e.name);
+  } catch {
+    return [];
+  }
+}
+
+export function listChatCopyIds(): string[] {
+  try {
+    return readdirSync(join(sandboxRoot(), "chat"), { withFileTypes: true })
       .filter((e) => e.isDirectory() && UUID.test(e.name))
       .map((e) => e.name);
   } catch {
@@ -197,7 +230,7 @@ export function deleteOrphanIfLinkFree(ticketId: string): number | null {
 }
 
 // Arg-vector git, never shell. Returns code+combined output; callers decide what's fatal.
-function git(cwd: string, ...args: string[]): Promise<{ code: number; out: string }> {
+export function git(cwd: string, ...args: string[]): Promise<{ code: number; out: string }> {
   return new Promise((resolve) => {
     // quotepath off: a quoted non-ASCII name matches no planned file and no checkout.
     const child = spawn("git", ["-c", "core.quotepath=false", ...args], { cwd, stdio: ["ignore", "pipe", "pipe"], windowsHide: true });
@@ -212,7 +245,7 @@ function git(cwd: string, ...args: string[]): Promise<{ code: number; out: strin
   });
 }
 
-async function must(cwd: string, ...args: string[]): Promise<string> {
+export async function must(cwd: string, ...args: string[]): Promise<string> {
   const { code, out } = await git(cwd, ...args);
   if (code !== 0) throw new Error(`git ${args[0]} failed: ${out.trim()}`);
   return out;
@@ -392,9 +425,11 @@ export async function forgeIdentity(): Promise<string[]> {
   return ["-c", `user.name=${m[1]}`, "-c", `user.email=${m[2]}`];
 }
 
-export async function forgeCommit(ticketId: string, title: string): Promise<boolean> {
-  const path = sandboxPath(ticketId);
-  restoreAgyHook(path);
+// Shared deps/scratch dirs excluded from automated commits.
+export const COMMIT_EXCLUDES = ["node_modules", "app/node_modules", ".forge"];
+
+export async function commitAll(key: string, message: string, extraArgs: string[] = []): Promise<boolean> {
+  const path = sandboxPath(key);
   // The exclude pathspec is required on BOTH commands. .gitignore says
   // "node_modules/" — a trailing slash matches directories, so a Windows junction
   // is ignored but a POSIX symlink (a file) is not, and `add -A` would commit the
@@ -410,16 +445,20 @@ export async function forgeCommit(ticketId: string, title: string): Promise<bool
   // slash matches directories only. A Windows junction is a directory so git
   // ignores it; a POSIX symlink is a file, so without this it gets committed.
   // .forge holds outputs/evidence that live outside git; never committed even if its .gitignore was removed.
-  const DEPS = ["node_modules", "app/node_modules", ".forge"];
   await dropReservedNames(path);
   await must(path, "add", "-A");
-  await git(path, "rm", "-r", "--cached", "--quiet", "--ignore-unmatch", ...DEPS);
+  await git(path, "rm", "-r", "--cached", "--quiet", "--ignore-unmatch", ...COMMIT_EXCLUDES);
   // The empty-check has to skip the deps too, or an unstaged link reads as a change.
   const { out } = await git(path, "status", "--porcelain", "--", ".",
-    ...DEPS.map((d) => `:(exclude)${d}`));
+    ...COMMIT_EXCLUDES.map((d) => `:(exclude)${d}`));
   if (!out.trim()) return false;
-  await must(path, ...hooksDisabledArgs(ticketId), ...(await forgeIdentity()), "commit", "-m", `forge: ${title}`);
+  await must(path, ...extraArgs, ...(await forgeIdentity()), "commit", "-m", message);
   return true;
+}
+
+export async function forgeCommit(ticketId: string, title: string): Promise<boolean> {
+  restoreAgyHook(sandboxPath(ticketId));
+  return commitAll(ticketId, `forge: ${title}`, hooksDisabledArgs(ticketId));
 }
 
 export async function sandboxHeadFiles(ticketId: string): Promise<string[]> {
@@ -549,10 +588,10 @@ function stripCR(s: string): string {
 // Read-only: status --porcelain (untracked files) + diff --numstat/--name-status
 // against the base commit, run from inside the worktree so uncommitted edits
 // are included alongside anything already committed to the forge branch.
-export async function sandboxActivity(workdir: string, ticketId: string): Promise<SandboxActivity> {
+export async function sandboxActivity(workdir: string, ticketId: string, fresh = false): Promise<SandboxActivity> {
   const path = sandboxPath(ticketId);
   const cached = activityCache.get(path);
-  if (cached && Date.now() - cached.at < ACTIVITY_CACHE_MS) return cached.data;
+  if (!fresh && cached && Date.now() - cached.at < ACTIVITY_CACHE_MS) return cached.data;
 
   const base = await baseCommit(workdir, ticketId);
   const [numstat, nameStatus, status] = await Promise.all([
@@ -635,13 +674,15 @@ const PROMOTE_SUBJECT_MAX = 72;
 
 function promoteMessages(ticketId: string, title: string): { subject: string; body: string } {
   const safe = redactSecrets(title).replace(/\s+/g, " ").trim();
-  let subject = `forge: promote ${safe}`;
+  const prefix = isChatKey(ticketId) ? "chat: take over" : "forge: promote";
+  let subject = `${prefix} ${safe}`;
   let truncated = false;
   if (subject.length > PROMOTE_SUBJECT_MAX) {
     subject = subject.slice(0, PROMOTE_SUBJECT_MAX - 3).trimEnd() + "...";
     truncated = true;
   }
-  const body = truncated ? `${ticketId}\n\n${safe}` : ticketId;
+  const id = isChatKey(ticketId) ? ticketId.slice(CHAT_PREFIX.length) : ticketId;
+  const body = truncated ? `${id}\n\n${safe}` : id;
   return { subject, body };
 }
 
@@ -712,6 +753,7 @@ async function cleanup(workdir: string, ticketId: string): Promise<void> {
   rmSync(linksManifest(ticketId), { force: true });
   await git(workdir, "branch", "-D", branchName(ticketId));
   await git(workdir, "worktree", "prune");
+  activityCache.delete(path);
   usageCache = null;
 }
 
@@ -727,10 +769,12 @@ export async function pruneWorktreeRegistrations(workdir: string): Promise<numbe
   return n;
 }
 
-// forge/<ticketId> branch names (refs/heads/forge/*) in this workdir.
-export async function listForgeBranches(workdir: string): Promise<string[]> {
-  const { out } = await git(workdir, "for-each-ref", "--format=%(refname:short)", "refs/heads/forge/");
-  return out.split("\n").map((l) => l.replace(/\r$/, "").trim()).filter(Boolean);
+// forge/<ticketId> or vibeops/chat-<prefix> branch names in this workdir.
+export async function listForgeBranches(workdir: string, kind: "ticket" | "chat" = "ticket"): Promise<string[]> {
+  const refPrefix = kind === "chat" ? "refs/heads/vibeops/" : "refs/heads/forge/";
+  const branchPrefix = kind === "chat" ? CHAT_BRANCH_PREFIX : "forge/";
+  const { out } = await git(workdir, "for-each-ref", "--format=%(refname:short)", refPrefix);
+  return out.split("\n").map((l) => l.replace(/\r$/, "").trim()).filter((b) => b.startsWith(branchPrefix));
 }
 
 // False also when git cannot answer, so nothing is reopened on a guess.

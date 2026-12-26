@@ -10,7 +10,9 @@ import { pipelineStartWarnings, pipelineStartBlockingError } from "../relay/doct
 import { parseVerdict } from "../relay/prompts.js";
 import { killTree, killPidTree } from "../relay/invoke.js";
 import { availableAccount } from "../relay/accounts.js";
-import { hasCommitsToPromote, discardSandbox, listSandboxTicketIds, sandboxSizeBytes, isLiveWorktree, deleteOrphanIfLinkFree, pruneWorktreeRegistrations, listForgeBranches, branchTipUnmerged, deleteMergedBranch, viewsRoot, sandboxExists, checkSandboxDisk, diskFullMessage, DiskFullError } from "./sandbox.js";
+import { hasCommitsToPromote, discardSandbox, listSandboxTicketIds, listChatCopyIds, chatKey, sandboxSizeBytes, isLiveWorktree, deleteOrphanIfLinkFree, pruneWorktreeRegistrations, listForgeBranches, branchTipUnmerged, deleteMergedBranch, viewsRoot, sandboxExists, checkSandboxDisk, diskFullMessage, DiskFullError } from "./sandbox.js";
+import { chatExists, chatIdPrefixExists } from "../chat/store.js";
+import { discardOrphanChatCopy } from "../chat/workspace.js";
 import { pickAgents, escalate, pairsForRole, resolveStrategy, type Pick, type RoutingStrategy } from "./router.js";
 import { updateTicket } from "../services/tickets.js";
 import { addComment, listComments } from "../services/comments.js";
@@ -134,6 +136,21 @@ export async function cleanupMergedSandboxes(config: RelayConfig): Promise<Sandb
     discarded.push(ticketId);
     reclaimedBytes += bytes;
   }
+  for (const chatId of listChatCopyIds()) {
+    if (await chatExists(chatId)) continue;
+    const key = chatKey(chatId);
+    if (!isLiveWorktree(key)) {
+      const bytes = deleteOrphanIfLinkFree(key);
+      if (bytes !== null) { deletedOrphans.push(key); reclaimedBytes += bytes; }
+      else orphans.push(key);
+      continue;
+    }
+    const res = await discardOrphanChatCopy(chatId);
+    if (!res) { orphans.push(key); continue; }
+    workdirs.add(res.workdir);
+    discarded.push(key);
+    reclaimedBytes += res.bytes;
+  }
   // Views are removed when their stage ends; one a Windows lock kept alive is
   // reclaimed here. ponytail: age-based, views have no owner record; a live-view
   // registry is the upgrade path if a stage ever runs longer than 24 hours.
@@ -167,6 +184,12 @@ export async function cleanupMergedSandboxes(config: RelayConfig): Promise<Sandb
       if (await hasActiveRun(ticketId)) continue; // active run owns the branch
       if (await deleteMergedBranch(wd, branch)) deletedBranches.push(branch);
       else keptBranches.push(branch); // -d refused: unmerged or checked out -> keep + report
+    }
+    for (const branch of await listForgeBranches(wd, "chat")) {
+      const prefix = branch.slice("vibeops/chat-".length);
+      if (await chatIdPrefixExists(prefix)) continue;
+      if (await deleteMergedBranch(wd, branch)) deletedBranches.push(branch);
+      else keptBranches.push(branch);
     }
   }
   return { discarded, reclaimedBytes, orphans, deletedOrphans, prunedRegistrations, deletedBranches, keptBranches };

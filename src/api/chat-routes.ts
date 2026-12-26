@@ -3,6 +3,7 @@ import type { Actor } from "../db/schema.js";
 import { requireAdmin } from "./auth.js";
 import * as store from "../chat/store.js";
 import { isRunning, isWriting, runTurn, getChatOutput, stopTurn, liveTurn } from "../chat/turns.js";
+import { chatCopyState, chatCopyDiff, chatCopyHasUnmergedCommits, takeOver, updateFromBase, undoLast, discardChatCopy } from "../chat/workspace.js";
 import { randomUUID } from "node:crypto";
 import { answerProposal } from "../chat/proposals.js";
 import { linkedUploads, removeUnlinkedUploads } from "../chat/attachments.js";
@@ -176,6 +177,92 @@ export function registerChatRoutes(app: Hono<AppEnv>): void {
     }));
   });
 
+  app.get("/chat/sessions/:id/copy", requireAdmin, async (c) => {
+    const id = c.req.param("id");
+    if (!(await store.getSession(id))) return c.json({ error: "session not found" }, 404);
+    try {
+      return c.json(await chatCopyState(id));
+    } catch (e) {
+      const known = clientError(e);
+      if (!known) throw e;
+      return c.json({ error: known.message }, known.status);
+    }
+  });
+
+  app.get("/chat/sessions/:id/copy/diff", requireAdmin, async (c) => {
+    const id = c.req.param("id");
+    if (!(await store.getSession(id))) return c.json({ error: "session not found" }, 404);
+    try {
+      const diff = await chatCopyDiff(id);
+      if (diff === null) return c.json({ error: "chat copy not found" }, 404);
+      return c.json({ diff });
+    } catch (e) {
+      const known = clientError(e);
+      if (!known) throw e;
+      return c.json({ error: known.message }, known.status);
+    }
+  });
+
+  app.post("/chat/sessions/:id/copy/take-over", requireAdmin, async (c) => {
+    const id = c.req.param("id");
+    if (!(await store.getSession(id))) return c.json({ error: "session not found" }, 404);
+    if (isRunning(id)) return c.json({ error: "a turn is already running for this session" }, 409);
+    try {
+      await takeOver(id);
+      emitEvent("chat.changed", { id });
+      return c.json(await chatCopyState(id));
+    } catch (e) {
+      const known = clientError(e);
+      if (!known) throw e;
+      return c.json({ error: known.message }, known.status);
+    }
+  });
+
+  app.post("/chat/sessions/:id/copy/update", requireAdmin, async (c) => {
+    const id = c.req.param("id");
+    if (!(await store.getSession(id))) return c.json({ error: "session not found" }, 404);
+    if (isRunning(id)) return c.json({ error: "a turn is already running for this session" }, 409);
+    try {
+      const state = await updateFromBase(id);
+      emitEvent("chat.changed", { id });
+      return c.json(state);
+    } catch (e) {
+      const known = clientError(e);
+      if (!known) throw e;
+      return c.json({ error: known.message }, known.status);
+    }
+  });
+
+  app.post("/chat/sessions/:id/copy/undo", requireAdmin, async (c) => {
+    const id = c.req.param("id");
+    if (!(await store.getSession(id))) return c.json({ error: "session not found" }, 404);
+    if (isRunning(id)) return c.json({ error: "a turn is already running for this session" }, 409);
+    try {
+      await undoLast(id);
+      emitEvent("chat.changed", { id });
+      return c.json(await chatCopyState(id));
+    } catch (e) {
+      const known = clientError(e);
+      if (!known) throw e;
+      return c.json({ error: known.message }, known.status);
+    }
+  });
+
+  app.delete("/chat/sessions/:id/copy", requireAdmin, async (c) => {
+    const id = c.req.param("id");
+    if (!(await store.getSession(id))) return c.json({ error: "session not found" }, 404);
+    if (isRunning(id)) return c.json({ error: "a turn is already running for this session" }, 409);
+    try {
+      await discardChatCopy(id);
+      emitEvent("chat.changed", { id });
+      return c.json({ ok: true });
+    } catch (e) {
+      const known = clientError(e);
+      if (!known) throw e;
+      return c.json({ error: known.message }, known.status);
+    }
+  });
+
   app.delete("/chat/sessions/:id", requireAdmin, async (c) => {
     const id = c.req.param("id");
     const session = await store.getSession(id);
@@ -185,6 +272,25 @@ export function registerChatRoutes(app: Hono<AppEnv>): void {
     // Chat is one-turn-at-a-time; never delete out from under a running agent.
     if (isRunning(id)) {
       return c.json({ error: "a turn is already running for this session" }, 409);
+    }
+    const discardCopy = c.req.query("discardCopy") === "1";
+    try {
+      if (discardCopy) {
+        await discardChatCopy(id);
+      } else {
+        const state = await chatCopyState(id);
+        if (state.exists) {
+          const unmerged = await chatCopyHasUnmergedCommits(id);
+          if (state.files.length > 0 || unmerged) {
+            const changedFiles = state.files.length;
+            return c.json({ error: `this chat has ${changedFiles} changed files that are not taken over`, changedFiles }, 409);
+          }
+        }
+      }
+    } catch (e) {
+      const known = clientError(e);
+      if (!known) throw e;
+      return c.json({ error: known.message }, known.status);
     }
     const uploads = linkedUploads((await store.getMessages(id)).map((m) => m.body));
     // Chunks first, then rows: a mid-failure leaves chunks already gone (deleteChatDoc is

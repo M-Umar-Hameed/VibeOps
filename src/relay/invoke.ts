@@ -64,6 +64,14 @@ const CONSOLE_HOST_JS =
 // exitCode/signal/stderrTail say WHY a failed stage died; ok and output are unchanged.
 export type AgentResult = { ok: boolean; output: string; usage?: { tokens: number; cost: number }; account?: string; limit?: { until: string }; exitCode?: number | null; signal?: string | null; stderrTail?: string; timedOut?: boolean };
 
+export type TimeoutExtension = {
+  windowMs: number;
+  capMs: number;
+  sample: () => Promise<string | null>;
+  progressed: (sampled: string | null) => Promise<boolean>;
+  onExtend: (info: { grantMs: number; totalMs: number }) => void;
+};
+
 // Pure: only replaces placeholders present as keys in `vars`; anything else
 // in the cmd array passes through untouched.
 export function substituteCmd(cmd: string[], vars: Record<string, string>): string[] {
@@ -329,12 +337,49 @@ async function runAgentInner(
       };
 
       const timeoutMs = agentTimeoutMs(agent);
-      const timer = setTimeout(() => {
+      const extend = (agent as RelayAgent & { extendTimeout?: TimeoutExtension }).extendTimeout;
+      let timer: NodeJS.Timeout | undefined;
+      let sampleTimer: NodeJS.Timeout | undefined;
+      const killForTimeout = (elapsedMs: number) => {
         // ponytail: only the CLI lane sets timedOut; SDK/http lanes fall through to handleWorkerFailure.
         timedOut = true;
-        push(`\n[forge: agent timed out after ${Math.round(timeoutMs / 1000)}s; killed]\n`);
+        push(`\n[forge: agent timed out after ${Math.round(elapsedMs / 1000)}s; killed]\n`);
         void killTree(child);
-      }, timeoutMs);
+      };
+      if (!extend || extend.windowMs <= 0) {
+        timer = setTimeout(() => killForTimeout(timeoutMs), timeoutMs);
+      } else {
+        const start = Date.now();
+        let deadline = timeoutMs;
+        let sampled: string | null = null;
+        let sampling: Promise<void> | undefined;
+        const arm = () => {
+          const now = Date.now() - start;
+          sampling = undefined;
+          sampleTimer = setTimeout(() => {
+            sampling = Promise.resolve().then(() => extend.sample()).then((v) => { sampled = v; }, () => { sampled = null; });
+          }, Math.max(0, deadline - extend.windowMs - now));
+          timer = setTimeout(async () => {
+            if (settled) return;
+            if (sampling) await sampling;
+            if (settled) return;
+            let ok = false;
+            try { ok = await extend.progressed(sampled); } catch { ok = false; }
+            if (settled) return;
+            const elapsed = Date.now() - start;
+            const remaining = extend.capMs - elapsed;
+            if (ok && remaining > 0) {
+              const grantMs = Math.min(extend.windowMs, remaining);
+              deadline += grantMs;
+              extend.onExtend({ grantMs, totalMs: deadline });
+              arm();
+            } else {
+              killForTimeout(elapsed);
+            }
+          }, Math.max(0, deadline - now));
+        };
+        arm();
+      }
 
       // Read only the bytes appended since tailPos. readSync at an explicit
       // position keeps no shared cursor; drainTail() also runs once at settle so a
@@ -387,7 +432,8 @@ async function runAgentInner(
       const finish = (ok: boolean) => {
         if (settled) return;
         settled = true;
-        clearTimeout(timer);
+        if (timer) clearTimeout(timer);
+        if (sampleTimer) clearTimeout(sampleTimer);
         if (exitTimer) clearTimeout(exitTimer);
         if (pollTimer) clearInterval(pollTimer);
         drainTail();

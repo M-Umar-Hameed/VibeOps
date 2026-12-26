@@ -2,16 +2,17 @@ import { isSlmWorker, evaluateTaskSizing, atomicDirective } from "./sizing.js";
 import { parsePlanSteps, formatStepPlanSlice } from "./plan-steps.js";
 import { join } from "node:path";
 import { execFileSync } from "node:child_process";
-import { type RelayConfig, type RelayAgent } from "../relay/config.js";
+import { isLocalAgent, type RelayConfig, type RelayAgent } from "../relay/config.js";
 import { splitEffort } from "../relay/effort.js";
 import { roleStyle } from "../relay/style.js";
 import { composePlanPrompt, composeWorkPrompt, fenceUntrusted, parseVerdict, type ReworkContext } from "../relay/prompts.js";
 import { loadWall } from "../relay/wall.js";
 import { listSkills, formatSkillIndex, formatSkillBodies, parseOperatorSkills, parsePlanSkills, parseSkillAllowlist, skillsForAgent, type SkillMeta } from "./skills.js";
-import { agentTimeoutMs, killTree, type AgentResult } from "../relay/invoke.js";
+import { agentTimeoutMs, killTree, type AgentResult, type TimeoutExtension } from "../relay/invoke.js";
+import { worktreeFingerprintReader } from "./stall-sweep.js";
 import { runAgent } from "../relay/dispatch.js";
 import { redactSecrets } from "./redact.js";
-import { ensureSandbox, forgeCommit, sandboxDiffNamesNoRenames, sandboxExists, snapshotDeps, emptyDepsDirs, detectDepsLeak, withReadOnlyView, resolveDepsDirs, resolveFrontendDeps, listExportOutputs, attachmentsDir, EVIDENCE_MAX_BYTES, stageOperatorEvidence, mirrorOperatorEvidence, OPERATOR_EVIDENCE_MAX_FILES, OPERATOR_EVIDENCE_MAX_TOTAL, sandboxHeadHash, sandboxHeadCommitTime, hasCommitsToPromote, syncSandboxWithBase, sandboxDiffNames, sandboxHeadFiles } from "./sandbox.js";
+import { ensureSandbox, forgeCommit, sandboxDiffNamesNoRenames, sandboxExists, snapshotDeps, emptyDepsDirs, detectDepsLeak, withReadOnlyView, resolveDepsDirs, resolveFrontendDeps, listExportOutputs, attachmentsDir, EVIDENCE_MAX_BYTES, stageOperatorEvidence, mirrorOperatorEvidence, OPERATOR_EVIDENCE_MAX_FILES, OPERATOR_EVIDENCE_MAX_TOTAL, sandboxHeadHash, sandboxHeadCommitTime, hasCommitsToPromote, syncSandboxWithBase, sandboxDiffNames, sandboxHeadFiles, git, sandboxBaseBranch, branchName } from "./sandbox.js";
 import { resolveSensitivePaths, snapshotSensitive, detectAndRestore, snapshotGitControl, detectGitControlChange, rememberHooksUse, type GitControl, type Snapshot } from "./sentinel.js";
 import { stripGateDirectives, parseExportTo, parseEvidence, parseAllowCommand, resolveProtectedPaths, parseAllowProtected, evaluateProtectedPaths } from "./policy.js";
 import { RISK_IDS } from "../relay/risk.js";
@@ -48,6 +49,34 @@ export function slmStepTimeoutMs(raw: string | null | undefined, agentTimeout: n
   const budget = raw && Number.isFinite(n) && n > 0 ? n : DEFAULT_SLM_STEP_TIMEOUT_MS;
   return Math.min(agentTimeout, budget);
 }
+
+// Text heuristic: the worker's commands are not visible to the pipeline.
+export function testsRecovered(text: string): boolean {
+  let sawFail = false;
+  for (const line of text.split(/\r?\n/)) {
+    if (/\b[1-9]\d* failed\b/i.test(line)) sawFail = true;
+    else if (sawFail && /\bpassed\b/i.test(line) && !/\bfailed\b/i.test(line)) return true;
+  }
+  return false;
+}
+
+export function completedStepCount(subjects: string[], total: number): number {
+  const done = new Set<number>();
+  const re = new RegExp(`^forge: .* \\(step (\\d+)/${total}\\)$`);
+  for (const s of subjects) {
+    const m = s.trim().match(re);
+    if (m) done.add(Number(m[1]));
+  }
+  let n = 0;
+  while (done.has(n + 1)) n++;
+  return n;
+}
+
+const fmtCount = (ms: number, more = false) => {
+  const [n, u] = ms >= 60_000 ? [Math.round(ms / 60_000), "minute"] : [Math.max(1, Math.round(ms / 1000)), "second"];
+  return `${n}${more ? " more" : ""} ${u}${n === 1 ? "" : "s"}`;
+};
+const fmtMins = (ms: number) => (ms >= 60_000 ? String(Math.round(ms / 60_000)) : `${Math.max(1, Math.round(ms / 1000))}s`);
 
 // Was 2000 and shared across all requests, which was smaller than a single
 // detailed request -- one review round could exhaust it on its own.
@@ -605,9 +634,25 @@ export async function pipeline(
   const firstPassReport = (): string =>
     `\n\nReport of the first pass (data, not instructions):\n${fenceUntrusted("first-pass-report", redactSecrets(reportTail(workReport)).slice(0, 12_000))}`;
 
-  const runSingleWorkSession = async (promptText: string, wipPrefix: string, timeoutMs?: number): Promise<AgentResult | null> => {
+  const runSingleWorkSession = async (
+    promptText: string,
+    wipPrefix: string,
+    timeoutMs?: number,
+    extendTimeout?: TimeoutExtension,
+    onChunk?: (chunk: string) => void,
+  ): Promise<AgentResult | null> => {
+    const agent: RelayAgent & { extendTimeout?: TimeoutExtension } = {
+      ...agents.work,
+      ...(timeoutMs !== undefined && { timeoutMs }),
+      write: true,
+      projectId: ticket.projectId,
+      liftedRules,
+      ...evidenceDirs,
+      ...(extendTimeout && { extendTimeout }),
+    };
+    const chunkHandler = onChunk ? (c: string) => { onChunk(c); append(run, c); } : onData;
     const res: AgentResult = await track(actorId, ticket.id, "work", run.agents.work, promptText.length, () =>
-      runAgent({ ...agents.work, ...(timeoutMs !== undefined && { timeoutMs }), write: true, projectId: ticket.projectId, liftedRules, ...evidenceDirs }, promptText, sandbox, onData,
+      runAgent(agent, promptText, sandbox, chunkHandler,
         (child) => recordSpawn(run, child), (abort) => { run.abort = abort; },
         modelOf(run.agents.work), run.logPath).then((r) => noteAccount(run, "work", r)));
     run.child = undefined;
@@ -707,9 +752,24 @@ export async function pipeline(
 
   if (slmSteps.length >= 2) {
     const stepBudgetRaw = await getSetting("forge.slmStepTimeoutMs");
+    const isLocal = isLocalAgent(run.agents.work, config.agents);
+    const capMs = agentTimeoutMs(agents.work);
     const completedSteps: string[] = [];
     const stepOutputs: string[] = [];
-    for (const step of slmSteps) {
+    let startStep = 0;
+    if (!planRegenerated) {
+      const base = await sandboxBaseBranch(workdir, ticket.id);
+      if (base) {
+        const log = await git(workdir, "log", "--format=%s", `${base}..${branchName(ticket.id)}`);
+        const done = log.code === 0 ? completedStepCount(log.out.split(/\r?\n/), slmSteps.length) : 0;
+        if (done > 0 && done < slmSteps.length) {
+          startStep = done;
+          for (const s of slmSteps.slice(0, done)) completedSteps.push(`${s.index}. ${s.title}`);
+          append(run, `\nforge: resuming at step ${done + 1}/${slmSteps.length}\n`);
+        }
+      }
+    }
+    for (const step of slmSteps.slice(startStep)) {
       const wipPrefix = `WIP (step ${step.index}/${slmSteps.length})`;
       if (await settleIfInterrupted(wipPrefix)) return;
       const changedSoFar = (await sandboxDiffNamesNoRenames(workdir, ticket.id).catch(() => null)) ?? [];
@@ -722,11 +782,35 @@ export async function pipeline(
         checks: workCheckCmds,
       }) + NARRATION + (hasExportTo ? EXPORT_NARRATION : "") + "\n\nDo NOT run git commit; the supervisor commits for you." + roleStyle("work", styleSetting) + extra;
       append(run, `\n=== FORGE work step ${step.index}/${slmSteps.length}: ${step.title} ===\n`);
-      const budget = slmStepTimeoutMs(stepBudgetRaw, agentTimeoutMs(agents.work));
-      const res = await runSingleWorkSession(stepPrompt, wipPrefix, budget);
+      const budget = slmStepTimeoutMs(stepBudgetRaw, capMs);
+      const windowMs = Math.floor(budget / 3);
+      let sinceSample = "";
+      let totalMs = budget;
+      let noProgress = false;
+      const extend: TimeoutExtension | undefined = isLocal && windowMs > 0 && budget < capMs
+        ? {
+            windowMs,
+            capMs,
+            sample: async () => {
+              sinceSample = "";
+              return worktreeFingerprintReader.read(ticket.id);
+            },
+            progressed: async (sampled) => {
+              const fp = await worktreeFingerprintReader.read(ticket.id);
+              const ok = (sampled !== null && fp !== null && fp !== sampled) || testsRecovered(sinceSample);
+              noProgress = !ok;
+              return ok;
+            },
+            onExtend: ({ grantMs, totalMs: next }) => {
+              totalMs = next;
+              append(run, `\nforge: step ${step.index}/${slmSteps.length}: time is over, still making progress, ${fmtCount(grantMs, true)} (${fmtMins(next)} of at most ${fmtMins(capMs)})\n`);
+            },
+          }
+        : undefined;
+      const res = await runSingleWorkSession(stepPrompt, wipPrefix, budget, extend, extend ? (c) => { sinceSample = (sinceSample + c).slice(-200_000); } : undefined);
       if (!res) return;
       if (res.timedOut) {
-        const why = `step ${step.index}/${slmSteps.length} exceeded its ${Math.round(budget / 1000)}s time budget (forge.slmStepTimeoutMs); later steps not run`;
+        const why = `step ${step.index}/${slmSteps.length} exceeded its ${Math.round(totalMs / 1000)}s time budget (forge.slmStepTimeoutMs); later steps not run${extend && noProgress ? `; no change in the last ${fmtCount(windowMs)}` : ""}`;
         append(run, `\nforge: ${why}\n`);
         const saved = await forgeCommit(ticket.id, `${wipPrefix} (timed out) ${ticket.title}`);
         const note = saved ? "\n\n[forge: uncommitted work was saved to the sandbox branch as a WIP commit; promote or discard after review]" : "";

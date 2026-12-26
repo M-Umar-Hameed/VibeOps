@@ -5,10 +5,12 @@ import { join } from "node:path";
 import { execFileSync } from "node:child_process";
 import { startPipeline, awaitRun, getRunOutput } from "../src/forge/runs.js";
 import {
+  completedStepCount,
   slmPlanViolation,
   slmStepTimeoutMs,
   slmStepDirective,
   slmCorrection,
+  testsRecovered,
   SLM_NO_RED_STEP_RULE,
   SLM_NO_TEST_ONLY_STEP_RULE,
 } from "../src/forge/run-pipeline.js";
@@ -72,6 +74,16 @@ if (prompt.includes("Implement this plan")) {
   record("work");
   if (process.env.STEP_HANG === "2" && prompt.includes("Step 2 of 3 ONLY")) {
     await new Promise((r) => setTimeout(r, 10_000));
+  }
+  if (process.env.STEP_BUSY && prompt.includes("Step 2 of 3 ONLY")) {
+    const mode = process.env.STEP_BUSY;
+    const end = Date.now() + (mode === "writes" ? 4_000 : mode === "silent" ? 20_000 : 30_000);
+    let n = 0;
+    while (Date.now() < end) {
+      if (mode === "silent") console.log("working " + (++n));
+      else writeRel("src/b.ts", "export const b = " + (++n) + ";\\n");
+      await new Promise((r) => setTimeout(r, 200));
+    }
   }
   if (prompt.includes("CURRENT TASK: Step 1 of 2 ONLY") || prompt.includes("CURRENT TASK: Step 1 of 3 ONLY")) {
     writeRel("src/a.ts", "export const a = 1;\\n");
@@ -151,7 +163,7 @@ afterEach(() => {
   rmSync(scratchDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
 });
 
-function relayConfig(env?: Record<string, string>): RelayConfig {
+function relayConfig(env?: Record<string, string>, opts?: { local?: boolean; timeoutMs?: number }): RelayConfig {
   const agentBase = {
     cmd: [process.execPath, stubPath, "{prompt}", "--model", "{model}"],
     roles: ["plan", "work", "review"],
@@ -166,6 +178,8 @@ function relayConfig(env?: Record<string, string>): RelayConfig {
       },
       deepseek: {
         ...agentBase,
+        ...(opts?.local !== undefined && { local: opts.local }),
+        ...(opts?.timeoutMs !== undefined && { timeoutMs: opts.timeoutMs }),
         models: [{ name: "deepseek-9b", tier: "cheap", quality: 3 }],
       },
       custom: {
@@ -458,5 +472,132 @@ describe("forge SLM step-by-step runner", () => {
     expect(slmStepDirective(false)).toBe("");
     expect(slmStepDirective(true)).toContain(SLM_NO_RED_STEP_RULE);
     expect(slmStepDirective(true)).toContain(SLM_NO_TEST_ONLY_STEP_RULE);
+  });
+
+  it("gives a busy step more time while it keeps changing files", async () => {
+    await withSetting("forge.slmStepTimeoutMs", "3000", async () => {
+      const { actorId, ticket } = await seedTicket("SLM busy step extends");
+      const { runId } = await startPipeline(
+        actorId,
+        relayConfig({ STEP_PLAN: "3", STEP_BUSY: "writes" }, { local: true }),
+        { ticketId: ticket.id, planAgent: "fake", workAgent: "deepseek", reviewAgent: "fake" },
+      );
+      await awaitRun(runId);
+
+      const out = getRunOutput(runId, 0);
+      expect(out?.status).toBe("passed");
+      expect(out?.chunk).toContain("still making progress");
+      const workCalls = readCalls().filter((c) => c.role === "work");
+      expect(workCalls).toHaveLength(3);
+    });
+  }, 60_000);
+
+  it("ends a step that only prints text at its time", async () => {
+    await withSetting("forge.slmStepTimeoutMs", "3000", async () => {
+      const { actorId, ticket } = await seedTicket("SLM silent step timeout");
+      const started = Date.now();
+      const { runId } = await startPipeline(
+        actorId,
+        relayConfig({ STEP_PLAN: "3", STEP_BUSY: "silent" }, { local: true }),
+        { ticketId: ticket.id, planAgent: "fake", workAgent: "deepseek", reviewAgent: "fake" },
+      );
+      await awaitRun(runId);
+      const elapsed = Date.now() - started;
+
+      const out = getRunOutput(runId, 0);
+      expect(out?.status).toBe("failed");
+      expect(out?.chunk).toContain("no change in the last");
+      expect(out?.chunk).toContain("forge.slmStepTimeoutMs");
+      expect(elapsed).toBeLessThan(15_000);
+    });
+  }, 60_000);
+
+  it("ends a step that goes on for ever at the limit of the lane", async () => {
+    await withSetting("forge.slmStepTimeoutMs", "3000", async () => {
+      const { actorId, ticket } = await seedTicket("SLM forever step lane cap");
+      const started = Date.now();
+      const { runId } = await startPipeline(
+        actorId,
+        relayConfig({ STEP_PLAN: "3", STEP_BUSY: "forever" }, { local: true, timeoutMs: 6000 }),
+        { ticketId: ticket.id, planAgent: "fake", workAgent: "deepseek", reviewAgent: "fake" },
+      );
+      await awaitRun(runId);
+      const elapsed = Date.now() - started;
+
+      const out = getRunOutput(runId, 0);
+      expect(out?.status).toBe("failed");
+      expect(out?.chunk).toContain("time budget");
+      expect(elapsed).toBeLessThan(15_000);
+    });
+  }, 60_000);
+
+  it("the next round begins with the ended step", async () => {
+    await withSetting("forge.slmStepTimeoutMs", "1500", async () => {
+      const { actorId, ticket } = await seedTicket("SLM resume at ended step");
+      const first = await startPipeline(
+        actorId,
+        relayConfig({ STEP_PLAN: "3", STEP_HANG: "2" }, { local: true }),
+        { ticketId: ticket.id, planAgent: "fake", workAgent: "deepseek", reviewAgent: "fake" },
+      );
+      await awaitRun(first.runId);
+      expect(getRunOutput(first.runId, 0)?.status).toBe("failed");
+
+      const beforeCount = readCalls().length;
+      const second = await startPipeline(
+        actorId,
+        relayConfig({ STEP_PLAN: "3" }, { local: true }),
+        { ticketId: ticket.id, planAgent: "fake", workAgent: "deepseek", reviewAgent: "fake", resumeStage: "work" },
+      );
+      await awaitRun(second.runId);
+
+      expect(getRunOutput(second.runId, 0)?.status).toBe("passed");
+      const round2Work = readCalls().slice(beforeCount).filter((c) => c.role === "work");
+      expect(round2Work.length).toBeGreaterThanOrEqual(2);
+      expect(round2Work[0].prompt).toContain("Step 2 of 3 ONLY");
+      for (const call of round2Work) {
+        expect(call.prompt).not.toContain("Step 1 of 3 ONLY");
+      }
+    });
+  }, 60_000);
+
+  it("lanes that are not local keep the fixed time", async () => {
+    await withSetting("forge.slmStepTimeoutMs", "3000", async () => {
+      const { actorId, ticket } = await seedTicket("Non-local SLM keeps fixed time");
+      const { runId } = await startPipeline(
+        actorId,
+        relayConfig({ STEP_PLAN: "3", STEP_BUSY: "writes" }),
+        { ticketId: ticket.id, planAgent: "fake", workAgent: "custom", workModel: "deepseek-9b", reviewAgent: "fake" },
+      );
+      await awaitRun(runId);
+
+      const out = getRunOutput(runId, 0);
+      expect(out?.status).toBe("failed");
+      expect(out?.chunk).not.toContain("still making progress");
+    });
+  }, 60_000);
+
+  it("completedStepCount counts only the contiguous committed prefix matching total", () => {
+    expect(completedStepCount([
+      "forge: WIP (step 2/3) (timed out) Title",
+      "forge: Title (step 1/3)",
+    ], 3)).toBe(1);
+    expect(completedStepCount([
+      "forge: Title (step 3/3)",
+      "forge: Title (step 1/3)",
+    ], 3)).toBe(1);
+    expect(completedStepCount([
+      "forge: Title (step 1/2)",
+    ], 3)).toBe(0);
+    expect(completedStepCount([
+      "forge: Title (step 2/3)",
+      "forge: Title (step 1/3)",
+    ], 3)).toBe(2);
+  });
+
+  it("testsRecovered detects failed summary followed by passed summary", () => {
+    expect(testsRecovered("Tests 1 failed | 2 passed (3)\nTests 3 passed (3)")).toBe(true);
+    expect(testsRecovered("Tests 3 passed (3)")).toBe(false);
+    expect(testsRecovered("Tests 1 failed (1)")).toBe(false);
+    expect(testsRecovered("Tests 1 failed | 2 passed (3)")).toBe(false);
   });
 });

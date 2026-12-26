@@ -1,5 +1,5 @@
 import { describe, it, expect, beforeEach, afterEach } from "vitest";
-import { mkdtempSync, writeFileSync, rmSync, existsSync } from "node:fs";
+import { mkdtempSync, writeFileSync, readFileSync, rmSync, existsSync } from "node:fs";
 import { randomUUID } from "node:crypto";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
@@ -113,6 +113,12 @@ afterEach(() => {
   delete process.env.FAKE_COUNTER_FILE;
   delete process.env.FAKE_WRITE_PATH;
   delete process.env.FAKE_WRITE;
+  delete process.env.FAKE_MOVE_BASE;
+  delete process.env.FAKE_MOVE_FILE;
+  delete process.env.FAKE_LEAVE_CONFLICT;
+  delete process.env.FAKE_PROMPT_OUT;
+  delete process.env.FAKE_PROMPT_MODE;
+  delete process.env.FAKE_CWD_OUT;
   rmSync(workdir, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
   rmSync(sandboxRoot, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
   rmSync(counterDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
@@ -435,7 +441,7 @@ describe("POST /forge/tickets/:id/rework", () => {
       await awaitRun(runId);
       const out = getRunOutput(runId, 0);
       expect(out?.chunk).toContain("=== FORGE base sync: conflict (result.txt) ===");
-      expect(out?.status).toBe("passed");
+      expect(out?.status, out?.chunk).toBe("passed");
       expect(execFileSync("git", ["merge-base", "HEAD", `forge/${ticket.id}`], { cwd: workdir }).toString().trim()).toBe(base);
       expect(execFileSync("git", ["rev-list", "--parents", "-n", "1", "HEAD"], { cwd: join(sandboxRoot, ticket.id) }).toString().trim().split(" ")).toHaveLength(3);
       expect(listRuns().find((r) => r.id === runId)!.agents.work).toBe("fake:fast");
@@ -522,5 +528,82 @@ describe("POST /forge/tickets/:id/rework", () => {
       await awaitRun(runIdOn);
       expect(listRuns().find((r) => r.id === runIdOn)?.agents.work).toBe("fake:smart");
     });
+  });
+
+  it("base conflict is resolved in the same run and the review passes", async () => {
+    const { apiKey, ticket } = await seedRejected("Base conflict auto-resolve");
+    const reviewPromptFile = join(counterDir, "review-prompt.txt");
+    process.env.FAKE_WRITE_PATH = "result.txt";
+    process.env.FAKE_MOVE_BASE = workdir;
+    process.env.FAKE_MOVE_FILE = "result.txt";
+    process.env.FAKE_PROMPT_OUT = reviewPromptFile;
+    process.env.FAKE_PROMPT_MODE = "review-pass";
+    setScript("work,work,review-pass");
+
+    const res = await app.request(`/forge/tickets/${ticket.id}/rework`, {
+      method: "POST", headers: { Authorization: `Bearer ${apiKey}` },
+    });
+    expect(res.status).toBe(201);
+    const { runId } = await res.json();
+    await awaitRun(runId);
+
+    const out = getRunOutput(runId, 0);
+    expect(out?.status).toBe("passed");
+    expect(readFileSync(counterFile, "utf-8")).toBe("3");
+    expect(out?.chunk).toContain("forge: base conflict in result.txt");
+    expect(out?.chunk).not.toContain("base_conflict");
+    expect(listRuns().find((r) => r.id === runId)?.cause).not.toBe("base_conflict");
+    expect(execFileSync("git", ["rev-list", "--parents", "-n", "1", "HEAD"], { cwd: join(sandboxRoot, ticket.id) }).toString().trim().split(" ")).toHaveLength(3);
+    expect(readFileSync(join(sandboxRoot, ticket.id, "result.txt"), "utf-8")).not.toContain("<<<<<<<");
+    const reviewPrompt = readFileSync(reviewPromptFile, "utf-8");
+    expect(reviewPrompt).toContain("BASE-MERGE:");
+    expect(reviewPrompt).toContain("result.txt");
+  });
+
+  it("base conflict left by the pass ends rejected with today's text", async () => {
+    const { apiKey, ticket } = await seedRejected("Base conflict left unresolved");
+    process.env.FAKE_WRITE_PATH = "result.txt";
+    process.env.FAKE_MOVE_BASE = workdir;
+    process.env.FAKE_MOVE_FILE = "result.txt";
+    process.env.FAKE_LEAVE_CONFLICT = "1";
+    const cwdLog = join(counterDir, "cwd.log");
+    process.env.FAKE_CWD_OUT = cwdLog;
+    setScript("work,work,review-pass");
+
+    const res = await app.request(`/forge/tickets/${ticket.id}/rework`, {
+      method: "POST", headers: { Authorization: `Bearer ${apiKey}` },
+    });
+    expect(res.status).toBe(201);
+    const { runId } = await res.json();
+    await awaitRun(runId);
+
+    const out = getRunOutput(runId, 0);
+    expect(out?.status).toBe("rejected");
+    const comments = await listComments(ticket.id);
+    const last = comments[comments.length - 1];
+    expect(last.body).toContain("[forge: conflict markers]");
+    expect(last.body.trimEnd()).toMatch(/VERDICT: FAIL$/);
+    expect(listRuns().find((r) => r.id === runId)?.cause).toBe("conflict_markers");
+    const calls = readFileSync(cwdLog, "utf-8").trim().split(/\r?\n/).filter((l) => !l.includes("vibeops-lessons-"));
+    expect(calls).toHaveLength(2);
+    expect(calls.every((l) => l.startsWith("work\t"))).toBe(true);
+    expect(out?.chunk).not.toContain("looks good");
+  });
+
+  it("no conflict, no extra call", async () => {
+    const { apiKey, ticket } = await seedRejected("Base sync no conflict");
+    process.env.FAKE_WRITE_PATH = "result.txt";
+    setScript("work,review-pass");
+
+    const res = await app.request(`/forge/tickets/${ticket.id}/rework`, {
+      method: "POST", headers: { Authorization: `Bearer ${apiKey}` },
+    });
+    expect(res.status).toBe(201);
+    const { runId } = await res.json();
+    await awaitRun(runId);
+
+    expect(getRunOutput(runId, 0)?.status).toBe("passed");
+    expect(readFileSync(counterFile, "utf-8")).toBe("2");
+    expect(getRunOutput(runId, 0)?.chunk).not.toContain("forge: base conflict");
   });
 });

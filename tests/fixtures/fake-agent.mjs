@@ -5,7 +5,7 @@
 // (clamped to the last entry once the script is exhausted).
 import { readFileSync, writeFileSync, existsSync, mkdirSync, rmdirSync, appendFileSync, readdirSync, unlinkSync } from "node:fs";
 import { join, dirname } from "node:path";
-import { spawn } from "node:child_process";
+import { spawn, execFileSync } from "node:child_process";
 
 let prompt = process.argv[2] ?? "";
 
@@ -243,7 +243,18 @@ if (process.env.FAKE_WRITE_DUP_TEST && mode === "work") {
   const t = 'it("same title", () => {});\n';
   writeFileSync(join(process.cwd(), "dup.test.ts"), t + t);
 }
-if (process.env.FAKE_WRITE_PATH && mode === "work") {
+if (process.env.FAKE_MOVE_BASE && mode === "work") {
+  const movedFlag = `${process.env.FAKE_COUNTER_FILE}.moved`;
+  if (!existsSync(movedFlag)) {
+    writeFileSync(movedFlag, "1");
+    const baseDir = process.env.FAKE_MOVE_BASE;
+    const moveFile = process.env.FAKE_MOVE_FILE;
+    writeFileSync(join(baseDir, moveFile), "base side\n");
+    execFileSync("git", ["-C", baseDir, "add", moveFile]);
+    execFileSync("git", ["-C", baseDir, "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-m", "parallel base commit"]);
+  }
+}
+if (process.env.FAKE_WRITE_PATH && mode === "work" && !(process.env.FAKE_LEAVE_CONFLICT && prompt.includes("Resolve the merge conflicts in"))) {
   const p = join(process.cwd(), process.env.FAKE_WRITE_PATH);
   mkdirSync(dirname(p), { recursive: true });
   writeFileSync(p, "edited by fake agent\n");

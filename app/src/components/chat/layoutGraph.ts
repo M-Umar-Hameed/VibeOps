@@ -1,4 +1,5 @@
 import type { Step } from "../../api/chat.js";
+import { stepWords } from "./Steps.js";
 
 export const NODE_W = 168;
 export const NODE_H = 28;
@@ -69,7 +70,6 @@ export type LayoutInput = {
 const READ_TOOLS = new Set(["Read", "Grep", "Glob", "read_file", "list_files", "search"]);
 const CMD_TOOLS = new Set(["Bash", "bash", "powershell", "run"]);
 const FILE_TOOLS = new Set(["Read", "read_file", "Edit", "edit_file", "Write", "write_file"]);
-const READ_BASE: Record<string, string> = { Grep: "Search", search: "Search", Glob: "List", list_files: "List" };
 const RUN_STAGES = ["plan", "work", "checks", "review", "promote"] as const;
 const STAGE_LABELS: Record<string, string> = {
   plan: "Plan",
@@ -133,20 +133,12 @@ function mergeState(steps: readonly GraphStep[], waiting: ReadonlySet<number>): 
   return "ok";
 }
 
+// The words of the step list; a path is cut to the name of its file, a command to its first two words.
 function stepLabel(step: GraphStep): { label: string; title: string } {
-  const tool = bareTool(step.name);
-  const rec = inputRecord(step.input);
-  if (READ_TOOLS.has(tool)) {
-    const val = [rec.file_path, rec.path, rec.pattern].find((x) => typeof x === "string" && x) as string | undefined;
-    const base = READ_BASE[tool] ?? "Read";
-    const full = val ? `${base} ${val}` : base;
-    return { label: shortLabel(full), title: full };
-  }
-  const cmd = commandKey(step);
-  if (cmd) return { label: shortLabel(cmd), title: String(rec.command).trim() };
+  const title = stepWords(step);
   const path = filePathOf(step);
-  const full = path ? `${tool} ${path}` : step.name;
-  return { label: shortLabel(full), title: full };
+  const short = path ? title.replace(path, path.split(/[\\/]/).pop()!) : commandKey(step) ?? title;
+  return { label: shortLabel(short), title };
 }
 
 type MergedGroup = {

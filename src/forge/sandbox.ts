@@ -425,8 +425,14 @@ export async function withReadOnlyView<T>(
       const dest = join(path, rel);
       try { readlinkSync(dest); dropLink(dest); } catch { /* already gone or not a link */ }
     }
-    await git(workdir, "worktree", "remove", "--force", path);
-    try { rmSync(path, { recursive: true, force: true }); } catch {}
+    // Never delete through a link that could not be taken away: the packages behind it are the project's own.
+    const stuck = linked.filter((rel) => { try { readlinkSync(join(path, rel)); return true; } catch { return false; } });
+    if (stuck.length) {
+      console.warn(`withReadOnlyView: ${path} stays, its link ${stuck.join(", ")} could not be removed`);
+    } else {
+      await git(workdir, "worktree", "remove", "--force", path);
+      try { rmSync(path, { recursive: true, force: true }); } catch {}
+    }
     await git(workdir, "worktree", "prune");
   }
 }

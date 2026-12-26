@@ -40,6 +40,8 @@ function isolateHome(): void {
   }
   process.env.MEMORY_EXTRACTOR_URL ??= "http://127.0.0.1:9";
   delete process.env.CLAUDE_CODE_OAUTH_TOKEN;
+  // An inherited VIBEOPS_MIGRATIONS_DIR points at the running app's drizzle/, missing this checkout's migrations.
+  delete process.env.VIBEOPS_MIGRATIONS_DIR;
   // The default embedder starts a model of its own and downloads it.
   process.env.EMBED_PROVIDER ??= "fake";
 }

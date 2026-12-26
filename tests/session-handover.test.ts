@@ -137,7 +137,7 @@ describe("handover", () => {
       { type: "user", timestamp: "2026-12-26T11:00:03.000Z", message: { content: "<cross-session-message>from other</cross-session-message>" } },
       { type: "user", timestamp: "2026-12-26T11:00:04.000Z", message: { content: "Another Claude session sent: hi" } },
       { type: "user", timestamp: "2026-12-26T11:00:05.000Z", message: { content: "<command-name>/compact</command-name>" } },
-      { type: "user", timestamp: "2026-12-26T11:00:06.000Z", message: { content: "<system-reminder>do not show</system-reminder>Real question here" } },
+      { type: "user", timestamp: "2026-12-26T11:00:06.000Z", message: { content: "<system-reminder>do not show</system-reminder><browser_instruction># Browser\ndo not show</browser_instruction>Real question here <ide_selection>do not show</ide_selection>" } },
       { type: "user", timestamp: "2026-12-26T11:00:07.000Z", message: { content: [{ type: "tool_result", tool_use_id: "x", content: "tool output text" }] } },
       { type: "user", timestamp: "2026-12-26T11:00:08.000Z", message: { content: `Check <pasted_content id="1">${bigPaste}</pasted_content> end` } },
       { type: "assistant", timestamp: "2026-12-26T11:00:09.000Z", message: { model: "claude-sonnet-4", stop_reason: "tool_use", content: [

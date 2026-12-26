@@ -93,7 +93,9 @@ function contentTextBlocks(content: unknown): string[] {
 
 function claudePersonTexts(d: any): string[] {
   if (d?.isSidechain || d?.isCompactSummary) return [];
-  return saidBy(d).filter((t) => !NOT_PERSON_PREFIX.test(t.trim()));
+  // The editor and the browser link add blocks of their own to a message; they are not the person's words.
+  return saidBy(d).map((t) => t.replace(/<(ide_\w+|browser_instruction)>[\s\S]*?(?:<\/\1>|$)/g, "").trim())
+    .filter((t) => t && !NOT_PERSON_PREFIX.test(t));
 }
 
 function codexUserText(d: any): string | null {
@@ -291,8 +293,10 @@ async function collectClaudeFiles(
         if (!statSync(pdir).isDirectory()) continue;
         entries = listDir(pdir);
       } catch { continue; }
+      let looked = 0;
       for (const name of entries) {
         if (!name.endsWith(".jsonl")) continue;
+        if (++looked % 200 === 0) await breathe();
         const p = join(pdir, name);
         if (isSubagentPath(p)) continue;
         try {

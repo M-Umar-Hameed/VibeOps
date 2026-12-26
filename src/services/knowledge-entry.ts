@@ -10,7 +10,7 @@ export type Entry = {
   by: string | null; origin: "person" | "agent" | "session" | null; projectId: string | null; project: string;
   about:
     | { text: string; markdown: boolean }
-    | { text: string; reason: string | null; domain: string | null; replaced: string | null }
+    | { text: string; reason: string | null; domain: string | null; replaced: { date: string; by: string } | null }
     | { program: string; first: string | null; last: string | null }
     | { model: string; messages: number; first: string | null; last: string | null; chatId: string }
     | { status: string; priority: string; text: string; comments: { by: string; date: string; text: string }[]; runs: { status: string; stage: string; date: string }[] };
@@ -155,11 +155,11 @@ export async function getEntry(kindParam: string, ref: string): Promise<Entry> {
     title = (kind === "decision" || kind === "rule" ? "" : n.title) || n.body.split("\n")[0].slice(0, 200);
     Object.assign(head, { date: iso(n.created_at), by: n.name, origin: n.provenance === "owner" ? "person" : n.provenance === "auto" ? "session" : "agent" });
     if (kind === "decision" || kind === "rule") {
-      let replaced: string | null = null;
+      let replaced: { date: string; by: string } | null = null;
       if (n.status === "superseded") {
         const e = await one(dsql`select e.at, a.name from events e join actors a on a.id = e.actor_id
           where e.note_id = ${ref} and e.action = 'note.superseded' order by e.at desc limit 1`);
-        if (e) replaced = `${iso(e.at)} by ${e.name}`;
+        if (e) replaced = { date: iso(e.at), by: e.name };
       }
       about = { text: n.body, reason: n.rationale, domain: n.domain, replaced };
     } else about = { text: n.body, markdown: true };

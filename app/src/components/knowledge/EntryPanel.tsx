@@ -3,6 +3,7 @@ import { useInfiniteQuery, useQuery } from "@tanstack/react-query";
 import { knowledge, type Entry, type MapKind } from "../../api/knowledge.js";
 import { BTN } from "../../lib/ui.js";
 import { Markdown } from "../Markdown.js";
+import { KIND_NAME } from "./layoutPoints.js";
 
 const when = (iso: string) => new Date(iso).toLocaleDateString();
 const count = (n: number, one: string) => `${n.toLocaleString("en-US")} ${n === 1 ? one : `${one}s`}`;
@@ -36,7 +37,7 @@ function About({ e, onOpenChat, onOpenTicket }: { e: Entry; onOpenChat: (chatId:
         <Text>{a.text}</Text>
         {a.reason && <Line label="Reason">{a.reason}</Line>}
         {a.domain && <Line label="Domain">{a.domain}</Line>}
-        {a.replaced && <p className="text-sm text-on-surface-variant">Replaced on {when(e.until ?? e.date)} by {a.replaced}</p>}
+        {a.replaced && <p className="text-sm text-on-surface-variant">Replaced on {when(a.replaced.date)} by {a.replaced.by}</p>}
       </Part>
     );
   }
@@ -139,7 +140,7 @@ export function EntryPanel({ entry, nameOf = (_k, r, t) => t ?? r, onClose, onBa
           <header className="space-y-1">
             <h3 className="text-[15px] font-semibold text-on-surface break-words">{e.title ?? nameOf(e.kind, e.ref, null, e.date)}</h3>
             <p className="text-xs text-on-surface-variant">
-              {e.kind}, {when(e.date)}{by ? `, ${by}` : ""}, <button type="button" className="text-primary hover:underline cursor-pointer" onClick={() => onOpenBrain(e.projectId ?? "main")}>{e.project}</button>
+              {KIND_NAME[e.kind]}, {when(e.date)}{by ? `, ${by}` : ""}, <button type="button" className="text-primary hover:underline cursor-pointer" onClick={() => onOpenBrain(e.projectId ?? "main")}>{e.project}</button>
             </p>
           </header>
           <About e={e} onOpenChat={onOpenChat} onOpenTicket={onOpenTicket} />

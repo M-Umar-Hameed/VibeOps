@@ -70,17 +70,17 @@ test("the points of a brain: every kind, titles, order, main brain, ids", async 
   expect(body.total).toBe(11);
   const by = new Map<string, [string, string, string | null, string][]>();
   for (const p of body.points) by.set(p[1], p);
-  expect(by.get(note.id)).toMatchObject([ "note", note.id, "L".repeat(90) ]);
+  expect(by.get(note.id)!.slice(0, 3)).toEqual([ "note", note.id, "L".repeat(90) ]);
   expect(by.get(plain.id)![2]).toBe(`first line ${k}`);
-  expect(by.get(decision.id)).toMatchObject(["decision", decision.id, `Use X ${k}`]);
+  expect(by.get(decision.id)!.slice(0, 3)).toEqual(["decision", decision.id, `Use X ${k}`]);
   expect(by.get(rule.id)![0]).toBe("rule");
-  expect(by.get(handoff.id)).toMatchObject(["handoff", handoff.id, "Handoff title"]);
+  expect(by.get(handoff.id)!.slice(0, 3)).toEqual(["handoff", handoff.id, "Handoff title"]);
   expect(by.get(`sess-${k}`)![2]).toBe("please refactor the parser module");
   expect(by.get(`sess-none-${k}`)![2]).toBeNull();
-  expect(by.get(`${P.id}:a.ts`)).toMatchObject(["repo", `${P.id}:a.ts`, null]);
+  expect(by.get(`${P.id}:a.ts`)!.slice(0, 3)).toEqual(["repo", `${P.id}:a.ts`, null]);
   expect(by.get(`v-${k}.md`)![2]).toBeNull();
-  expect(by.get(store.chatRef(P.id, chat.id))).toMatchObject(["chat", store.chatRef(P.id, chat.id), "Chat title"]);
-  expect(by.get(ticket.id)).toMatchObject(["ticket", ticket.id, "Ticket title"]);
+  expect(by.get(store.chatRef(P.id, chat.id))!.slice(0, 3)).toEqual(["chat", store.chatRef(P.id, chat.id), "Chat title"]);
+  expect(by.get(ticket.id)!.slice(0, 3)).toEqual(["ticket", ticket.id, "Ticket title"]);
   const dates = body.points.map((p: string[]) => p[3]);
   expect(dates).toEqual([...dates].sort().reverse());
 
@@ -131,7 +131,7 @@ test("entry: decision with reason, domain and the one that replaced it; notes as
     kind: "decision", ref: old.id, title: "Old way", by: "Writer", origin: "person", projectId: P.id, project: "Entry notes",
     about: { text: "Old way\nlong", reason: "it was simple", domain: "api" }, holds: { pieces: 1 }, use: { found: 0, last: null },
   });
-  expect(d.body.about.replaced).toMatch(/^\d{4}-.+Z by Writer$/);
+  expect(d.body.about.replaced).toEqual({ date: expect.stringMatching(/^\d{4}-.+Z$/), by: "Writer" });
   expect(d.body.holds.words).toBeGreaterThan(0);
   expect(typeof d.body.until).toBe("string");
 

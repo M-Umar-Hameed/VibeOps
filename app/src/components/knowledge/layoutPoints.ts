@@ -1,5 +1,9 @@
 import type { MapKind } from "../../api/knowledge.js";
 
+export const KIND_NAME: Record<MapKind, string> = {
+  decision: "Decision", rule: "Rule", note: "Note", handoff: "Handoff", session: "Session", repo: "File", vault: "Vault document", ticket: "Ticket", chat: "Chat",
+};
+
 export const STEP = 9;
 export const POINT_R = 2.6;
 export const KIND_LABEL: Record<MapKind, string> = {

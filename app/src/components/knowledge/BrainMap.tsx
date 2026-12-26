@@ -4,7 +4,7 @@ import { knowledge, type KnowledgeMap, type MapKind } from "../../api/knowledge.
 import { BTN, FIELD } from "../../lib/ui.js";
 import { EntryPanel } from "./EntryPanel.js";
 import { DOT_R, cutName, docDots, layoutBrains } from "./layoutBrains.js";
-import { POINT_R, layoutPoints, pointAt } from "./layoutPoints.js";
+import { KIND_NAME, POINT_R, layoutPoints, pointAt } from "./layoutPoints.js";
 
 const docs = (n: number) => `${n} ${n === 1 ? "document" : "documents"}`;
 const cut = (s: string, n: number) => (s.length > n ? `${s.slice(0, n)}…` : s);
@@ -398,7 +398,7 @@ export function BrainMap({ map, initialProjectId = null, initialEntry = null, na
           <div className="relative hidden min-[700px]:block">
             <svg ref={svgRef} role="group" aria-label="Map of one brain" tabIndex={0} data-zoom={view.k}
               viewBox={`${bounds.x + view.x} ${bounds.y + view.y} ${vw} ${vh}`}
-              className="block w-full h-[75vh] touch-none select-none outline-none focus-visible:ring-1 focus-visible:ring-primary-fixed-dim rounded"
+              className="block w-full h-[calc(100vh-18rem)] min-h-[360px] touch-none select-none outline-none focus-visible:ring-1 focus-visible:ring-primary-fixed-dim rounded"
               onPointerDown={down} onPointerMove={move} onPointerUp={up} onPointerCancel={up}
               onPointerLeave={() => setHover(null)} onClick={click} onKeyDown={onPointKey}>
               {built.layout.lines.map((l, i) => <line key={i} {...l} strokeWidth={1} vectorEffect="non-scaling-stroke" className="stroke-outline-variant" />)}
@@ -423,7 +423,7 @@ export function BrainMap({ map, initialProjectId = null, initialEntry = null, na
             {shown !== null && (
               <div role="tooltip" className="pointer-events-none absolute z-10 max-w-xs rounded border border-white/10 bg-surface-container-highest px-2 py-1 text-xs" style={labelAt}>
                 <div className="text-on-surface break-words">{pts[shown].name}</div>
-                <div className="text-on-surface-variant">{pts[shown].kind}, {new Date(pts[shown].date).toLocaleDateString()}</div>
+                <div className="text-on-surface-variant">{KIND_NAME[pts[shown].kind]}, {new Date(pts[shown].date).toLocaleDateString()}</div>
               </div>
             )}
             <div className="absolute bottom-2 right-2 flex gap-1">
@@ -433,7 +433,7 @@ export function BrainMap({ map, initialProjectId = null, initialEntry = null, na
             </div>
           </div>
         )}
-        <p aria-live="polite" className="sr-only">{curPt !== null && pts[curPt] ? `${pts[curPt].name}, ${pts[curPt].kind}, ${new Date(pts[curPt].date).toLocaleDateString()}` : ""}</p>
+        <p aria-live="polite" className="sr-only">{curPt !== null && pts[curPt] ? `${pts[curPt].name}, ${KIND_NAME[pts[curPt].kind]}, ${new Date(pts[curPt].date).toLocaleDateString()}` : ""}</p>
 
         {focus !== null && pointsQ.isPending && <p role="status" className="text-sm text-on-surface-variant/70">Loading</p>}
         {focus !== null && pointsQ.isError && <div className="text-error text-xs">{pointsQ.error.message}</div>}

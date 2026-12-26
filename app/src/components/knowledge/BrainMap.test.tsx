@@ -202,7 +202,7 @@ test("hovering names the point in a label without a title", async () => {
   fireEvent.pointerMove(svg(), place("ticket", 0));
   const label = screen.getByRole("tooltip");
   expect(label).toHaveTextContent("Fix cart");
-  expect(label).toHaveTextContent("ticket");
+  expect(label).toHaveTextContent("Ticket,");
   expect(label.querySelector("[title]")).toBeNull();
   expect(svg().querySelector("[data-ring]")).not.toBeNull();
   fireEvent.pointerMove(svg(), { clientX: 0, clientY: 0 });
@@ -229,7 +229,7 @@ test("the keyboard moves between points, Enter opens, Escape goes back one step"
   svg().focus();
   fireEvent.keyDown(svg(), { key: "ArrowRight" });
   const live = document.querySelector("[aria-live]")!;
-  expect(live).toHaveTextContent("Use Postgres, decision");
+  expect(live).toHaveTextContent("Use Postgres, Decision");
   fireEvent.keyDown(svg(), { key: "ArrowRight" });
   expect(live.textContent).not.toMatch(/^Use Postgres/);
   expect(svg().querySelector("[data-ring]")).not.toBeNull();

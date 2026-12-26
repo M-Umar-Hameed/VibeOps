@@ -15,7 +15,7 @@ export type Entry = {
   by: string | null; origin: "person" | "agent" | "session" | null; projectId: string | null; project: string;
   about:
     | { text: string; markdown: boolean }
-    | { text: string; reason: string | null; domain: string | null; replaced: string | null }
+    | { text: string; reason: string | null; domain: string | null; replaced: { date: string; by: string } | null }
     | { program: string; first: string | null; last: string | null }
     | { model: string; messages: number; first: string | null; last: string | null; chatId: string }
     | { status: string; priority: string; text: string; comments: { by: string; date: string; text: string }[]; runs: { status: string; stage: string; date: string }[] };

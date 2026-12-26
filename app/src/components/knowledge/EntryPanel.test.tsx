@@ -31,12 +31,12 @@ beforeEach(() => {
 });
 
 test("EntryPanel shows a decision with its reason and replacement", async () => {
-  show(base("decision", { text: "Use Postgres", reason: "It scales", domain: "storage", replaced: "Use SQLite" }, { until: "2026-04-01T10:00:00.000Z", by: null, origin: "agent" }));
+  show(base("decision", { text: "Use Postgres", reason: "It scales", domain: "storage", replaced: { date: "2026-04-01T10:00:00.000Z", by: "Umut" } }, { until: "2026-04-01T10:00:00.000Z", by: null, origin: "agent" }));
   expect(await screen.findByRole("heading", { name: "A decision" })).toBeInTheDocument();
   expect(screen.getByText("Use Postgres")).toBeInTheDocument();
   expect(screen.getByText("It scales")).toBeInTheDocument();
   expect(screen.getByText("storage")).toBeInTheDocument();
-  expect(screen.getByText(/Replaced on .* by Use SQLite/)).toBeInTheDocument();
+  expect(screen.getByText(/Replaced on .* by Umut/)).toBeInTheDocument();
   expect(screen.getByText(/written by an agent/)).toBeInTheDocument();
   fireEvent.click(screen.getByRole("button", { name: "Shop" }));
   expect(handlers.onOpenBrain).toHaveBeenCalledWith("pa");

@@ -94,6 +94,7 @@ test("a git worktree hangs on its project, not on the main brain", async () => {
 });
 
 test("links two projects about the same subject and not a third", async () => {
+  await db.execute(dsql`delete from embeddings where project_id is not null`); // what other files left would count in the comparison
   const A = await project("Shop");
   const B = await project("Store");
   const C = await project("Garden");

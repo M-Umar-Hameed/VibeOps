@@ -15,11 +15,8 @@ export interface AutoSyncOptions {
 }
 
 async function defaultSources(): Promise<SessionSource[]> {
-  const { makeClaudeMemSource } = await import("./claude-mem.js");
-  const { makeClaudeCodeSource } = await import("./claude-code.js");
-  const { makeCodexSource } = await import("./codex.js");
-  const { makeAntigravitySource } = await import("./antigravity.js");
-  return [makeClaudeMemSource(), makeClaudeCodeSource(), makeCodexSource(), makeAntigravitySource()];
+  const { sessionSources } = await import("./homes.js");
+  return sessionSources();
 }
 
 export const LAST_SWEEP_KEY = "sessions.lastSweepAt";

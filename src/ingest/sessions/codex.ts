@@ -55,45 +55,51 @@ function* walkJsonl(dir: string): Generator<string> {
 }
 
 export function makeCodexSource(
-  sessionsDir = join(homedir(), ".codex", "sessions"),
+  sessionsDir: string | string[] = join(homedir(), ".codex", "sessions"),
   opts: { tailBytes?: number; windowBytes?: number } = {},
 ): SessionSource {
+  const dirs = [sessionsDir].flat();
   return {
     source: "codex",
     async namesFor(refs, sizes) {
       const out = new Map<string, SessionNamed>();
       let n = 0;
-      for (const path of walkJsonl(sessionsDir)) {
-        if (++n % NAME_SLICE === 0) await breathe();
-        const ref = pathSessionKey(path);
-        if (!refs.has(ref) || out.has(ref)) continue;
-        let st;
-        try { st = statSync(path); } catch { continue; }
-        const stored = sizes?.get(ref);
-        if (stored != null && stored === st.size) continue;
-        const ends = readEnds(path);
-        if (ends) out.set(ref, namedFrom("Codex", codexName(ends.lines), ends.whole, ends.size));
+      for (const dir of dirs) {
+        if (!existsSync(dir)) continue;
+        for (const path of walkJsonl(dir)) {
+          if (++n % NAME_SLICE === 0) await breathe();
+          const ref = pathSessionKey(path);
+          if (!refs.has(ref) || out.has(ref)) continue;
+          let st;
+          try { st = statSync(path); } catch { continue; }
+          const stored = sizes?.get(ref);
+          if (stored != null && stored === st.size) continue;
+          const ends = readEnds(path);
+          if (ends) out.set(ref, namedFrom("Codex", codexName(ends.lines), ends.whole, ends.size));
+        }
       }
       return out;
     },
     async listSessionDocs(sinceDays: number, cursors?: ReadonlyMap<string, number>): Promise<SessionDoc[]> {
-      if (!existsSync(sessionsDir)) return [];
       const cutoff = Date.now() - sinceDays * 24 * 3600 * 1000;
       const byRef = new Map<string, { doc: SessionDoc; mtimeMs: number }>();
       const tailBytes = opts.tailBytes ?? TAIL_BYTES;
       const windowBytes = opts.windowBytes ?? MAX_TAIL_BYTES;
-      for (const path of walkJsonl(sessionsDir)) {
-        try {
-          const st = statSync(path);
-          if (st.mtimeMs < cutoff) continue;
-          const ref = pathSessionKey(path);
-          const d = readJsonlDelta(path, cursors?.get(ref), tailBytes, windowBytes);
-          if (!d) continue;
-          let text = d.texts.map(extractText).filter(Boolean).join("\n\n");
-          if (!d.append) { if (!text) continue; if (text.length > 200_000) text = text.slice(-200_000); }
-          keepNewest(byRef, { ref, text, hash: d.hash, cursor: { offset: d.offset, size: d.size }, append: d.append }, st.mtimeMs);
-        } catch (e) {
-          console.warn(`codex session skipped ${path}: ${(e as Error).message}`);
+      for (const dir of dirs) {
+        if (!existsSync(dir)) continue;
+        for (const path of walkJsonl(dir)) {
+          try {
+            const st = statSync(path);
+            if (st.mtimeMs < cutoff) continue;
+            const ref = pathSessionKey(path);
+            const d = readJsonlDelta(path, cursors?.get(ref), tailBytes, windowBytes);
+            if (!d) continue;
+            let text = d.texts.map(extractText).filter(Boolean).join("\n\n");
+            if (!d.append) { if (!text) continue; if (text.length > 200_000) text = text.slice(-200_000); }
+            keepNewest(byRef, { ref, text, hash: d.hash, cursor: { offset: d.offset, size: d.size }, append: d.append }, st.mtimeMs);
+          } catch (e) {
+            console.warn(`codex session skipped ${path}: ${(e as Error).message}`);
+          }
         }
       }
       return [...byRef.values()].map((v) => v.doc);

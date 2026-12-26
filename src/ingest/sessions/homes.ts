@@ -1,11 +1,21 @@
-import { existsSync } from "node:fs";
+import { existsSync, realpathSync } from "node:fs";
 import { homedir } from "node:os";
 import { join, resolve } from "node:path";
 import { laneKind } from "../../relay/accounts.js";
 import { loadRelayConfig } from "../../relay/config.js";
+import { makeClaudeMemSource } from "./claude-mem.js";
+import { makeClaudeCodeSource } from "./claude-code.js";
+import { makeCodexSource } from "./codex.js";
+import { makeAntigravitySource } from "./antigravity.js";
+import type { SessionSource } from "./source.js";
 
 function dedupeKey(p: string): string {
-  const r = resolve(p);
+  let r: string;
+  try {
+    r = realpathSync(p);
+  } catch {
+    r = resolve(p);
+  }
   return process.platform === "win32" ? r.toLowerCase() : r;
 }
 
@@ -47,4 +57,13 @@ export function claudeHomes(configPath?: string): string[] {
 
 export function codexHomes(configPath?: string): string[] {
   return collectHomes(".codex", "CODEX_HOME", ["codex"], configPath);
+}
+
+export function sessionSources(configPath?: string): SessionSource[] {
+  return [
+    makeClaudeMemSource(),
+    makeClaudeCodeSource(claudeHomes(configPath).map((h) => join(h, "projects"))),
+    makeCodexSource(codexHomes(configPath).map((h) => join(h, "sessions"))),
+    makeAntigravitySource(),
+  ];
 }

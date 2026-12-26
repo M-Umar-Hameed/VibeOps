@@ -101,27 +101,30 @@ export function sessionCwd(raw: string): string | undefined {
 export { userTurnTexts, isWarmupTranscript, isForgeAgentTranscript } from "./session-project.js";
 
 export function makeClaudeCodeSource(
-  projectsDir = join(homedir(), ".claude", "projects"),
+  projectsDir: string | string[] = join(homedir(), ".claude", "projects"),
   sandboxDir = sandboxRoot(),
   opts: { skipDirs?: string[]; resolveProject?: (folder: string) => Promise<string | null>; tailBytes?: number; windowBytes?: number } = {},
 ): SessionSource {
+  const dirs = [projectsDir].flat();
   return {
     source: "claude-code",
     async namesFor(refs, sizes) {
       const out = new Map<string, SessionNamed>();
-      if (!existsSync(projectsDir)) return out;
       let n = 0;
-      for (const proj of readdirSync(projectsDir)) {
-        for (const ref of refs) {
-          if (/[\\/#]/.test(ref) || out.has(ref)) continue; // a Claude Code ref is a bare session id
-          if (++n % NAME_SLICE === 0) await breathe();
-          const path = join(projectsDir, proj, `${ref}.jsonl`);
-          let st;
-          try { st = statSync(path); } catch { continue; }
-          const stored = sizes?.get(ref);
-          if (stored != null && stored === st.size) continue;
-          const ends = readEnds(path);
-          if (ends) out.set(ref, namedFrom("Claude Code", claudeCodeName(ends.lines), ends.whole, ends.size));
+      for (const dir of dirs) {
+        if (!existsSync(dir)) continue;
+        for (const proj of readdirSync(dir)) {
+          for (const ref of refs) {
+            if (/[\\/#]/.test(ref) || out.has(ref)) continue; // a Claude Code ref is a bare session id
+            if (++n % NAME_SLICE === 0) await breathe();
+            const path = join(dir, proj, `${ref}.jsonl`);
+            let st;
+            try { st = statSync(path); } catch { continue; }
+            const stored = sizes?.get(ref);
+            if (stored != null && stored === st.size) continue;
+            const ends = readEnds(path);
+            if (ends) out.set(ref, namedFrom("Claude Code", claudeCodeName(ends.lines), ends.whole, ends.size));
+          }
         }
       }
       return out;
@@ -129,72 +132,74 @@ export function makeClaudeCodeSource(
     async listSessionDocs(sinceDays: number, cursors?: ReadonlyMap<string, number>): Promise<SessionDoc[]> {
       const tailBytes = opts.tailBytes ?? TAIL_BYTES;
       const windowBytes = opts.windowBytes ?? MAX_TAIL_BYTES;
-      if (!existsSync(projectsDir)) return [];
       const cutoff = Date.now() - sinceDays * 24 * 3600 * 1000;
       const byRef = new Map<string, { doc: SessionDoc; mtimeMs: number }>();
       const skipDirs = opts.skipDirs ?? defaultSkipDirs();
       let resolveProject: ((folder: string) => Promise<string | null>) | undefined;
       const projectIdByFolder = new Map<string, string | null>();
 
-      for (const proj of readdirSync(projectsDir)) {
-        await breathe();
-        if (isSkippedSessionDir(proj, skipDirs)) continue;
-
-        const pdir = join(projectsDir, proj);
-        let entries: string[];
-        try {
-          if (!statSync(pdir).isDirectory()) continue;
-          entries = readdirSync(pdir);
-        } catch {
-          continue;
-        }
-
-        let projectId: string | null | undefined = undefined;
-        if (!projectIdByFolder.has(proj)) {
-          if (!resolveProject) {
-            resolveProject = opts.resolveProject ?? await loadSessionProjectResolver(sandboxDir);
-          }
-          projectId = await resolveProject(proj);
-          projectIdByFolder.set(proj, projectId);
-        } else {
-          projectId = projectIdByFolder.get(proj)!;
-        }
-
-        for (const name of entries) {
-          if (!name.endsWith(".jsonl")) continue;
+      for (const dir of dirs) {
+        if (!existsSync(dir)) continue;
+        for (const proj of readdirSync(dir)) {
           await breathe();
-          const path = join(pdir, name);
-          const ref = pathSessionKey(path);
+          if (isSkippedSessionDir(proj, skipDirs)) continue;
+
+          const pdir = join(dir, proj);
+          let entries: string[];
           try {
-            const st = statSync(path);
-            if (st.mtimeMs < cutoff) continue;
-            // ponytail: if two paths for one session are different files rather than a junction, the single cursor's offset may not match both; readJsonlDelta falls back to a full read.
-            const d = readJsonlDelta(path, cursors?.get(ref), tailBytes, windowBytes);
-            if (!d) continue; // unchanged since the cursor, unreadable, or no complete line yet
-            if (d.texts.some(isLocalModelTranscript)) {
-              if (d.append) {
-                keepNewest(byRef, { ref, text: "", hash: d.hash, projectId, cursor: { offset: d.offset, size: d.size }, append: true }, st.mtimeMs);
+            if (!statSync(pdir).isDirectory()) continue;
+            entries = readdirSync(pdir);
+          } catch {
+            continue;
+          }
+
+          let projectId: string | null | undefined = undefined;
+          if (!projectIdByFolder.has(proj)) {
+            if (!resolveProject) {
+              resolveProject = opts.resolveProject ?? await loadSessionProjectResolver(sandboxDir);
+            }
+            projectId = await resolveProject(proj);
+            projectIdByFolder.set(proj, projectId);
+          } else {
+            projectId = projectIdByFolder.get(proj)!;
+          }
+
+          for (const name of entries) {
+            if (!name.endsWith(".jsonl")) continue;
+            await breathe();
+            const path = join(pdir, name);
+            const ref = pathSessionKey(path);
+            try {
+              const st = statSync(path);
+              if (st.mtimeMs < cutoff) continue;
+              // ponytail: if two paths for one session are different files rather than a junction, the single cursor's offset may not match both; readJsonlDelta falls back to a full read.
+              const d = readJsonlDelta(path, cursors?.get(ref), tailBytes, windowBytes);
+              if (!d) continue; // unchanged since the cursor, unreadable, or no complete line yet
+              if (d.texts.some(isLocalModelTranscript)) {
+                if (d.append) {
+                  keepNewest(byRef, { ref, text: "", hash: d.hash, projectId, cursor: { offset: d.offset, size: d.size }, append: true }, st.mtimeMs);
+                }
+                continue;
               }
-              continue;
+              const head = !d.append && st.size <= tailBytes ? d.texts[0] : readHead(path);
+              // Forge worker transcripts run inside the sandbox root; they are not user sessions.
+              let cwd: string | undefined;
+              for (const t of d.texts) { cwd = sessionCwd(t); if (cwd) break; }
+              cwd ??= sessionCwd(head);
+              if (cwd && inside(cwd, sandboxDir)) continue;
+              if (isWarmupTranscript(name, d.append ? head : d.texts[0])) continue;
+              if (isForgeAgentTranscript(head)) continue;
+              // ponytail: a first user line longer than 1 MB can't be parsed, so the transcript is kept. Raise the head size if that happens.
+              let text = d.texts.map(extractText).filter(Boolean).join("\n\n");
+              if (!d.append) {
+                if (!text) continue;
+                // ponytail: first ingest keeps the most recent 200k chars; later growth is appended in full via the cursor.
+                if (text.length > 200_000) text = text.slice(-200_000);
+              }
+              keepNewest(byRef, { ref, text, hash: d.hash, projectId, cursor: { offset: d.offset, size: d.size }, append: d.append }, st.mtimeMs);
+            } catch (e) {
+              console.warn(`transcript skipped ${path}: ${(e as Error).message}`);
             }
-            const head = !d.append && st.size <= tailBytes ? d.texts[0] : readHead(path);
-            // Forge worker transcripts run inside the sandbox root; they are not user sessions.
-            let cwd: string | undefined;
-            for (const t of d.texts) { cwd = sessionCwd(t); if (cwd) break; }
-            cwd ??= sessionCwd(head);
-            if (cwd && inside(cwd, sandboxDir)) continue;
-            if (isWarmupTranscript(name, d.append ? head : d.texts[0])) continue;
-            if (isForgeAgentTranscript(head)) continue;
-            // ponytail: a first user line longer than 1 MB can't be parsed, so the transcript is kept. Raise the head size if that happens.
-            let text = d.texts.map(extractText).filter(Boolean).join("\n\n");
-            if (!d.append) {
-              if (!text) continue;
-              // ponytail: first ingest keeps the most recent 200k chars; later growth is appended in full via the cursor.
-              if (text.length > 200_000) text = text.slice(-200_000);
-            }
-            keepNewest(byRef, { ref, text, hash: d.hash, projectId, cursor: { offset: d.offset, size: d.size }, append: d.append }, st.mtimeMs);
-          } catch (e) {
-            console.warn(`transcript skipped ${path}: ${(e as Error).message}`);
           }
         }
       }

@@ -763,12 +763,9 @@ app.post("/ingest/sessions", requireAdmin, async (c) => {
   const { sinceDays } = await c.req.json().catch(() => ({}));
   const days = Number.isFinite(Number(sinceDays)) && Number(sinceDays) >= 0 ? Number(sinceDays) : 30;
   const { startSessionIngestJob } = await import("../ingest/sessions/ingest.js");
-  const { makeClaudeMemSource } = await import("../ingest/sessions/claude-mem.js");
-  const { makeClaudeCodeSource } = await import("../ingest/sessions/claude-code.js");
-  const { makeCodexSource } = await import("../ingest/sessions/codex.js");
-  const { makeAntigravitySource } = await import("../ingest/sessions/antigravity.js");
+  const { sessionSources } = await import("../ingest/sessions/homes.js");
   return respondWithJob(c, startSessionIngestJob(
-    [makeClaudeMemSource(), makeClaudeCodeSource(), makeCodexSource(), makeAntigravitySource()],
+    sessionSources(),
     getEmbedder(), days,
   ));
 });

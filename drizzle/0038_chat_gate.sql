@@ -9,6 +9,7 @@ CREATE TABLE "chat_questions" (
 	"turn_id" text NOT NULL,
 	"tool" text NOT NULL,
 	"summary" text NOT NULL,
+	"detail" jsonb,
 	"last_sentence" text,
 	"origins" jsonb DEFAULT '[]'::jsonb NOT NULL,
 	"status" text DEFAULT 'open' NOT NULL,

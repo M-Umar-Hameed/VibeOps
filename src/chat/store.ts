@@ -1,7 +1,7 @@
 import { and, eq, asc, desc, ne, gte, lt, inArray, isNull, isNotNull, like, notExists, or, ilike, sql, type SQL } from "drizzle-orm";
 import { alias } from "drizzle-orm/pg-core";
 import { db } from "../db/client.js";
-import { chatSessions, chatMessages, chatQuestions, projects, settings, type ChatSession, type ChatMessage, type ChatQuestion, type ChatFreedom, type ChatQuestionStatus, type ChatAlways, type ForeignRead, type Meta } from "../db/schema.js";
+import { chatSessions, chatMessages, chatQuestions, projects, settings, type ChatSession, type ChatMessage, type ChatQuestion, type ChatFreedom, type ChatQuestionStatus, type ChatAlways, type ForeignRead, type Meta, type QuestionDetail } from "../db/schema.js";
 import { noZeroBytes } from "../services/knowledge.js";
 import { getSetting, setSetting } from "../services/settings.js";
 import { endLeftOver } from "../runtime/proc-start.js";
@@ -267,6 +267,7 @@ export async function openQuestion(q: {
   turnId: string;
   tool: string;
   summary: string;
+  detail?: QuestionDetail;
   lastSentence: string | null;
   origins: string[];
 }): Promise<ChatQuestion> {
@@ -275,6 +276,7 @@ export async function openQuestion(q: {
     turnId: q.turnId,
     tool: q.tool,
     summary: noZeroBytes(q.summary),
+    detail: q.detail ? clean(q.detail) : null,
     lastSentence: q.lastSentence ? noZeroBytes(q.lastSentence) : null,
     origins: q.origins,
     status: "open",

@@ -2,7 +2,8 @@ import { lstatSync, realpathSync, statSync } from "node:fs";
 import path from "node:path";
 import { eq } from "drizzle-orm";
 import { db } from "../db/client.js";
-import { projects, type ChatFreedom, type ChatQuestion } from "../db/schema.js";
+import { projects, type ChatFreedom, type ChatQuestion, type QuestionDetail } from "../db/schema.js";
+import { redactSecrets } from "../forge/redact.js";
 import { commandRisk, guard } from "../relay/risk.js";
 import { SECRET_FILE_RULES } from "../relay/wall.js";
 import { chatKey, sandboxExists, sandboxPath } from "../forge/sandbox.js";
@@ -86,6 +87,36 @@ function extractPaths(input: unknown): string[] {
     for (const p of o.paths) if (typeof p === "string" && p) out.push(p);
   }
   return [...new Set(out)];
+}
+
+const DETAIL_CAP = 4_000;
+const DETAIL_EDITS = 10;
+const HEAD_LINES = 20;
+const shown = (v: unknown) => redactSecrets(typeof v === "string" ? v : "").slice(0, DETAIL_CAP);
+
+// The names of the fields differ between the programs: Claude, our own tools, others.
+function questionDetail(kind: ToolKind, input: unknown, copyDir: string): QuestionDetail {
+  const o = (input && typeof input === "object" ? input : {}) as Record<string, any>;
+  if (kind === "command") return { kind: "command", command: shown(extractCommand(input)) };
+  const file = extractPaths(input)[0];
+  if (kind === "other" || !file) return { kind: "other", input: redactSecrets(JSON.stringify(input ?? {})).slice(0, DETAIL_CAP) };
+  const abs = path.resolve(copyDir, file);
+  const name = path.relative(copyDir, abs).split(path.sep).join("/");
+  const list: any[] = Array.isArray(o.edits) ? o.edits : [o];
+  const edits = list
+    .map((e) => ({ old: e?.old_string ?? e?.old, new: e?.new_string ?? e?.new }))
+    .filter((e) => typeof e.old === "string" && typeof e.new === "string");
+  if (edits.length) {
+    return {
+      kind: "edit", path: name, edits: edits.slice(0, DETAIL_EDITS).map((e) => ({ old: shown(e.old), new: shown(e.new) })),
+      ...(edits.length > DETAIL_EDITS ? { more: edits.length - DETAIL_EDITS } : {}),
+    };
+  }
+  const content = typeof o.content === "string" ? o.content : typeof o.new_source === "string" ? o.new_source : "";
+  return {
+    kind: "write", path: name, exists: !!lstatSync(abs, { throwIfNoEntry: false }), size: Buffer.byteLength(content),
+    head: shown(content.split(/\r?\n/).slice(0, HEAD_LINES).join("\n")),
+  };
 }
 
 export function commandPrefix(cmd: string): string {
@@ -323,7 +354,8 @@ export async function decide(req: {
     sessionId: req.sessionId,
     turnId: req.turnId,
     tool: req.tool,
-    summary,
+    summary: redactSecrets(summary),
+    detail: questionDetail(kind, req.input, copyDir!),
     lastSentence,
     origins,
   });

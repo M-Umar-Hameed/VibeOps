@@ -222,6 +222,33 @@ describe("chat gate", () => {
     }
   });
 
+  it("a question carries what the card must show", async () => {
+    const dir = track(makeTempProjectDir());
+    const proj = await makeProject(dir);
+    const sess = await store.createSession("detail", "sonnet", proj.id);
+    const copy = await ensureChatCopy(sess.id);
+    await store.updateSessionRuntime(sess.id, { freedom: "ask" });
+    const detail = async (tool: string, input: unknown) => {
+      const p = decide({ sessionId: sess.id, turnId: randomUUID(), tool, input });
+      const q = await waitForQuestion(sess.id);
+      await answerQuestion(q.id, { answer: "no" });
+      await p;
+      return q.detail;
+    };
+    const app = path.join(copy, "src", "app.ts");
+    expect(await detail("Edit", { file_path: app, old_string: "x = 1", new_string: "x = 2" }))
+      .toEqual({ kind: "edit", path: "src/app.ts", edits: [{ old: "x = 1", new: "x = 2" }] });
+    expect(await detail("edit_file", { path: "src/app.ts", edits: Array.from({ length: 12 }, (_, i) => ({ old: `a${i}`, new: `b${i}` })) }))
+      .toMatchObject({ kind: "edit", path: "src/app.ts", more: 2 });
+    const text = Array.from({ length: 30 }, (_, i) => `line ${i}`).join("\n");
+    expect(await detail("Write", { file_path: path.join(copy, "new.txt"), content: text }))
+      .toEqual({ kind: "write", path: "new.txt", exists: false, size: Buffer.byteLength(text), head: text.split("\n").slice(0, 20).join("\n") });
+    expect(await detail("Write", { file_path: app, content: "y" })).toMatchObject({ kind: "write", path: "src/app.ts", exists: true });
+    expect(await detail("Bash", { command: "npm run build" })).toEqual({ kind: "command", command: "npm run build" });
+    const secret = "sk-" + "abcdefghij0123456789";
+    expect(JSON.stringify(await detail("Write", { file_path: path.join(copy, "k.txt"), content: secret }))).not.toContain(secret);
+  });
+
   it("a restart closes questions that nobody waits for", async () => {
     const dir = track(makeTempProjectDir());
     const proj = await makeProject(dir);

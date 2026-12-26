@@ -32,7 +32,7 @@ import { eq } from "drizzle-orm";
 import { resolveChecks, runChecks, formatChecks, selectChecks, filterCheckOutputToChanged, environmentFailure, resolveRequiredTools, missingRequiredTools, resolveCheckTimeoutMs, type CheckResult } from "./checks.js";
 import { declaredFullPaths, overlappingDeclared, plannedFiles, missingPlannedFiles, filesOutsidePlan } from "./gate.js";
 import { isImpactOn, buildImpactBlock } from "./impact-list.js";
-import { parseAcceptanceTest, withTicketAcceptance, checkAcceptance, runAcceptanceTest, resolveAcceptanceRunner, withBaseSource, healBaseSource, type AcceptanceSpec, type AcceptanceOutcome } from "./acceptance.js";
+import { parseAcceptanceTest, withTicketAcceptance, checkAcceptance, runAcceptanceTest, resolveAcceptanceRunner, titleInFile, withBaseSource, healBaseSource, type AcceptanceSpec, type AcceptanceOutcome } from "./acceptance.js";
 import { type Run, type Stage, append, enterStage, recordSpawn, recordChecksSpawn, setCause, settle, bounce, setStatus, activeRuns } from "./run-state.js";
 import { track, noteAccount, modelOf, applyVerification, plannerFailure, withFailureLine } from "./run-agents.js";
 import { knowledgeQuery, getKnowledgeSafe, getMemorySafe } from "./run-knowledge.js";
@@ -1047,6 +1047,7 @@ async function acceptanceGate(
   const accSpec: AcceptanceSpec = parseAcceptanceTest(plan);
   if (accSpec.kind === "none") return { ended: false, text: `ACCEPTANCE-TEST: none (${accSpec.reason})` };
   if (accSpec.kind !== "test") return { ended: false };
+  accSpec.name = titleInFile(sandbox, accSpec);
   // The base run overwrites files from HEAD, so nothing may be left uncommitted.
   if (await forgeCommit(ticket.id, `WIP (before the acceptance test) ${ticket.title}`)) {
     const files = await sandboxHeadFiles(ticket.id);

@@ -16,11 +16,27 @@ import {
   passedFromTap,
   resolveAcceptanceRunner,
   runAcceptanceTest,
+  titleInFile,
   withBaseSource,
   withTicketAcceptance,
 } from "../src/forge/acceptance.js";
 import * as checks from "../src/forge/checks.js";
 import * as sandbox from "../src/forge/sandbox.js";
+
+describe("titleInFile", () => {
+  it("leaves out the planner's remark only when the bare title stands in the file", () => {
+    const root = mkdtempSync(join(tmpdir(), "acc-title-"));
+    writeFileSync(join(root, "a.test.ts"), 'it("cache is not a leak", () => {});\nit("sum (rounded)", () => {});\n');
+    const of = (name: string) => titleInFile(root, { path: "a.test.ts", name });
+    expect(of("cache is not a leak")).toBe("cache is not a leak");
+    expect(of("cache is not a leak (add this exact title to test (a))")).toBe("cache is not a leak");
+    expect(of("cache is not a leak (new) (block two)")).toBe("cache is not a leak");
+    expect(of("sum (rounded)")).toBe("sum (rounded)");
+    expect(of("something else (new)")).toBe("something else (new)");
+    expect(titleInFile(root, { path: "none.test.ts", name: "x (y)" })).toBe("x (y)");
+    rmSync(root, { recursive: true, force: true });
+  });
+});
 
 describe("parseAcceptanceTest", () => {
   it("parses a valid path::name line", () => {
@@ -552,7 +568,7 @@ describe("runAcceptanceTest with node runner", () => {
       writeFileSync(join(dir, "a.test.mjs"), nodeTestFile);
       const r = await runAcceptanceTest(dir, { path: "a.test.mjs", name: "no such test" }, undefined, "node");
       expect(r.code).toBe(1);
-      expect(r.tail).toContain("[forge: acceptance test matched no passing test]");
+      expect(r.tail).toContain("[forge: acceptance test matched no passing test: ");
     } finally {
       rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
     }

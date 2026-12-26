@@ -63,6 +63,15 @@ export function parseAcceptanceTest(plan: string): AcceptanceSpec {
   return { kind: "test", path, name };
 }
 
+// Planners write remarks behind the title ("... (add this to block (a))"). The title that stands in the file counts.
+export function titleInFile(root: string, spec: { path: string; name: string }): string {
+  let source: string;
+  try { source = readFileSync(join(root, spec.path), "utf8"); } catch { return spec.name; }
+  if (source.includes(spec.name)) return spec.name;
+  const bare = spec.name.replace(/(\s*\((?:[^()]|\([^()]*\))*\))+$/, "");
+  return bare && source.includes(bare) ? bare : spec.name;
+}
+
 // A single valid ACCEPTANCE-TEST line written by the ticket author wins over the plan's line.
 export function withTicketAcceptance(plan: string, ticketBody: string): string {
   const own = ticketBody.split(/\r?\n/).filter((l) => ACCEPTANCE_LINE.test(l));
@@ -256,7 +265,7 @@ export async function runAcceptanceTest(
   return {
     ...r,
     code: 1,
-    tail: `${r.tail}\n[forge: acceptance test matched no passing test]`.trimStart(),
+    tail: `${r.tail}\n[forge: acceptance test matched no passing test: no test that ran in ${spec.path} has exactly the title "${spec.name}"]`.trimStart(),
   };
 }
 

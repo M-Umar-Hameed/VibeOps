@@ -8,6 +8,7 @@
     "db:push": "drizzle-kit push",
     "e2e:extension": "node e2e/extension.mjs",
     "e2e:pages": "tsx e2e/pages.mts",
+    "e2e:chat": "tsx e2e/chat.mts",
     "db:rebuild": "docker compose exec -T db psql -U tickets -d tickets -c \"DROP SCHEMA IF EXISTS drizzle CASCADE; DROP SCHEMA public CASCADE; CREATE SCHEMA public;\"",
     "hooks:install": "node scripts/install-hooks.mjs",
     "db:generate": "drizzle-kit generate",

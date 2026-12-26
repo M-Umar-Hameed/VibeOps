@@ -4,7 +4,8 @@ import path from "node:path";
 import { query, createSdkMcpServer, type SdkMcpToolDefinition, type SDKUserMessage } from "@anthropic-ai/claude-agent-sdk";
 import { guard } from "../relay/risk.js";
 import { DENY_RULES, SECRET_FILE_RULES } from "../relay/wall.js";
-import { denyBackground } from "../relay/invoke-sdk.js";
+import { denyBackground, sdkEnv } from "../relay/invoke-sdk.js";
+import { SECRET_ENV_NAME } from "../forge/redact.js";
 import type { EffortLevel } from "../relay/effort.js";
 import type { ChatFreedom } from "../db/schema.js";
 
@@ -68,6 +69,14 @@ export function fileToolRefusal(folder: string, tool: string, input: unknown): s
     if (tool !== "Read" && within(hidden, target)) return "this search includes the VibeOps folder; search a subfolder";
   }
   return null;
+}
+
+const CLAUDE_LOGIN = new Set(["CLAUDE_CODE_OAUTH_TOKEN", "ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN"]);
+
+// The commands of a turn inherit this: no other key of the server, never its live home or database.
+export function turnEnv(folder: string): Record<string, string> {
+  const env = sdkEnv({ type: "sdk", roles: [], cmd: [] }, folder, {});
+  return Object.fromEntries(Object.entries(env).filter(([k]) => CLAUDE_LOGIN.has(k) || !SECRET_ENV_NAME.test(k)));
 }
 
 export type ChatTurnResult = {
@@ -187,7 +196,7 @@ export async function runChatTurn(params: {
         includePartialMessages: true,
         maxTurns: MAX_TURNS,
         model: params.model,
-        ...(params.effort ? { env: { ...process.env, CLAUDE_CODE_EFFORT_LEVEL: params.effort } } : {}),
+        env: { ...turnEnv(folder ?? ""), ...(params.effort ? { CLAUDE_CODE_EFFORT_LEVEL: params.effort } : {}) },
         ...(params.systemPrompt ? { systemPrompt: params.systemPrompt } : {}),
         ...(params.resume ? { resume: params.resume } : {}),
         abortController: controller,

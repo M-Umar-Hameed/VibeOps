@@ -20,7 +20,7 @@ import { setMemoryExtractor } from "../src/services/memory-capture.js";
 import { chatKey, resetSandboxUsageCache, sandboxExists, sandboxPath } from "../src/forge/sandbox.js";
 import { DENY_RULES, SECRET_FILE_RULES } from "../src/relay/wall.js";
 import { denyBackground } from "../src/relay/invoke-sdk.js";
-import { chatTools, READ_TOOLS } from "../src/chat/agent.js";
+import { chatTools, READ_TOOLS, turnEnv } from "../src/chat/agent.js";
 import { answerQuestion, classifyTool } from "../src/chat/gate.js";
 import { INSTRUCTION_CAP, INSTRUCTION_FILES } from "../src/chat/instructions.js";
 import { WORK_CAPABILITIES } from "../src/chat/work.js";
@@ -512,5 +512,23 @@ describe("chat SDK write lane", () => {
     const assistant = (await store.getMessages(sess.id)).find((m) => m.role === "assistant");
     expect(assistant?.body).toContain("leaked-pkg.js");
     expect(assistant?.body).toContain("linked dependency folders");
+  });
+
+  it("the commands of a turn never see the server's keys, live home or database", async () => {
+    vi.stubEnv("VOYAGE_API_KEY", "server-key");
+    vi.stubEnv("EMBED_HTTP_KEY", "server-key");
+    vi.stubEnv("DATABASE_URL", "postgres://live-db-x");
+    vi.stubEnv("VIBEOPS_HOME", "LIVE-HOME-X");
+    try {
+      const env = turnEnv("/w");
+      expect(env.VOYAGE_API_KEY).toBeUndefined();
+      expect(env.EMBED_HTTP_KEY).toBeUndefined();
+      expect(env.DATABASE_URL).toBeUndefined();
+      expect(env.VIBEOPS_HOME).toContain("vibeops-worker-home-");
+      expect(env.CLAUDE_CODE_OAUTH_TOKEN).toBe(process.env.CLAUDE_CODE_OAUTH_TOKEN);
+      expect(Object.keys(env).some((k) => /^path$/i.test(k))).toBe(true);
+    } finally {
+      vi.unstubAllEnvs();
+    }
   });
 });

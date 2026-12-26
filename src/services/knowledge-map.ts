@@ -24,13 +24,15 @@ const iso = (d: unknown) => new Date(d as string).toISOString();
 const emptyKinds = () => Object.fromEntries(MAP_KINDS.map((k) => [k, 0])) as Record<MapKind, number>;
 const scope = (id: string | null) => (id ? dsql`e.project_id = ${id}` : dsql`e.project_id is null`);
 
+// The join on notes goes over their key: comparing n.id::text instead reads all notes for every row (4 s for 22,000).
+const noteId = dsql`case when e.source_kind = 'note' and e.source_ref ~* '^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$' then e.source_ref::uuid end`;
+
 // One row per source with its map kind: a note counts as what it is (decision, rule, ...).
 const kindRows = (id: string | null) => dsql`
   select case when e.source_kind = 'note' and n.kind in ('decision', 'rule', 'handoff') then n.kind else e.source_kind::text end as kind,
-    e.source_ref as ref, max(e.created_at) as d
-  from embeddings e left join notes n on e.source_kind = 'note' and n.id::text = e.source_ref
-  where ${scope(id)}
-  group by e.source_kind, n.kind, e.source_ref`;
+    e.source_ref as ref, e.d
+  from (select e.source_kind, e.source_ref, max(e.created_at) as d from embeddings e where ${scope(id)} group by 1, 2 offset 0) e
+  left join notes n on n.id = ${noteId}`;
 
 async function countBrain(id: string | null, name: string): Promise<Brain> {
   const kinds = emptyKinds();
@@ -57,7 +59,7 @@ async function vectorsOf(id: string | null): Promise<Vec[]> {
   const res = await db.execute(dsql`
     select case when e.source_kind = 'note' and n.kind in ('decision', 'rule', 'handoff') then n.kind else e.source_kind::text end as kind,
       e.source_ref as ref, coalesce(nullif(n.title, ''), left(n.body, 200)) as title, e.embedding::text as v
-    from embeddings e left join notes n on e.source_kind = 'note' and n.id::text = e.source_ref
+    from embeddings e left join notes n on n.id = ${noteId}
     where ${scope(id)} and e.source_kind in ('note', 'vault') and e.chunk_index = 0
     order by e.created_at desc limit ${VECTORS_PER_PROJECT}`);
   const rows = rowsOf(res).map((r) => ({ kind: r.kind as MapKind, ref: r.ref as string, title: r.title as string | null, v: JSON.parse(r.v) as number[] }));

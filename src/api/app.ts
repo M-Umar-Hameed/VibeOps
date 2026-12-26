@@ -277,7 +277,7 @@ app.get("/tickets", async (c) => {
   });
   return c.json(enriched);
 });
-app.get("/search", async (c) => c.json(await searchTickets(c.req.query("q") ?? "", 200)));
+app.get("/search", async (c) => c.json(await searchTickets(c.req.query("q") ?? "", 200, c.req.query("projectId") || undefined)));
 
 app.get("/projects", async (c) => c.json(await listProjects()));
 app.post("/projects", async (c) => {

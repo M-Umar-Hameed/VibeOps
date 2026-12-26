@@ -30,6 +30,7 @@ export function ForgeScreen() {
   const [reviewAgent, setReviewAgent] = useState("auto::");
   const [selectedActivityFile, setSelectedActivityFile] = useState<string | null>(null);
   const fetchedMissing = useRef<Set<string>>(new Set());
+  const shownProject = useRef(activeProjectId);
 
   const ticketsQ = useQuery({
     queryKey: ["forge", "tickets", activeProjectId],
@@ -133,6 +134,16 @@ export function ForgeScreen() {
     if (fresh && fresh.version > selectedTicket.version) setSelectedTicket(fresh);
   }, [tickets, closedTickets, selectedTicket]);
 
+  // Another project was chosen: its page does not keep the ticket of the old one.
+  useEffect(() => {
+    if (shownProject.current === activeProjectId) return;
+    shownProject.current = activeProjectId;
+    if (activeProjectId && selectedTicket && selectedTicket.projectId !== activeProjectId) {
+      setSelectedTicket(null);
+      localStorage.removeItem(SELECTED_TICKET_KEY);
+    }
+  }, [activeProjectId, selectedTicket]);
+
   useEffect(() => {
     if (!ticketsQ.isSuccess || !closedQ.isSuccess) return;
     const inEither = (tid: string) => tickets.some(t => t.id === tid) || closedTickets.some(t => t.id === tid);
@@ -150,7 +161,7 @@ export function ForgeScreen() {
     api.get(`/tickets/${targetId}`)
       .then((row) => {
         if (row && typeof row === "object" && "id" in row) {
-          setSelectedTicket(row as Ticket);
+          setSelectedTicket((cur) => ((cur?.id ?? localStorage.getItem(SELECTED_TICKET_KEY)) === targetId ? row as Ticket : cur));
         }
       })
       .catch((e: any) => {

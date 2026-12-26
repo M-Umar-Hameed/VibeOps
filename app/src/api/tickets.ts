@@ -3,7 +3,7 @@ import type { Ticket } from "./types.js";
 export const tickets = {
   list: (f: { projectId?: string; status?: string } = {}) =>
     apiFetch("/tickets", { query: { ...f, bodyPreview: "1" } }) as Promise<Ticket[]>,
-  search: (q: string) => apiFetch("/search", { query: { q } }) as Promise<Ticket[]>,
+  search: (q: string, projectId?: string) => apiFetch("/search", { query: { q, projectId } }) as Promise<Ticket[]>,
   get: (id: string) => apiFetch(`/tickets/${id}`, {}) as Promise<Ticket>,
   create: (input: { projectId: string; title: string; body?: string; priority?: string; assigneeId?: string; requiresVerification?: boolean }) =>
     apiFetch("/tickets", { method: "POST", body: input }) as Promise<Ticket>,

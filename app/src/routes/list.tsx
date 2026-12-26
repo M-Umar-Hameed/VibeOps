@@ -50,10 +50,10 @@ export function ListScreen() {
 
   const queryQ = useQuery({
     queryKey: ["tickets", { activeProjectId, projectId, status, q: debouncedQ }],
-    // /search spans every project and status, so narrow it to the active filters here.
+    // /search spans every status, so narrow it to the active filter here.
     queryFn: () => debouncedQ
-      ? tickets.search(debouncedQ).then((r) => ({
-          rows: r.filter((t) => (!effectiveProjectId || t.projectId === effectiveProjectId) && inStop(t, status)),
+      ? tickets.search(debouncedQ, effectiveProjectId).then((r) => ({
+          rows: r.filter((t) => inStop(t, status)),
           truncated: r.length === 200,
         }))
       : tickets.list({ projectId: effectiveProjectId, status }).then((rows) => ({ rows, truncated: false })),
@@ -197,7 +197,7 @@ export function ListScreen() {
           </table>
         </div>
         {pagedTickets.pager && <div className="border-t border-white/5">{pagedTickets.pager}</div>}
-        {truncated && <div className="px-3 pt-2 text-xs text-outline">First 200</div>}
+        {truncated && <div className="px-3 pt-2 text-xs text-outline">Only the newest 200 matches were searched</div>}
       </section>
 
       <section className="grid grid-cols-1 lg:grid-cols-3 gap-6 border-t border-white/10 pt-4">

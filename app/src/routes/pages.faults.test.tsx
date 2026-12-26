@@ -128,7 +128,7 @@ test("Override gate asks before it writes", async () => {
   const group = screen.getByRole("group", { name: "Treat every gate block as a warning in all later runs of this ticket?" });
   expect(apiFetch).not.toHaveBeenCalledWith("/forge/tickets/t1/override-gate", expect.anything());
 
-  fireEvent.click(within(group).getByRole("button", { name: "Approve override" }));
+  fireEvent.click(within(group).getByRole("button", { name: "Override" }));
   await waitFor(() => expect(apiFetch).toHaveBeenCalledWith("/forge/tickets/t1/override-gate", expect.objectContaining({ method: "POST" })));
 });
 
@@ -318,7 +318,7 @@ test("Settings cards and VerdictCard surface errors inline and clear them on ret
   await waitFor(() => expect(screen.queryByText("Export failed")).toBeNull());
 });
 
-test("Board search waits 300ms and shows First 200 when 200 rows come back", async () => {
+test("Board search waits 300ms and says when only the newest 200 matches were searched", async () => {
   vi.useFakeTimers({ shouldAdvanceTime: true });
   const twoHundred = Array.from({ length: 200 }, (_, i) => ({
     id: `s${String(i).padStart(3, "0")}`,
@@ -354,7 +354,7 @@ test("Board search waits 300ms and shows First 200 when 200 rows come back", asy
   await act(async () => { vi.advanceTimersByTime(60); });
   await waitFor(() => expect(searchCalls()).toHaveLength(1));
   expect(searchCalls()[0][1]?.query).toEqual({ q: "abc" });
-  expect(await screen.findByText("First 200")).toBeInTheDocument();
+  expect(await screen.findByText("Only the newest 200 matches were searched")).toBeInTheDocument();
 });
 
 test("NotesPanel asks before discarding unsaved edits when clicking another note", async () => {

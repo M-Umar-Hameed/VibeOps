@@ -35,14 +35,15 @@ export async function listTickets(
   return pageAll(db, (tx, limit, offset) => query(tx).limit(Math.min(limit, max - offset)).offset(offset), size);
 }
 
-export async function searchTickets(term: string, limit?: number): Promise<Ticket[]> {
+// Newest first, so a limit cuts off what is oldest.
+export async function searchTickets(term: string, limit?: number, projectId?: string): Promise<Ticket[]> {
   const pattern = `%${term}%`;
   const max = limit && limit > 0 ? limit : Infinity;
   return pageAll(db, (tx, pageLimit, offset) => {
     if (offset >= max) return Promise.resolve([]);
     return tx.select().from(tickets)
-      .where(or(ilike(tickets.title, pattern), ilike(tickets.body, pattern)))
-      .orderBy(tickets.id).limit(Math.min(pageLimit, max - offset)).offset(offset);
+      .where(and(projectId ? eq(tickets.projectId, projectId) : undefined, or(ilike(tickets.title, pattern), ilike(tickets.body, pattern))))
+      .orderBy(desc(tickets.updatedAt), tickets.id).limit(Math.min(pageLimit, max - offset)).offset(offset);
   }, await rowsPerPage(db, tickets, tickets.body));
 }
 

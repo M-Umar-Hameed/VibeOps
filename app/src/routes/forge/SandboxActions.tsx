@@ -77,7 +77,7 @@ export function SandboxActions({
       {!gateOverridden && (
         <ConfirmButton
           question="Treat every gate block as a warning in all later runs of this ticket?"
-          confirmLabel="Approve override"
+          confirmLabel="Override"
           onConfirm={onOverrideGate}
           disabled={runActiveForTicket}
           className={BTN}

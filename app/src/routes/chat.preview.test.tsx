@@ -199,7 +199,7 @@ test("Reload and a changed startedAt remount the frame, and ending shows ended m
   expect(within(panel).queryByTitle("Preview of localhost:5173")).toBeNull();
 });
 
-test("panel resize disables pointer events on the frame during drag and Esc closes panel", async () => {
+test("Esc closes the panel", async () => {
   programs = [
     { name: "dev", command: "npm run dev", state: "running", startedAt: 1000, address: "http://localhost:5173" },
   ];
@@ -210,14 +210,7 @@ test("panel resize disables pointer events on the frame during drag and Esc clos
   fireEvent.click(openBtn);
 
   const panel = await screen.findByRole("complementary", { name: "File panel" });
-  const frame = within(panel).getByTitle("Preview of localhost:5173") as HTMLIFrameElement;
-  const handle = within(panel).getByRole("separator", { name: "Resize panel" });
-
-  fireEvent.pointerDown(handle, { clientX: 800, pointerId: 1 });
-  expect(frame.style.pointerEvents).toBe("none");
-
-  fireEvent.pointerUp(handle, { clientX: 760, pointerId: 1 });
-  expect(frame.style.pointerEvents).toBe("");
+  expect(within(panel).getByTitle("Preview of localhost:5173")).toBeInTheDocument();
 
   const reload = within(panel).getByRole("button", { name: "Reload" });
   reload.focus();

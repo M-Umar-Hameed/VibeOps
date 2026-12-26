@@ -906,7 +906,7 @@ export function ChatScreen() {
           view={panelView}
           onViewChange={setPanelView}
           preview={hasPreview || panelView === "preview"
-            ? (resizing) => <PreviewView sessionId={sid} name={previewName} onName={setPreviewName} resizing={resizing} />
+            ? <PreviewView sessionId={sid} name={previewName} onName={setPreviewName} />
             : undefined}
           graph={hasGraph ? <TurnGraph steps={graphSteps} runs={graphRuns} waiting={waitingSteps} onOpen={handleGraphOpen} /> : undefined}
           openFile={openFile}

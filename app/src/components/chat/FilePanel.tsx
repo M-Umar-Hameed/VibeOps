@@ -122,7 +122,7 @@ export function FilePanel({
   onClose: () => void;
   view: "files" | "changes" | "preview" | "graph";
   onViewChange: (view: "files" | "changes" | "preview" | "graph") => void;
-  preview?: (resizing: boolean) => ReactNode;
+  preview?: ReactNode;
   graph?: ReactNode;
   openFile: { path: string; line?: number } | null;
   onOpenFile: (file: { path: string; line?: number } | null) => void;
@@ -136,45 +136,7 @@ export function FilePanel({
   const [searchQ, setSearchQ] = useState("");
   const [expanded, setExpanded] = useState<Set<string>>(() => new Set());
   const [lastPath, setLastPath] = useState<string | null>(null);
-  const [width, setWidth] = useState<number | null>(null);
-  const [resizing, setResizing] = useState(false);
   const listRef = useRef<HTMLElement>(null);
-  const asideRef = useRef<HTMLElement>(null);
-  const dragRef = useRef<{ startX: number; startW: number } | null>(null);
-
-  const clampWidth = (w: number) => {
-    const max = Math.max(320, Math.floor(window.innerWidth * 0.8));
-    return Math.min(max, Math.max(320, Math.round(w)));
-  };
-
-  const currentWidth = () =>
-    width ?? asideRef.current?.getBoundingClientRect().width ?? (wide ? window.innerWidth / 2 : 420);
-
-  const onHandlePointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
-    dragRef.current = { startX: e.clientX, startW: currentWidth() };
-    e.currentTarget.setPointerCapture?.(e.pointerId);
-    setResizing(true);
-  };
-
-  const onHandlePointerMove = (e: React.PointerEvent<HTMLDivElement>) => {
-    if (!dragRef.current) return;
-    setWidth(clampWidth(dragRef.current.startW + (dragRef.current.startX - e.clientX)));
-  };
-
-  const endResize = (e: React.PointerEvent<HTMLDivElement>) => {
-    if (!dragRef.current) return;
-    dragRef.current = null;
-    setResizing(false);
-    if (e.currentTarget.hasPointerCapture?.(e.pointerId)) {
-      e.currentTarget.releasePointerCapture(e.pointerId);
-    }
-  };
-
-  const onHandleKeyDown = (e: React.KeyboardEvent<HTMLDivElement>) => {
-    if (e.key !== "ArrowLeft" && e.key !== "ArrowRight") return;
-    e.preventDefault();
-    setWidth(clampWidth(currentWidth() + (e.key === "ArrowLeft" ? 24 : -24)));
-  };
 
   const trimmed = query.trim();
   useEffect(() => {
@@ -250,7 +212,6 @@ export function FilePanel({
 
   return (
     <aside
-      ref={asideRef}
       aria-label="File panel"
       onKeyDown={(e) => {
         if (e.key === "Escape") {
@@ -258,21 +219,8 @@ export function FilePanel({
           onClose();
         }
       }}
-      style={width !== null ? { width } : undefined}
-      className={`${width === null ? (wide ? "w-1/2" : "w-[420px]") : ""} max-w-full shrink-0 flex flex-col border-l border-white/10 bg-background max-[1099px]:absolute max-[1099px]:inset-y-0 max-[1099px]:right-0 max-[1099px]:z-30 min-[1100px]:relative`}
+      className={`${wide ? "w-1/2" : "w-[420px]"} max-w-full shrink-0 flex flex-col border-l border-white/10 bg-background max-[1099px]:absolute max-[1099px]:inset-y-0 max-[1099px]:right-0 max-[1099px]:z-30 min-[1100px]:static`}
     >
-      <div
-        role="separator"
-        aria-orientation="vertical"
-        aria-label="Resize panel"
-        tabIndex={0}
-        onPointerDown={onHandlePointerDown}
-        onPointerMove={onHandlePointerMove}
-        onPointerUp={endResize}
-        onPointerCancel={endResize}
-        onKeyDown={onHandleKeyDown}
-        className="absolute inset-y-0 left-0 w-1.5 -translate-x-1/2 cursor-col-resize z-10 hover:bg-white/10 focus-visible:outline-none focus-visible:bg-primary-fixed-dim/50"
-      />
       <div className="h-14 shrink-0 flex items-center gap-1 px-3 border-b border-white/10">
         {hasProject && (
           <>
@@ -295,7 +243,7 @@ export function FilePanel({
           </button>
         )}
         <div className="flex-1" />
-        <button type="button" aria-label={wide ? "Narrow panel" : "Half width"} onClick={() => { setWidth(null); onToggleWide(); }} className="h-8 px-2 rounded-lg text-xs text-on-surface-variant hover:text-on-surface hover:bg-surface-container">
+        <button type="button" aria-label={wide ? "Narrow panel" : "Half width"} onClick={onToggleWide} className="h-8 px-2 rounded-lg text-xs text-on-surface-variant hover:text-on-surface hover:bg-surface-container">
           {wide ? "Narrow" : "Half"}
         </button>
         <button type="button" aria-label="Close files" onClick={onClose} className="h-8 w-8 flex items-center justify-center rounded-lg text-outline hover:text-on-surface hover:bg-surface-container">
@@ -306,7 +254,7 @@ export function FilePanel({
       {view === "graph" && graph ? (
         graph
       ) : view === "preview" && preview ? (
-        preview(resizing)
+        preview
       ) : view === "changes" ? (
         <ChangesView sessionId={sessionId} pending={pending} />
       ) : (

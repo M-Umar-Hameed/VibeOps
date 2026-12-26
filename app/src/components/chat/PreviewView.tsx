@@ -8,12 +8,10 @@ export function PreviewView({
   sessionId,
   name,
   onName,
-  resizing,
 }: {
   sessionId: string;
   name: string | null;
   onName: (name: string) => void;
-  resizing: boolean;
 }) {
   const programs = usePrograms(sessionId);
   const own = useOwnOrigins();
@@ -82,7 +80,6 @@ export function PreviewView({
         referrerPolicy="no-referrer"
         sandbox="allow-scripts allow-same-origin allow-forms allow-modals allow-popups allow-downloads"
         className="flex-1 min-h-0 w-full bg-white border-0"
-        style={resizing ? { pointerEvents: "none" } : undefined}
       />
     </div>
   );

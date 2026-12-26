@@ -1,4 +1,4 @@
-import { describe, it, expect, beforeEach, afterEach } from "vitest";
+import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
 import { mkdtempSync, readFileSync, writeFileSync, mkdirSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
@@ -13,6 +13,7 @@ import { addComment } from "../src/services/comments.js";
 
 import { composePlanPrompt, composeWorkPrompt, composeReviewPrompt, fenceUntrusted, UNTRUSTED_CLAUSE } from "../src/relay/prompts.js";
 import { NARRATION } from "../src/forge/runs.js";
+import * as lessons from "../src/forge/lessons.js";
 
 process.env.EMBED_PROVIDER = "fake";
 
@@ -59,6 +60,8 @@ function writeRelayConfig(): void {
 }
 
 beforeEach(() => {
+  // The lesson after a failed review runs in the background: it would take the first place in the script of the next test.
+  vi.spyOn(lessons, "harvestLessons").mockResolvedValue(undefined);
   workdir = initRepo();
   sandboxRoot = mkdtempSync(join(tmpdir(), "prompt-inj-sbx-"));
   relayConfigPath = join(mkdtempSync(join(tmpdir(), "prompt-inj-cfg-")), "relay.json");
@@ -74,7 +77,6 @@ afterEach(() => {
   delete process.env.FAKE_SCRIPT;
   delete process.env.FAKE_COUNTER_FILE;
   delete process.env.FAKE_WRITE;
-  // The lesson after a failed review runs in the background and may still stand in the folder; the lane removes what is left.
   for (const dir of [workdir, sandboxRoot]) try { rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 }); } catch { /* held */ }
 });
 
@@ -233,7 +235,7 @@ describe("Prompt Injection Defenses - Pipeline Level", () => {
     const seen = join(sandboxRoot, "review-prompt.txt");
     Object.assign(process.env, { FAKE_PROMPT_OUT: seen, FAKE_PROMPT_MODE: "review-fail" });
     try {
-      setScript("plan,work,review-fail,plan", true); // the fourth call is the lesson in the background; it must not overwrite the file
+      setScript("plan,work,review-fail", true);
       const startRes = await app.request("/forge/pipeline", {
         method: "POST", headers: h,
         body: JSON.stringify({ ticketId: ticket.id, planAgent: "fake", workAgent: "fake", reviewAgent: "fake", extraPrompt: "leave the slow tests alone", operatorNotes: "one more note" }),

@@ -1,6 +1,7 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { createServer, type Server } from "node:http";
 import * as store from "../src/chat/store.js";
+import { deleteNote, saveNote } from "../src/services/notes.js";
 import { runTurn } from "../src/chat/turns.js";
 import { createActor } from "../src/services/actors.js";
 import { setSetting } from "../src/services/settings.js";
@@ -85,6 +86,31 @@ describe("http lane tool wiring", () => {
     expect(assistant.toolCalls?.length).toBe(1);
     expect(assistant.toolCalls?.[0].name).toBe("board_tickets");
     expect(chatRequestCount).toBe(2);
+  });
+
+  it("sends no memory to a free model, whose host may keep it", async () => {
+    mockRelay();
+    await setSetting("openrouterApiKey", "k");
+    const seen: Record<string, string> = {};
+    chatHandler = (_round, body, res) => {
+      seen[body.model] = JSON.stringify(body.messages);
+      res.writeHead(200, { "Content-Type": "application/json", Connection: "close" });
+      res.end(JSON.stringify({ choices: [{ message: { role: "assistant", content: "ok" } }] }));
+    };
+    const { actor } = await createActor({ name: uniq("http-free"), kind: "human" });
+    const secretWord = uniq("houserule");
+    const rule = await saveNote(actor.id, { body: `${secretWord}: never on a Friday`, scope: "global", kind: "rule" });
+    try {
+      for (const model of ["maker/big", "maker/big:free"]) {
+        const sess = await store.createSession("memory", `openrouter::${model}`);
+        await runTurn(actor, sess.id, "hello there");
+      }
+      expect(seen["maker/big"]).toContain(secretWord);
+      expect(seen["maker/big:free"]).toContain("hello there");
+      expect(seen["maker/big:free"]).not.toContain(secretWord);
+    } finally {
+      await deleteNote(actor.id, rule.id, rule.version);
+    }
   });
 
   it("a model the catalog marks tools:false gets no tools, streamed, with NO_TOOLS_CLAUSE", async () => {

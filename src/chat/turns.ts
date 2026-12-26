@@ -23,7 +23,7 @@ import { contextWindow } from "./context-window.js";
 import { buildFileTools, type TodoItem } from "./file-tools.js";
 import { buildProgramTool, touchPrograms } from "./program.js";
 import { toHttpTools } from "./openai-tools.js";
-import { fetchCatalog } from "./catalog.js";
+import { fetchCatalog, isFreeModel } from "./catalog.js";
 import { engine, EngineUnavailable } from "../local-llm/engine.js";
 import { readEngineLane } from "../local-llm/engine-config.js";
 import { loadRelayConfig, resolveCmd } from "../relay/config.js";
@@ -502,7 +502,8 @@ export async function runTurn(
     // to remember to search for. Fail-open: a dead index must not block a turn.
     let memory = "";
     try {
-      memory = await recallBlock(userBody, { projectId, excludeChat: sessionId, waitMs: 3_000 });
+      // A free model reads what it is asked to read, but nothing is sent along unasked.
+      if (!isFreeModel(cleanModel)) memory = await recallBlock(userBody, { projectId, excludeChat: sessionId, waitMs: 3_000 });
     } catch (e) {
       console.warn(`chat: recall failed for ${sessionId}: ${errorReason(e)}`);
     }

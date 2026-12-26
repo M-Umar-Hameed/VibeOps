@@ -1,6 +1,6 @@
 import { afterAll, expect, test } from "vitest";
 import { createServer, type Server } from "node:http";
-import { fetchCatalog, CATALOG_CACHE } from "../src/chat/catalog.js";
+import { fetchCatalog, isFreeModel, CATALOG_CACHE } from "../src/chat/catalog.js";
 
 let hits = 0;
 let payload: unknown = {
@@ -35,4 +35,9 @@ test("a failed fetch returns [] and does not poison the cache", async () => {
   const bad = await fetchCatalog("http://127.0.0.1:1/v1", "k");
   expect(bad).toEqual([]);
   expect(CATALOG_CACHE.size).toBe(0); // next call retries instead of caching the failure
+});
+
+test("knows a free model by its name", () => {
+  for (const m of ["z-ai/glm-5.3:free", "z-ai/glm-5.3:free#low", "openrouter/free"]) expect(isFreeModel(m), m).toBe(true);
+  for (const m of ["z-ai/glm-5.3", "a/free", "x:freedom", undefined]) expect(isFreeModel(m), String(m)).toBe(false);
 });

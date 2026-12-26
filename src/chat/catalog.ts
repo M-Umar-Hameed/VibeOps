@@ -6,6 +6,9 @@
 
 export type CatalogModel = { id: string; tools: boolean; vision: boolean; context?: number };
 
+// The hosts of free models may keep what they get.
+export const isFreeModel = (model: string | undefined): boolean => /(?::free|^openrouter\/free)(?:#\w+)?$/.test(model ?? "");
+
 const TTL_MS = 60 * 60 * 1000;
 export const CATALOG_CACHE = new Map<string, { at: number; models: CatalogModel[] }>();
 

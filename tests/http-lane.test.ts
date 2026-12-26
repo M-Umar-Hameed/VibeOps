@@ -1,7 +1,7 @@
 import { afterAll, beforeEach, expect, test } from "vitest";
 import { createServer, type Server } from "node:http";
 import { runAgentLoop } from "../src/chat/loop.js";
-import type { ToolDef } from "../src/chat/http-lane.js";
+import { RETRY, type ToolDef } from "../src/chat/http-lane.js";
 
 function runHttpTurn(p: {
   baseUrl: string;
@@ -378,6 +378,41 @@ test("a zero-round empty reply stores a placeholder, never a blank message", asy
   });
   expect(res.ok).toBe(true);
   expect(res.text).toBe("[the model returned an empty reply]");
+});
+
+test("waits at a rate limit and goes on; gives up at a limit of hours, at too many tries and at an empty account", async () => {
+  const before = { ...RETRY, waitMs: RETRY.waitMs };
+  Object.assign(RETRY, { waitMs: [10, 10] });
+  let calls = 0;
+  let answers: (() => { status: number; headers?: Record<string, string>; body: unknown })[] = [];
+  handler = (_req, res) => {
+    const a = answers[Math.min(calls++, answers.length - 1)]();
+    res.writeHead(a.status, { "Content-Type": "application/json", Connection: "close", ...a.headers });
+    res.end(JSON.stringify(a.body));
+  };
+  const ask = async () => { calls = 0; return runHttpTurn({ baseUrl: BASE, apiKey: "k", model: "m", system: "", transcript: "user: hi", onData: () => {}, tools: [] }); };
+  const limit = (headers?: Record<string, string>) => () => ({ status: 429, headers, body: { error: { message: "account org-66d75a446b3b4a81ba55 <ak-feqxpdct4yai11bscd> reached RPM rate limit, limit: 3" } } });
+  const fine = () => ({ status: 200, body: { choices: [{ message: { content: "done" } }] } });
+  try {
+    answers = [limit(), limit({ "Retry-After": "0.02" }), fine];
+    expect(await ask()).toMatchObject({ ok: true, text: "done" });
+    expect(calls).toBe(3);
+
+    answers = [limit()];
+    const tired = await ask();
+    expect(calls).toBe(3);
+    expect(tired.error).toBe("provider returned 429: account [hidden] <[hidden]> reached RPM rate limit, limit: 3");
+
+    answers = [limit({ "Retry-After": "7200" }), fine];
+    expect((await ask()).ok).toBe(false);
+    expect(calls).toBe(1);
+
+    answers = [() => ({ status: 402, body: [{ error: { message: "Your credits are depleted" } }] }), fine];
+    expect((await ask()).error).toBe("provider returned 402: Your credits are depleted");
+    expect(calls).toBe(1);
+  } finally {
+    Object.assign(RETRY, before);
+  }
 });
 
 test("a 200 carrying only an error object is surfaced, not stored as blank", async () => {

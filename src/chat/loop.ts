@@ -5,7 +5,7 @@ import type { RelayAgent } from "../relay/config.js";
 import { effortField, isEffortRefusal, LOCAL_REASONING_BUDGETS, NO_EFFORT_NOTE, type EffortLevel } from "../relay/effort.js";
 import { errorReason } from "../services/errors.js";
 import { formatTodo, type LoopTool, type TodoItem } from "./file-tools.js";
-import { addUsage, addUse, failedRequest, formatRefusal, providerError, requestSignal, type HttpTurnResult, type ToolDef } from "./http-lane.js";
+import { addUsage, addUse, failedRequest, formatRefusal, providerError, requestSignal, sendPatiently, type HttpTurnResult, type ToolDef } from "./http-lane.js";
 import { contextWindow } from "./context-window.js";
 import { needsSummary } from "./roster.js";
 import { completePairs, type LoopMessage } from "./loop-memory.js";
@@ -474,7 +474,8 @@ export async function runAgentLoop(p: AgentLoopParams): Promise<AgentLoopResult>
       if (p.local && !p.timeoutMs) {
         return postLocalNoTimeout(url, headers, payload, p.signal);
       }
-      return fetch(url, { method: "POST", headers, body: payload, signal: requestSignal(p) });
+      const ask = () => fetch(url, { method: "POST", headers, body: payload, signal: requestSignal(p) });
+      return p.local ? ask() : sendPatiently(ask, p.signal);
     };
     let res: Response;
     try {

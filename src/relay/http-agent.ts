@@ -1,4 +1,5 @@
 import type { RelayAgent } from "./config.js";
+import { formatRefusal, sendPatiently } from "../chat/http-lane.js";
 import { getSetting } from "../services/settings.js";
 import { effortField, isEffortRefusal, NO_EFFORT_NOTE, type EffortLevel } from "./effort.js";
 
@@ -13,12 +14,12 @@ export async function runHttpAgent(
 
   let useEffort = effort;
   let notedNoEffort = false;
-  const post = () => fetch(`${agent.baseUrl}/chat/completions`, {
+  const post = () => sendPatiently(() => fetch(`${agent.baseUrl}/chat/completions`, {
     method: "POST",
     headers: { "Content-Type": "application/json", Authorization: `Bearer ${key}` },
     body: JSON.stringify({ model, stream: false, messages: [{ role: "user", content: prompt }], ...effortField(agent.baseUrl!, useEffort) }),
     signal: AbortSignal.timeout(agent.timeoutMs ?? 600_000),
-  });
+  }));
 
   let res: Response;
   try {
@@ -44,11 +45,7 @@ export async function runHttpAgent(
         notedNoEffort = true;
       }
     }
-    if (!res.ok) {
-      let detail = body;
-      try { detail = JSON.parse(body)?.error?.message ?? body; } catch {}
-      return { ok: false, output: `[forge: provider returned ${res.status}: ${detail}]` };
-    }
+    if (!res.ok) return { ok: false, output: `[forge: ${formatRefusal(res.status, body)}]` };
   }
 
   const data = (await res.json()) as any;

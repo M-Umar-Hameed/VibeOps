@@ -19,6 +19,7 @@
     },
     "store:default",
     "updater:default",
+    "notification:default",
     {
       "identifier": "fs:allow-read-text-file",
       "allow": [{ "path": "$HOME/.vibeops/*" }]

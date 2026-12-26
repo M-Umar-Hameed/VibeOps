@@ -12,9 +12,10 @@ import { projects } from "../src/db/schema.js";
 import { createActor } from "../src/services/actors.js";
 import * as store from "../src/chat/store.js";
 import { answerQuestion, classifyTool, decide, questionWaitMs } from "../src/chat/gate.js";
-import { registerGateTurn, runTurn, stopTurn, unregisterGateTurn } from "../src/chat/turns.js";
+import { registerGateTurn, resetCodexSandboxFallback, runTurn, stopTurn, unregisterGateTurn } from "../src/chat/turns.js";
 import { CODEX_NO_ASK_REASON, laneLevelReasons, laneLevels, laneWorks } from "../src/chat/roster.js";
-import { agyFirewallHookCommand, chatCodexCmd } from "../src/relay/wall.js";
+import { formatStepSummary } from "../src/chat/work.js";
+import { agyFirewallHookCommand, chatCodexCmd, codexResumeCmd } from "../src/relay/wall.js";
 import { AGY_HOOK_NAME } from "../src/forge/agy-hook.js";
 import { chatKey, sandboxPath } from "../src/forge/sandbox.js";
 import { programEnv } from "../src/chat/agent.js";
@@ -135,6 +136,7 @@ describe("chat program lanes (codex and agy)", () => {
   };
 
   beforeEach(() => {
+    resetCodexSandboxFallback();
     process.env.VIBEOPS_SERVER_TEST_KEY = "srv_" + "secret_value";
   });
 
@@ -203,12 +205,17 @@ process.stdout.write("codex-reply-ok");
   it("chatCodexCmd adds workspace-write without network and refuses own permission flags", () => {
     const cmd = ["codex", "exec", "-C", "{workdir}", "{prompt}"];
     const out = chatCodexCmd(cmd);
-    expect(out).toEqual(["codex", "exec", "--sandbox", "workspace-write", "--ephemeral", "--skip-git-repo-check", "-C", "{workdir}", "{prompt}"]);
+    expect(out).toEqual(["codex", "exec", "--sandbox", "workspace-write", "--skip-git-repo-check", "-C", "{workdir}", "{prompt}"]);
     expect(out?.join(" ")).not.toMatch(/network/i);
     expect(chatCodexCmd(["codex", "exec", "--sandbox", "read-only", "{prompt}"])).toBeNull();
     expect(chatCodexCmd(["codex", "exec", "--full-auto", "{prompt}"])).toBeNull();
     expect(chatCodexCmd(["codex", "login"])).toBeNull();
     expect(chatCodexCmd(["agy", "{prompt}"])).toBeNull();
+    expect(codexResumeCmd(["codex", "exec", "-C", "{workdir}", "--model", "m", "{prompt}"], "tid-1", "workspace-write"))
+      .toEqual(["codex", "exec", "resume", "--skip-git-repo-check", "-c", 'sandbox_mode="workspace-write"', "--model", "m", "tid-1", "{prompt}"]);
+    expect(codexResumeCmd(["codex", "exec", "--sandbox", "read-only", "{prompt}"], "tid-1", "read-only"))
+      .toEqual(["codex", "exec", "resume", "--skip-git-repo-check", "-c", 'sandbox_mode="read-only"', "tid-1", "{prompt}"]);
+    expect(codexResumeCmd(["codex", "exec", "--full-auto", "{prompt}"], "tid-1", "read-only")).toBeNull();
   });
 
   it("codex works in the chat copy at Edit freely", async () => {
@@ -607,5 +614,305 @@ setTimeout(() => {}, 30000);
     expect(env.VIBEOPS_HOME).toContain("vibeops-worker-home-"); // a test home, never the default one of this computer
     expect(env.MY_LANE_KEY).toBe("keep-me");
     expect(env.VIBEOPS_CHAT_KEY).toBe("chat-key");
+  });
+
+  it("codex streams events, stores thread_id, resumes with only new message, and retries fresh on failed resume", async () => {
+    const dir = track(mkdtempSync(join(tmpdir(), "codex-resume-")));
+    const repo = track(makeTempRepo());
+    const proj = await makeProject(repo);
+    const { actor } = await createActor({ name: uniq("cxres"), kind: "human", role: "admin" });
+    const bin = makeFakeBin("codex", dir);
+    const logFile = join(dir, "codex-calls.jsonl");
+    const modeFile = join(dir, "mode.txt");
+    writeFileSync(modeFile, "ok");
+    const script = join(dir, "fake-codex-json.mjs");
+    writeFileSync(script, `
+import { appendFileSync, readFileSync } from "node:fs";
+const argv = process.argv.slice(2);
+const mode = readFileSync(${JSON.stringify(modeFile)}, "utf8").trim();
+const isResume = argv.includes("resume");
+appendFileSync(${JSON.stringify(logFile)}, JSON.stringify({ argv, home: process.env.VIBEOPS_HOME ?? null }) + "\\n");
+if (isResume && mode === "fail-resume") {
+  process.stdout.write(JSON.stringify({ type: "turn.failed", error: { message: "session missing" } }) + "\\n");
+  process.exit(1);
+}
+const tid = isResume ? "tid-123" : (mode === "fail-resume" ? "tid-456" : "tid-123");
+process.stdout.write(JSON.stringify({ type: "thread.started", thread_id: tid }) + "\\n");
+process.stdout.write(JSON.stringify({ type: "item.completed", item: { id: "c1", type: "command_execution", command: "echo ok", aggregated_output: "ok\\n", exit_code: 0, status: "completed" } }) + "\\n");
+process.stdout.write(JSON.stringify({ type: "item.completed", item: { id: "m1", type: "agent_message", text: isResume ? "resumed-reply" : "fresh-reply" } }) + "\\n");
+process.stdout.write(JSON.stringify({ type: "turn.completed", usage: { input_tokens: 100, cached_input_tokens: 40, cache_write_input_tokens: 0, output_tokens: 10 } }) + "\\n");
+`);
+    writeRelayConfig(dir, {
+      codex: { cmd: [bin, script, "exec", "-C", "{workdir}", "{prompt}"], roles: ["work"] },
+    });
+
+    const sess = await store.createSession("codex resume", "codex::default", proj.id, "edit");
+    await runTurn(actor, sess.id, "first msg");
+    let after1 = (await store.getSession(sess.id))!;
+    expect(after1.sdkSessionId).toBe("tid-123");
+    const m1 = (await store.getMessages(sess.id)).at(-1)!;
+    expect(m1.body).toBe("fresh-reply");
+    expect(m1.meta?.use).toMatchObject({ in: 60, cached: 40, out: 10, context: 110 });
+    expect(m1.meta?.steps?.[0]).toMatchObject({ name: "command_execution", state: "ok", summary: "echo ok exit 0" });
+
+    // Second turn resumes with only new message and -c sandbox_mode="workspace-write"
+    await runTurn(actor, sess.id, "second msg");
+    const m2 = (await store.getMessages(sess.id)).at(-1)!;
+    expect(m2.body).toBe("resumed-reply");
+
+    // Third turn: resume fails before text -> retries fresh with full history and same VIBEOPS_HOME
+    writeFileSync(modeFile, "fail-resume");
+    await runTurn(actor, sess.id, "third msg");
+    after1 = (await store.getSession(sess.id))!;
+    expect(after1.sdkSessionId).toBe("tid-456");
+
+    const calls = readFileSync(logFile, "utf8").trim().split("\n").map((l) => JSON.parse(l));
+    expect(calls).toHaveLength(4);
+    expect(calls[0].argv).toContain("--json");
+    expect(calls[0].argv).toContain("--sandbox");
+    expect(calls[0].argv).not.toContain("--ephemeral");
+    expect(calls[1].argv).toContain("resume");
+    expect(calls[1].argv).toContain('sandbox_mode="workspace-write"');
+    expect(calls[1].argv).not.toContain("-C");
+    expect(calls[1].argv.at(-1)).toBe("second msg");
+    expect(calls[2].argv).toContain("resume");
+    expect(calls[3].argv).not.toContain("resume");
+    expect(calls[3].argv.at(-1)).toContain("first msg");
+    expect(calls[3].home).toBe(calls[2].home);
+  });
+
+  it("codex retries once with windows.sandbox=unelevated, remembers it, and shows friendly message if it still fails", async () => {
+    const dir = track(mkdtempSync(join(tmpdir(), "codex-win-")));
+    const repo = track(makeTempRepo());
+    const proj = await makeProject(repo);
+    const { actor } = await createActor({ name: uniq("cxwin"), kind: "human", role: "admin" });
+    const bin = makeFakeBin("codex", dir);
+    const logFile = join(dir, "win-calls.jsonl");
+    const modeFile = join(dir, "mode.txt");
+    writeFileSync(modeFile, "retry-ok");
+    const script = join(dir, "fake-codex-win.mjs");
+    writeFileSync(script, `
+import { appendFileSync, readFileSync } from "node:fs";
+const argv = process.argv.slice(2);
+const mode = readFileSync(${JSON.stringify(modeFile)}, "utf8").trim();
+const unelev = argv.some((a) => a.includes('windows.sandbox="unelevated"'));
+appendFileSync(${JSON.stringify(logFile)}, JSON.stringify({ unelev, argv }) + "\\n");
+if (mode === "always-fail" || !unelev) {
+  process.stdout.write(JSON.stringify({ type: "turn.failed", error: { message: "orchestrator_helper_exit_nonzero: setup helper exited" } }) + "\\n");
+  process.exit(1);
+}
+process.stdout.write(JSON.stringify({ type: "item.completed", item: { id: "m1", type: "agent_message", text: "ok-unelevated" } }) + "\\n");
+`);
+    writeRelayConfig(dir, {
+      codex: { cmd: [bin, script, "exec", "{prompt}"], roles: ["work"] },
+    });
+
+    const sess = await store.createSession("codex win", "codex::default", proj.id, "edit");
+    await runTurn(actor, sess.id, "run it");
+    expect((await store.getMessages(sess.id)).at(-1)?.body).toBe("ok-unelevated");
+
+    // Next turn already remembers unelevated (only 1 call).
+    await runTurn(actor, sess.id, "run again");
+    let calls = readFileSync(logFile, "utf8").trim().split("\n").map((l) => JSON.parse(l));
+    expect(calls.map((c) => c.unelev)).toEqual([false, true, true]);
+
+    // If unelevated also fails, show exact Windows sandbox error message.
+    writeFileSync(modeFile, "always-fail");
+    await runTurn(actor, sess.id, "fail again");
+    expect((await store.getMessages(sess.id)).at(-1)?.meta?.error)
+      .toBe("Codex could not start its sandbox on Windows. Run codex once in a terminal and finish its set up.");
+  });
+
+  it("codex triggers unelevated retry from failed command_execution after item.started and from unparsed events, and skips third fresh attempt on resumed sandbox failure", async () => {
+    expect(formatStepSummary("command_execution", { command: "run-check" }, {
+      state: "ok",
+      summary: "exit 0",
+      result: "child printed exit code 2\n",
+    })).toBe("run-check exit 0");
+
+    const dir = track(mkdtempSync(join(tmpdir(), "codex-win-edge-")));
+    const repo = track(makeTempRepo());
+    const proj = await makeProject(repo);
+    const { actor } = await createActor({ name: uniq("cxwine"), kind: "human", role: "admin" });
+    const bin = makeFakeBin("codex", dir);
+    const logFile = join(dir, "win-edge-calls.jsonl");
+    const modeFile = join(dir, "mode.txt");
+    const script = join(dir, "fake-codex-win-edge.mjs");
+    writeFileSync(script, `
+import { appendFileSync, readFileSync } from "node:fs";
+const argv = process.argv.slice(2);
+const mode = readFileSync(${JSON.stringify(modeFile)}, "utf8").trim();
+const unelev = argv.some((a) => a.includes('windows.sandbox="unelevated"'));
+appendFileSync(${JSON.stringify(logFile)}, JSON.stringify({ unelev, resume: argv.includes("resume") }) + "\\n");
+process.stdout.write(JSON.stringify({ type: "thread.started", thread_id: "tid-win-1" }) + "\\n");
+if (mode === "cmd-fail" && !unelev) {
+  process.stdout.write(JSON.stringify({ type: "item.started", item: { id: "c1", type: "command_execution", command: "echo hi", aggregated_output: "", exit_code: null, status: "in_progress" } }) + "\\n");
+  process.stdout.write(JSON.stringify({ type: "item.completed", item: { id: "c1", type: "command_execution", command: "echo hi", aggregated_output: "orchestrator_helper_exit_nonzero", exit_code: 1, status: "failed" } }) + "\\n");
+  process.exit(1);
+}
+if (mode === "unparsed-fail" && !unelev) {
+  process.stdout.write(JSON.stringify({ type: "sandbox.notice", detail: "setup helper exited" }) + "\\n");
+  process.exit(1);
+}
+if (mode === "both-fail") {
+  process.stdout.write(JSON.stringify({ type: "turn.failed", error: { message: "orchestrator_helper_exit_nonzero" } }) + "\\n");
+  process.exit(1);
+}
+process.stdout.write(JSON.stringify({ type: "item.completed", item: { id: "m1", type: "agent_message", text: "ok-" + mode } }) + "\\n");
+`);
+    writeRelayConfig(dir, {
+      codex: { cmd: [bin, script, "exec", "{prompt}"], roles: ["work"] },
+    });
+
+    // 1. thread.started + item.started + failed command_execution carrying orchestrator_helper
+    writeFileSync(modeFile, "cmd-fail");
+    const s1 = await store.createSession("codex cmd fail", "codex::default", proj.id, "edit");
+    await runTurn(actor, s1.id, "run");
+    expect((await store.getMessages(s1.id)).at(-1)?.body).toBe("ok-cmd-fail");
+    let calls = readFileSync(logFile, "utf8").trim().split("\n").map((l) => JSON.parse(l));
+    expect(calls).toEqual([{ unelev: false, resume: false }, { unelev: true, resume: false }]);
+
+    // 2. thread.started + unparsed event line carrying setup helper
+    resetCodexSandboxFallback();
+    writeFileSync(logFile, "");
+    writeFileSync(modeFile, "unparsed-fail");
+    const s2 = await store.createSession("codex unparsed fail", "codex::default", proj.id, "edit");
+    await runTurn(actor, s2.id, "run");
+    expect((await store.getMessages(s2.id)).at(-1)?.body).toBe("ok-unparsed-fail");
+    calls = readFileSync(logFile, "utf8").trim().split("\n").map((l) => JSON.parse(l));
+    expect(calls).toEqual([{ unelev: false, resume: false }, { unelev: true, resume: false }]);
+
+    // 3. Resumed turn failing with orchestrator_helper on both elevated and unelevated makes only 2 calls (no fresh retry)
+    resetCodexSandboxFallback();
+    writeFileSync(logFile, "");
+    writeFileSync(modeFile, "both-fail");
+    await runTurn(actor, s2.id, "resume and fail");
+    expect((await store.getMessages(s2.id)).at(-1)?.meta?.error)
+      .toBe("Codex could not start its sandbox on Windows. Run codex once in a terminal and finish its set up.");
+    calls = readFileSync(logFile, "utf8").trim().split("\n").map((l) => JSON.parse(l));
+    expect(calls).toEqual([{ unelev: false, resume: true }, { unelev: true, resume: true }]);
+  });
+
+  it("agy streams events, resumes conversation, uses in-folder prompt file allowed only for its turn, and deletes it afterwards", async () => {
+    const { server } = await startGateServer();
+    servers.push(server);
+    const addr = server.address() as { port: number };
+    process.env.PORT = String(addr.port);
+
+    const dir = track(mkdtempSync(join(tmpdir(), "agy-res-")));
+    const repo = track(makeTempRepo());
+    const proj = await makeProject(repo);
+    const { actor } = await createActor({ name: uniq("agyr"), kind: "human", role: "admin" });
+    const bin = makeFakeBin("agy", dir);
+    const logFile = join(dir, "agy-calls.jsonl");
+    const script = join(dir, "fake-agy-stream.mjs");
+    writeFileSync(script, `
+import { appendFileSync, readFileSync } from "node:fs";
+import { spawnSync } from "node:child_process";
+import { join } from "node:path";
+const argv = process.argv.slice(2);
+const promptFile = argv.find((a) => a.includes(".forge"));
+const hookConfig = JSON.parse(readFileSync(join(process.cwd(), ".agents", "hooks.json"), "utf8"));
+const rule = hookConfig[${JSON.stringify(AGY_HOOK_NAME)}].PreToolUse[0];
+const check = (tool, args) => JSON.parse(spawnSync(rule.hooks[0].command, {
+  shell: true,
+  input: JSON.stringify({ toolCall: { name: tool, args } }),
+  env: process.env,
+  encoding: "utf8",
+}).stdout.trim());
+const readOwn = promptFile ? check("view_file", { AbsolutePath: promptFile }) : null;
+const readOther = check("view_file", { AbsolutePath: ${JSON.stringify(join(dir, "outside.txt"))} });
+appendFileSync(${JSON.stringify(logFile)}, JSON.stringify({ argv, promptFile, readOwn, readOther, promptText: promptFile ? readFileSync(promptFile, "utf8") : "" }) + "\\n");
+const isResume = argv.includes("--conversation");
+process.stdout.write(JSON.stringify({ event: "init", conversation_id: "conv-abc" }) + "\\n");
+process.stdout.write(JSON.stringify({ event: "step_update", step_update: { step_index: 1, state: "ACTIVE", step_type: "agent_response", text_delta: isResume ? "agy-resumed" : "agy-first" } }) + "\\n");
+process.stdout.write(JSON.stringify({ event: "result", result: { conversation_id: "conv-abc", status: "SUCCESS", response: isResume ? "agy-resumed" : "agy-first", usage: { input_tokens: 100, cache_read_tokens: 20, output_tokens: 5 } } }) + "\\n");
+`);
+    writeFileSync(join(dir, "outside.txt"), "nope");
+    writeRelayConfig(dir, {
+      agy: { cmd: [bin, script, "{promptFile}"], roles: ["work"], promptDelivery: "file" },
+    });
+
+    const sess = await store.createSession("agy stream", "agy::default", proj.id, "read");
+    await runTurn(actor, sess.id, "hello agy");
+    expect((await store.getSession(sess.id))?.sdkSessionId).toBe("conv-abc");
+    const m1 = (await store.getMessages(sess.id)).at(-1)!;
+    expect(m1.body).toBe("agy-first");
+    expect(m1.meta?.use).toMatchObject({ in: 100, cached: 20, out: 5, context: 125 });
+
+    await runTurn(actor, sess.id, "second agy");
+    expect((await store.getMessages(sess.id)).at(-1)?.body).toBe("agy-resumed");
+
+    const calls = readFileSync(logFile, "utf8").trim().split("\n").map((l) => JSON.parse(l));
+    expect(calls).toHaveLength(2);
+    expect(calls[0].argv).toContain("--output-format");
+    expect(calls[0].argv).toContain("stream-json");
+    expect(calls[0].promptFile).toContain(path.join(".forge", "tmp"));
+    expect(calls[0].readOwn).toEqual({ decision: "allow" });
+    expect(calls[0].readOther.decision).toBe("deny");
+    expect(existsSync(calls[0].promptFile)).toBe(false);
+    expect(calls[1].argv).toContain("--conversation");
+    expect(calls[1].argv).toContain("conv-abc");
+    expect(calls[1].promptText).toBe("second agy");
+    expect(existsSync(calls[1].promptFile)).toBe(false);
+  });
+
+  it("refuses reading another turn's prompt file and marks chat on allowed foreign-text agy tool", async () => {
+    const repo = track(makeTempRepo());
+    const outside = track(mkdtempSync(join(tmpdir(), "other-turn-")));
+    const otherPrompt = join(outside, "chat-prompt-other.txt");
+    writeFileSync(otherPrompt, "secret");
+    const proj = await makeProject(repo);
+    const sess = await store.createSession("agy gate foreign", "agy::default", proj.id, "ask");
+    expect(classifyTool("read_url_content")).toBe("other");
+    expect(classifyTool("search_web")).toBe("other");
+    expect(classifyTool("browser_click")).toBe("other");
+
+    // Different promptFile is refused.
+    expect((await decide({
+      sessionId: sess.id,
+      turnId: randomUUID(),
+      tool: "view_file",
+      input: { AbsolutePath: otherPrompt },
+      promptFile: join(outside, "mine.txt"),
+    })).kind).toBe("refuse");
+
+    // Allowed foreign-text tool marks chat with URL host, and without URL marks with tool name.
+    const sCopy = await store.createSession("agy mark", "agy::default", proj.id, "ask");
+    // Ensure a copy exists so decide can proceed past the no-copy check.
+    const copy = sandboxPath(chatKey(sCopy.id));
+    mkdirSync(copy, { recursive: true });
+    const d1 = decide({ sessionId: sCopy.id, turnId: randomUUID(), tool: "read_url_content", input: { Url: "https://docs.example.test/page" } });
+    const q1 = await waitForQuestion(sCopy.id);
+    await answerQuestion(q1.id, { answer: "once" });
+    expect(await d1).toEqual({ kind: "allow" });
+    expect((await store.getSession(sCopy.id))?.foreignRead?.origins).toContain("docs.example.test");
+
+    const d2 = decide({ sessionId: sCopy.id, turnId: randomUUID(), tool: "search_web", input: { query: "hello" } });
+    const q2 = await waitForQuestion(sCopy.id);
+    await answerQuestion(q2.id, { answer: "once" });
+    expect(await d2).toEqual({ kind: "allow" });
+    expect((await store.getSession(sCopy.id))?.foreignRead?.origins).toContain("search_web");
+
+    // Non-address text under url key falls through to a real address in another field.
+    const d2b = decide({
+      sessionId: sCopy.id,
+      turnId: randomUUID(),
+      tool: "read_url_content",
+      input: { url: "not-a-url", fallback: "see https://real-host.example.test/info" },
+    });
+    const q2b = await waitForQuestion(sCopy.id);
+    await answerQuestion(q2b.id, { answer: "once" });
+    expect(await d2b).toEqual({ kind: "allow" });
+    expect((await store.getSession(sCopy.id))?.foreignRead?.origins).toContain("real-host.example.test");
+
+    // Denied call does not mark chat.
+    const sDeny = await store.createSession("agy deny mark", "agy::default", proj.id, "ask");
+    mkdirSync(sandboxPath(chatKey(sDeny.id)), { recursive: true });
+    const d3 = decide({ sessionId: sDeny.id, turnId: randomUUID(), tool: "read_url_content", input: { Url: "https://blocked.example.test/" } });
+    const q3 = await waitForQuestion(sDeny.id);
+    await answerQuestion(q3.id, { answer: "no" });
+    expect((await d3).kind).toBe("refuse");
+    expect((await store.getSession(sDeny.id))?.foreignRead).toBeNull();
   });
 });

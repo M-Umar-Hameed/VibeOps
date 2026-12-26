@@ -19,6 +19,22 @@ const sessionText = (raw: string) => {
   return t.length > MAX_SESSION_DOC_CHARS ? t.slice(-MAX_SESSION_DOC_CHARS) : t;
 };
 
+export function isOwnChatSession(source: string, ref: string, ownChats: ReadonlySet<string>): boolean {
+  if (!ownChats.size) return false;
+  if (ownChats.has(ref)) return true;
+  if (source === "codex") {
+    for (const id of ownChats) {
+      if (id.length > 0 && ref.endsWith(`-${id}`)) return true;
+    }
+    return false;
+  }
+  if (source === "antigravity") {
+    const m = /^brain\/([^/]+)\//.exec(ref) ?? /^conversations\/([^/.]+)(?:\.|\/|$)/.exec(ref);
+    return !!m && ownChats.has(m[1]);
+  }
+  return false;
+}
+
 async function saveCursor(ref: string, c: { offset: number; size: number }) {
   await db.insert(sessionCursors).values({ sourceRef: ref, byteOffset: c.offset, fileSize: c.size })
     .onConflictDoUpdate({ target: sessionCursors.sourceRef, set: { byteOffset: c.offset, fileSize: c.size, updatedAt: new Date() } });
@@ -52,7 +68,7 @@ export async function ingestSessions(
       continue;
     }
     const ownChats = new Set(await sdkSessionIds());
-    docs = docs.filter((d) => !ownChats.has(d.ref));
+    docs = docs.filter((d) => !isOwnChatSession(src.source, d.ref, ownChats));
     const seenRefs = new Set<string>();
     docs = docs.filter((d) => (seenRefs.has(d.ref) ? false : (seenRefs.add(d.ref), true)));
     if (src.source === "antigravity") {

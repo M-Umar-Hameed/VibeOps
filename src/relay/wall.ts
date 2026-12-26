@@ -92,7 +92,15 @@ export function wallCmd(cmd: string[], allowed: string[], write = false, addDirs
 export function codexConfineCmd(cmd: string[]): string[] {
   if (binBasename(cmd[0]).toLowerCase() !== "codex") return cmd;
   const i = cmd.indexOf("exec");
-  if (i === -1 || cmd.some((p) => p === "-s" || p.startsWith("--sandbox") || p === "--dangerously-bypass-approvals-and-sandbox")) return cmd;
+  if (i === -1) return cmd;
+  if (cmd[i + 1] === "resume") {
+    const setsSandbox = cmd.some((p, k) => {
+      const val = (p === "-c" || p === "--config") ? cmd[k + 1] : p.startsWith("--config=") ? p.slice("--config=".length) : "";
+      return /^sandbox_mode\s*=\s*["']?(read-only|workspace-write)["']?$/.test((val ?? "").trim());
+    });
+    return setsSandbox ? cmd : [...cmd.slice(0, i + 2), "-c", 'sandbox_mode="workspace-write"', ...cmd.slice(i + 2)];
+  }
+  if (cmd.some((p) => p === "-s" || p.startsWith("--sandbox") || p === "--dangerously-bypass-approvals-and-sandbox")) return cmd;
   return [...cmd.slice(0, i + 1), "--sandbox", "workspace-write", ...cmd.slice(i + 1)];
 }
 
@@ -103,15 +111,18 @@ export const SECRET_FILE_RULES = [".env", ".env.*", "*.pem", "*.key", "*.p12", "
 // A template with its own permission or sandbox flags cannot be held to reading.
 const OWN_FLAGS = /^(-s$|-c$|--config|--sandbox|--dangerously-|--allow-dangerously-|--full-auto|--yolo|--add-dir|--permission-|--settings|--restricted|--tools|--allowed-?[tT]ools)/;
 
+const stripReadOnlyFlag = (cmd: string[]) =>
+  cmd.filter((p, i) => p !== "--sandbox=read-only" && !(["-s", "--sandbox"].includes(p) && cmd[i + 1] === "read-only") && !(p === "read-only" && ["-s", "--sandbox"].includes(cmd[i - 1])));
+
 // The argv of a chat turn inside a project's folder, or null: only codex has a CLI read-only mode here (claude runs on the SDK lane).
 export function readOnlyCmd(cmd: string[]): string[] | null {
   const bin = binBasename(cmd[0] ?? "").toLowerCase();
   if (bin !== "codex") return null;
   // codex may say read-only itself; it is set below either way.
-  cmd = cmd.filter((p, i) => p !== "--sandbox=read-only" && !(["-s", "--sandbox"].includes(p) && cmd[i + 1] === "read-only") && !(p === "read-only" && ["-s", "--sandbox"].includes(cmd[i - 1])));
+  cmd = stripReadOnlyFlag(cmd);
   if (cmd.some((p) => OWN_FLAGS.test(p))) return null;
   const i = cmd.indexOf("exec");
-  return i === -1 ? null : [...cmd.slice(0, i + 1), "--ephemeral", "--skip-git-repo-check", "--sandbox", "read-only", ...cmd.slice(i + 1)];
+  return i === -1 ? null : [...cmd.slice(0, i + 1), "--skip-git-repo-check", "--sandbox", "read-only", ...cmd.slice(i + 1)];
 }
 
 // The argv of a writing codex chat turn in the chat's copy, or null if the template carries its own permission/sandbox flags.
@@ -121,7 +132,28 @@ export function chatCodexCmd(cmd: string[]): string[] | null {
   if (cmd.some((p) => OWN_FLAGS.test(p))) return null;
   const i = cmd.indexOf("exec");
   if (i === -1) return null;
-  return codexConfineCmd([...cmd.slice(0, i + 1), "--ephemeral", "--skip-git-repo-check", ...cmd.slice(i + 1)]);
+  return codexConfineCmd([...cmd.slice(0, i + 1), "--skip-git-repo-check", ...cmd.slice(i + 1)]);
+}
+
+// `codex exec resume` has no --sandbox/--cd/-C flags; set sandbox via -c sandbox_mode="...".
+export function codexResumeCmd(cmd: string[], sessionId: string, mode: "workspace-write" | "read-only"): string[] | null {
+  const bin = binBasename(cmd[0] ?? "").toLowerCase();
+  if (bin !== "codex" || !sessionId.trim()) return null;
+  const cleaned = mode === "read-only" ? stripReadOnlyFlag(cmd) : cmd;
+  if (cleaned.some((p) => OWN_FLAGS.test(p))) return null;
+  const i = cleaned.indexOf("exec");
+  if (i === -1) return null;
+  const otherArgs: string[] = [];
+  const promptTokens: string[] = [];
+  for (let k = i + 1; k < cleaned.length; k++) {
+    const tok = cleaned[k];
+    if (tok === "--ephemeral") continue;
+    if (tok === "-C" || tok === "--cd") { k++; continue; }
+    if (tok.startsWith("--cd=")) continue;
+    if (tok === "{prompt}" || tok === "{promptFile}") promptTokens.push(tok);
+    else otherArgs.push(tok);
+  }
+  return [...cleaned.slice(0, i + 1), "resume", "--skip-git-repo-check", "-c", `sandbox_mode="${mode}"`, ...otherArgs, sessionId, ...promptTokens];
 }
 
 export function denyOnlyCmd(cmd: string[], lifted: readonly string[] = []): string[] {

@@ -378,6 +378,52 @@ export async function answerQuestion(id: string, input: { answer: QuestionAnswer
   return updated;
 }
 
+const FOREIGN_TEXT_TOOLS = new Set(["read_url_content", "search_web", "read_browser_page", "open_browser_url", "call_mcp_tool"]);
+
+export function isForeignTextTool(tool: string): boolean {
+  const lower = tool.trim().toLowerCase();
+  return FOREIGN_TEXT_TOOLS.has(lower) || lower.startsWith("browser_");
+}
+
+function foreignOriginOf(tool: string, input: unknown): string {
+  const urlKeys = new Set(["url", "uri", "targetorigin", "origin"]);
+  const hostOf = (raw: string): string | undefined => {
+    try {
+      return new URL(raw.trim()).hostname || undefined;
+    } catch {
+      return undefined;
+    }
+  };
+  const findHost = (v: unknown): string | undefined => {
+    if (typeof v === "string") {
+      const m = /https?:\/\/[^\s"'<>)\]]+/i.exec(v);
+      return m ? hostOf(m[0]) : undefined;
+    }
+    if (Array.isArray(v)) {
+      for (const item of v) {
+        const hit = findHost(item);
+        if (hit) return hit;
+      }
+      return undefined;
+    }
+    if (v && typeof v === "object") {
+      const obj = v as Record<string, unknown>;
+      for (const [k, val] of Object.entries(obj)) {
+        if (urlKeys.has(k.toLowerCase()) && typeof val === "string") {
+          const hit = hostOf(val);
+          if (hit) return hit;
+        }
+      }
+      for (const val of Object.values(obj)) {
+        const hit = findHost(val);
+        if (hit) return hit;
+      }
+    }
+    return undefined;
+  };
+  return findHost(input) ?? tool;
+}
+
 export async function decide(req: {
   sessionId: string;
   turnId: string;
@@ -385,6 +431,7 @@ export async function decide(req: {
   input: unknown;
   lifted?: readonly string[];
   idle?: { afterMs: number; release(): void; reacquire(): Promise<void> };
+  promptFile?: string;
 }): Promise<Decision> {
   const session = await store.getSession(req.sessionId);
   if (!session) return { kind: "refuse", text: "refused: session not found" };
@@ -401,6 +448,19 @@ export async function decide(req: {
   const copyDir = chatCopyDir(session.id);
   if (kind !== "read" && !copyDir) {
     return { kind: "refuse", text: projectDir ? "refused: this chat has no copy of the project yet" : "refused: this chat has no project folder" };
+  }
+
+  if (kind === "read" && req.promptFile) {
+    const paths = extractPaths(req.input);
+    if (paths.length === 1 && !isSecretFile(paths[0])) {
+      try {
+        const targetReal = normCase(realpathSync.native(path.resolve(copyDir ?? projectDir ?? ".", paths[0])));
+        const promptReal = normCase(realpathSync.native(path.resolve(req.promptFile)));
+        if (targetReal === promptReal) return { kind: "allow" };
+      } catch {
+        // fail closed: fall through to normal path checks
+      }
+    }
   }
 
   if (kind === "command") {
@@ -454,7 +514,7 @@ export async function decide(req: {
     : undefined;
   if (always) detail.always = always;
 
-  return askAndWait({
+  const decision = await askAndWait({
     sessionId: req.sessionId,
     turnId: req.turnId,
     tool: req.tool,
@@ -465,6 +525,10 @@ export async function decide(req: {
     idle: req.idle,
     waitMs: await questionWaitMs(),
   });
+  if (decision.kind === "allow" && isForeignTextTool(req.tool)) {
+    await store.markForeign(req.sessionId, foreignOriginOf(req.tool, req.input));
+  }
+  return decision;
 }
 
 type Idle = { afterMs: number; release(): void; reacquire(): Promise<void> };

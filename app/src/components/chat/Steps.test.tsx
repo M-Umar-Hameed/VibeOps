@@ -34,6 +34,17 @@ describe("stepWords", () => {
     ["skill_read", { name: "deploy" }, "Read the skill deploy", "Reading the skill deploy"],
     ["thinking", {}, "Thought", "Thinking"],
     ["summary", {}, "Summarised older messages", "Summarising older messages"],
+    ["run_command", { CommandLine: "git status" }, "Ran git status", "Running git status"],
+    ["command_execution", { command: "git status" }, "Ran git status", "Running git status"],
+    ["write_file", { Path: "src/b.ts" }, "Wrote src/b.ts", "Writing src/b.ts"],
+    ["write_to_file", { TargetFile: "src/b.ts" }, "Wrote src/b.ts", "Writing src/b.ts"],
+    ["replace_file_content", { TargetFile: "src/b.ts" }, "Changed src/b.ts", "Changing src/b.ts"],
+    ["multi_replace_file_content", { TargetFile: "src/b.ts" }, "Changed src/b.ts", "Changing src/b.ts"],
+    ["view_file", { AbsolutePath: "src/b.ts" }, "Read src/b.ts", "Reading src/b.ts"],
+    ["list_dir", {}, "Listed files", "Listing files"],
+    ["grep_search", { Query: "bar" }, "Searched files for bar", "Searching files for bar"],
+    ["find_by_name", { Pattern: "*.ts" }, "Listed files *.ts", "Listing files *.ts"],
+    ["file_change", { changes: [{ path: "src/a.ts", kind: "update" }, { path: "src/b.ts", kind: "add" }] }, "Changed src/a.ts, src/b.ts", "Changing src/a.ts, src/b.ts"],
   ])("%s done and running words", (name, input, done, running) => {
     expect(stepWords(mk(name, input, "ok"))).toBe(done);
     expect(stepWords(mk(name, input, "running"))).toBe(running);
@@ -61,6 +72,11 @@ describe("stepSummary", () => {
     expect(stepSummary(mk("edit_file", { path: "src/a.ts" }, "failed", "file not found"))).toBe("file not found");
     expect(stepSummary(mk("run", { command: "npm test" }, "failed", "npm test exit 1"))).toBe("exit 1");
     expect(stepSummary(mk("Bash", { command: "npm test" }, "ok", "npm test exit 0"))).toBe("exit 0");
+    expect(stepSummary(mk("run_command", { CommandLine: "git status" }, "ok", "git status exit 0"))).toBe("exit 0");
+    expect(stepSummary(mk("command_execution", { command: "git status" }, "ok", "git status exit 0"))).toBe("exit 0");
+    expect(stepSummary(mk("write_to_file", { TargetFile: "src/a.ts" }, "ok", "src/a.ts +4 -0"))).toBe("+4 -0");
+    expect(stepSummary(mk("replace_file_content", { TargetFile: "src/a.ts" }, "ok", "src/a.ts +2 -1"))).toBe("+2 -1");
+    expect(stepSummary(mk("multi_replace_file_content", { TargetFile: "src/a.ts" }, "ok", "src/a.ts +5 -2"))).toBe("+5 -2");
     expect(stepSummary(mk("thinking", {}, "ok", "some text"))).toBe("");
     expect(stepSummary(mk("summary", {}, "ok", "some text"))).toBe("");
     expect(stepSummary(mk("Grep", { pattern: "foo" }, "ok", "3 hits"))).toBe("3 hits");

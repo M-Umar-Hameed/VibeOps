@@ -285,3 +285,34 @@ test("a failed session write logs the database's reason, not the document", asyn
     warn.mockRestore();
   }
 });
+
+test("sync leaves out stored codex and agy chat sessions", async () => {
+  const { createSession, rememberSdkSession } = await import("../src/chat/store.js");
+  const codexId = randomUUID();
+  const agyId = randomUUID();
+  const chat = await createSession("own chat", "sonnet", null, "read");
+  await rememberSdkSession(chat.id, codexId);
+  await rememberSdkSession(chat.id, agyId);
+
+  const uniq = randomUUID();
+  const codexSrc: SessionSource = {
+    source: "codex",
+    listSessionDocs: async () => [
+      { ref: `rollout-2026-12-26T10-00-00-${codexId}`, text: `own codex ${uniq}`, hash: `h1-${uniq}` },
+      { ref: `rollout-2026-12-26T10-00-00-other-${uniq}`, text: `other codex ${uniq}`, hash: `h2-${uniq}` },
+    ],
+  };
+  const agySrc: SessionSource = {
+    source: "antigravity",
+    listSessionDocs: async () => [
+      { ref: `brain/${agyId}/.system_generated/logs/transcript.jsonl`, text: `own agy transcript ${uniq}`, hash: `h3-${uniq}` },
+      { ref: `brain/${agyId}/plan.md`, text: `own agy plan ${uniq}`, hash: `h4-${uniq}` },
+      { ref: `conversations/${agyId}.md`, text: `own agy conv ${uniq}`, hash: `h5-${uniq}` },
+      { ref: `brain/other-${uniq}/.system_generated/logs/transcript.jsonl`, text: `other agy ${uniq}`, hash: `h6-${uniq}` },
+    ],
+  };
+
+  const r = await ingestSessions([codexSrc, agySrc], emb, 30);
+  expect(r.codex).toEqual({ indexed: 1, skipped: 0, failed: 0 });
+  expect(r.antigravity).toEqual({ indexed: 1, skipped: 0, failed: 0 });
+});

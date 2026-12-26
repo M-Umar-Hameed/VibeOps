@@ -106,10 +106,10 @@ export function formatStepSummary(
   done: { state: "ok" | "failed"; summary: string; result?: string },
 ): string {
   const o = (input && typeof input === "object" ? input : {}) as Record<string, unknown>;
-  if (done.state === "failed" && !/^(bash|powershell|run)$/i.test(name)) return done.summary;
-  if (name === "Write" || name === "write_file") {
-    const file = typeof o.file_path === "string" ? o.file_path : typeof o.path === "string" ? o.path : "";
-    if (file) return `${file} +${countLines(o.content)} -0`;
+  if (done.state === "failed" && !/^(bash|powershell|run|run_command|command_execution)$/i.test(name)) return done.summary;
+  if (name === "Write" || name === "write_file" || name === "write_to_file") {
+    const file = [o.file_path, o.path, o.Path, o.TargetFile].find((x): x is string => typeof x === "string" && !!x) ?? "";
+    if (file) return typeof o.content === "string" ? `${file} +${countLines(o.content)} -0` : file;
   }
   if (name === "edit_file" && typeof o.path === "string" && Array.isArray(o.edits)) {
     const sum = (key: "old" | "new") => (o.edits as Record<string, unknown>[]).reduce((n, e) => n + countLines(e?.[key]), 0);
@@ -119,9 +119,12 @@ export function formatStepSummary(
     const file = typeof o.file_path === "string" ? o.file_path : typeof o.path === "string" ? o.path : "";
     if (file) return `${file} +${countLines(o.new_string)} -${countLines(o.old_string)}`;
   }
-  if (name === "Bash" || name === "PowerShell" || name === "run") {
-    const cmd = (typeof o.command === "string" ? o.command : "").replace(/\s+/g, " ").trim().slice(0, 120);
-    const m = (done.result ?? "").match(/\bexit(?:ed with)?(?: code| status)?[:\s]+(\d+)\b/i);
+  if (name === "Bash" || name === "PowerShell" || name === "run" || name === "run_command" || name === "command_execution") {
+    const rawCmd = typeof o.command === "string" ? o.command : typeof o.CommandLine === "string" ? o.CommandLine : "";
+    const cmd = rawCmd.replace(/\s+/g, " ").trim().slice(0, 120);
+    const m = done.summary.match(/^exit\s+(\d+)$/i)
+      ?? (done.result ?? "").match(/\bexit(?:ed with)?(?: code| status)?[:\s]+(\d+)\b/i)
+      ?? done.summary.match(/\bexit\s+(\d+)\b/i);
     const code = m ? m[1] : done.state === "ok" ? "0" : "1";
     return cmd ? `${cmd} exit ${code}` : `exit ${code}`;
   }

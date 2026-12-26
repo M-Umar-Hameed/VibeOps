@@ -37,18 +37,34 @@ export function stepWords(step: Step, copy?: string): string {
     case "knowledge_search": return say(t("Searched knowledge:", "Searching knowledge:"), v("query"));
     case "ticket_read": return say(t("Read ticket", "Reading ticket"), v("id"));
     case "read_file":
-    case "Read": return say(t("Read", "Reading"), rel(v("file_path", "path")));
-    case "list_files": return t("Listed files", "Listing files");
+    case "view_file":
+    case "Read": return say(t("Read", "Reading"), rel(v("file_path", "path", "AbsolutePath", "Path")));
+    case "list_files":
+    case "list_dir": return t("Listed files", "Listing files");
     case "search":
-    case "Grep": return say(t("Searched files for", "Searching files for"), v("pattern"));
-    case "Glob": return say(t("Listed files", "Listing files"), v("pattern"));
+    case "grep_search":
+    case "Grep": return say(t("Searched files for", "Searching files for"), v("pattern", "Query"));
+    case "find_by_name":
+    case "Glob": return say(t("Listed files", "Listing files"), v("pattern", "Pattern"));
     case "edit_file":
-    case "Edit": return say(t("Changed", "Changing"), rel(v("file_path", "path")));
+    case "replace_file_content":
+    case "multi_replace_file_content":
+    case "Edit": return say(t("Changed", "Changing"), rel(v("file_path", "path", "Path", "TargetFile")));
     case "write_file":
-    case "Write": return say(t("Wrote", "Writing"), rel(v("file_path", "path")));
+    case "write_to_file":
+    case "Write": return say(t("Wrote", "Writing"), rel(v("file_path", "path", "Path", "TargetFile")));
     case "run":
+    case "run_command":
+    case "command_execution":
     case "Bash":
-    case "PowerShell": return say(t("Ran", "Running"), cmd(v("command")));
+    case "PowerShell": return say(t("Ran", "Running"), cmd(v("command", "CommandLine")));
+    case "file_change": {
+      const list = Array.isArray(input.changes) ? input.changes : [];
+      const paths = list
+        .map((c) => (c && typeof c === "object" && typeof (c as { path?: unknown }).path === "string" ? rel((c as { path: string }).path) : undefined))
+        .filter((p): p is string => !!p);
+      return paths.length ? `${t("Changed", "Changing")} ${paths.join(", ")}` : step.name;
+    }
     case "todo":
     case "TodoWrite": return t("Updated the step list", "Updating the step list");
     case "Task":
@@ -77,10 +93,10 @@ export function stepSummary(step: Step): string {
   if (!s) return "";
   const name = step.name.replace(/^mcp__.+?__/, "");
   if (name === "thinking" || name === "summary") return "";
-  if (name === "edit_file" || name === "Edit" || name === "write_file" || name === "Write") {
+  if (name === "edit_file" || name === "Edit" || name === "write_file" || name === "Write" || name === "write_to_file" || name === "replace_file_content" || name === "multi_replace_file_content") {
     return step.state === "failed" ? s : (s.match(/\+\d+ -\d+$/)?.[0] ?? "");
   }
-  if (name === "run" || name === "Bash" || name === "PowerShell") {
+  if (name === "run" || name === "Bash" || name === "PowerShell" || name === "run_command" || name === "command_execution") {
     return s.match(/exit \d+$/)?.[0] ?? "";
   }
   return s;

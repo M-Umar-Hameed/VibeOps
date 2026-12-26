@@ -29,7 +29,8 @@ import { readEngineLane } from "../local-llm/engine-config.js";
 import { loadRelayConfig, resolveCmd } from "../relay/config.js";
 import { chooseAccount, allExhaustedResult, settleAccountResult } from "../relay/accounts.js";
 import { applyEffort, splitEffort, EFFORTS, type EffortLevel } from "../relay/effort.js";
-import { chatCodexCmd, readOnlyCmd } from "../relay/wall.js";
+import { chatCodexCmd, codexResumeCmd, readOnlyCmd } from "../relay/wall.js";
+import { createProgramStream, type ProgramEvent } from "./program-events.js";
 import { redactSecrets } from "../forge/redact.js";
 import { mcpRegistration } from "../relay/doctor.js";
 import { chatHistoryMessages, needsSummary, parseModelRef, history, historyText, isSdkLane, runsOwnLoop, isCodexLane, isAgyLane, takesEntry, CODEX_NO_ASK_REASON } from "./roster.js";
@@ -124,23 +125,59 @@ export async function chatMaxRounds(): Promise<number> {
 
 
 // Per-turn random keys authorizing POST /chat/gate for running agy chat turns.
-const gateKeys = new Map<string, { sessionId: string; key: string }>();
+const gateKeys = new Map<string, { sessionId: string; key: string; promptFile?: string }>();
 
-export function registerGateTurn(turnId: string, sessionId: string, key: string): void {
-  gateKeys.set(turnId, { sessionId, key });
+export function registerGateTurn(turnId: string, sessionId: string, key: string, promptFile?: string): void {
+  gateKeys.set(turnId, { sessionId, key, ...(promptFile ? { promptFile } : {}) });
 }
 
 export function unregisterGateTurn(turnId: string): void {
   gateKeys.delete(turnId);
 }
 
-export function lookupGateTurn(turnId: string, presentedKey: string): string | null {
+export function lookupGateTurn(turnId: string, presentedKey: string): { sessionId: string; promptFile?: string } | null {
   const entry = gateKeys.get(turnId);
   if (!entry) return null;
   const a = Buffer.from(entry.key, "utf8");
   const b = Buffer.from(presentedKey, "utf8");
   if (a.length !== b.length || !timingSafeEqual(a, b)) return null;
-  return entry.sessionId;
+  return { sessionId: entry.sessionId, ...(entry.promptFile ? { promptFile: entry.promptFile } : {}) };
+}
+
+// Remembered per codex lane until restart when elevated Windows sandbox setup fails.
+const codexUnelevated = new Set<string>();
+const CODEX_WIN_SANDBOX_ERROR = "Codex could not start its sandbox on Windows. Run codex once in a terminal and finish its set up.";
+const isCodexWinSandboxError = (s: string) => /orchestrator_helper|setup helper/i.test(s);
+
+export function resetCodexSandboxFallback(): void {
+  codexUnelevated.clear();
+}
+
+function insertCodexFlags(cmd: string[], flags: string[]): string[] {
+  if (!flags.length) return cmd;
+  const i = cmd.indexOf("exec");
+  if (i === -1) return cmd;
+  const at = cmd[i + 1] === "resume" ? i + 2 : i + 1;
+  return [...cmd.slice(0, at), ...flags, ...cmd.slice(at)];
+}
+
+function agyStreamCmd(cmd: string[]): string[] {
+  const out = [...cmd];
+  const i = out.indexOf("--output-format");
+  if (i !== -1 && i + 1 < out.length) {
+    out[i + 1] = "stream-json";
+    return out;
+  }
+  const eqIdx = out.findIndex((a) => a.startsWith("--output-format="));
+  if (eqIdx !== -1) {
+    out[eqIdx] = "--output-format=stream-json";
+    return out;
+  }
+  return [...out, "--output-format", "stream-json"];
+}
+
+function agyResumeCmd(cmd: string[], id: string): string[] {
+  return [...cmd, "--conversation", id];
 }
 // answer rows a running turn still writes
 const writing = new Set<string>();
@@ -843,12 +880,14 @@ export async function runTurn(
       let cmd = resolveCmd(agentDef, agentDef.cmd.some((p) => p.includes("{model}")) ? modelName || undefined : undefined);
       const cliApplied = applyEffort(agentDef, agentName!, modelName, cmd);
       cmd = cliApplied.cmd;
+      const baseCmd = cmd;
       const folder = await projectFolder(session.projectId);
       const freedom = session.freedom ?? "read";
       const marked = !!session.foreignRead;
       let notice: string | undefined;
       let readOnly: string[] | null = null;
       let workDir = config!.workdir;
+      let sandboxRefused = false;
 
       if (isCodex && marked) {
         const origins = session.foreignRead!.origins.length ? session.foreignRead!.origins.join(", ") : "foreign text";
@@ -869,25 +908,20 @@ export async function runTurn(
         readOnly = readOnlyCmd(cmd);
         if (readOnly) cmd = readOnly;
         if (readOnly && folder) workDir = folder;
+        if (isCodex && !readOnly) sandboxRefused = true;
       }
 
       const gateEnv: Record<string, string> = {};
       const gateTimeoutSec = isAgy ? Math.ceil((await questionWaitMs()) / 1000) + 60 : 0;
+      const promptFile = isAgy ? path.join(workDir, ".forge", "tmp", `chat-prompt-${state.turn}.txt`) : undefined;
       if (isAgy) {
         const gateKey = randomBytes(32).toString("hex");
-        registerGateTurn(state.turn, sessionId, gateKey);
+        registerGateTurn(state.turn, sessionId, gateKey, promptFile);
         gateEnv.VIBEOPS_CHAT_GATE_URL = `http://127.0.0.1:${process.env.PORT ?? DEFAULT_PORT}/chat/gate`;
         gateEnv.VIBEOPS_CHAT_GATE_KEY = gateKey;
         gateEnv.VIBEOPS_CHAT_GATE_TURN = state.turn;
         gateEnv.VIBEOPS_CHAT_GATE_TIMEOUT_SEC = String(gateTimeoutSec);
       }
-      const turnId = randomUUID();
-      const entry = wired ? await chatEntry(cmd, turnId) : undefined;
-      const mergedEnv = (cliApplied.env || entry || isAgy)
-        ? { ...agentDef.env, ...cliApplied.env, ...entry?.env, ...gateEnv }
-        : agentDef.env;
-      const cliAgent = { ...agentDef, cmd: entry?.cmd ?? cmd, ...(mergedEnv ? { env: mergedEnv } : {}), write: false, projectId, timeoutMs: limitMs + 5_000 };
-      const actorId = !entry && (wired || reg?.registered) ? await laneActor(cmd[0]) : undefined;
       omit();
       const cliSkillBodies = inlineSkills(userBody, chatSkills(folder, agentDef?.skillAllowlist));
       const transcript = historyText(all);
@@ -897,51 +931,230 @@ export async function runTurn(
       const sys = (work
         ? `${sysBase}${wired ? CLI_CAPABILITIES.replace(BUILD_GUIDANCE, WORK_CAPABILITIES) : `\n${WORK_CAPABILITIES}`}`
         : `${sysBase}${baseCaps}`) + (projInstr ? `\n\n${projInstr}` : "") + (cliSkillBodies ? `\n\n${cliSkillBodies}` : "");
-      const prompt = sys ? `${sys}\n\n${transcript}` : transcript;
+      const fullPrompt = sys ? `${sys}\n\n${transcript}` : transcript;
       if (unregistered) {
         hooks.step("mcp", {})({ state: "failed", summary: `lane "${agentName}" has no vibeops MCP server registered for its CLI, so this model has no tools. Register it with the command below.`, result: reg!.addCommand });
       }
       mkdirSync(config!.workdir, { recursive: true });
-      if (entry || actorId) cliSinks.set(turnId, { sessionId, actorId, projectId, ...hooks });
       let noticeSent = false;
-      const onCliData = notice
-        ? (s: string) => {
-            if (!noticeSent) {
-              noticeSent = true;
-              onData(`${notice}\n\n`);
-            }
-            onData(s);
-          }
-        : onData;
-      const chatOpts = (isCodex || isAgy)
-        ? {
-            env: programEnv(workDir, mergedEnv ?? {}, home),
-            ...(isAgy ? { hook: { matcher: ".*", timeoutSec: gateTimeoutSec } } : {}),
-          }
-        : undefined;
-      let out;
-      try {
-        out = await runAgent(cliAgent, prompt, workDir, onCliData, (child) => {
-          // Noted on the answer: the next start ends what a crash of the server leaves running.
-          if (child.pid) { meta.proc = { pid: child.pid, at: Date.now() }; void save(); }
-          onStop(() => void killTree(child));
-        }, undefined, chatOpts);
-      } finally {
-        if (isAgy) unregisterGateTurn(state.turn);
-        cliSinks.delete(turnId);
-        await entry?.done();
-      }
-      // The relay's own "[forge: ...]" lines are not the model's reply.
-      const said = !out.ok && out.stderrTail ? out.output.split(out.stderrTail).join("") : out.output;
-      const reply = withoutRelayLines(said);
-      const forge = out.output.split("\n").filter((l) => l.startsWith("[forge:")).join("\n");
-      const rawText = out.ok ? out.output : reply.trim() ? reply : "";
-      res = {
-        ok: out.ok,
-        text: notice ? (rawText ? `${notice}\n\n${rawText}` : notice) : rawText,
-        usage: out.usage,
-        ...(out.ok ? {} : { error: [forge, out.exitCode != null ? `exit code ${out.exitCode}` : "", (out.stderrTail ?? (forge ? "" : out.output)).slice(-1000)].filter(Boolean).join("\n") }),
+      const emitText = (s: string) => {
+        if (notice && !noticeSent) {
+          noticeSent = true;
+          onData(`${notice}\n\n`);
+        }
+        onData(s);
       };
+
+      if (isCodex || isAgy) {
+        if (sandboxRefused) {
+          if (isAgy) unregisterGateTurn(state.turn);
+          res = { ok: false, text: "", error: "codex sandbox could not be set for this lane template" };
+        } else {
+          const group: "read" | "work" = work ? "work" : "read";
+          const before = prior.filter((m) => m.role === "assistant" && !m.meta?.summary).at(-1)?.meta;
+          const prevGroup = session.sdkSessionId ? await store.programSessionGroup(sessionId) : undefined;
+          const resumeId = ["ok", "stopped", "timeout", "failed"].includes(before?.status ?? "")
+            && before!.lane === "cli"
+            && before!.agent === meta.agent
+            && (before!.project ?? null) === session.projectId
+            && prevGroup === group
+            ? session.sdkSessionId ?? undefined
+            : undefined;
+          // A stopped turn before its session answers must not leave the old session active.
+          if (session.sdkSessionId) await store.updateSessionRuntime(sessionId, { sdkSessionId: null });
+
+          const stripPrompt = (s: string, p: string) => (p ? s.split(p).join("") : s);
+          let noted: Promise<unknown> = Promise.resolve();
+
+          const runProgramAttempt = async (useResume: string | undefined, unelevated: boolean) => {
+            const prompt = useResume ? userBody : fullPrompt;
+            const turnId = randomUUID();
+            let attemptCmd: string[];
+            let entry: Awaited<ReturnType<typeof chatEntry>>;
+            if (isCodex) {
+              const extraFlags = ["--json", ...(unelevated ? ["-c", 'windows.sandbox="unelevated"'] : [])];
+              if (useResume) {
+                const resumed = codexResumeCmd(baseCmd, useResume, work ? "workspace-write" : "read-only");
+                if (!resumed) {
+                  return {
+                    refused: "codex sandbox could not be set for this lane template",
+                    prompt,
+                    stream: createProgramStream("codex").finish(),
+                    out: { ok: false, output: "" },
+                  };
+                }
+                const tailStart = resumed.indexOf(useResume);
+                const prefix = resumed.slice(0, tailStart);
+                const tail = resumed.slice(tailStart);
+                entry = wired ? await chatEntry(prefix, turnId) : undefined;
+                attemptCmd = [...insertCodexFlags(entry?.cmd ?? prefix, extraFlags), ...tail];
+              } else {
+                const first = insertCodexFlags(work && writeCmd ? writeCmd : readOnly!, extraFlags);
+                const tailStart = first.findIndex((t) => t === "{prompt}" || t === "{promptFile}");
+                const prefix = tailStart === -1 ? first : first.slice(0, tailStart);
+                const tail = tailStart === -1 ? [] : first.slice(tailStart);
+                entry = wired ? await chatEntry(prefix, turnId) : undefined;
+                attemptCmd = [...(entry?.cmd ?? prefix), ...tail];
+              }
+            } else {
+              const streamedCmd = agyStreamCmd(baseCmd);
+              attemptCmd = useResume ? agyResumeCmd(streamedCmd, useResume) : streamedCmd;
+              entry = wired ? await chatEntry(attemptCmd, turnId) : undefined;
+            }
+            const mergedEnv = (cliApplied.env || entry || isAgy)
+              ? { ...agentDef.env, ...cliApplied.env, ...entry?.env, ...gateEnv }
+              : agentDef.env;
+            const cliAgent = { ...agentDef, cmd: entry?.cmd && !isCodex ? entry.cmd : attemptCmd, ...(mergedEnv ? { env: mergedEnv } : {}), write: false, projectId, timeoutMs: limitMs + 5_000 };
+            const actorId = !entry && (wired || reg?.registered) ? await laneActor(attemptCmd[0]) : undefined;
+            if (entry || actorId) cliSinks.set(turnId, { sessionId, actorId, projectId, ...hooks });
+
+            const openSteps = new Map<string, ReturnType<typeof recordStep>>();
+            const parser = createProgramStream(isCodex ? "codex" : "agy", {
+              onSession: (id) => {
+                noted = noted.then(() => store.rememberSdkSession(sessionId, id))
+                  .catch((e) => console.warn(`chat: could not note the program session of ${sessionId}: ${errorReason(e)}`));
+              },
+              onText: emitText,
+              onStepStart: (e) => { openSteps.set(e.id, recordStep(e.name, e.input)); },
+              onStepEnd: (e: Extract<ProgramEvent, { kind: "step_end" }>) => {
+                const rec = openSteps.get(e.id) ?? recordStep(e.name, e.input);
+                openSteps.delete(e.id);
+                const rawSummary = e.exitCode != null
+                  ? `exit ${e.exitCode}`
+                  : e.state === "ok"
+                    ? "ok"
+                    : (e.result?.slice(0, 120) || "failed");
+                rec.done({
+                  state: e.state,
+                  summary: formatStepSummary(e.name, e.input, { state: e.state, summary: rawSummary, result: e.result }),
+                  ...(e.result !== undefined ? { result: e.result } : {}),
+                });
+              },
+            });
+            const chatOpts = {
+              env: programEnv(workDir, mergedEnv ?? {}, home),
+              ...(isAgy && promptFile ? { promptFile, hook: { matcher: ".*", timeoutSec: gateTimeoutSec } } : {}),
+            };
+            let out;
+            try {
+              out = await runAgent(cliAgent, prompt, workDir, (chunk) => parser.push(chunk), (child) => {
+                if (child.pid) { meta.proc = { pid: child.pid, at: Date.now() }; void save(); }
+                onStop(() => void killTree(child));
+              }, undefined, chatOpts);
+            } finally {
+              cliSinks.delete(turnId);
+              await entry?.done();
+            }
+            const stream = parser.finish();
+            for (const rec of openSteps.values()) rec.done({ state: "failed", summary: "did not finish" });
+            openSteps.clear();
+            return { refused: undefined as string | undefined, prompt, stream, out };
+          };
+
+          const diagOf = (a: Awaited<ReturnType<typeof runProgramAttempt>>) =>
+            [
+              a.stream.errors.join("\n"),
+              a.out.stderrTail ?? "",
+              a.stream.sawEvent
+                ? stripPrompt(a.stream.diagnostics.join("\n"), a.prompt)
+                : stripPrompt(a.out.output, a.prompt),
+            ].join("\n");
+          const isWinSandboxFail = (a: Awaited<ReturnType<typeof runProgramAttempt>>) =>
+            isCodex && !a.refused && !a.out.ok && isCodexWinSandboxError(diagOf(a));
+
+          try {
+            let useUnelevated = isCodex && !!agentName && codexUnelevated.has(agentName);
+            let attempt = await runProgramAttempt(resumeId, useUnelevated);
+            if (
+              !useUnelevated && !attempt.stream.streamed
+              && !steps.some((s) => s.name === "file_change" || s.state === "ok")
+              && !ac.signal.aborted && isWinSandboxFail(attempt)
+            ) {
+              if (agentName) codexUnelevated.add(agentName);
+              useUnelevated = true;
+              text = "";
+              steps.length = 0;
+              noticeSent = false;
+              attempt = await runProgramAttempt(resumeId, true);
+            }
+            if (resumeId && !(useUnelevated && isWinSandboxFail(attempt)) && !attempt.refused && !attempt.out.ok && !attempt.stream.streamed && !text && !ac.signal.aborted) {
+              noticeSent = false;
+              attempt = await runProgramAttempt(undefined, useUnelevated);
+            }
+            await noted;
+            if (attempt.stream.sessionId) {
+              await store.rememberSdkSession(sessionId, attempt.stream.sessionId);
+              await store.setProgramSessionGroup(sessionId, group);
+              await store.updateSessionRuntime(sessionId, { sdkSessionId: attempt.stream.sessionId });
+            }
+            if (attempt.refused) {
+              res = { ok: false, text: "", error: attempt.refused };
+            } else if (attempt.stream.sawEvent) {
+              const rawText = attempt.stream.text;
+              const winErr = isCodex && useUnelevated && !attempt.out.ok && isCodexWinSandboxError(diagOf(attempt));
+              const forge = attempt.out.output.split("\n").filter((l) => l.startsWith("[forge:")).join("\n");
+              const errMsg = winErr
+                ? CODEX_WIN_SANDBOX_ERROR
+                : [attempt.stream.errors.join("\n"), forge, attempt.out.exitCode != null && !attempt.stream.errors.length ? `exit code ${attempt.out.exitCode}` : "", !attempt.stream.errors.length ? (attempt.out.stderrTail ?? "").slice(-1000) : ""].filter(Boolean).join("\n");
+              res = {
+                ok: attempt.out.ok && !attempt.stream.errors.length,
+                text: notice ? (rawText ? `${notice}\n\n${rawText}` : notice) : rawText,
+                usage: attempt.out.usage,
+                ...(attempt.stream.use ? { use: attempt.stream.use } : {}),
+                ...(attempt.out.ok && !attempt.stream.errors.length ? {} : { error: errMsg || "failed" }),
+              };
+            } else {
+              const said = !attempt.out.ok && attempt.out.stderrTail ? attempt.out.output.split(attempt.out.stderrTail).join("") : attempt.out.output;
+              const reply = stripPrompt(withoutRelayLines(said), attempt.prompt);
+              const forge = attempt.out.output.split("\n").filter((l) => l.startsWith("[forge:")).join("\n");
+              const rawText = attempt.out.ok ? stripPrompt(attempt.out.output, attempt.prompt) : reply.trim() ? reply : "";
+              const winErr = isCodex && useUnelevated && !attempt.out.ok && isCodexWinSandboxError(diagOf(attempt));
+              const errMsg = winErr
+                ? CODEX_WIN_SANDBOX_ERROR
+                : [forge, attempt.out.exitCode != null ? `exit code ${attempt.out.exitCode}` : "", (attempt.out.stderrTail ?? (forge ? "" : stripPrompt(attempt.out.output, attempt.prompt))).slice(-1000)].filter(Boolean).join("\n");
+              res = {
+                ok: attempt.out.ok,
+                text: notice ? (rawText ? `${notice}\n\n${rawText}` : notice) : rawText,
+                usage: attempt.out.usage,
+                ...(attempt.out.ok ? {} : { error: errMsg }),
+              };
+            }
+          } finally {
+            if (isAgy) unregisterGateTurn(state.turn);
+          }
+        }
+      } else {
+        const turnId = randomUUID();
+        const entry = wired ? await chatEntry(cmd, turnId) : undefined;
+        const mergedEnv = (cliApplied.env || entry)
+          ? { ...agentDef.env, ...cliApplied.env, ...entry?.env }
+          : agentDef.env;
+        const cliAgent = { ...agentDef, cmd: entry?.cmd ?? cmd, ...(mergedEnv ? { env: mergedEnv } : {}), write: false, projectId, timeoutMs: limitMs + 5_000 };
+        const actorId = !entry && (wired || reg?.registered) ? await laneActor(cmd[0]) : undefined;
+        if (entry || actorId) cliSinks.set(turnId, { sessionId, actorId, projectId, ...hooks });
+        let out;
+        try {
+          out = await runAgent(cliAgent, fullPrompt, workDir, emitText, (child) => {
+            // Noted on the answer: the next start ends what a crash of the server leaves running.
+            if (child.pid) { meta.proc = { pid: child.pid, at: Date.now() }; void save(); }
+            onStop(() => void killTree(child));
+          });
+        } finally {
+          cliSinks.delete(turnId);
+          await entry?.done();
+        }
+        // The relay's own "[forge: ...]" lines are not the model's reply.
+        const said = !out.ok && out.stderrTail ? out.output.split(out.stderrTail).join("") : out.output;
+        const reply = withoutRelayLines(said);
+        const forge = out.output.split("\n").filter((l) => l.startsWith("[forge:")).join("\n");
+        const rawText = out.ok ? out.output : reply.trim() ? reply : "";
+        res = {
+          ok: out.ok,
+          text: notice ? (rawText ? `${notice}\n\n${rawText}` : notice) : rawText,
+          usage: out.usage,
+          ...(out.ok ? {} : { error: [forge, out.exitCode != null ? `exit code ${out.exitCode}` : "", (out.stderrTail ?? (forge ? "" : out.output)).slice(-1000)].filter(Boolean).join("\n") }),
+        };
+      }
 
       // The CLI agent reaches MCP tools through its own client, so runAgent never
       // sees the browser calls it made. Drain what the server recorded for this

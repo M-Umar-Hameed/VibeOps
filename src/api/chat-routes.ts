@@ -136,12 +136,18 @@ export function registerChatRoutes(app: Hono<AppEnv>): void {
     if (typeof turn !== "string" || !turn || typeof key !== "string" || !key || typeof tool !== "string" || !tool.trim()) {
       return c.json({ decision: "deny", reason: "missing turn, key, or tool" }, 400);
     }
-    const sessionId = lookupGateTurn(turn, key);
-    if (!sessionId) {
+    const gate = lookupGateTurn(turn, key);
+    if (!gate) {
       return c.json({ decision: "deny", reason: "invalid or expired turn key" }, 403);
     }
     try {
-      const decision = await decide({ sessionId, turnId: turn, tool, input: args ?? {} });
+      const decision = await decide({
+        sessionId: gate.sessionId,
+        turnId: turn,
+        tool,
+        input: args ?? {},
+        ...(gate.promptFile ? { promptFile: gate.promptFile } : {}),
+      });
       if (decision?.kind === "allow") return c.json({ decision: "allow" });
       return c.json({ decision: "deny", reason: decision?.kind === "refuse" && decision.text ? decision.text : "denied" });
     } catch {

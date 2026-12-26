@@ -174,7 +174,7 @@ export async function compactChat(
   const meta: Meta = { status: "ok", summary: { upTo: split.upTo, count: split.count } };
   const message = await store.appendMessage({ sessionId, role: "assistant", body, meta });
   forgetLoop(sessionId);
-  if (lane === "sdk") {
+  if (lane === "sdk" || lane === "cli") {
     await store.updateSessionRuntime(sessionId, { sdkSessionId: null });
   }
   return { ok: true, count: split.count, upTo: split.upTo, message };

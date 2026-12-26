@@ -214,6 +214,7 @@ export type ChatRunOptions = {
   env: Record<string, string>;
   hook?: AgyHookOptions;
   hookCommand?: () => string;
+  promptFile?: string;
 };
 
 // Every agy run gets the firewall hook here, so no caller can skip it. The existsSync guard keeps the install from creating a missing workdir; runAgentInner still reports that case.
@@ -263,7 +264,7 @@ async function runAgentInner(
   const exact = agent.usage === "exact";
   if (exact && (kind === "claude" || kind === "agy") && !cmd.includes("--output-format")) cmd = [...cmd, "--output-format", "json"];
 
-  const promptFile = join(tmpdir(), `vibeops-relay-${randomUUID()}.txt`);
+  const promptFile = chat?.promptFile ?? join(tmpdir(), `vibeops-relay-${randomUUID()}.txt`);
   // Declared delivery wins while the cmd still carries its placeholder. The wall
   // strips {prompt}/{promptFile} from claude, and a declared delivery left with
   // no placeholder would send the prompt nowhere, so it falls through. Undeclared
@@ -365,7 +366,10 @@ async function runAgentInner(
   try {
     // Written inside try so the finally unlinks it on every exit path (spawn
     // throw, agent failure, timeout/kill), never only the happy return.
-    if (needsFile) await writeFile(promptFile, prompt, { encoding: "utf-8", mode: 0o600 });
+    if (needsFile) {
+      if (chat?.promptFile) mkdirSync(dirname(promptFile), { recursive: true });
+      await writeFile(promptFile, prompt, { encoding: "utf-8", mode: 0o600 });
+    }
     const res: AgentResult = await new Promise((resolve) => {
       // stdin ignored unless piping the prompt: headless CLIs (codex exec)
       // otherwise block reading an open stdin.

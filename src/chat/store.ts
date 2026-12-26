@@ -3,7 +3,7 @@ import { alias } from "drizzle-orm/pg-core";
 import { db } from "../db/client.js";
 import { chatSessions, chatMessages, chatQuestions, projects, settings, type ChatSession, type ChatMessage, type ChatQuestion, type ChatFreedom, type ChatQuestionStatus, type ChatAlways, type ForeignRead, type Meta, type QuestionDetail } from "../db/schema.js";
 import { noZeroBytes } from "../services/knowledge.js";
-import { getSetting, setSetting } from "../services/settings.js";
+import { deleteSetting, getSetting, setSetting } from "../services/settings.js";
 import { endLeftOver } from "../runtime/proc-start.js";
 import { errorReason } from "../services/errors.js";
 import { emitEvent } from "../api/events.js";
@@ -211,6 +211,9 @@ export async function updateSessionRuntime(
   if (row && patch.freedom !== undefined && targetProject) {
     await setSetting(`${FREEDOM_KEY}${targetProject}`, patch.freedom);
   }
+  if (patch.sdkSessionId === null) {
+    await deleteSetting(`${PROGRAM_GROUP_KEY}${id}`).catch(() => {});
+  }
   return row;
 }
 
@@ -221,6 +224,7 @@ export async function deleteSession(id: string): Promise<void> {
     await tx.delete(chatMessages).where(eq(chatMessages.sessionId, id));
     await tx.delete(chatSessions).where(eq(chatSessions.id, id));
   });
+  await deleteSetting(`${PROGRAM_GROUP_KEY}${id}`).catch(() => {});
 }
 
 export async function markForeign(sessionId: string | undefined, origin: string | string[]): Promise<void> {
@@ -334,6 +338,16 @@ export async function closeTurnQuestions(turnId: string, status: "stopped" | "ex
     .where(and(eq(chatQuestions.turnId, turnId), eq(chatQuestions.status, "open")))
     .returning();
 }
+
+const PROGRAM_GROUP_KEY = "chat.programGroup.";
+
+export async function programSessionGroup(chatId: string): Promise<"read" | "work" | undefined> {
+  const v = await getSetting(`${PROGRAM_GROUP_KEY}${chatId}`);
+  return v === "read" || v === "work" ? v : undefined;
+}
+
+export const setProgramSessionGroup = (chatId: string, group: "read" | "work") =>
+  setSetting(`${PROGRAM_GROUP_KEY}${chatId}`, group);
 
 // The SDK keeps a transcript of a chat turn, which the session sync must never take in. Kept after the chat is deleted.
 const SDK_KEY = "chat.sdkSession.";

@@ -57,6 +57,9 @@ vi.mock("../src/chat/store.js", () => ({
   appendMessage: (...args: any[]) => appendMessageMock(...args),
   updateSessionRuntime: vi.fn(),
   updateMessage: (...args: any[]) => updateMessageMock(...args),
+  rememberSdkSession: vi.fn().mockResolvedValue(undefined),
+  programSessionGroup: vi.fn().mockResolvedValue(undefined),
+  setProgramSessionGroup: vi.fn().mockResolvedValue(undefined),
 }));
 
 vi.mock("../src/services/settings.js", () => ({
@@ -234,7 +237,7 @@ describe("chat turns CLI lane prompt capability composition", () => {
       expect(cwd).toBe(readsFolder ? repo : join(tmpdir(), "vibeops-chat-turns-cli-test"));
       for (const argv of [wallCmd(agent.cmd, DEFAULT_ALLOWED_COMMANDS, false), denyOnlyCmd(agent.cmd)]) {
         if (name === "codex") {
-          expect(argv.slice(0, 6)).toEqual(["codex", "exec", "--ephemeral", "--skip-git-repo-check", "--sandbox", "read-only"]);
+          expect(argv.slice(0, 6)).toEqual(["codex", "exec", "--json", "--skip-git-repo-check", "--sandbox", "read-only"]);
           expect(argv).not.toContain("workspace-write");
         } else {
           expect(argv[0]).toBe(template[0]);

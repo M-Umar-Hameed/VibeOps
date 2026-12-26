@@ -526,9 +526,11 @@ Run the Forge's review (mechanical gate, project checks when `forge.checks.<proj
 npm run review -- --path /path/to/repo --base main --task "what this change should do"
 ```
 
-Options: `--path <dir>` (default: current directory), `--base <branch|commit>` (default: `vibeopsbase`, nearest branch, else `HEAD` when uncommitted changes exist), `--task <text|file>`, `--model <lane::model>` (default: `forge.defaultModel.review`), `--no-model` (gate and checks only), `--json` (one JSON object). Exit codes: `0` for `PASS`, `1` for `FAIL`, `2` when the review could not run.
+Options: `--path <dir>` (default: current directory, made absolute before sending), `--base <branch|commit>` (default: `vibeopsbase`, nearest branch, else `HEAD` when uncommitted changes exist), `--task <text|file>` (files are read by the command), `--model <lane::model>` (default: `forge.defaultModel.review`), `--no-model` (gate and checks only), `--json` (one JSON object), `--local` (open the database directly instead of asking the running server). Exit codes: `0` for `PASS`, `1` for `FAIL`, `2` when the review could not run.
 
-Through the server (admin): `POST /forge/review` with `{ path?, base?, task?, model?, noModel? }`; `path` must match the configured workdir or a project `repoPath`, and `?async=1` runs it as a cancellable job.
+When a VibeOps server answers `GET /health` within one second (address and admin key from `VIBEOPS_CREDENTIALS`, `VIBEOPS_HOME/.vibeops/credentials.json`, or `~/.vibeops/credentials.json`), the command sends `POST /forge/review?async=1`, waits for the job via `GET /jobs/:id`, prints one `phase: <name>` line per phase to stderr, and prints the same text or JSON output. Ctrl+C cancels the job. Only when no server answers (or `--local` is passed) does it open the database itself. `--local` cannot run while VibeOps holds the database. The key is never printed.
+
+Through the server (admin): `POST /forge/review` with `{ path?, base?, task?, model?, noModel? }`; `path` must match the configured workdir, a project `repoPath`, or a git worktree of a registered project (matching `git rev-parse --git-common-dir` after resolving symlinks), and `?async=1` runs it as a cancellable job. Other folders are refused with 400 and instructions to register the project.
 
 ## Platform support and release status
 

@@ -24,7 +24,7 @@ import {
 } from "../forge/sandbox.js";
 import { resolveChecks, selectChecks, runChecks, formatChecks, resolveCheckTimeoutMs } from "../forge/checks.js";
 import { redactSecrets } from "../forge/redact.js";
-import { runReview } from "../forge/review-command.js";
+import { projectOfFolder, runReview } from "../forge/review-command.js";
 import { startJob } from "../services/jobs.js";
 import { respondWithJob } from "./job-routes.js";
 import { listSkillDir } from "../forge/skills.js";
@@ -160,6 +160,9 @@ async function promoteChecksOwed(ticketId: string): Promise<boolean> {
     .find((c) => admins.has(c.authorId) && (c.kind === "review" || c.body === PROMOTE_CHECKS_NOTE));
   return newest?.body === PROMOTE_CHECKS_NOTE;
 }
+
+export const UNREGISTERED_REVIEW_PATH_ERROR =
+  "path is not a registered project or a worktree of one: register it with POST /projects or PATCH /projects/:id (setting repoPath) and try again";
 
 export function registerForgeRoutes(app: Hono<AppEnv>): void {
   app.post("/forge/attachments", requireAdmin, async (c) => {
@@ -433,8 +436,8 @@ export function registerForgeRoutes(app: Hono<AppEnv>): void {
     if (!rawPath) return c.json({ error: "path required" }, 400);
     const target = resolve(rawPath);
     const norm = normalizePath(target);
-    if (!allowed.has(norm)) {
-      return c.json({ error: "path must match the configured workdir or a project repoPath" }, 400);
+    if (!allowed.has(norm) && !(await projectOfFolder(target))) {
+      return c.json({ error: UNREGISTERED_REVIEW_PATH_ERROR }, 400);
     }
     return respondWithJob(
       c,

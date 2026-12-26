@@ -1,5 +1,6 @@
 import type { ChildProcess } from "node:child_process";
 import { randomUUID } from "node:crypto";
+import { realpathSync } from "node:fs";
 import { resolve } from "node:path";
 import { loadRelayConfig, resolveCmd, type RelayAgent, type RelayConfig } from "../relay/config.js";
 import { applyEffort } from "../relay/effort.js";
@@ -213,6 +214,35 @@ function failReport(error: string, partial: Partial<ReviewReport> = {}): ReviewR
   };
 }
 
+async function gitCommonDir(folder: string): Promise<string | null> {
+  const res = await git(folder, "rev-parse", "--git-common-dir");
+  if (res.code !== 0) return null;
+  const raw = res.out.trim();
+  if (!raw) return null;
+  try {
+    return normalizePath(realpathSync(resolve(folder, raw)));
+  } catch {
+    return null;
+  }
+}
+
+export async function projectOfFolder(top: string) {
+  const resolved = resolve(top);
+  const normTop = normalizePath(resolved);
+  const projects = await listProjects();
+  const exact = projects.find((p) => p.repoPath && normalizePath(resolve(p.repoPath)) === normTop);
+  if (exact) return exact;
+
+  const targetCommon = await gitCommonDir(resolved);
+  if (!targetCommon) return undefined;
+  for (const p of projects) {
+    if (!p.repoPath) continue;
+    const projCommon = await gitCommonDir(resolve(p.repoPath));
+    if (projCommon && projCommon === targetCommon) return p;
+  }
+  return undefined;
+}
+
 export async function runReview(o: ReviewOptions): Promise<ReviewReport> {
   const findings: ReviewFinding[] = [];
   let checks: CheckResult[] = [];
@@ -264,8 +294,7 @@ export async function runReview(o: ReviewOptions): Promise<ReviewReport> {
     const hasBlockingGate = gate.some((f) => f.severity === "critical" || f.severity === "major");
     const protectedPaths = gate.filter((f) => f.check === "protected").map((f) => f.file);
 
-    const normTop = normalizePath(top);
-    const project = (await listProjects()).find((p) => p.repoPath && normalizePath(resolve(p.repoPath)) === normTop);
+    const project = await projectOfFolder(top);
     const rawChecks = project ? await getSetting(`forge.checks.${project.id}`) : null;
     const checkEntries = project && rawChecks !== null ? resolveChecks(rawChecks, top, null, false) : [];
     const { run: checkCmds } = selectChecks(checkEntries, changedPaths.length ? changedPaths : null);

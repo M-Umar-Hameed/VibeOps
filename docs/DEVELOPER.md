@@ -15,7 +15,7 @@ A plan names one acceptance test as `ACCEPTANCE-TEST: <path>::<test name>`. If t
 Forge checks and acceptance tests run without the secrets of the server. `DATABASE_URL` and every variable whose name ends in `_PASSWORD`, `_TOKEN`, `_SECRET` or `_KEY` are removed (`src/forge/checks.ts`). If a check needs such a variable, set it in the check command.
 
 ## Review command in a Git hook
-Nothing is installed by VibeOps. As an example `.git/hooks/pre-push` (or `pre-commit`):
+Nothing is installed by VibeOps. The command asks the running VibeOps server when one answers within a second, so the hook works while VibeOps runs. Pass `--local` only when VibeOps is stopped. As an example `.git/hooks/pre-push` (or `pre-commit`):
 ```sh
 #!/bin/sh
 npm run review -- --no-model || exit 1

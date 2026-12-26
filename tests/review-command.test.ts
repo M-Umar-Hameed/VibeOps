@@ -26,6 +26,7 @@ import { withSetting } from "./helpers/settings.js";
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const ROOT = join(__dirname, "..");
 const FAKE_AGENT = join(__dirname, "fixtures", "fake-agent.mjs");
+const CHECK_FAIL = join(__dirname, "fixtures", "check-fail.mjs");
 
 vi.setConfig({ testTimeout: 60_000 });
 
@@ -409,5 +410,52 @@ describe("review command", () => {
     expect(body.verdict).toBe("PASS");
     expect(body.exit).toBe(0);
     expectNoViewsLeft();
+  });
+
+  it("POST /forge/review accepts a worktree of a registered project and runs its checks", async () => {
+    const repo = trackDir(makeFixtureRepo());
+    const wtParent = trackDir(mkdtempSync(join(tmpdir(), "vibeops-review-wt-")));
+    const worktree = join(wtParent, "wt");
+    gitRun(repo, "worktree", "add", "-b", "wt-branch", worktree, "main");
+    writeFileSync(join(worktree, "wt.ts"), "export const wt = 1;\n");
+    const proj = await createProject({ key: `rev-wt-${Date.now()}`, name: "Review Worktree" });
+    await updateProjectRepo(proj.id, repo);
+    const { apiKey } = await createActor({ name: `rev-wt-admin-${Date.now()}`, kind: "human", role: "admin" });
+
+    try {
+      await withSetting(`forge.checks.${proj.id}`, JSON.stringify([`${process.execPath} "${CHECK_FAIL}"`]), async () => {
+        const res = await app.request("/forge/review", {
+          method: "POST",
+          headers: { Authorization: `Bearer ${apiKey}`, "Content-Type": "application/json" },
+          body: JSON.stringify({ path: worktree, noModel: true }),
+        });
+        expect(res.status).toBe(200);
+        const body = (await res.json()) as { verdict: string; exit: number; checks: { code: number }[] };
+        expect(body.verdict).toBe("FAIL");
+        expect(body.exit).toBe(1);
+        expect(body.checks.length).toBe(1);
+        expect(body.checks[0].code).toBe(1);
+      });
+    } finally {
+      try { gitRun(repo, "worktree", "remove", "--force", worktree); } catch { /* afterEach removes dir */ }
+      try { gitRun(repo, "worktree", "prune"); } catch { /* ignore */ }
+    }
+    expectNoViewsLeft();
+  });
+
+  it("POST /forge/review refuses a foreign folder with registration instructions", async () => {
+    const foreign = trackDir(makeFixtureRepo());
+    const { apiKey } = await createActor({ name: `rev-foreign-admin-${Date.now()}`, kind: "human", role: "admin" });
+
+    const res = await app.request("/forge/review", {
+      method: "POST",
+      headers: { Authorization: `Bearer ${apiKey}`, "Content-Type": "application/json" },
+      body: JSON.stringify({ path: foreign, noModel: true }),
+    });
+    expect(res.status).toBe(400);
+    const body = (await res.json()) as { error: string };
+    expect(body.error).toBe(
+      "path is not a registered project or a worktree of one: register it with POST /projects or PATCH /projects/:id (setting repoPath) and try again",
+    );
   });
 });

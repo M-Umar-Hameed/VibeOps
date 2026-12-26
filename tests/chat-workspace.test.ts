@@ -207,15 +207,10 @@ describe("chat workspace", () => {
     await expect(undoLast(sess.id)).rejects.toThrow(/not a chat checkpoint/i);
   });
 
-  it("takeOver merges into base and refuses dirty project, wrong branch, or conflict markers", async () => {
+  it("takeOver merges into base, handles dirty project, refuses wrong branch or conflict markers", async () => {
     const sess = await store.createSession("take over", "default", projectId);
     const dir = await ensureChatCopy(sess.id);
     writeFileSync(join(dir, "added.txt"), "from chat\n");
-
-    // Dirty project folder -> refuse.
-    writeFileSync(join(workdir, "a.txt"), "dirty\n");
-    await expect(takeOver(sess.id)).rejects.toThrow(ConflictError);
-    git(workdir, "checkout", "--", "a.txt");
 
     // Wrong branch open in project -> refuse.
     git(workdir, "checkout", "-b", "other");
@@ -229,15 +224,19 @@ describe("chat workspace", () => {
     rmSync(join(dir, "bad.txt"));
     await checkpoint(sess.id, "remove markers");
 
-    // Clean take over succeeds and keeps the copy.
+    // Non-overlapping dirty project folder -> applies as uncommitted change.
+    writeFileSync(join(workdir, "a.txt"), "dirty\n");
     await takeOver(sess.id);
+    expect(readFileSync(join(workdir, "a.txt"), "utf-8")).toBe("dirty\n");
     expect(existsSync(join(workdir, "added.txt"))).toBe(true);
     expect(sandboxExists(chatKey(sess.id))).toBe(true);
     const state = await chatCopyState(sess.id);
     expect(state.exists && state.commits).toBe(0);
+    git(workdir, "checkout", "--", "a.txt");
+    rmSync(join(workdir, "added.txt"));
   });
 
-  it("updateFromBase merges base changes, refuses when dirty, and reports conflicts", async () => {
+  it("updateFromBase merges base changes, refuses when dirty, and keeps conflicts with markers", async () => {
     const sess = await store.createSession("update test", "default", projectId);
     const dir = await ensureChatCopy(sess.id);
 
@@ -253,15 +252,16 @@ describe("chat workspace", () => {
     expect(updated.exists).toBe(true);
     expect(existsSync(join(dir, "base-new.txt"))).toBe(true);
 
-    // Diverging edit on a.txt -> conflict.
+    // Diverging edit on a.txt -> conflict stays in copy with markers.
     writeFileSync(join(dir, "a.txt"), "chat version\n");
     await checkpoint(sess.id, "edit a");
     writeFileSync(join(workdir, "a.txt"), "base version\n");
     git(workdir, "add", "-A");
     git(workdir, "commit", "-m", "base edit a");
 
-    await expect(updateFromBase(sess.id)).rejects.toThrow(/a\.txt/);
-    expect(git(dir, "status", "--porcelain").trim()).toBe("");
+    const conflicted = await updateFromBase(sess.id);
+    expect(conflicted.exists && conflicted.conflicts).toEqual(["a.txt"]);
+    expect(readFileSync(join(dir, "a.txt"), "utf-8")).toContain("<".repeat(7));
   });
 
   it("discardChatCopy removes worktree and branch while preserving linked dependency content", async () => {

@@ -1,7 +1,7 @@
 import { spawn } from "node:child_process";
 import { existsSync, mkdirSync, readlinkSync, rmdirSync, unlinkSync, symlinkSync, statSync, readdirSync, rmSync, cpSync, copyFileSync, readFileSync, writeFileSync, lstatSync, realpathSync, statfsSync } from "node:fs";
 import { dirname, join, resolve, isAbsolute, normalize, relative, parse, sep } from "node:path";
-import { homedir } from "node:os";
+import { homedir, tmpdir } from "node:os";
 import { randomBytes } from "node:crypto";
 import { readdir, readlink, stat } from "node:fs/promises";
 import { ConflictError } from "../services/errors.js";
@@ -363,9 +363,56 @@ export async function currentBranch(workdir: string): Promise<string | null> {
   return code === 0 ? out.trim() : null;
 }
 
+export function gitRaw(
+  cwd: string,
+  args: string[],
+  opts?: { env?: NodeJS.ProcessEnv; input?: Buffer | string },
+): Promise<{ code: number; out: Buffer; err: string }> {
+  return new Promise((resolve) => {
+    const child = spawn("git", ["-c", "core.quotepath=false", ...args], {
+      cwd,
+      env: opts?.env ? { ...process.env, ...opts.env } : process.env,
+      stdio: [opts?.input !== undefined ? "pipe" : "ignore", "pipe", "pipe"],
+      windowsHide: true,
+    });
+    const outChunks: Buffer[] = [];
+    let err = "";
+    child.stdout?.on("data", (d: Buffer) => outChunks.push(d));
+    child.stderr?.setEncoding("utf-8");
+    child.stderr?.on("data", (d: string) => { if (err.length < DIFF_CAP) err += d; });
+    child.on("close", (code) => resolve({ code: code ?? 1, out: Buffer.concat(outChunks), err: err.slice(0, DIFF_CAP) }));
+    child.on("error", (e) => resolve({ code: 1, out: Buffer.alloc(0), err: String(e) }));
+    if (opts?.input !== undefined) {
+      child.stdin?.on("error", () => {});
+      child.stdin?.end(opts.input);
+    }
+  });
+}
+
+export async function getBranchConfig(workdir: string, key: string, name: string): Promise<string | null> {
+  const { code, out } = await git(workdir, "config", "--get", `branch.${branchName(key)}.${name}`);
+  return code === 0 ? out.replace(/\r?\n$/, "") : null;
+}
+
+export async function getBranchConfigAll(workdir: string, key: string, name: string): Promise<string[]> {
+  const { code, out } = await git(workdir, "config", "--get-all", `branch.${branchName(key)}.${name}`);
+  return code === 0 ? out.split(/\r?\n/).map((l) => l.trim()).filter(Boolean) : [];
+}
+
+export async function setBranchConfig(workdir: string, key: string, name: string, value: string): Promise<void> {
+  await git(workdir, "config", `branch.${branchName(key)}.${name}`, value);
+}
+
+export async function addBranchConfig(workdir: string, key: string, name: string, value: string): Promise<void> {
+  await git(workdir, "config", "--add", `branch.${branchName(key)}.${name}`, value);
+}
+
+export async function unsetBranchConfig(workdir: string, key: string, name: string): Promise<void> {
+  await git(workdir, "config", "--unset-all", `branch.${branchName(key)}.${name}`);
+}
+
 export async function sandboxBaseBranch(workdir: string, ticketId: string): Promise<string | null> {
-  const { code, out } = await git(workdir, "config", "--get", `branch.${branchName(ticketId)}.vibeopsbase`);
-  return code === 0 ? out.trim() : null;
+  return getBranchConfig(workdir, ticketId, "vibeopsbase");
 }
 
 export type ViewStage = "plan" | "review" | "explain";
@@ -464,6 +511,125 @@ export async function forgeIdentity(): Promise<string[]> {
 
 // Shared deps/scratch dirs excluded from automated commits.
 export const COMMIT_EXCLUDES = ["node_modules", "app/node_modules", ".forge"];
+
+const DIRTY_MAX_FILE_BYTES = 5 * 1024 * 1024;
+const DIRTY_MAX_NEW_FILES = 2_000;
+const dirtyTreeCache = new Map<string, { at: number; tree: string }>();
+
+function isExcludedRel(rel: string): boolean {
+  const norm = rel.replace(/\\/g, "/").replace(/\/+$/, "");
+  return COMMIT_EXCLUDES.some((d) => norm === d || norm.startsWith(`${d}/`));
+}
+
+// Snapshot the project's uncommitted tracked + non-ignored new files using a temp index,
+// leaving the project's index and working tree untouched.
+async function buildDirtyTree(workdir: string, commit: boolean): Promise<{ commit: string | null; tree: string; skipped: string[] } | null> {
+  const headTreeRes = await gitRaw(workdir, ["rev-parse", "--verify", "HEAD^{tree}"]);
+  if (headTreeRes.code !== 0) return null;
+  const headTree = headTreeRes.out.toString("utf-8").trim();
+
+  const tmpIndex = join(tmpdir(), `vibeops-idx-${randomBytes(8).toString("hex")}`);
+  const env = { GIT_INDEX_FILE: tmpIndex };
+  try {
+    const read = await gitRaw(workdir, ["read-tree", "HEAD"], { env });
+    if (read.code !== 0) return null;
+    // Refresh stat cache on the temp index so unchanged tracked files do not appear in diff-files.
+    await gitRaw(workdir, ["update-index", "-q", "--refresh"], { env });
+
+    const [changedRes, othersRes] = await Promise.all([
+      gitRaw(workdir, ["diff-files", "--name-only", "-z"], { env }),
+      gitRaw(workdir, ["ls-files", "--others", "--exclude-standard", "-z"], { env }),
+    ]);
+    const splitZ = (b: Buffer) => b.toString("utf-8").split("\0").filter(Boolean);
+    const changed = splitZ(changedRes.out);
+    const others = splitZ(othersRes.out).sort();
+
+    const skipped: string[] = [];
+    const toUpdate: string[] = [];
+    const seen = new Set<string>();
+
+    for (const rel of changed) {
+      if (seen.has(rel)) continue;
+      seen.add(rel);
+      if (isExcludedRel(rel)) continue;
+      if (RESERVED_NAME.test(rel.split("/").pop() ?? "")) continue;
+      try {
+        const st = lstatSync(join(workdir, rel));
+        if (st.isFile() && st.size > DIRTY_MAX_FILE_BYTES) {
+          skipped.push(rel);
+          continue;
+        }
+      } catch {
+        // Deleted tracked file: pass through so update-index --remove drops it.
+      }
+      toUpdate.push(rel);
+    }
+
+    let newKept = 0;
+    for (const rel of others) {
+      if (seen.has(rel)) continue;
+      seen.add(rel);
+      if (isExcludedRel(rel)) continue;
+      if (RESERVED_NAME.test(rel.split("/").pop() ?? "")) continue;
+      try {
+        const st = lstatSync(join(workdir, rel));
+        if (st.isFile() && st.size > DIRTY_MAX_FILE_BYTES) {
+          skipped.push(rel);
+          continue;
+        }
+      } catch {
+        continue;
+      }
+      if (newKept >= DIRTY_MAX_NEW_FILES) {
+        skipped.push(rel);
+        continue;
+      }
+      newKept++;
+      toUpdate.push(rel);
+    }
+
+    if (toUpdate.length) {
+      const upd = await gitRaw(workdir, ["update-index", "--add", "--remove", "-z", "--stdin"], {
+        env,
+        input: Buffer.from(`${toUpdate.join("\0")}\0`, "utf-8"),
+      });
+      if (upd.code !== 0) throw new Error(`git update-index failed: ${upd.err.trim()}`);
+    }
+
+    const treeRes = await gitRaw(workdir, ["write-tree"], { env });
+    if (treeRes.code !== 0) return null;
+    const tree = treeRes.out.toString("utf-8").trim();
+    if (tree === headTree) {
+      return skipped.length ? { commit: null, tree: "", skipped } : null;
+    }
+    if (!commit) {
+      return { commit: null, tree, skipped };
+    }
+    const headRes = await gitRaw(workdir, ["rev-parse", "HEAD"]);
+    if (headRes.code !== 0) return null;
+    const head = headRes.out.toString("utf-8").trim();
+    const id = await forgeIdentity();
+    const commitRes = await gitRaw(workdir, [...id, "commit-tree", tree, "-p", head, "-m", "your changes at the start"]);
+    if (commitRes.code !== 0) throw new Error(`git commit-tree failed: ${commitRes.err.trim()}`);
+    return { commit: commitRes.out.toString("utf-8").trim(), tree, skipped };
+  } finally {
+    rmSync(tmpIndex, { force: true });
+  }
+}
+
+export async function dirtyCommit(workdir: string): Promise<{ commit: string | null; tree: string; skipped: string[] } | null> {
+  return buildDirtyTree(workdir, true);
+}
+
+export async function dirtyTree(workdir: string, fresh = false): Promise<string> {
+  const key = resolve(workdir);
+  const cached = dirtyTreeCache.get(key);
+  if (!fresh && cached && Date.now() - cached.at < ACTIVITY_CACHE_MS) return cached.tree;
+  const res = await buildDirtyTree(workdir, false);
+  const tree = res?.tree ?? "";
+  dirtyTreeCache.set(key, { at: Date.now(), tree });
+  return tree;
+}
 
 export async function commitAll(key: string, message: string, extraArgs: string[] = []): Promise<boolean> {
   const path = sandboxPath(key);
@@ -625,12 +791,12 @@ function stripCR(s: string): string {
 // Read-only: status --porcelain (untracked files) + diff --numstat/--name-status
 // against the base commit, run from inside the worktree so uncommitted edits
 // are included alongside anything already committed to the forge branch.
-export async function sandboxActivity(workdir: string, ticketId: string, fresh = false): Promise<SandboxActivity> {
+export async function sandboxActivity(workdir: string, ticketId: string, fresh = false, from?: string): Promise<SandboxActivity> {
   const path = sandboxPath(ticketId);
   const cached = activityCache.get(path);
   if (!fresh && cached && Date.now() - cached.at < ACTIVITY_CACHE_MS) return cached.data;
 
-  const base = await baseCommit(workdir, ticketId);
+  const base = from ?? await baseCommit(workdir, ticketId);
   const [numstat, nameStatus, status] = await Promise.all([
     git(path, "diff", "--no-renames", "--numstat", base),
     git(path, "diff", "--no-renames", "--name-status", base),
@@ -684,8 +850,8 @@ export async function sandboxActivity(workdir: string, ticketId: string, fresh =
 
 // Same base-commit comparison as sandboxActivity, but returns the raw unified
 // diff text for the diff viewer instead of a per-file summary.
-export async function sandboxWorkingDiff(workdir: string, ticketId: string): Promise<string> {
-  const base = await baseCommit(workdir, ticketId);
+export async function sandboxWorkingDiff(workdir: string, ticketId: string, from?: string): Promise<string> {
+  const base = from ?? await baseCommit(workdir, ticketId);
   const { out } = await git(sandboxPath(ticketId), "diff", "--no-renames", base);
   return out.slice(0, DIFF_CAP);
 }

@@ -35,7 +35,6 @@ export function menuItems(s: ChatSession, edit: (e: Editing) => void, remove: Ch
     { key: "move", label: "Move to project", onSelect: () => edit({ id: s.id, what: "move" }) },
     {
       key: "delete", label: "Delete", danger: true,
-      confirm: { title: "Delete this chat?", message: "Permanently removes the conversation and its indexed transcript. This cannot be undone.", confirmLabel: "Delete chat" },
       onSelect: () => remove(s),
     },
   ];

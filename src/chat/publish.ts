@@ -1,6 +1,6 @@
 import { spawn } from "node:child_process";
 import * as store from "./store.js";
-import { chatTurnSummary, checkpoint, copyInfo } from "./workspace.js";
+import { assertCopyPublishable, chatTurnSummary, checkpoint, copyInfo } from "./workspace.js";
 import { projectWorkdir } from "../services/projects.js";
 import { deleteSetting, getSetting, setSetting } from "../services/settings.js";
 import { ConflictError, ValidationError } from "../services/errors.js";
@@ -173,6 +173,7 @@ export async function openPr(
   const info = await copyInfo(sessionId);
   const support = await publishSupport(sessionId);
   if (!support.ok) throw new ConflictError(support.reason);
+  await assertCopyPublishable(sessionId);
   await checkpoint(sessionId, "before pull request");
   const headSha = (await must(info.path, "rev-parse", "HEAD")).trim();
   const push = await git(info.path, "push", support.remote, `${info.branch}:${info.branch}`);

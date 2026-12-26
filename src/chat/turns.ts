@@ -48,6 +48,7 @@ import { chatSkillBlock, chatSkillIndex, chatSkills, inlineSkills, skillReadTool
 import { buildSdkWebRead, buildWebTools, loadSearchSettings, noteFound } from "./web.js";
 import { helperTool } from "./helper.js";
 import { beginWork, finishWork, formatStepSummary, turnLabel, workLimitMs, WORK_CAPABILITIES, type ChatWork } from "./work.js";
+import { rewindCopy } from "./workspace.js";
 
 // Composed onto the chat voice clause for the tool-capable SDK lane only. States
 // what the connected tools can do and the act-grant rule, so the agent stops
@@ -341,6 +342,7 @@ export async function runTurn(
   let turnNumber = 1;
   let finished = false;
   let waitedMs = 0;
+  let keptFilesNote = "";
 
   const snapshot = () => {
     if (steps.length) meta.steps = steps;
@@ -401,6 +403,13 @@ export async function runTurn(
     const useModel = model ?? session.model;
 
     if (opts.replaceFrom) {
+      const rewind = await rewindCopy(sessionId, opts.replaceFrom).catch((e) => {
+        console.warn(`chat: rewind copy failed for ${sessionId}: ${errorReason(e)}`);
+        return "none" as const;
+      });
+      if (rewind === "kept") {
+        keptFilesNote = "The files of the deleted answers stay in the copy: it was updated or taken over since.";
+      }
       await store.deleteFrom(sessionId, opts.replaceFrom);
       // The SDK session still holds the deleted messages.
       await store.updateSessionRuntime(sessionId, { sdkSessionId: null });
@@ -962,6 +971,9 @@ export async function runTurn(
       if (r.changed) meta.changed = r.changed;
       if (r.checkpoint) meta.checkpoint = r.checkpoint;
       if (r.note) text = (text ? `${text}\n\n${r.note}` : r.note).slice(0, TEXT_CAP);
+    }
+    if (keptFilesNote) {
+      text = (text ? `${keptFilesNote}\n\n${text}` : keptFilesNote).slice(0, TEXT_CAP);
     }
     if (ac.signal.aborted) {
       meta.status = ac.signal.reason === "timeout" ? "timeout" : ac.signal.reason === "shutdown" ? "interrupted" : "stopped";

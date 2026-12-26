@@ -6,6 +6,7 @@ import { parseUnifiedDiff } from "../../lib/diff-parse.js";
 import type { CopyState } from "../../api/chat.js";
 import { ConfirmButton } from "../ConfirmButton.js";
 import { SandboxDiffViewer } from "../../routes/forge/SandboxDiffViewer.js";
+import { patchDraft } from "./useTurn.js";
 import { MoreMenu } from "./MoreMenu.js";
 
 export function ChangesView({ sessionId, pending }: { sessionId: string; pending: boolean }) {
@@ -28,7 +29,7 @@ export function ChangesView({ sessionId, pending }: { sessionId: string; pending
 
   if (copyQuery.isPending) return <p className="p-3 text-xs text-outline">Loading...</p>;
   if (copyQuery.isError) return <p role="alert" className="p-3 text-xs text-error">{(copyQuery.error as Error).message}</p>;
-  if (!data?.exists || count === 0) return <p className="p-3 text-xs text-outline">No changes</p>;
+  if (!data?.exists || (count === 0 && !data.behind)) return <p className="p-3 text-xs text-outline">No changes</p>;
 
   const fileWord = count === 1 ? "file" : "files";
   const diffText = diffQuery.data?.diff ?? "";
@@ -48,9 +49,18 @@ export function ChangesView({ sessionId, pending }: { sessionId: string; pending
     }
   };
 
+  const updateCopy = () => runAction(async () => {
+    const res = (await api.post(`/chat/sessions/${sessionId}/copy/update`)) as CopyState;
+    if (res?.exists && res.conflicts?.length) {
+      patchDraft(sessionId, { text: `Resolve the merge conflicts in ${res.conflicts.join(", ")}.` });
+    }
+  });
+
   return (
     <div className="flex-1 min-h-0 flex flex-col gap-3 p-3 overflow-y-auto">
-      {diffQuery.isError ? (
+      {count === 0 ? (
+        <p className="text-xs text-outline">No changes</p>
+      ) : diffQuery.isError ? (
         <p role="alert" className="text-error text-xs">{(diffQuery.error as Error).message}</p>
       ) : diffQuery.isPending ? (
         <p className="text-xs text-outline">Loading diff...</p>
@@ -58,25 +68,40 @@ export function ChangesView({ sessionId, pending }: { sessionId: string; pending
         <SandboxDiffViewer diff={diffText} diffParsed={parsed.files} onError={setError} />
       )}
       <div className="flex flex-wrap items-center gap-2 shrink-0">
-        <button
-          type="button"
-          className={BTN_MAIN}
-          disabled={busy || pending}
-          title={pending ? "Wait until the reply finishes" : undefined}
-          onClick={() => void runAction(() => api.post(`/chat/sessions/${sessionId}/copy/take-over`))}
-        >
-          Take over
-        </button>
-        <MoreMenu sessionId={sessionId} pending={pending} disabled={busy} />
-        <ConfirmButton
-          className={BTN}
-          disabled={busy || pending}
-          question={`Throw away ${count} ${fileWord}?`}
-          confirmLabel="Throw away"
-          onConfirm={() => void runAction(() => api.del(`/chat/sessions/${sessionId}/copy`))}
-        >
-          Throw away
-        </ConfirmButton>
+        {count > 0 && (
+          <button
+            type="button"
+            className={BTN_MAIN}
+            disabled={busy || pending}
+            title={pending ? "Wait until the reply finishes" : undefined}
+            onClick={() => void runAction(() => api.post(`/chat/sessions/${sessionId}/copy/take-over`))}
+          >
+            Take over
+          </button>
+        )}
+        {count > 0 && <MoreMenu sessionId={sessionId} pending={pending} disabled={busy} />}
+        {data.behind && (
+          <button
+            type="button"
+            className={BTN}
+            disabled={busy || pending}
+            title={pending ? "Wait until the reply finishes" : undefined}
+            onClick={() => void updateCopy()}
+          >
+            Update the copy
+          </button>
+        )}
+        {count > 0 && (
+          <ConfirmButton
+            className={BTN}
+            disabled={busy || pending}
+            question={`Throw away ${count} ${fileWord}?`}
+            confirmLabel="Throw away"
+            onConfirm={() => void runAction(() => api.del(`/chat/sessions/${sessionId}/copy`))}
+          >
+            Throw away
+          </ConfirmButton>
+        )}
         {error && <span role="alert" className="text-error text-xs">{error}</span>}
       </div>
     </div>

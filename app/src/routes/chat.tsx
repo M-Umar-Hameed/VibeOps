@@ -27,6 +27,7 @@ import { ProgramLine } from "../components/chat/ProgramLine.js";
 import { FilePanel, getPanelState, setPanelState } from "../components/chat/FilePanel.js";
 import { TurnGraph } from "../components/chat/TurnGraph.js";
 import { waitingStepIds, type GraphNode, type GraphRun } from "../components/chat/layoutGraph.js";
+import { BTN } from "../lib/ui.js";
 import { SELECTED_TICKET_KEY } from "./forge/types.js";
 import { dropDraft, getDraft, nextKey, patchDraft, postMessage, useDraft, useTurn, startEdit, endEdit, type Outgoing } from "../components/chat/useTurn.js";
 
@@ -64,6 +65,8 @@ export function ChatScreen() {
   const [panelView, setPanelView] = useState<"files" | "changes" | "graph">("files");
   const [openFile, setOpenFile] = useState<{ path: string; line?: number } | null>(null);
   const [openStep, setOpenStep] = useState<{ messageId: string; stepId: number } | null>(null);
+  const [deleteAsk, setDeleteAsk] = useState<{ session: ChatSession; files: number; busy: boolean; error: string } | null>(null);
+  const deleteOpenerRef = useRef<HTMLElement | null>(null);
   const filesBtnRef = useRef<HTMLButtonElement>(null);
   const searchRef = useRef<HTMLInputElement>(null);
 
@@ -115,6 +118,26 @@ export function ChatScreen() {
     queryFn: () => api.get(`/chat/sessions/${sid}/copy`) as Promise<CopyState>,
     enabled: !!sid,
   });
+
+  const rewindQuery = useQuery<{ files: number; restorable: boolean }>({
+    queryKey: ["chat", "copy-rewind", sid, draft.replaceFrom],
+    queryFn: () => api.get(`/chat/sessions/${sid}/copy/rewind?from=${encodeURIComponent(draft.replaceFrom!)}`) as Promise<{ files: number; restorable: boolean }>,
+    enabled: !!sid && !!draft.replaceFrom && !!copyQuery.data?.exists,
+  });
+
+  useEffect(() => {
+    if (!deleteAsk) {
+      if (deleteOpenerRef.current?.isConnected && document.activeElement === document.body) {
+        deleteOpenerRef.current.focus();
+      }
+      return;
+    }
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape" && !deleteAsk.busy) setDeleteAsk(null);
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [deleteAsk]);
 
   const hasProject = !!sid && !!session?.projectId;
   const treeQuery = useQuery<FileTree>({
@@ -390,11 +413,32 @@ export function ChatScreen() {
       void refreshList();
     },
     remove: async (s) => {
-      await api.del(`/chat/sessions/${s.id}`);
+      deleteOpenerRef.current = document.activeElement as HTMLElement | null;
+      let files = 0;
+      try {
+        const state = (await api.get(`/chat/sessions/${s.id}/copy`)) as CopyState;
+        if (state?.exists) files = state.files.length;
+      } catch (e: any) {
+        patchDraft(key, { error: e?.message || "Failed to check chat copy" });
+        return;
+      }
+      setDeleteAsk({ session: s, files, busy: false, error: "" });
+    },
+  };
+
+  const confirmDelete = async () => {
+    if (!deleteAsk) return;
+    const { session: s, files } = deleteAsk;
+    setDeleteAsk((d) => (d ? { ...d, busy: true, error: "" } : null));
+    try {
+      await api.del(files > 0 ? `/chat/sessions/${s.id}?discardCopy=1` : `/chat/sessions/${s.id}`);
       dropDraft(s.id);
+      setDeleteAsk(null);
       if (sid === s.id) openChat(null);
       void refreshList();
-    },
+    } catch (e: any) {
+      setDeleteAsk((d) => (d ? { ...d, busy: false, error: e?.message || "Failed to delete chat" } : null));
+    }
   };
 
   const drop = (k: number) => patchDraft(key, (d) => ({ notSent: d.notSent.filter((x) => x.key !== k) }));
@@ -481,9 +525,16 @@ export function ChatScreen() {
 
   const edited = draft.replaceFrom ? messages.findIndex((m) => m.id === draft.replaceFrom) : -1;
   const composer = (
-    <Composer chat={key} later={edited >= 0 && draft.replaceFrom !== lastUser?.id ? messages.length - edited - 1 : 0} pending={pending} onSend={submit} onStop={sid ? () => void stop() : undefined}
+    <Composer
+      chat={key}
+      later={edited >= 0 && draft.replaceFrom !== lastUser?.id ? messages.length - edited - 1 : 0}
+      files={draft.replaceFrom && rewindQuery.data?.restorable ? rewindQuery.data.files : 0}
+      pending={pending}
+      onSend={submit}
+      onStop={sid ? () => void stop() : undefined}
       onEditLast={lastUser && !pending ? () => edit(lastUser) : undefined}
-      row={row} />
+      row={row}
+    />
   );
   const project = projects.find((p) => p.id === session?.projectId)?.name;
   const scope = session?.projectId ? project ?? "this project" : undefined;
@@ -673,6 +724,47 @@ export function ChatScreen() {
           searchRef={searchRef}
           onAskLines={askAboutLines}
         />
+      )}
+      {deleteAsk && (
+        <div className="fixed inset-0 z-[70] flex items-center justify-center bg-black/50 p-4">
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-label={deleteAsk.files > 0 ? `Delete this chat and its changes to ${deleteAsk.files} ${deleteAsk.files === 1 ? "file" : "files"}?` : "Delete this chat?"}
+            className="w-full max-w-sm rounded-xl border border-white/10 bg-surface-container p-4 space-y-3"
+          >
+            <h3 className="text-[15px] font-semibold text-on-surface">
+              {deleteAsk.files > 0
+                ? `Delete this chat and its changes to ${deleteAsk.files} ${deleteAsk.files === 1 ? "file" : "files"}?`
+                : "Delete this chat?"}
+            </h3>
+            {deleteAsk.files === 0 && (
+              <p className="text-xs text-on-surface-variant leading-snug">
+                Permanently removes the conversation and its indexed transcript. This cannot be undone.
+              </p>
+            )}
+            {deleteAsk.error && <p role="alert" className="text-xs text-error">{deleteAsk.error}</p>}
+            <div className="flex items-center justify-end gap-2 pt-1">
+              <button
+                type="button"
+                autoFocus
+                disabled={deleteAsk.busy}
+                onClick={() => setDeleteAsk(null)}
+                className={BTN}
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                disabled={deleteAsk.busy}
+                onClick={() => void confirmDelete()}
+                className={`${BTN} !text-error`}
+              >
+                {deleteAsk.files > 0 ? "Delete and throw away" : "Delete chat"}
+              </button>
+            </div>
+          </div>
+        </div>
       )}
     </div>
   );

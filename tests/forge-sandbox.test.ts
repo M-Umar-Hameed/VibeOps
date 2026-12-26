@@ -11,7 +11,8 @@ import {
   validateExportPath, exportOutputs, copyEvidence, EVIDENCE_MAX_BYTES,
   DEPS_DIRS, resolveDepsDirs, resolveFrontendDeps,
   stageOperatorEvidence, mirrorOperatorEvidence, OPERATOR_EVIDENCE_MAX_FILES, OPERATOR_EVIDENCE_MAX_TOTAL, OPERATOR_EVIDENCE_DIR,
-  diskSpaceReader, DiskFullError, syncSandboxWithBase, conflictMarkerFiles, duplicateAddedTestTitles
+  diskSpaceReader, DiskFullError, syncSandboxWithBase, conflictMarkerFiles, duplicateAddedTestTitles,
+  gitRaw, dirtyCommit, dirtyTree
 } from "../src/forge/sandbox.js";
 import { vibeopsHome } from "../src/runtime/home.js";
 import { ConflictError } from "../src/services/errors.js";
@@ -1372,5 +1373,34 @@ describe("withReadOnlyView deps", () => {
     expect(await viewDepsDirs(plain)).toEqual(DEPS_DIRS);
     await setSetting(`forge.depsDirs.${custom}`, JSON.stringify(["node_modules", "web/node_modules"]));
     expect(await viewDepsDirs(custom)).toEqual(["node_modules", join("web", "node_modules")]);
+  });
+});
+
+describe("gitRaw and dirtyCommit", () => {
+  it("gitRaw returns raw binary stdout without corrupting bytes", async () => {
+    const raw = Buffer.from([0x00, 0x01, 0xfe, 0xff, 0x80, 0x0a]);
+    writeFileSync(join(workdir, "raw.bin"), raw);
+    git(workdir, "add", "raw.bin");
+    git(workdir, "commit", "-m", "add raw");
+    const res = await gitRaw(workdir, ["show", "HEAD:raw.bin"]);
+    expect(res.code).toBe(0);
+    expect(res.out.equals(raw)).toBe(true);
+  });
+
+  it("dirtyCommit creates a commit from uncommitted work without altering the index and skips files over 5 MB", async () => {
+    expect(await dirtyCommit(workdir)).toBeNull();
+    expect(await dirtyTree(workdir, true)).toBe("");
+
+    writeFileSync(join(workdir, "a.txt"), "changed\n");
+    writeFileSync(join(workdir, "extra.txt"), "extra\n");
+    writeFileSync(join(workdir, "huge.bin"), Buffer.alloc(5 * 1024 * 1024 + 1, 0x58));
+    const idxBefore = readFileSync(join(workdir, ".git", "index"));
+
+    const res = await dirtyCommit(workdir);
+    expect(res).not.toBeNull();
+    expect(res?.commit).toBeTruthy();
+    expect(res?.skipped).toEqual(["huge.bin"]);
+    expect(readFileSync(join(workdir, ".git", "index")).equals(idxBefore)).toBe(true);
+    expect(await dirtyTree(workdir, true)).toBe(res?.tree);
   });
 });

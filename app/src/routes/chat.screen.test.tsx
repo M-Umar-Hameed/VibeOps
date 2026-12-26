@@ -370,3 +370,65 @@ test("answer info shows effort without hash and chat list shows no hash", async 
   const nav = screen.getByRole("navigation", { name: "Chats" });
   expect(nav.textContent).not.toContain("#high");
 });
+
+test("edit warning names deleted messages and restored files", async () => {
+  const u2 = { id: "u2", role: "user", body: "second", createdAt: at };
+  const a2 = { id: "a2", role: "assistant", body: "second reply", createdAt: at, meta: { status: "ok" } };
+  detail = { ...detail, messages: [user, reply({ status: "ok" }), u2, a2] };
+  apiFetch.mockImplementation(async (path: string, o: any) => {
+    if (path === "/chat/models") return roster;
+    if (path.replace("?projectId=p1", "") === "/chat/sessions" && o.method === "GET") return { sessions: [{ ...sess, updatedAt: at, running: false, last: null }], more: false };
+    if (path === "/chat/sessions/s1" && o.method === "GET") return detail;
+    if (path === "/chat/sessions/s1/copy" && o.method === "GET") return { exists: true, branch: "b", base: "main", files: [], additions: 0, deletions: 0, commits: 1 };
+    if (path === "/chat/sessions/s1/copy/rewind?from=u1" && o.method === "GET") return { files: 3, restorable: true };
+    return {};
+  });
+  openS1();
+  const editBtns = await screen.findAllByRole("button", { name: "Edit" });
+  fireEvent.click(editBtns[0]);
+  expect(await screen.findByText("Send again from here, 3 later messages will be deleted, and their changes to 3 files are taken back.")).toBeInTheDocument();
+});
+
+test("delete asks with file count and sends discardCopy=1 when copy has changes", async () => {
+  apiFetch.mockImplementation(async (path: string, o: any) => {
+    if (path === "/chat/models") return roster;
+    if (path.replace("?projectId=p1", "") === "/chat/sessions" && o.method === "GET") return { sessions: [{ ...sess, updatedAt: at, running: false, last: null }], more: false };
+    if (path === "/chat/sessions/s1" && o.method === "GET") return detail;
+    if (path === "/chat/sessions/s1/copy" && o.method === "GET") {
+      return {
+        exists: true, branch: "b", base: "main",
+        files: [
+          { path: "a.ts", status: "M", additions: 1, deletions: 0 },
+          { path: "b.ts", status: "A", additions: 1, deletions: 0 },
+          { path: "c.ts", status: "D", additions: 0, deletions: 1 },
+        ],
+        additions: 2, deletions: 1, commits: 1,
+      };
+    }
+    if (path === "/chat/sessions/s1?discardCopy=1" && o.method === "DELETE") return { ok: true };
+    return {};
+  });
+  openS1();
+  fireEvent.click(await screen.findByRole("button", { name: "Chat actions" }));
+  fireEvent.click(await screen.findByRole("menuitem", { name: "Delete" }));
+  const dialog = await screen.findByRole("dialog", { name: "Delete this chat and its changes to 3 files?" });
+  fireEvent.click(within(dialog).getByRole("button", { name: "Delete and throw away" }));
+  await waitFor(() => expect(calls("/chat/sessions/s1?discardCopy=1", "DELETE")).toHaveLength(1));
+});
+
+test("delete without changes uses normal confirmation and omits discardCopy", async () => {
+  apiFetch.mockImplementation(async (path: string, o: any) => {
+    if (path === "/chat/models") return roster;
+    if (path.replace("?projectId=p1", "") === "/chat/sessions" && o.method === "GET") return { sessions: [{ ...sess, updatedAt: at, running: false, last: null }], more: false };
+    if (path === "/chat/sessions/s1" && o.method === "GET") return detail;
+    if (path === "/chat/sessions/s1/copy" && o.method === "GET") return { exists: false };
+    if (path === "/chat/sessions/s1" && o.method === "DELETE") return { ok: true };
+    return {};
+  });
+  openS1();
+  fireEvent.click(await screen.findByRole("button", { name: "Chat actions" }));
+  fireEvent.click(await screen.findByRole("menuitem", { name: "Delete" }));
+  const dialog = await screen.findByRole("dialog", { name: "Delete this chat?" });
+  fireEvent.click(within(dialog).getByRole("button", { name: "Delete chat" }));
+  await waitFor(() => expect(calls("/chat/sessions/s1", "DELETE")).toHaveLength(1));
+});

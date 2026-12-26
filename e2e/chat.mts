@@ -410,6 +410,11 @@ const modelServer = createServer(async (req, res) => {
     if (round === 0) return sendJson(res, 200, toolCallReply("write_file", { path: "keyboard.txt", content: "keyboard ok\n" }));
     return sendJson(res, 200, textReply("Wrote keyboard.txt."));
   }
+  if (task.includes("TASK10:")) {
+    if (round === 0) return sendJson(res, 200, toolCallReply("read_file", { path: "owner-wip.txt" }));
+    if (round === 1) return sendJson(res, 200, toolCallReply("write_file", { path: "from-dirty-chat.txt", content: "chat saw owner wip\n" }));
+    return sendJson(res, 200, textReply(`Saw owner-wip: ${textOf(toolMsgs[0].content).trim()}`));
+  }
   sendJson(res, 200, textReply("Scripted fallback reply."));
 });
 
@@ -889,6 +894,28 @@ try {
     await page.keyboard.press("Enter");
     await page.getByText("keyboard ok").first().waitFor({ state: "visible", timeout: 15_000 });
     await shot(page, "09-keyboard-diff.png");
+  });
+
+  // Step 10: Uncommitted change in project is visible in copy, and take over lands into dirty project.
+  await runStep("10. uncommitted start + take-over into dirty project", async () => {
+    writeFileSync(join(projectDir, "owner-wip.txt"), "owner uncommitted work\n", "utf8");
+    await startNewChat(page, projectName, "Work freely", "TASK10: read owner wip and add file");
+    await page.getByText("Saw owner-wip:").waitFor({ state: "visible", timeout: 30_000 });
+    await waitTurnDone(page);
+
+    const sid = sessionIdFromUrl(page.url());
+    const copyWip = readFileSync(join(copyDirFor(home, sid), "owner-wip.txt"), "utf8");
+    if (copyWip !== "owner uncommitted work\n") return `copy missing owner-wip.txt: ${JSON.stringify(copyWip)}`;
+
+    await page.locator("button", { hasText: /^Take over$/ }).click();
+    await until("project from-dirty-chat.txt applied", () => existsSync(join(projectDir, "from-dirty-chat.txt")), 15_000);
+    if (readFileSync(join(projectDir, "owner-wip.txt"), "utf8") !== "owner uncommitted work\n") {
+      return "owner-wip.txt changed after take-over";
+    }
+    if (readFileSync(join(projectDir, "from-dirty-chat.txt"), "utf8") !== "chat saw owner wip\n") {
+      return "from-dirty-chat.txt content mismatch";
+    }
+    await shot(page, "10-dirty-take-over.png");
   });
 } catch (e) {
   record("setup/runtime", false, Date.now() - runStart, String((e as Error)?.stack ?? e));

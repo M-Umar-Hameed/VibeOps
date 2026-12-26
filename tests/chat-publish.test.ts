@@ -124,6 +124,54 @@ afterEach(() => {
 });
 
 describe("chat publish", () => {
+  const NOT_COMMITTED = "This copy began with changes that are not committed. Commit them in the project and update the copy first.";
+
+  it("a copy that began with uncommitted changes refuses branch and pull request, and does nothing", async () => {
+    const hdr = await adminHeaders();
+    writeFileSync(join(workdir, "a.txt"), "hello\nowner edit\n");
+    const sess = await store.createSession("Dirty start chat", "default", projectId);
+    const dir = await ensureChatCopy(sess.id);
+    writeFileSync(join(dir, "kept.txt"), "kept\n");
+
+    const branchRes = await app.request(`/chat/sessions/${sess.id}/copy/keep-branch`, {
+      method: "POST",
+      headers: hdr,
+      body: JSON.stringify({ name: "feature/dirty" }),
+    });
+    expect(branchRes.status).toBe(409);
+    expect(((await branchRes.json()) as { error: string }).error).toBe(NOT_COMMITTED);
+    expect(sandboxExists(chatKey(sess.id))).toBe(true);
+    expect(git(workdir, "branch", "--list", "feature/dirty").trim()).toBe("");
+
+    const prRes = await app.request(`/chat/sessions/${sess.id}/pr`, {
+      method: "POST",
+      headers: hdr,
+      body: JSON.stringify({ title: "t", base: "main" }),
+    });
+    expect(prRes.status).toBe(409);
+    expect(((await prRes.json()) as { error: string }).error).toBe(NOT_COMMITTED);
+    expect(ghCalls.some((c) => c.args[0] === "pr" && c.args[1] === "create")).toBe(false);
+    expect(git(workdir, "ls-remote", "origin", branchName(chatKey(sess.id))).trim()).toBe("");
+  });
+
+  it("take over as one commit uses only the chat's own changes when the copy began dirty", async () => {
+    const hdr = await adminHeaders();
+    writeFileSync(join(workdir, "a.txt"), "hello\nowner edit\n");
+    const sess = await store.createSession("Dirty squash chat", "default", projectId);
+    const dir = await ensureChatCopy(sess.id);
+    writeFileSync(join(dir, "kept.txt"), "kept\n");
+    await checkpoint(sess.id, "add kept");
+
+    const res = await app.request(`/chat/sessions/${sess.id}/copy/squash`, {
+      method: "POST",
+      headers: hdr,
+      body: JSON.stringify({ message: "Add kept" }),
+    });
+    expect(res.status).toBe(200);
+    expect(git(workdir, "show", "--name-only", "--format=%s", "HEAD").trim().split(/\r?\n/)).toEqual(["Add kept", "kept.txt"]);
+    expect(git(workdir, "status", "--porcelain").trim()).toBe("M a.txt");
+  });
+
   it("squash merges multiple checkpoints into one commit with proposed or custom message", async () => {
     const hdr = await adminHeaders();
     const sess = await store.createSession("Add greeting helpers", "default", projectId);

@@ -52,6 +52,18 @@ describe("DELETE /chat/sessions/:id", () => {
     expect(await store.getMessages(id)).toHaveLength(0);
   });
 
+  it("deletes a chat without a copy when discardCopy=1 is given", async () => {
+    const h = await adminHeaders();
+    const create = await app.request("/chat/sessions", {
+      method: "POST", headers: h, body: JSON.stringify({ title: "no copy" }),
+    });
+    const { id } = await create.json();
+
+    const del = await app.request(`/chat/sessions/${id}?discardCopy=1`, { method: "DELETE", headers: h });
+    expect(del.status).toBe(200);
+    expect((await app.request(`/chat/sessions/${id}`, { headers: h })).status).toBe(404);
+  });
+
   it("removes indexed chunks for a GLOBAL (bare-id) session", async () => {
     process.env.EMBED_PROVIDER = "fake";
     const h = await adminHeaders();

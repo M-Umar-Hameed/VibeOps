@@ -2,7 +2,7 @@ import { detectDepsLeak, git, must, resolveDepsDirs, snapshotDeps, type DepsBase
 import { projectWorkdir } from "../services/projects.js";
 import { getSetting } from "../services/settings.js";
 import { errorReason } from "../services/errors.js";
-import { checkpoint, ensureChatCopy } from "./workspace.js";
+import { checkpoint, ensureChatCopy, takeStartNote } from "./workspace.js";
 
 export const DEFAULT_WORK_LIMIT_MINUTES = 60;
 
@@ -41,14 +41,22 @@ export async function beginWork(sessionId: string, projectId: string): Promise<C
 
 export async function finishWork(sessionId: string, work: ChatWork, label: string): Promise<WorkFinishResult> {
   const out: WorkFinishResult = {};
+  const notes: string[] = [];
   try {
     const leaks = detectDepsLeak(work.deps);
     if (leaks.length) {
-      out.note = `Files in the linked dependency folders were changed by a command: ${leaks.join(", ")}. Added entries were taken back.`;
+      notes.push(`Files in the linked dependency folders were changed by a command: ${leaks.join(", ")}. Added entries were taken back.`);
     }
   } catch (e) {
     console.warn(`chat: deps leak check failed for ${sessionId}: ${errorReason(e)}`);
   }
+  try {
+    const startNote = await takeStartNote(sessionId);
+    if (startNote) notes.push(startNote);
+  } catch (e) {
+    console.warn(`chat: start note failed for ${sessionId}: ${errorReason(e)}`);
+  }
+  if (notes.length) out.note = notes.join("\n\n");
   try {
     const committed = await checkpoint(sessionId, label);
     if (committed) {

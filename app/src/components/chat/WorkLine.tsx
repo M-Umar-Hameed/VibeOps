@@ -6,6 +6,7 @@ import { parseUnifiedDiff } from "../../lib/diff-parse.js";
 import type { CopyState } from "../../api/chat.js";
 import { ConfirmButton } from "../ConfirmButton.js";
 import { SandboxDiffViewer } from "../../routes/forge/SandboxDiffViewer.js";
+import { patchDraft } from "./useTurn.js";
 import { MoreMenu } from "./MoreMenu.js";
 
 function changedLabel(files: number, additions: number, deletions: number): string {
@@ -134,7 +135,7 @@ export function WorkLine({ sessionId, pending, changedAnswersCount }: {
     enabled: openDiff && showTotal && count > 0,
   });
 
-  if (!data?.exists || count === 0) return null;
+  if (!data?.exists || (count === 0 && !data.behind)) return null;
 
   const fileWord = count === 1 ? "file" : "files";
   const line = changedLabel(count, data.additions, data.deletions);
@@ -153,12 +154,19 @@ export function WorkLine({ sessionId, pending, changedAnswersCount }: {
     }
   };
 
+  const updateCopy = () => runAction(async () => {
+    const res = (await api.post(`/chat/sessions/${sessionId}/copy/update`)) as CopyState;
+    if (res?.exists && res.conflicts?.length) {
+      patchDraft(sessionId, { text: `Resolve the merge conflicts in ${res.conflicts.join(", ")}.` });
+    }
+  });
+
   const diffText = diffQuery.data?.diff ?? "";
   const parsed = parseUnifiedDiff(diffText);
 
   return (
     <div className="space-y-2 border-t border-white/10 pt-3">
-      {showTotal && (
+      {showTotal && count > 0 && (
         <>
           <div className="flex flex-wrap items-center gap-3">
             <button
@@ -183,25 +191,40 @@ export function WorkLine({ sessionId, pending, changedAnswersCount }: {
         </>
       )}
       <div className="flex flex-wrap items-center gap-2">
-        <button
-          type="button"
-          className={BTN_MAIN}
-          disabled={busy || pending}
-          title={pending ? "Wait until the reply finishes" : undefined}
-          onClick={() => void runAction(() => api.post(`/chat/sessions/${sessionId}/copy/take-over`))}
-        >
-          Take over
-        </button>
-        <MoreMenu sessionId={sessionId} pending={pending} disabled={busy} />
-        <ConfirmButton
-          className={BTN}
-          disabled={busy || pending}
-          question={`Throw away ${count} ${fileWord}?`}
-          confirmLabel="Throw away"
-          onConfirm={() => void runAction(() => api.del(`/chat/sessions/${sessionId}/copy`))}
-        >
-          Throw away
-        </ConfirmButton>
+        {count > 0 && (
+          <button
+            type="button"
+            className={BTN_MAIN}
+            disabled={busy || pending}
+            title={pending ? "Wait until the reply finishes" : undefined}
+            onClick={() => void runAction(() => api.post(`/chat/sessions/${sessionId}/copy/take-over`))}
+          >
+            Take over
+          </button>
+        )}
+        {count > 0 && <MoreMenu sessionId={sessionId} pending={pending} disabled={busy} />}
+        {data.behind && (
+          <button
+            type="button"
+            className={BTN}
+            disabled={busy || pending}
+            title={pending ? "Wait until the reply finishes" : undefined}
+            onClick={() => void updateCopy()}
+          >
+            Update the copy
+          </button>
+        )}
+        {count > 0 && (
+          <ConfirmButton
+            className={BTN}
+            disabled={busy || pending}
+            question={`Throw away ${count} ${fileWord}?`}
+            confirmLabel="Throw away"
+            onConfirm={() => void runAction(() => api.del(`/chat/sessions/${sessionId}/copy`))}
+          >
+            Throw away
+          </ConfirmButton>
+        )}
         {error && <span role="alert" className="text-error text-xs">{error}</span>}
       </div>
     </div>

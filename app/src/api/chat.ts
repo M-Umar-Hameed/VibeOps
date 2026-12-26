@@ -89,6 +89,8 @@ export type CopyState =
       deletions: number;
       commits: number;
       checkpoints?: string[];
+      behind?: boolean;
+      conflicts?: string[];
     };
 
 export type PrProposal = {

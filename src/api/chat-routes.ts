@@ -5,7 +5,7 @@ import * as store from "../chat/store.js";
 import { isRunning, liveTurn } from "../chat/live.js";
 import { isWriting, runTurn, getChatOutput, stopTurn, lookupGateTurn } from "../chat/turns.js";
 import { compactChat, CompactError } from "../chat/compact.js";
-import { chatCopyState, chatCopyDiff, chatCopyHasUnmergedCommits, takeOver, updateFromBase, undoLast, discardChatCopy } from "../chat/workspace.js";
+import { chatCopyState, chatCopyDiff, chatCopyHasUnmergedCommits, chatCopyRewind, takeOver, updateFromBase, undoLast, discardChatCopy } from "../chat/workspace.js";
 import { deletePrRecord } from "../chat/publish.js";
 import { listPrograms, programOutput, stopProgram, stopSessionPrograms } from "../chat/program.js";
 import { answerQuestion, decide } from "../chat/gate.js";
@@ -306,6 +306,20 @@ export function registerChatRoutes(app: Hono<AppEnv>): void {
     }
   });
 
+  app.get("/chat/sessions/:id/copy/rewind", requireAdmin, async (c) => {
+    const id = c.req.param("id");
+    if (!(await store.getSession(id))) return c.json({ error: "session not found" }, 404);
+    const from = c.req.query("from");
+    if (!from || !store.UUID_RE.test(from)) return c.json({ error: "from must be a message id" }, 400);
+    try {
+      return c.json(await chatCopyRewind(id, from));
+    } catch (e) {
+      const known = clientError(e);
+      if (!known) throw e;
+      return c.json({ error: known.message }, known.status);
+    }
+  });
+
   app.post("/chat/sessions/:id/copy/take-over", requireAdmin, async (c) => {
     const id = c.req.param("id");
     if (!(await store.getSession(id))) return c.json({ error: "session not found" }, 404);
@@ -488,7 +502,29 @@ export function registerChatRoutes(app: Hono<AppEnv>): void {
       return c.json({ error: "a chat without a project must stay at read" }, 400);
     }
     const moved = projectId !== undefined && projectId !== session.projectId;
-    if (moved && isRunning(id)) return c.json({ error: "a turn is already running for this session" }, 409);
+    if (moved) {
+      if (isRunning(id)) return c.json({ error: "a turn is already running for this session" }, 409);
+      try {
+        const state = await chatCopyState(id);
+        if (state.exists) {
+          const unmerged = await chatCopyHasUnmergedCommits(id);
+          if (state.files.length > 0 || unmerged) {
+            const [proj] = session.projectId
+              ? await db.select({ name: projects.name }).from(projects).where(eq(projects.id, session.projectId)).limit(1)
+              : [];
+            const projName = proj?.name ?? "the old project";
+            const n = state.files.length;
+            const fileWord = n === 1 ? "file" : "files";
+            return c.json({ error: `This chat has a copy of ${projName} with ${n} changed ${fileWord}. Take them over or throw them away first.` }, 409);
+          }
+          await discardChatCopy(id);
+        }
+      } catch (e) {
+        const known = clientError(e);
+        if (!known) throw e;
+        return c.json({ error: known.message }, known.status);
+      }
+    }
     const updated = await store.updateSessionRuntime(id, { title, model, projectId, freedom });
     // After the chat itself: an index update that ends meanwhile sees the new project and moves its text too.
     if (moved) await moveChatDoc(store.chatRef(session.projectId, id), store.chatRef(projectId, id));

@@ -92,9 +92,10 @@ async function attach(chat: string, files: File[]) {
   }
 }
 
-export function Composer({ chat, later, pending, onSend, onStop, onEditLast, placeholder, row }: {
+export function Composer({ chat, later, files, pending, onSend, onStop, onEditLast, placeholder, row }: {
   chat: string;
   later?: number;
+  files?: number;
   pending: boolean;
   onSend: () => void;
   onStop?: () => void;
@@ -195,7 +196,12 @@ export function Composer({ chat, later, pending, onSend, onStop, onEditLast, pla
       {draft.replaceFrom && (
         <div className="flex items-center gap-2 text-xs text-on-surface-variant">
           <span className="flex-1">
-            Send again from here{later ? `, ${later} later ${later === 1 ? "message" : "messages"} will be deleted` : ""}
+            Send again from here
+            {later
+              ? `, ${later} later ${later === 1 ? "message" : "messages"} will be deleted${files ? `, and their changes to ${files} ${files === 1 ? "file" : "files"} are taken back.` : ""}`
+              : files
+                ? `, and changes to ${files} ${files === 1 ? "file" : "files"} are taken back.`
+                : ""}
           </span>
           <button type="button" className="hover:text-on-surface"
             onClick={() => endEdit(chat)}>Cancel</button>

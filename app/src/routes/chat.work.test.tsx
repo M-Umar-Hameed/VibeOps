@@ -47,6 +47,7 @@ let copyState: any;
 let copyDiff: string;
 let commitDiffs: Record<string, string>;
 let takeOverError: string | null;
+let updateResponse: any;
 let outputResponse: any;
 
 beforeEach(() => {
@@ -64,6 +65,7 @@ beforeEach(() => {
   copyDiff = "diff --git a/src/a.ts b/src/a.ts\n--- a/src/a.ts\n+++ b/src/a.ts\n@@ -1,1 +1,1 @@\n-old\n+new\n";
   commitDiffs = {};
   takeOverError = null;
+  updateResponse = null;
   outputResponse = { turn: null, status: "idle", next: 0, events: [] };
   apiFetch.mockReset();
   apiFetch.mockImplementation(async (path: string, opts: any) => {
@@ -117,6 +119,10 @@ beforeEach(() => {
     if (path === "/chat/sessions/s1/copy/take-over" && opts.method === "POST") {
       if (takeOverError) throw new Error(takeOverError);
       copyState = { exists: false };
+      return copyState;
+    }
+    if (path === "/chat/sessions/s1/copy/update" && opts.method === "POST") {
+      copyState = updateResponse ?? { ...copyState, behind: false };
       return copyState;
     }
     if (path === "/chat/sessions/s1/copy" && opts.method === "DELETE") {
@@ -549,4 +555,25 @@ test("answered question lines are gone when no turn is running while Take over s
   expect(screen.queryByText("Always allowed in this chat")).toBeNull();
   expect(screen.queryByText("Declined")).toBeNull();
   expect(screen.getByRole("button", { name: "Take over" })).toBeInTheDocument();
+});
+
+test("Update the copy button calls /copy/update and fills conflict text in the message box", async () => {
+  copyState = {
+    exists: true,
+    branch: "vibeops/chat-s1",
+    base: "main",
+    files: [{ path: "a.ts", status: "M", additions: 1, deletions: 1 }],
+    additions: 1,
+    deletions: 1,
+    commits: 1,
+    checkpoints: ["1111111111111111111111111111111111111111"],
+    behind: true,
+  };
+  updateResponse = { ...copyState, behind: false, conflicts: ["a.ts", "b.ts"] };
+  renderChat();
+  const updateBtn = await screen.findByRole("button", { name: "Update the copy" });
+  fireEvent.click(updateBtn);
+  await waitFor(() => expect(calls("/chat/sessions/s1/copy/update", "POST")).toHaveLength(1));
+  const box = screen.getByRole("textbox", { name: "Message" }) as HTMLTextAreaElement;
+  await waitFor(() => expect(box.value).toBe("Resolve the merge conflicts in a.ts, b.ts."));
 });

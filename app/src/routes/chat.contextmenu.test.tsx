@@ -56,7 +56,7 @@ test("deleting the selected session calls DELETE and clears the selection", asyn
   fireEvent.click(screen.getByText("Delete"));
 
   // Confirm step.
-  expect(screen.getByText("Delete this chat?")).toBeInTheDocument();
+  expect(await screen.findByText("Delete this chat?")).toBeInTheDocument();
   expect(screen.getByRole("button", { name: "Cancel" })).toHaveFocus();
   fireEvent.click(screen.getByRole("button", { name: "Delete chat" }));
 

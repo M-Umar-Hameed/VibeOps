@@ -24,7 +24,7 @@ vi.mock("../context/project.js", () => ({
 
 import { QueryClientProvider, QueryClient } from "@tanstack/react-query";
 import { ChatScreen } from "./chat.js";
-import { resetChatStore } from "../components/chat/useTurn.js";
+import { flushDrafts, resetChatStore } from "../components/chat/useTurn.js";
 
 const wrap = (ui: any) => (
   <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
@@ -119,7 +119,8 @@ async function uploading() {
   const textarea = screen.getByPlaceholderText(/Ask, or say what should be done/i);
   fireEvent.paste(textarea, { clipboardData: { files: [new File(["x"], "shot.png", { type: "image/png" })] } });
   expect(screen.getByText("Uploading shot.png")).toBeInTheDocument();
-  expect(sessionStorage.getItem("vibeops.chatDrafts")).not.toContain("shot.png");
+  flushDrafts();
+  expect(sessionStorage.getItem("vibeops.chatDrafts") ?? "").not.toContain("shot.png");
   fireEvent.change(textarea, { target: { value: "look" } });
   fireEvent.keyDown(textarea, { key: "Enter" });
   expect(screen.getByRole("button", { name: /^send$/i })).toHaveAttribute("title", "Sends when the upload is done");

@@ -1,5 +1,5 @@
 import { expect, test } from "vitest";
-import { mkdtempSync, mkdirSync, writeFileSync, utimesSync } from "node:fs";
+import { appendFileSync, mkdtempSync, mkdirSync, writeFileSync, utimesSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { getAgents, readClaudeAccount, readCodexAccount } from "../src/system/agents.js";
@@ -38,7 +38,7 @@ test("reads claude + codex accounts and sums their tokens, never leaks secrets",
   expect(claude.plan).toBe("max");
   expect(claude.tokens).toEqual({
     inputTokens: 150, outputTokens: 30, totalTokens: 180, sessions: 1,
-    freshTokens: 180, cacheReadTokens: 0,
+    freshTokens: 180, cacheReadTokens: 0, today: 180,
   });
 
   expect(codex.connected).toBe(true);
@@ -59,11 +59,7 @@ test("missing auth files → connected:false, tokens null, never throws", async 
     // connected status is machine-dependent; only claude/codex are pinned here.
     if (a.agent === "antigravity") continue;
     expect(a.connected).toBe(false);
-    if (a.agent === "codex") {
-      expect(a.tokens).toEqual({ inputTokens: 0, outputTokens: 0, totalTokens: 0, sessions: 0 });
-    } else {
-      expect(a.tokens).toEqual({ inputTokens: 0, outputTokens: 0, totalTokens: 0, sessions: 0, freshTokens: 0, cacheReadTokens: 0 });
-    }
+    expect(a.tokens).toEqual({ inputTokens: 0, outputTokens: 0, totalTokens: 0, sessions: 0, freshTokens: 0, cacheReadTokens: 0, today: 0 });
   }
 });
 
@@ -109,4 +105,49 @@ test("readClaudeAccount and readCodexAccount are exported for reuse (doctor prob
 
   const codex = readCodexAccount(home);
   expect(codex.connected).toBe(false);
+});
+
+const line = (o: object) => JSON.stringify(o) + "\n";
+const claudeLine = (id: string, output: number) => line({ type: "assistant", timestamp: new Date().toISOString(), message: { id, usage: { input_tokens: 10, output_tokens: output, cache_read_input_tokens: 100 } } });
+
+test("claude: a message that is written once per part counts once, with its last numbers, also when the file grows", async () => {
+  const home = mkdtempSync(join(tmpdir(), "agents-parts-"));
+  const proj = join(home, ".claude", "projects", "p");
+  mkdirSync(proj, { recursive: true });
+  const file = join(proj, "s.jsonl");
+  writeFileSync(file, claudeLine("m1", 1) + claudeLine("m1", 50) + claudeLine("m2", 5));
+  const total = async (days: number) => (await getAgents(days, home)).agents[0].tokens!;
+  expect(await total(7)).toMatchObject({ inputTokens: 220, outputTokens: 55, cacheReadTokens: 200, sessions: 1, today: 275 });
+  appendFileSync(file, claudeLine("m2", 9) + '{"type":"assistant","message":{"id":"m3","usage":{"input_tok');
+  expect(await total(8)).toMatchObject({ inputTokens: 220, outputTokens: 59 });
+});
+
+test("antigravity: the program's conversations count, in all its folders, and mean that it is connected", async () => {
+  const home = mkdtempSync(join(tmpdir(), "agents-agy-"));
+  for (const [folder, id] of [["antigravity-cli", "a"], ["antigravity", "b"]]) {
+    const logs = join(home, ".gemini", folder, "brain", id, ".system_generated", "logs");
+    mkdirSync(logs, { recursive: true });
+    writeFileSync(join(logs, "transcript.jsonl"), line({ type: "USER_INPUT", content: "hi" }) +
+      line({ type: "PLANNER_RESPONSE", created_at: new Date().toISOString(), model: "m", input_tokens: 100, cache_read_tokens: 1000, output_tokens: 7 }));
+  }
+  const agy = (await getAgents(7, home)).agents.find((a) => a.agent === "antigravity")!;
+  expect(agy.connected).toBe(true);
+  expect(agy.tokens).toMatchObject({ inputTokens: 2200, outputTokens: 14, totalTokens: 2214, cacheReadTokens: 2000, sessions: 2 });
+});
+
+test("counting big files lets other work through", async () => {
+  const home = mkdtempSync(join(tmpdir(), "agents-big-"));
+  const proj = join(home, ".claude", "projects", "p");
+  mkdirSync(proj, { recursive: true });
+  const filler = "x".repeat(3000);
+  writeFileSync(join(proj, "big.jsonl"), Array.from({ length: 20_000 }, (_, i) =>
+    line({ type: "assistant", message: { id: `m${i}`, content: filler, usage: { input_tokens: 1, output_tokens: 1 } } })).join(""));
+  let last = performance.now(), worst = 0;
+  const timer = setInterval(() => { worst = Math.max(worst, performance.now() - last); last = performance.now(); }, 5);
+  let r = await getAgents(7, home, 0);
+  expect(r.counting).toBe(true);
+  while (r.counting) r = await getAgents(7, home);
+  clearInterval(timer);
+  expect(r.agents[0].tokens!.totalTokens).toBe(40_000);
+  expect(worst).toBeLessThan(400); // it was the whole count before; the room is for a busy computer
 });

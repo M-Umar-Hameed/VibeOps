@@ -7,7 +7,7 @@ import { fetchAccounts, ACCOUNTS_KEY } from "./AccountsCard.js";
 
 type AgentTokens = {
   inputTokens: number; outputTokens: number; totalTokens: number; sessions: number;
-  freshTokens?: number; cacheReadTokens?: number;
+  freshTokens?: number; cacheReadTokens?: number; today?: number;
 };
 type AgentInfo = {
   agent: string;
@@ -17,6 +17,7 @@ type AgentInfo = {
   authMode: string;
   note?: string;
   tokens: AgentTokens | null;
+  accounts?: { label: string; tokens: AgentTokens }[];
 };
 
 const AGENT_LABEL: Record<string, string> = { claude: "Claude Code", antigravity: "Antigravity", codex: "Codex" };
@@ -37,7 +38,9 @@ export function AIUsageTab() {
   const { data: agentsData, isLoading: agentsLoading, error: agentsError, refetch: refetchAgents } = useQuery({
     queryKey: ["agents"],
     queryFn: () => api.get("/system/agents"),
+    refetchInterval: (q) => ((q.state.data as { counting?: boolean } | undefined)?.counting ? 2000 : false),
   });
+  const counting = !!agentsData?.counting;
   const agents: AgentInfo[] = agentsData?.agents ?? [];
   const sinceDays = agentsData?.sinceDays ?? 7;
 
@@ -120,11 +123,14 @@ export function AIUsageTab() {
                       )}
                     </div>
                     <p className="text-xs text-on-surface-variant">{accountLine}</p>
+                    {agent.accounts?.map((a) => (
+                      <p key={a.label} className="text-xs text-outline">{a.label}: {formatTokens(a.tokens.totalTokens)}{a.tokens.today ? `, today ${formatTokens(a.tokens.today)}` : ""}</p>
+                    ))}
                   </div>
                 </div>
                 <div className="text-right">
                   <div className="text-sm font-semibold text-on-surface font-code-sm">
-                    {agent.tokens ? formatTokens(agent.tokens.totalTokens) : "None"}
+                    {agent.tokens ? formatTokens(agent.tokens.totalTokens) : counting ? "Counting" : "None"}
                   </div>
                   {agent.tokens && agent.tokens.freshTokens !== undefined && agent.tokens.cacheReadTokens !== undefined ? (
                     <div className="text-xs text-on-surface-variant/70 font-code-sm mt-0.5">
@@ -137,6 +143,7 @@ export function AIUsageTab() {
                   ) : (
                     <div className="text-xs text-on-surface-variant/70 font-code-sm mt-0.5">last {sinceDays}d</div>
                   )}
+                  {!!agent.tokens?.today && <div className="text-xs text-on-surface-variant/70 font-code-sm mt-0.5">today {formatTokens(agent.tokens.today)}</div>}
                 </div>
               </div>
             );

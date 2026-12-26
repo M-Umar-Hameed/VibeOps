@@ -2,7 +2,7 @@ import { execFile } from "node:child_process";
 import { join, win32 } from "node:path";
 import { homedir } from "node:os";
 import { promisify } from "node:util";
-import { readClaudeAccount, readCodexAccount } from "../system/agents.js";
+import { readClaudeAccount, readCodexAccount } from "../system/agent-login.js";
 import { winCommand } from "./win-bin.js";
 import { unreachableEndpoints } from "../forge/endpoint-status.js";
 import type { RelayConfig } from "./config.js";

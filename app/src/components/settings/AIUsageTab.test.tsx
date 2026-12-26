@@ -177,3 +177,17 @@ test("a failed usage fetch shows an unavailable state instead of zero tokens", a
   expect(screen.queryByText("No coding agents detected")).toBeNull();
   expect(screen.getByRole("button", { name: "Retry" })).toBeInTheDocument();
 });
+
+test("says that it counts, asks again, and then shows every account and today", async () => {
+  const tokens = (totalTokens: number, today = 0) => ({ inputTokens: totalTokens, outputTokens: 0, totalTokens, sessions: 1, today });
+  const agy = { agent: "antigravity", connected: true, account: null, authMode: "oauth", note: "n", tokens: null };
+  let asked = 0;
+  apiFetch.mockImplementation((path: string) => Promise.resolve(path !== "/system/agents" ? {} : ++asked === 1
+    ? { sinceDays: 7, counting: true, agents: [agy] }
+    : { sinceDays: 7, counting: false, agents: [{ ...agy, tokens: tokens(5_000_000, 2_000_000), accounts: [{ label: "Work", tokens: tokens(4_000_000, 2_000_000) }, { label: "Home", tokens: tokens(1_000_000) }] }] }));
+  render(wrap(<AIUsageTab />));
+  expect(await screen.findByText("Counting")).toBeInTheDocument();
+  expect(await screen.findByText("Work: 4.0M, today 2.0M", undefined, { timeout: 4000 })).toBeInTheDocument();
+  expect(screen.getByText("Home: 1.0M")).toBeInTheDocument();
+  expect(screen.getByText("today 2.0M")).toBeInTheDocument();
+});

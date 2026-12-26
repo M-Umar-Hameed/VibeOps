@@ -125,5 +125,12 @@ export function formatStepSummary(
     const code = m ? m[1] : done.state === "ok" ? "0" : "1";
     return cmd ? `${cmd} exit ${code}` : `exit ${code}`;
   }
+  // What was looked at, not the first line of what was found.
+  if (name === "read_file" && typeof o.path === "string") return `${o.path}${o.start || o.end ? ` lines ${o.start ?? 1} to ${o.end ?? "the end"}` : ""}`;
+  if (name === "list_files") return typeof o.path === "string" && o.path ? o.path : ".";
+  if (name === "search" && typeof o.pattern === "string") {
+    const found = (done.result ?? "").split("\n").filter((l) => /^.+?:\d+: /.test(l)).length;
+    return `"${o.pattern.slice(0, 80)}"${o.path ? ` in ${o.path}` : ""}: ${found || "no"} ${found === 1 ? "match" : "matches"}`;
+  }
   return done.summary;
 }

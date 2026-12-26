@@ -25,6 +25,7 @@ import {
   cutResult,
   runAgentLoop,
 } from "../src/chat/loop.js";
+import { formatStepSummary } from "../src/chat/work.js";
 import { CATALOG_CACHE } from "../src/chat/catalog.js";
 import { engine, EngineUnavailable } from "../src/local-llm/engine.js";
 import * as engineCfgMod from "../src/local-llm/engine-config.js";
@@ -207,6 +208,15 @@ describe("chat agent loop", () => {
     handler = (_n, _b, res2) => writeSse(res2, { content: "The tool result shows that the use of a tool call: is fine." });
     await plainLoop();
     expect(bodies).toHaveLength(1);
+  });
+
+  it("a step names what was looked at, not the first line of it", () => {
+    const step = (name: string, input: unknown, result: string) => formatStepSummary(name, input, { state: "ok", summary: result.split("\n")[0], result });
+    expect(step("read_file", { path: "src/a.ts" }, "1\timport x")).toBe("src/a.ts");
+    expect(step("read_file", { path: "src/a.ts", start: 40 }, "40\tx")).toBe("src/a.ts lines 40 to the end");
+    expect(step("search", { pattern: "x|y", path: "src" }, "[read as a regular expression]\nsrc/a.ts:1: x\nsrc/b.ts:9: y")).toBe('"x|y" in src: 2 matches');
+    expect(step("search", { pattern: "z" }, "no matches")).toBe('"z": no matches');
+    expect(step("list_files", {}, "a/")).toBe(".");
   });
 
   it("search takes a|b for a regular expression when the plain text is not there", async () => {

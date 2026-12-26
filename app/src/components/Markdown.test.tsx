@@ -7,7 +7,7 @@ vi.mock("../api/client.js", () => ({
   apiFetchBlob: vi.fn(async () => new Blob(["fake"], { type: "image/png" })),
 }));
 
-import { FilePaths, Markdown, parse } from "./Markdown.js";
+import { FilePaths, Markdown, parse, segments } from "./Markdown.js";
 
 test("renders bold, heading, bullets, numbered list with no literal markers", () => {
   const { container } = render(
@@ -134,4 +134,35 @@ test("code block Copy resets after two seconds and shows Copy failed on rejectio
   expect(btn).toHaveTextContent("Copy failed");
   await act(async () => { vi.advanceTimersByTime(2000); });
   expect(btn).toHaveTextContent("Copy");
+});
+
+test.each([
+  ["paragraphs", "First para.\n\nSecond para.\n\nThird para."],
+  ["headings and rule", "# One\n\nBody text.\n\n---\n\n## Two\n\nMore."],
+  ["fence with blank line inside", "Before.\n\n```ts\nconst a = 1;\n\nconst b = 2;\n```\n\nAfter."],
+  ["nested lists", "1. first\n   - sub a\n   - sub b\n2. second\n\nAfter list."],
+  ["list continued after fence", "1. a\n\n```\nx\n```\n\n2. b"],
+  ["table", "| a | b |\n|---|---|\n| 1 | 2 |\n\nAfter table."],
+  ["quote", "> one\n> two\n\nAfter quote."],
+  ["crlf and leading/trailing blanks", "\r\n\r\nAlpha.\r\n\r\nBeta.\r\n\r\n"],
+])("segments match full parse: %s", (_name, text) => {
+  expect(segments(text).flatMap((s) => parse(s))).toEqual(parse(text));
+});
+
+test("finished segment does not re-render when a later segment grows", () => {
+  let reads = 0;
+  const files = new Set<string>();
+  const ctx = { get files() { reads++; return files; }, open: () => {} };
+  const { rerender } = render(
+    <FilePaths.Provider value={ctx}>
+      <Markdown text={"First para.\n\nSecond para."} />
+    </FilePaths.Provider>,
+  );
+  expect(reads).toBe(2);
+  rerender(
+    <FilePaths.Provider value={ctx}>
+      <Markdown text={"First para.\n\nSecond para grows more."} />
+    </FilePaths.Provider>,
+  );
+  expect(reads).toBe(3);
 });

@@ -24,13 +24,18 @@ export type Draft = {
   stopping?: boolean;
 };
 
+export type DraftView = Omit<Draft, "text">;
 const EMPTY: Draft = { text: "", files: [], queue: [], notSent: [] };
 const drafts = new Map<string, Draft>();
+const draftViews = new Map<string, DraftView>();
 const listeners = new Set<() => void>();
 let lastKey = 0;
 
 // What the owner typed survives a reload.
 const STORE = "vibeops.chatDrafts";
+const WRITE_DELAY_MS = 500;
+let writeTimer: ReturnType<typeof setTimeout> | undefined;
+let dirty = false;
 
 function load() {
   try {
@@ -48,12 +53,29 @@ load();
 const bare = ({ previewUrl: _, ...f }: Attached) => f;
 const stored = (files: Attached[]) => files.filter((f) => !f.loading).map(bare);
 
-function changed() {
+export function flushDrafts() {
+  if (writeTimer !== undefined) { clearTimeout(writeTimer); writeTimer = undefined; }
+  if (!dirty) return;
+  dirty = false;
   const kept = [...drafts]
     .filter(([, d]) => d.text || d.files.length || d.queue.length || d.notSent.length || d.kept)
     .map(([id, { text, files, queue, notSent, replaceFrom, kept }]) =>
       [id, { text, files: stored(files), queue, notSent, replaceFrom, kept: kept && { text: kept.text, files: stored(kept.files) } }]);
   try { sessionStorage.setItem(STORE, JSON.stringify(Object.fromEntries(kept))); } catch { /* full: memory only */ }
+}
+
+if (typeof window !== "undefined") {
+  window.addEventListener("pagehide", flushDrafts);
+  document.addEventListener("visibilitychange", () => {
+    if (document.visibilityState === "hidden") flushDrafts();
+  });
+}
+
+function changed() {
+  dirty = true;
+  if (writeTimer === undefined) {
+    writeTimer = setTimeout(() => { writeTimer = undefined; flushDrafts(); }, WRITE_DELAY_MS);
+  }
   listeners.forEach((l) => l());
 }
 
@@ -76,11 +98,35 @@ export function settleFile(fileId: string, done?: Attached) {
 }
 export function dropDraft(id: string) {
   drafts.delete(id);
+  draftViews.delete(id);
   changed();
 }
-export const resetChatStore = () => { drafts.clear(); sessionStorage.removeItem(STORE); };
+export const resetChatStore = () => {
+  if (writeTimer !== undefined) { clearTimeout(writeTimer); writeTimer = undefined; }
+  dirty = false;
+  drafts.clear();
+  draftViews.clear();
+  liveText = { turn: null, text: "" };
+  liveTextListeners.forEach((l) => l());
+  ended.clear();
+  sessionStorage.removeItem(STORE);
+};
 const subscribe = (l: () => void) => { listeners.add(l); return () => { listeners.delete(l); }; };
 export const useDraft = (id: string) => useSyncExternalStore(subscribe, () => getDraft(id));
+
+function getDraftView(id: string): DraftView {
+  const { text: _, ...rest } = getDraft(id);
+  const prev = draftViews.get(id);
+  if (prev) {
+    const keys = Object.keys(rest) as (keyof DraftView)[];
+    if (keys.length === Object.keys(prev).length && keys.every((k) => prev[k] === rest[k])) {
+      return prev;
+    }
+  }
+  draftViews.set(id, rest);
+  return rest;
+}
+export const useDraftView = (id: string) => useSyncExternalStore(subscribe, () => getDraftView(id));
 
 let queuedIds: string[] = [];
 export const useQueuedChats = () => useSyncExternalStore(subscribe, () => {
@@ -107,7 +153,29 @@ export async function postMessage(client: QueryClient, id: string, out: Outgoing
   }
 }
 
-export type Live = { turn: string; text: string; steps: Step[]; proposals: Proposal[] };
+export type Live = { turn: string; steps: Step[]; proposals: Proposal[] };
+
+type LiveTextState = { turn: string | null; text: string };
+let liveText: LiveTextState = { turn: null, text: "" };
+const liveTextListeners = new Set<() => void>();
+const subscribeLiveText = (l: () => void) => { liveTextListeners.add(l); return () => { liveTextListeners.delete(l); }; };
+function setLiveText(next: LiveTextState) {
+  if (liveText.turn === next.turn && liveText.text === next.text) return;
+  liveText = next;
+  liveTextListeners.forEach((l) => l());
+}
+export const useLiveText = (turn: string | null) =>
+  useSyncExternalStore(subscribeLiveText, () => (liveText.turn === turn ? liveText.text : ""));
+
+// Lets ChatQueue react right when useTurn finishes, even when draft.turn started undefined (e.g. reopened running chat).
+const ended = new Map<string, number>();
+const endListeners = new Set<() => void>();
+const subscribeEnd = (l: () => void) => { endListeners.add(l); return () => { endListeners.delete(l); }; };
+function notifyTurnEnded(id: string) {
+  ended.set(id, (ended.get(id) ?? 0) + 1);
+  endListeners.forEach((l) => l());
+}
+export const useTurnEnded = (id: string) => useSyncExternalStore(subscribeEnd, () => ended.get(id) ?? 0);
 
 // Long poll of one running turn. onEnd must throw when the finished turn could not be loaded, so it is tried again.
 export function useTurn(sessionId: string | null, turn: string | null, onEnd: (sid: string, turn: string) => Promise<void>) {
@@ -122,11 +190,13 @@ export function useTurn(sessionId: string | null, turn: string | null, onEnd: (s
     let alive = true;
     let timer: ReturnType<typeof setTimeout>;
     const sleep = (ms: number) => new Promise<void>((r) => { timer = setTimeout(r, ms); });
-    const acc: Live = { turn, text: "", steps: [], proposals: [] };
+    const acc: Live = { turn, steps: [], proposals: [] };
+    let text = "";
     let after = 0;
     let failures = 0;
     const abort = new AbortController();
     setLive({ ...acc });
+    setLiveText({ turn, text: "" });
     void (async () => {
       while (alive) {
         try {
@@ -137,17 +207,22 @@ export function useTurn(sessionId: string | null, turn: string | null, onEnd: (s
           setLost(false);
           if (getDraft(sessionId).stopError) patchDraft(sessionId, { error: undefined, stopError: false });
           const events = res.turn === turn && res.next > after ? res.events ?? [] : [];
+          const prevSteps = acc.steps;
+          const prevProposals = acc.proposals;
+          let textChanged = false;
           for (const e of events) {
-            if (e.t === "text") acc.text += e.s;
+            if (e.t === "text") { text += e.s; textChanged = true; }
             else if (e.t === "step") {
               const i = acc.steps.findIndex((s) => s.id === e.step.id);
               acc.steps = i < 0 ? [...acc.steps, e.step] : acc.steps.map((s, j) => (j === i ? e.step : s));
             } else acc.proposals = [...acc.proposals, e.proposal];
           }
           after = res.next;
-          if (events.length) setLive({ ...acc });
+          if (textChanged) setLiveText({ turn, text });
+          if (acc.steps !== prevSteps || acc.proposals !== prevProposals) setLive({ ...acc });
           if (res.status !== "running" || res.turn !== turn) {
             await endRef.current(sessionId, turn);
+            notifyTurnEnded(sessionId);
             return;
           }
           // A server that answers at once must not turn this into a busy loop.
@@ -159,7 +234,12 @@ export function useTurn(sessionId: string | null, turn: string | null, onEnd: (s
         }
       }
     })();
-    return () => { alive = false; clearTimeout(timer); abort.abort(); };
+    return () => {
+      alive = false;
+      clearTimeout(timer);
+      abort.abort();
+      if (liveText.turn === turn) setLiveText({ turn: null, text: "" });
+    };
   }, [sessionId, turn]);
 
   return { live: live?.turn === turn ? live : null, lost };

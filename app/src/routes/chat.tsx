@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type RefObject } from "react";
 import { useQueries, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useRouter } from "@tanstack/react-router";
 import { api } from "../lib/api.js";
@@ -30,7 +30,23 @@ import { TurnGraph } from "../components/chat/TurnGraph.js";
 import { waitingStepIds, type GraphNode, type GraphRun } from "../components/chat/layoutGraph.js";
 import { BTN } from "../lib/ui.js";
 import { SELECTED_TICKET_KEY } from "./forge/types.js";
-import { dropDraft, getDraft, nextKey, patchDraft, postMessage, useDraft, useTurn, startEdit, endEdit, type Outgoing } from "../components/chat/useTurn.js";
+import { dropDraft, getDraft, nextKey, patchDraft, postMessage, useDraft, useDraftView, useLiveText, useTurn, startEdit, endEdit, type Outgoing } from "../components/chat/useTurn.js";
+
+function LiveText({ turn }: { turn: string | null }) {
+  const text = useLiveText(turn);
+  return text ? <Markdown text={text} /> : null;
+}
+
+function ChatScheduleForm({ chat, freedom, openerRef, onCancel, onSave }: {
+  chat: string;
+  freedom: Freedom;
+  openerRef: RefObject<HTMLButtonElement | null>;
+  onCancel: () => void;
+  onSave: (values: ScheduleSaveValues) => Promise<void>;
+}) {
+  const { text } = useDraft(chat);
+  return <ScheduleForm text={text} freedom={freedom} openerRef={openerRef} onCancel={onCancel} onSave={onSave} />;
+}
 
 // The open chat is the address (/chat?s=<id>), so reload, Back and links work.
 function useOpenChat() {
@@ -55,7 +71,7 @@ export function ChatScreen() {
   const { activeProjectId, projects } = useProject();
   const sid = useOpenChat();
   const key = sid ?? "new";
-  const draft = useDraft(key);
+  const draft = useDraftView(key);
   const [drawer, setDrawer] = useState(false);
   const closeDrawer = useCallback(() => setDrawer(false), []);
   const [decided, setDecided] = useState<Map<string, Decision>>(new Map());
@@ -641,8 +657,8 @@ export function ChatScreen() {
   const composer = (
     <>
       {scheduleOpen && (
-        <ScheduleForm
-          text={draft.text}
+        <ChatScheduleForm
+          chat={key}
           freedom={sid ? (session?.freedom ?? "read") : newFreedom}
           openerRef={sendLaterRef}
           onCancel={() => setScheduleOpen(false)}
@@ -817,7 +833,7 @@ export function ChatScreen() {
                           onState={(s) => { liveSteps.current = { sid, ...s }; }}
                         />
                       )}
-                      {live?.text && <Markdown text={live.text} />}
+                      <LiveText turn={turn} />
                       {live?.proposals.map((p, n) => <ProposalCard key={n} proposal={p} project={scope} />)}
                       <p data-testid="chat-pending" className="flex items-center gap-2 text-xs text-on-surface-variant">
                         <span className="size-3 rounded-full border border-outline border-t-transparent animate-spin motion-reduce:animate-none" />

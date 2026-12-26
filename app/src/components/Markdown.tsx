@@ -1,4 +1,4 @@
-import React, { useContext, useEffect, useRef, useState } from "react";
+import React, { memo, useContext, useEffect, useMemo, useRef, useState } from "react";
 import { AttachmentImage } from "./AttachmentImage.js";
 import { parseFileRef, splitFilePaths } from "./chat/fileFind.js";
 
@@ -329,9 +329,76 @@ function render(blocks: Block[], filePaths: FilePathsCtx | null): React.ReactNod
   });
 }
 
+export function segments(text: string): string[] {
+  const lines = text.split(/\r?\n/);
+  const out: string[] = [];
+  let start = 0;
+  let fence: { ch: string; len: number } | null = null;
+  let inList = false;
+  let hasContent = false;
+  const push = (end: number) => {
+    if (hasContent) out.push(lines.slice(start, end).join("\n"));
+    start = end;
+    hasContent = false;
+    inList = false;
+  };
+  for (let i = 0; i < lines.length; i++) {
+    const raw = lines[i];
+    const line = raw.trim();
+    if (fence) {
+      if (line.length >= fence.len && line === fence.ch.repeat(line.length)) fence = null;
+      hasContent = true;
+      continue;
+    }
+    if (!line) {
+      if (!hasContent) { start = i + 1; continue; }
+      let next = i + 1;
+      while (next < lines.length && !lines[next].trim()) next++;
+      if (next >= lines.length) { push(i); break; }
+      const nextRaw = lines[next];
+      const nextTrim = nextRaw.trim();
+      const nextContinues = /^\s/.test(nextRaw) || ITEM_RE.test(nextRaw) || nextTrim.startsWith(">") || nextTrim.startsWith("|");
+      const prevTable = (lines[i - 1] ?? "").includes("|");
+      if (!inList && !prevTable && !nextContinues) {
+        push(i);
+        start = next;
+      }
+      i = next - 1;
+      continue;
+    }
+    hasContent = true;
+    const f = FENCE_RE.exec(raw);
+    if (f) {
+      fence = { ch: f[1][0], len: f[1].length };
+      inList = false;
+      continue;
+    }
+    if (/^(#{1,6})\s+/.test(line) || RULE_RE.test(line) || line.startsWith(">") || (line.includes("|") && i + 1 < lines.length && isSeparator(lines[i + 1]))) {
+      inList = false;
+      continue;
+    }
+    if (ITEM_RE.test(raw)) {
+      inList = true;
+      continue;
+    }
+    if (!(inList && raw.startsWith(" "))) inList = false;
+  }
+  push(lines.length);
+  return out;
+}
+
+const Chunk = memo(function Chunk({ text, filePaths }: { text: string; filePaths: FilePathsCtx | null }) {
+  return <>{render(parse(text), filePaths)}</>;
+});
+
 // Renders untrusted model output as React elements only: no HTML parsing,
 // no dangerouslySetInnerHTML. Raw HTML in input stays literal text.
-export function Markdown({ text, className }: { text: string; className?: string }) {
+export const Markdown = memo(function Markdown({ text, className }: { text: string; className?: string }) {
   const filePaths = useContext(FilePaths);
-  return <div className={`${className ?? "space-y-2 leading-relaxed text-left"} break-words [overflow-wrap:anywhere]`}>{render(parse(text), filePaths)}</div>;
-}
+  const parts = useMemo(() => segments(text), [text]);
+  return (
+    <div className={`${className ?? "space-y-2 leading-relaxed text-left"} break-words [overflow-wrap:anywhere]`}>
+      {parts.map((part, i) => <Chunk key={i} text={part} filePaths={filePaths} />)}
+    </div>
+  );
+});

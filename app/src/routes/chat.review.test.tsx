@@ -1,4 +1,4 @@
-import { expect, test, vi, beforeEach } from "vitest";
+import { expect, test, vi, beforeEach, afterEach } from "vitest";
 import { render, screen, fireEvent, waitFor, act } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 
@@ -18,7 +18,7 @@ vi.mock("../context/project.js", () => ({
 import { ChatScreen } from "./chat.js";
 import { ChatQueue } from "../components/chat/ChatQueue.js";
 import { stepWords } from "../components/chat/Steps.js";
-import { resetChatStore } from "../components/chat/useTurn.js";
+import { flushDrafts, resetChatStore } from "../components/chat/useTurn.js";
 import { modelOptions, resolveModel } from "../api/chat.js";
 
 const roster = [{ agent: "claude", toolCapable: true, models: [{ name: "sonnet" }, { name: "opus" }] }];
@@ -28,8 +28,10 @@ const user = { id: "u1", role: "user", body: "question", createdAt: at };
 const reply = (meta: object | null, body = "answer") => ({ id: "a1", role: "assistant", body, createdAt: at, meta });
 
 let detail: any;
-let output: () => Promise<any>;
+let output: (path?: string) => Promise<any>;
 let post: (body: any) => Promise<any>;
+
+afterEach(() => { vi.useRealTimers(); });
 
 beforeEach(() => {
   resetChatStore();
@@ -45,7 +47,7 @@ beforeEach(() => {
     if (path.replace("?projectId=p1", "") === "/chat/sessions" && o.method === "POST") return { ...sess, id: "s2" };
     if (path === "/chat/models") return roster;
     if (path === "/chat/sessions/s1" || path === "/chat/sessions/s2") return detail;
-    if (path.includes("/output")) return output();
+    if (path.includes("/output")) return output(path);
     if (path.endsWith("/messages")) return post(o.body);
     if (path.includes("/proposals/")) return { kind: "rule", text: "Use pnpm", state: o.body.accept ? "accepted" : "declined" };
     return {};
@@ -100,17 +102,22 @@ test("the list asks for the chats of the selected project", async () => {
 });
 
 test("a waiting message is sent while another chat is open, and is kept for a reload", async () => {
+  vi.useFakeTimers({ shouldAdvanceTime: true });
   detail = { ...detail, messages: [user], running: true, turn: "t1" };
-  output = () => new Promise(() => {});
+  output = (p?: string) => (p?.includes("wait=")
+    ? new Promise(() => {})
+    : Promise.resolve({ turn: detail.turn, status: detail.running ? "running" : "idle", next: 0, events: [] }));
   openS1();
   await screen.findByTestId("chat-pending");
   type("later");
   enter();
   type("half typed");
+  flushDrafts();
   expect(JSON.parse(sessionStorage.getItem("vibeops.chatDrafts")!).s1).toMatchObject({ text: "half typed", queue: [{ body: "later" }] });
   act(() => { window.history.replaceState({}, "", "/chat"); window.dispatchEvent(new PopStateEvent("popstate")); });
   detail = { ...detail, messages: [user, reply({ status: "ok" })], running: false, turn: null };
-  await waitFor(() => expect(calls("/chat/sessions/s1/messages")[0]?.[1].body.body).toBe("later"), { timeout: 4000 });
+  await act(async () => { await vi.advanceTimersByTimeAsync(15_000); });
+  await waitFor(() => expect(calls("/chat/sessions/s1/messages")[0]?.[1].body.body).toBe("later"));
 });
 
 test("the end of an answer does not take the focus from another field", async () => {

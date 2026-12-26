@@ -44,6 +44,8 @@ import { registerExportRoutes } from "./export-routes.js";
 import { registerBrowserRoutes } from "./browser-routes.js";
 import { registerRelayAccountsRoutes } from "./relay-accounts-routes.js";
 import { registerChatRoutes } from "./chat-routes.js";
+import { registerMcpConnectionRoutes } from "./mcp-connections-routes.js";
+import { MCP_SERVERS_SETTING } from "../chat/mcp-servers.js";
 import { registerChatFileRoutes } from "./chat-file-routes.js";
 import { registerChatPublishRoutes } from "./chat-publish-routes.js";
 import { armExport } from "../services/export-debounce.js";
@@ -610,8 +612,14 @@ app.get("/recall", async (c) => {
   }
 });
 
-app.get("/settings/:key", requireAdmin, async (c) => c.json({ value: await getSetting(c.req.param("key")) }));
+app.get("/settings/:key", requireAdmin, async (c) => {
+  if (c.req.param("key") === MCP_SERVERS_SETTING) return c.json({ value: null });
+  return c.json({ value: await getSetting(c.req.param("key")) });
+});
 app.patch("/settings/:key", requireAdmin, async (c) => {
+  if (c.req.param("key") === MCP_SERVERS_SETTING) {
+    return c.json({ error: "use /chat/mcp-servers to manage MCP connections" }, 400);
+  }
   const parsed = await jsonBody(c);
   if (parsed === BAD_JSON) return c.json({ error: "invalid JSON body" }, 400);
   const { value } = (parsed ?? {}) as { value?: unknown };
@@ -704,6 +712,7 @@ registerCouncilRoutes(app);
 registerExportRoutes(app);
 registerBrowserRoutes(app);
 registerChatRoutes(app);
+registerMcpConnectionRoutes(app);
 registerChatFileRoutes(app);
 registerChatPublishRoutes(app);
 registerJobRoutes(app);

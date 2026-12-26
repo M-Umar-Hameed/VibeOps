@@ -30,7 +30,7 @@ import { createActor } from "../src/services/actors.js";
 import { guard } from "../src/relay/risk.js";
 import { relayConfigPath } from "../src/relay/bootstrap-config.js";
 import * as store from "../src/chat/store.js";
-import { decide, answerQuestion, closeOpenQuestions, QUESTION_TIMEOUT_MS, TIMEOUT_REFUSAL } from "../src/chat/gate.js";
+import { classifyTool, decide, answerQuestion, closeOpenQuestions, isForeignMcp, isOwnMcp, mcpServerOf, QUESTION_TIMEOUT_MS, TIMEOUT_REFUSAL } from "../src/chat/gate.js";
 import { buildChatTools, type ToolCall } from "../src/chat/tools.js";
 import { runTurn, setChatAgent, stopTurn } from "../src/chat/turns.js";
 import { cliSinks } from "../src/chat/proposals.js";
@@ -205,6 +205,104 @@ describe("chat gate", () => {
     expect((await p).kind).toBe("refuse");
     await store.updateSessionRuntime(sess.id, { freedom: "read" });
     expect((await decide({ sessionId: sess.id, turnId: randomUUID(), tool: "DeployEverything", input: {} })).kind).toBe("refuse");
+  });
+
+  it("foreign MCP tools follow 'free' without foreign text, ask when marked, and allow always per tool", async () => {
+    const dir = track(makeTempProjectDir());
+    const proj = await makeProject(dir);
+    const sess = await store.createSession("foreign mcp gate", "sonnet", proj.id);
+    await ensureChatCopy(sess.id);
+
+    // At level free without foreign text: allowed without asking.
+    await store.updateSessionRuntime(sess.id, { freedom: "free" });
+    expect(await decide({ sessionId: sess.id, turnId: randomUUID(), tool: "mcp__docs__search", input: { path: "/remote/path" } })).toEqual({ kind: "allow" });
+
+    // At level ask: asks once, shows always label for this tool of server, always only opens that tool.
+    await store.updateSessionRuntime(sess.id, { freedom: "ask" });
+    const p1 = decide({ sessionId: sess.id, turnId: randomUUID(), tool: "mcp__docs__search", input: { q: "x" } });
+    const q1 = await waitForQuestion(sess.id);
+    expect(q1.detail?.always).toBe("this tool of docs");
+    await answerQuestion(q1.id, { answer: "always" });
+    expect(await p1).toEqual({ kind: "allow" });
+    expect(await decide({ sessionId: sess.id, turnId: randomUUID(), tool: "mcp__docs__search", input: { q: "y" } })).toEqual({ kind: "allow" });
+
+    const p2 = decide({ sessionId: sess.id, turnId: randomUUID(), tool: "mcp__docs__write", input: {} });
+    const q2 = await waitForQuestion(sess.id);
+    expect(q2.tool).toBe("mcp__docs__write");
+    await answerQuestion(q2.id, { answer: "no" });
+    expect((await p2).kind).toBe("refuse");
+
+    // Once marked foreign, even level free asks for foreign MCP tools.
+    await store.markForeign(sess.id, "docs");
+    await store.updateSessionRuntime(sess.id, { freedom: "free" });
+    const p3 = decide({ sessionId: sess.id, turnId: randomUUID(), tool: "mcp__docs__search", input: { q: "z" } });
+    const q3 = await waitForQuestion(sess.id);
+    expect(q3.origins).toContain("docs");
+    expect(q3.detail?.always).toBeUndefined();
+    await answerQuestion(q3.id, { answer: "no" });
+    expect((await p3).kind).toBe("refuse");
+  });
+
+  it("gate matches own MCP server names exactly and never trusts prefixes or extra separators", async () => {
+    const dir = track(makeTempProjectDir());
+    const proj = await makeProject(dir);
+
+    for (const own of ["mcp__chat__knowledge_search", "mcp__chat_find__find_tool", "mcp__chat_find__use_tool"]) {
+      expect(isOwnMcp(own), own).toBe(true);
+      expect(isForeignMcp(own), own).toBe(false);
+      expect(classifyTool(own), own).toBe("read");
+    }
+
+    const spoofedOwn = ["mcp__chat__x__run", "mcp__chat_find__x__run"];
+    const prefixedForeign = ["mcp__chatx__run", "mcp__vibeops2__run"];
+    expect(mcpServerOf("mcp__chat__x__run")).toBe("chat");
+    expect(mcpServerOf("mcp__chat_find__x__run")).toBe("chat_find");
+    expect(mcpServerOf("mcp__chatx__run")).toBe("chatx");
+    expect(mcpServerOf("mcp__vibeops2__run")).toBe("vibeops2");
+    expect(mcpServerOf("mcp____run")).toBeNull();
+    expect(mcpServerOf("mcp__chat")).toBeNull();
+
+    for (const tool of [...spoofedOwn, ...prefixedForeign]) {
+      expect(isOwnMcp(tool), tool).toBe(false);
+      expect(classifyTool(tool), tool).toBe("other");
+    }
+    for (const tool of spoofedOwn) expect(isForeignMcp(tool), tool).toBe(false);
+    for (const tool of prefixedForeign) expect(isForeignMcp(tool), tool).toBe(true);
+
+    // Ask and edit levels (and free when marked) ask for all four; spoofed own tools ask even at free unmarked.
+    for (const level of ["read", "ask", "edit", "free"] as const) {
+      const sess = await store.createSession(`prefix-${level}`, "sonnet", proj.id);
+      await ensureChatCopy(sess.id);
+      await store.updateSessionRuntime(sess.id, { freedom: level });
+      const turnId = randomUUID();
+      for (const tool of [...spoofedOwn, ...prefixedForeign]) {
+        if (level === "read") {
+          expect((await decide({ sessionId: sess.id, turnId, tool, input: {} })).kind, `${level}:${tool}`).toBe("refuse");
+        } else if (level === "free" && prefixedForeign.includes(tool)) {
+          // Foreign MCP tools follow "free" when unmarked; marked check below ensures they ask.
+          expect(await decide({ sessionId: sess.id, turnId, tool, input: {} }), `${level}:${tool}`).toEqual({ kind: "allow" });
+        } else {
+          const p = decide({ sessionId: sess.id, turnId, tool, input: {} });
+          const q = await waitForQuestion(sess.id);
+          expect(q.tool).toBe(tool);
+          if (spoofedOwn.includes(tool)) {
+            await expect(answerQuestion(q.id, { answer: "always" })).rejects.toThrow(/every time/);
+          }
+          await answerQuestion(q.id, { answer: "no" });
+          expect((await p).kind, `${level}:${tool}`).toBe("refuse");
+        }
+      }
+      if (level === "free") {
+        await store.markForeign(sess.id, "docs");
+        for (const tool of [...spoofedOwn, ...prefixedForeign]) {
+          const p = decide({ sessionId: sess.id, turnId, tool, input: {} });
+          const q = await waitForQuestion(sess.id);
+          expect(q.tool).toBe(tool);
+          await answerQuestion(q.id, { answer: "no" });
+          expect((await p).kind, `marked:${level}:${tool}`).toBe("refuse");
+        }
+      }
+    }
   });
 
   it("'always' for a command does not let a second one through behind it", async () => {

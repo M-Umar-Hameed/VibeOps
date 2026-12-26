@@ -7,6 +7,7 @@ import { AIUsageTab } from "./AIUsageTab.js";
 import { AgentDoctorCard } from "./AgentDoctorCard.js";
 import { AgentsConfigCard } from "./AgentsConfigCard.js";
 import { AccountsCard } from "./AccountsCard.js";
+import { ConnectionsCard } from "./ConnectionsCard.js";
 import { LocalModelsCard } from "./LocalModelsCard.js";
 
 type SubTab = "providers" | "usage";
@@ -228,6 +229,7 @@ export function AIModelsTab() {
           <AgentDoctorCard />
           <AgentsConfigCard />
           <AccountsCard />
+          <ConnectionsCard />
           <LocalModelsCard />
 
           <div className="card rounded-xl p-6 flex flex-col gap-4">

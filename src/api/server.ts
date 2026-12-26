@@ -182,6 +182,7 @@ async function bootNormally() {
     await Promise.race([promotesIdle(), new Promise((r) => setTimeout(r, 15_000).unref())]);
     (await import("../chat/turns.js")).stopAllTurns();
     await (await import("../chat/program.js")).stopAllPrograms().catch((e) => console.warn(`chat: stopping programs failed: ${(e as Error).message}`));
+    await (await import("../chat/mcp-client.js")).closeAllMcp().catch((e) => console.warn(`chat: closing MCP servers failed: ${(e as Error).message}`));
     oldServer?.close();
     (oldServer as import("node:http").Server | undefined)?.closeAllConnections();
     const { stopEngine } = await import("../local-llm/engine.js");

@@ -58,12 +58,38 @@ export function isSecretFile(filePath: string): boolean {
   return !!name && SECRET_RES.some((re) => re.test(name));
 }
 
+export const OWN_MCP_SERVERS = new Set(["chat", "chat_find"]);
+
+/** Server name between the first `mcp__` and the next `__`, or null. */
+export function mcpServerOf(tool: string): string | null {
+  const lower = tool.trim().toLowerCase();
+  if (!lower.startsWith("mcp__")) return null;
+  const rest = lower.slice("mcp__".length);
+  const sep = rest.indexOf("__");
+  if (sep <= 0) return null;
+  return rest.slice(0, sep);
+}
+
+/** True only for VibeOps' own MCP tools: exact server name and no extra `__` in the tool name. */
+export function isOwnMcp(tool: string): boolean {
+  const lower = tool.trim().toLowerCase();
+  const server = mcpServerOf(lower);
+  if (!server || !OWN_MCP_SERVERS.has(server)) return false;
+  const toolPart = lower.slice("mcp__".length + server.length + 2);
+  return toolPart.length > 0 && !toolPart.includes("__");
+}
+
+export const isForeignMcp = (tool: string): boolean => {
+  const server = mcpServerOf(tool);
+  return server !== null && !OWN_MCP_SERVERS.has(server);
+};
+
 export function classifyTool(tool: string): ToolKind {
   const lower = tool.trim().toLowerCase();
   if (COMMAND_TOOLS.has(lower)) return "command";
   if (EDIT_TOOLS.has(lower)) return "edit";
   // The chat's own tools (browser, knowledge, tickets) have their own checks.
-  if (READ_TOOLS.has(lower) || lower.startsWith("mcp__chat__")) return "read";
+  if (READ_TOOLS.has(lower) || isOwnMcp(lower)) return "read";
   return "other";
 }
 
@@ -221,6 +247,7 @@ type Waiter = {
   turnId: string;
   sessionId: string;
   kind: Exclude<ToolKind, "read">;
+  tool: string;
   prefix?: string;
   timer: NodeJS.Timeout;
   cleanupAbort: () => void;
@@ -268,7 +295,7 @@ export async function answerQuestion(id: string, input: { answer: QuestionAnswer
     throw new ConflictError("this turn has ended");
   }
   const session = await store.getSession(q.sessionId);
-  if (answer === "always" && waiter.kind === "other") throw new ConflictError("this tool is asked for every time");
+  if (answer === "always" && waiter.kind === "other" && !isForeignMcp(waiter.tool)) throw new ConflictError("this tool is asked for every time");
   if (answer === "always" && session?.foreignRead) {
     throw new ConflictError("cannot allow always while this chat has read foreign text");
   }
@@ -277,6 +304,7 @@ export async function answerQuestion(id: string, input: { answer: QuestionAnswer
   if (!updated) throw new ConflictError("this question is no longer open");
   if (answer === "always") {
     if (waiter.kind === "edit") await store.addAlways(q.sessionId, { edit: true });
+    else if (waiter.kind === "other" && isForeignMcp(waiter.tool)) await store.addAlways(q.sessionId, { command: `tool:${waiter.tool}` });
     else if (waiter.prefix) await store.addAlways(q.sessionId, { command: waiter.prefix });
   }
   const decision: Decision = answer === "no"
@@ -298,6 +326,7 @@ export async function decide(req: {
   if (!session) return { kind: "refuse", text: "refused: session not found" };
 
   const kind = classifyTool(req.tool);
+  const foreignMcp = kind === "other" && isForeignMcp(req.tool);
   const freedom: ChatFreedom = session.freedom;
 
   if (freedom === "read" && kind !== "read") {
@@ -316,7 +345,7 @@ export async function decide(req: {
     const dialect = req.tool.trim().toLowerCase() === "powershell" ? "powershell" : "posix";
     const hit = commandRisk(cmd, copyDir!, req.lifted ?? [], dialect);
     if (hit) return { kind: "refuse", text: `refused by command firewall (${hit.id}): ${hit.reason}` };
-  } else {
+  } else if (!foreignMcp) {
     const paths = extractPaths(req.input);
     if (kind === "edit" && !paths.length) return { kind: "refuse", text: `refused: ${req.tool} names no file` };
     for (const p of paths) {
@@ -329,8 +358,8 @@ export async function decide(req: {
   const marked = !!session.foreignRead;
   const effective: ChatFreedom = marked && (freedom === "edit" || freedom === "free") ? "ask" : freedom;
 
-  // A tool that nobody here knows is always asked for.
-  if (effective === "free" && kind !== "other") return { kind: "allow" };
+  // A tool that nobody here knows is always asked for; connected MCP tools follow "free" when unmarked.
+  if (effective === "free" && (kind !== "other" || foreignMcp)) return { kind: "allow" };
   if (effective === "edit" && kind === "edit") return { kind: "allow" };
 
   const cmd = kind === "command" ? extractCommand(req.input).trim() : "";
@@ -341,6 +370,7 @@ export async function decide(req: {
     if (kind === "command" && prefix && !SHELL_CHAIN.test(cmd) && always.commands.includes(prefix)) {
       return { kind: "allow" };
     }
+    if (foreignMcp && always.commands.includes(`tool:${req.tool}`)) return { kind: "allow" };
   }
 
   const paths = extractPaths(req.input);
@@ -354,6 +384,7 @@ export async function decide(req: {
   const always = marked ? undefined
     : kind === "edit" ? "all file changes"
     : kind === "command" && prefix && !SHELL_CHAIN.test(cmd) ? `commands that begin with ${prefix}`
+    : foreignMcp ? `this tool of ${mcpServerOf(req.tool) ?? req.tool}`
     : undefined;
   if (always) detail.always = always;
 
@@ -387,11 +418,11 @@ export async function decide(req: {
     };
     const cleanupAbort = () => signal?.removeEventListener("abort", onAbort);
     if (signal?.aborted) {
-      waiters.set(q.id, { turnId: req.turnId, sessionId: req.sessionId, kind, prefix, timer, cleanupAbort, finish: resolve });
+      waiters.set(q.id, { turnId: req.turnId, sessionId: req.sessionId, kind, tool: req.tool, prefix, timer, cleanupAbort, finish: resolve });
       onAbort();
       return;
     }
     signal?.addEventListener("abort", onAbort, { once: true });
-    waiters.set(q.id, { turnId: req.turnId, sessionId: req.sessionId, kind, prefix, timer, cleanupAbort, finish: resolve });
+    waiters.set(q.id, { turnId: req.turnId, sessionId: req.sessionId, kind, tool: req.tool, prefix, timer, cleanupAbort, finish: resolve });
   });
 }

@@ -40,6 +40,7 @@ import { drainBrowserCalls } from "../browser/pending-grants.js";
 import { errorReason } from "../services/errors.js";
 import { emitEvent } from "../api/events.js";
 import { closeOpenQuestions, decide, QUESTION_TIMEOUT_MS } from "./gate.js";
+import { toolsForTurn, toLoopTools, toSdkServers } from "./mcp-client.js";
 import { isRunning, limitControls, live, liveTurn, running, stops, type ChatEvent, type Live } from "./live.js";
 import { projectInstructions } from "./instructions.js";
 import { autoCompact } from "./compact.js";
@@ -498,6 +499,9 @@ export async function runTurn(
     const omit = () => { if (all.omitted) meta.omitted = all.omitted; };
     const tools = (skills?: ReturnType<typeof chatSkills>, program?: { copyDir: string }) =>
       buildChatTools(actor, calls, projectId, sessionId, hooks, skills, program);
+    const askMcp = (tool: string, input: unknown) => decide({ sessionId, turnId: state.turn, tool, input });
+    const onMcpLeftOut = (name: string) =>
+      hooks.step(`mcp:${name}`, {})({ state: "failed", summary: `${name} did not answer within 10 s; left out of this turn` });
 
     let res: LaneResult;
     // A project without a folder or without git gives no copy. The chat then only reads; the reason is said when there is a folder.
@@ -538,8 +542,11 @@ export async function runTurn(
         const stepIds = new Map<string, number>();
         const sdkApplied = applyEffort(agentDef ?? { cmd: [], roles: ["work"], type: "sdk" }, agentName ?? "sdk", modelName, agentDef?.cmd ?? []);
         const effort = sdkApplied.effort ?? (agentDef && agentDef.type !== "sdk" ? cmdEffort(agentDef.cmd) : undefined);
+        const mcpEntries = await toolsForTurn({ sessionId, onLeftOut: onMcpLeftOut });
+        const mcpServers = toSdkServers(mcpEntries, askMcp, sessionId, contextWindow(agentDef, cleanModel) ?? DEFAULT_CONTEXT_TOKENS);
         const base = {
           tools: tools(skills, work ? { copyDir: work.copy } : undefined), model: cleanModel, ...(effort ? { effort } : {}),
+          ...(Object.keys(mcpServers).length ? { mcpServers } : {}),
           ...(agentDef ? { agent: agentDef } : {}),
           ...(acct ? { accountEnv: acct.env } : {}),
           systemPrompt: sysBase + caps + (skillBlock ? `\n\n${skillBlock}` : ""), images, folder,
@@ -650,6 +657,8 @@ export async function runTurn(
               ask: (tool, input) => decide({ sessionId, turnId: state.turn, tool, input }),
             }) : [];
             const baseExtra = modelHasTools ? toHttpTools(tools(skills)) : [];
+            const mcpEntries = modelHasTools ? await toolsForTurn({ sessionId, onLeftOut: onMcpLeftOut }) : [];
+            const mcpTools = modelHasTools ? toLoopTools(mcpEntries, askMcp, sessionId, contextTokens) : [];
             const recordWithSummary = (name: string, input: unknown, parent?: number) => {
               const r = recordStep(name, input, parent);
               return {
@@ -701,7 +710,7 @@ export async function runTurn(
               local: !!agentDef.local, maxTokens, images,
               system, messages: loopMessages,
               tools: [...fileTools, ...webTools],
-              extraTools: [...baseExtra, ...helperExtra],
+              extraTools: [...baseExtra, ...mcpTools, ...helperExtra],
               contextTokens, maxRounds, signal: ac.signal, onData, turnStart: started,
               onThinking: (s) => hooks.step("thinking", {})({ state: "ok", summary: "Thinking", result: s }),
               onStep: (name, input) => recordWithSummary(name, input).done,

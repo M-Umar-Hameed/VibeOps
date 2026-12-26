@@ -1,6 +1,6 @@
 import { existsSync, realpathSync } from "node:fs";
 import path from "node:path";
-import { query, createSdkMcpServer, type SdkMcpToolDefinition, type SDKUserMessage } from "@anthropic-ai/claude-agent-sdk";
+import { query, createSdkMcpServer, type McpServerConfig, type SdkMcpToolDefinition, type SDKUserMessage } from "@anthropic-ai/claude-agent-sdk";
 import { guard } from "../relay/risk.js";
 import { DENY_RULES, SECRET_FILE_RULES } from "../relay/wall.js";
 import { denyBackground, hasCredentials, sdkEnv } from "../relay/invoke-sdk.js";
@@ -8,6 +8,7 @@ import { findExecutable } from "../relay/win-bin.js";
 import type { RelayAgent } from "../relay/config.js";
 import type { EffortLevel } from "../relay/effort.js";
 import type { ChatFreedom, Meta } from "../db/schema.js";
+import { isOwnMcp } from "./gate.js";
 
 const OUTPUT_CAP = 300_000;
 const MAX_TURNS = 40;
@@ -107,6 +108,7 @@ export type GateDecide = (tool: string, input: unknown) => Promise<{ kind: "allo
 export async function runChatTurn(params: {
   userBody: string;
   tools: SdkMcpToolDefinition<any>[];
+  mcpServers?: Record<string, McpServerConfig>;
   model: string; // "sonnet" | "opus"
   effort?: EffortLevel;
   agent?: RelayAgent;
@@ -168,7 +170,7 @@ export async function runChatTurn(params: {
   // Memoize per tool_use_id so PreToolUse and canUseTool do not ask the owner twice for one call.
   const decided = new Map<string, Promise<string | null>>();
   const evaluate = async (name: string, input: unknown): Promise<string | null> => {
-    if (name.startsWith("mcp__chat__")) return null;
+    if (isOwnMcp(name)) return null;
     if (READ_TOOLS.includes(name)) return folder ? fileToolRefusal(folder, name, input) : `${name} is not available in chat`;
     if (!params.decide) return `${name} is not available in chat`;
     const d = await params.decide(name, input);
@@ -215,7 +217,7 @@ export async function runChatTurn(params: {
         tools: folder ? chatTools(level) : [],
         ...(folder ? { cwd: folder } : {}),
         settingSources: [], // a project folder's own settings and hooks never run here
-        mcpServers: { chat: server },
+        mcpServers: { chat: server, ...params.mcpServers },
         canUseTool: async (name, input, opts) => {
           const why = await refusal(name, input, opts?.toolUseID);
           return why ? { behavior: "deny", message: why } : { behavior: "allow", updatedInput: input };
@@ -296,7 +298,7 @@ export async function runChatTurn(params: {
           if (block.type === "text" && !streamed) {
             gap = !!text;
             append(block.text);
-          } else if (block.type === "tool_use" && !block.name.startsWith("mcp__")) {
+          } else if (block.type === "tool_use" && !isOwnMcp(block.name)) {
             const done = params.onTool?.(block.name, block.input, parentId, block.id);
             if (done) open.set(block.id, done);
           }

@@ -560,4 +560,40 @@ describe("chat SDK write lane", () => {
     expect(noGit.body).toMatch(/^\[read-only: .*not a git repository.*\]\s+hello$/s);
     expect(seen[1].tools).toEqual(READ_TOOLS);
   });
+
+  it("SDK lane gates spoofed own-server names and prefix collisions through decide", async () => {
+    const dir = track(makeTempRepo());
+    const proj = await makeProject(dir);
+    const actor = await makeAdmin();
+    const sess = await store.createSession("sdk mcp exact", "sonnet", proj.id);
+    await store.updateSessionRuntime(sess.id, { freedom: "ask" });
+
+    const targets = ["mcp__chat__x__run", "mcp__chat_find__x__run", "mcp__chatx__run", "mcp__vibeops2__run"];
+    const asked: string[] = [];
+    const results: Record<string, string | null> = {};
+    makeStream([], async function* (options) {
+      expect(await runPreToolUse(options, "mcp__chat__knowledge_search", {}, "own-1")).toBeNull();
+      expect(await runPreToolUse(options, "mcp__chat_find__find_tool", {}, "own-2")).toBeNull();
+      for (let i = 0; i < targets.length; i++) {
+        const name = targets[i];
+        results[name] = await runPreToolUse(options, name, { i }, `sp-${i}`);
+      }
+      yield { type: "assistant", parent_tool_use_id: null, message: { content: [{ type: "text", text: "checked" }] } };
+      yield resultMsg();
+    });
+
+    const turn = runTurn(actor, sess.id, "try spoofed mcp tools");
+    for (const expected of targets) {
+      const q = await waitForQuestion(sess.id);
+      asked.push(q.tool);
+      expect(q.tool).toBe(expected);
+      await answerQuestion(q.id, { answer: "no", text: `denied ${expected}` });
+    }
+    await turn;
+
+    expect(asked).toEqual(targets);
+    for (const name of targets) {
+      expect(results[name]).toBe(`denied ${name}`);
+    }
+  });
 });

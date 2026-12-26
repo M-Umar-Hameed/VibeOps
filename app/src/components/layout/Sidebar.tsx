@@ -2,6 +2,7 @@ import { useState, useEffect } from "react";
 import { Link, useLocation } from "@tanstack/react-router";
 import { useProject } from "../../context/project.js";
 import { projects as projectsApi } from "../../api/projects.js";
+import { ApiError } from "../../api/errors.js";
 import { api } from "../../lib/api.js";
 import { BTN, FIELD } from "../../lib/ui.js";
 import { pickFolder, dialogAvailable } from "../../lib/native-dialog.js";
@@ -266,7 +267,8 @@ export function Sidebar({ setIsOpen = (_v: boolean) => {} }) {
             try {
               await api.post("/system/shutdown", { restart: true });
             } catch (e) {
-              setRestartError(e instanceof Error ? e.message : "Restart failed");
+              // Gone before its answer arrived: that is the restart itself.
+              if (!(e instanceof ApiError && e.unreachable)) setRestartError(e instanceof Error ? e.message : "Restart failed");
             }
           }}
           className={`w-full ${row(false)}`}

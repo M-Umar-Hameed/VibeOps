@@ -39,7 +39,7 @@ flowchart LR
 
 **Memory every agent shares.** One `search_knowledge` tool, over MCP or REST, covers your markdown and PDF vault (open it in Obsidian if you like), the decision notes agents write as they work, and transcripts of past Claude Code, Codex, Antigravity and claude-mem sessions. What one agent worked out on Monday, the next agent finds on Tuesday. That memory outlives the agent's own: Claude Code and Codex transcripts are indexed append-only, so a long or compacted session never pushes its earlier work out of the index, and nothing indexed is removed when Claude Code clears or deletes its transcripts. If VibeOps was off for a few days, the next sync catches up on everything since the last one, up to 30 days. A `SessionStart` hook gives every new session the handoff, the rules and the newest decisions before the agent types a word. Vectors are made on this computer unless a Voyage key is saved: no API key is needed. An agent sends what it reads to its own provider. After a passed run on a Claude lane, the worker's report goes to Claude Haiku to find decisions worth keeping, and lessons of rejected runs go to the lane that reviewed them (`forge.lessons.agent` changes that).
 
-**Work that is checked before it lands.** The best model writes the plan. A cheap or local model does the work inside an isolated git worktree. Shell commands are parsed and checked before they run, so pushes, deletes outside the workspace and piped downloads are refused. Typecheck and tests run, scope and secret gates run, a second model reviews the diff cold, and a sentinel restores a short list of sensitive files if a run changes them. A failing check forces `VERDICT: FAIL`. Nothing merges until you promote it.
+**Work that is checked before it lands.** The best model writes the plan. A cheap or local model does the work inside an isolated git worktree. Shell commands are parsed and checked before they run, so pushes, deletes outside the workspace and piped downloads are refused. Typecheck and tests run, scope and secret gates run, a second model reviews the diff cold, and a sentinel restores a short list of sensitive files if a run changes them. A failing check forces `VERDICT: FAIL`. Nothing merges until promoted in the app, or by a script in a project where that switch is on.
 
 **Ideas turned into specs, not vague tickets.** Describe an idea and a council of three personas (believer, investor, skeptic) debates it. A chairman rates it, asks you the open questions, and creates the ticket only once the spec is real.
 
@@ -129,7 +129,7 @@ flowchart LR
 
 **The forge loop.** A coordinated pipeline of plan -> sandboxed work -> adversarial review -> promote. The expensive reasoning model touches a task only twice (writing the plan, reviewing the diff), while a cheap or local model grinds through the implementation.
 
-Every run passes the gates below in order. A failed safety gate reverts and fails the run. Promotion needs an admin-authored PASS review. Any admin key can call the promote route, including a script. Whether a human must approve each promote is an open decision of the owner.
+Every run passes the gates below in order. A failed safety gate reverts and fails the run. Promotion needs an admin-authored PASS review. Scripts may promote only in a project where `forge.scriptPromote.<projectId>` is `"true"` (off by default); approve, override-gate and waive-policy stay for the app. Every promote comment records who did it (`in the app` or `with a script`). The `X-VibeOps-Client: app` header is a rule for honest scripts and a record, not a wall: a program running as the same user can send it too.
 
 ```mermaid
 flowchart TB
@@ -242,11 +242,15 @@ work stage and nothing else. Plan and review run on CLI lanes that report estima
 Worth being precise about, because "supervised" can be read as a stronger promise than
 the one being made.
 
-- **The promote route is the hard gate for merges, and it is not human-only.** Promote
+- **The promote route is the hard gate for merges.** Promote
   merges a sandbox only when the ticket has an admin-authored PASS review and a non-empty
-  sandbox diff. The protected-path policy also blocks it until waived. Any admin key can
-  call the route, including a script, so no human step is enforced by the code. Whether
-  a human must approve each promote is an open decision of the owner.
+  sandbox diff. The protected-path policy also blocks it until waived. By default only
+  requests from the app (`X-VibeOps-Client: app` with a human admin key) may promote; a
+  script (missing header, or any `agent` key) gets 403 unless `forge.scriptPromote.<projectId>`
+  is switched on (`"true"`) in the project settings. Approve, override-gate and
+  waive-policy refuse scripts in every case. Every promote comment records whether it was
+  done `in the app` or `with a script`. The header is a rule for honest scripts and a
+  record, not a wall: a program running as the same user can send it too.
 - **Checks are mechanical.** Typecheck and test commands run concurrently with the
   review, and a failing check forces `VERDICT: FAIL` no matter what the reviewer
   concluded. The reviewer cannot talk a run past a red check.

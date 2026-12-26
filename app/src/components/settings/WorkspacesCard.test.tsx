@@ -212,3 +212,67 @@ test("Index docs says how many documents failed, on click and for a finished job
   fireEvent.click(screen.getAllByRole("button", { name: /Index docs/ })[0]);
   await waitFor(() => expect(screen.getAllByText(line)).toHaveLength(2));
 });
+
+test("Scripts may promote switch loads state, shows help text, and PATCHes true or empty", async () => {
+  const client = new QueryClient();
+  const spy = vi.spyOn(client, "invalidateQueries");
+  let settings: Record<string, string> = { "forge.scriptPromote": "true" };
+  apiFetch.mockImplementation(async (path: string, options?: any) => {
+    if (path === "/projects" && (!options || options.method === "GET" || !options.method)) {
+      return [mockProjects[0]];
+    }
+    if (path === "/projects/1/settings" && (!options || options.method === "GET" || !options.method)) {
+      return settings;
+    }
+    if (path === "/settings/forge.scriptPromote.1" && options?.method === "PATCH") {
+      settings = options.body?.value === "true" ? { "forge.scriptPromote": "true" } : {};
+      return { ok: true };
+    }
+    return {};
+  });
+
+  render(wrapWithClient(<WorkspacesCard />, client));
+  const toggle = await screen.findByRole("switch", { name: "Scripts may promote" });
+  expect(screen.getByText("Off: only a click in the app merges a reviewed ticket into this project.")).toBeInTheDocument();
+  await waitFor(() => expect(toggle).toBeChecked());
+
+  apiFetch.mockClear();
+  spy.mockClear();
+  fireEvent.click(toggle);
+  await waitFor(() => {
+    expect(apiFetch).toHaveBeenCalledWith("/settings/forge.scriptPromote.1", expect.objectContaining({
+      method: "PATCH",
+      body: { value: "" },
+    }));
+    expect(spy).toHaveBeenCalledWith({ queryKey: ["projects", "1", "settings"] });
+  });
+  await waitFor(() => expect(toggle).not.toBeChecked());
+
+  apiFetch.mockClear();
+  fireEvent.click(toggle);
+  await waitFor(() => {
+    expect(apiFetch).toHaveBeenCalledWith("/settings/forge.scriptPromote.1", expect.objectContaining({
+      method: "PATCH",
+      body: { value: "true" },
+    }));
+  });
+  await waitFor(() => expect(toggle).toBeChecked());
+});
+
+test("Scripts may promote switch shows inline error on failed PATCH", async () => {
+  apiFetch.mockImplementation(async (path: string, options?: any) => {
+    if (path === "/projects") return [mockProjects[0]];
+    if (path === "/projects/1/settings") return {};
+    if (path === "/settings/forge.scriptPromote.1" && options?.method === "PATCH") {
+      throw new Error("Save refused");
+    }
+    return {};
+  });
+
+  render(wrap(<WorkspacesCard />));
+  const toggle = await screen.findByRole("switch", { name: "Scripts may promote" });
+  fireEvent.click(toggle);
+  await waitFor(() => {
+    expect(screen.getByText("Save refused")).toBeInTheDocument();
+  });
+});

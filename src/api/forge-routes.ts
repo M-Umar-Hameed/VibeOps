@@ -623,10 +623,19 @@ export function registerForgeRoutes(app: Hono<AppEnv>): void {
     return c.json({ summary });
   });
 
+  const SCRIPT_REFUSED = "Scripts may not promote in this project. Switch it on in the settings of the project, or click Promote in the app.";
+  // The header is a rule for honest scripts and a record, not a wall: a program
+  // running as the same user can send it too. Agent keys are always scripts.
+  const isScript = (c: { req: { header: (name: string) => string | undefined }; get: (name: "actor") => { kind: string } }) =>
+    c.req.header("X-VibeOps-Client") !== "app" || c.get("actor").kind === "agent";
+  const scriptPromoteOn = async (projectId: string) =>
+    (await getSetting(`forge.scriptPromote.${projectId}`)) === "true";
+
   // Human override for a wrong or missing model verdict: the calling ADMIN
   // records their own passing review, which is exactly what the promote gate
   // trusts. Deliberate that this is a human action in the UI, not automation.
   app.post("/forge/tickets/:id/approve", requireAdmin, async (c) => {
+    if (isScript(c)) return c.json({ error: SCRIPT_REFUSED }, 403);
     const ticketId = c.req.param("id");
     if (await hasActiveRun(ticketId)) return c.json({ error: "run in progress for this ticket" }, 409);
     if (!sandboxExists(ticketId)) return c.json({ error: "no sandbox for ticket" }, 404);
@@ -644,6 +653,11 @@ export function registerForgeRoutes(app: Hono<AppEnv>): void {
 
   app.post("/forge/tickets/:id/promote", requireAdmin, async (c) => {
     const ticketId = c.req.param("id");
+    const script = isScript(c);
+    const actor = c.get("actor");
+    if (script && !(await scriptPromoteOn((await getTicket(ticketId)).projectId))) {
+      return c.json({ error: SCRIPT_REFUSED }, 403);
+    }
     const into: unknown = (await c.req.json().catch(() => null))?.into;
     const gate = async () => {
       if (await hasActiveRun(ticketId)) return c.json({ error: "run in progress for this ticket" }, 409);
@@ -709,7 +723,8 @@ export function registerForgeRoutes(app: Hono<AppEnv>): void {
       // restarts the dev file-watcher and can kill everything after it. DB writes are
       // cheap and cannot trigger a restart, so they land first.
       const target = await currentBranch(workdir);
-      await addComment(c.get("actor").id, ticketId, target ? `forge: promoted into ${target}` : "forge: promoted", "comment");
+      const by = `Promoted by ${actor.name} ${script ? "with a script" : "in the app"}`;
+      await addComment(actor.id, ticketId, target ? `forge: promoted into ${target}\n${by}` : `forge: promoted\n${by}`, "comment");
       const beforeMerge = await getTicket(ticketId);
       const updated = await updateTicket(c.get("actor").id, ticketId, beforeMerge.version, { status: "closed" });
       try {
@@ -807,6 +822,7 @@ export function registerForgeRoutes(app: Hono<AppEnv>): void {
   // cannot clear it. Waiving requires the caller to name the EXACT offending paths
   // (proof they saw them) and is recorded as an audited, actor-attributed comment.
   app.post("/forge/tickets/:id/waive-policy", requireAdmin, async (c) => {
+    if (isScript(c)) return c.json({ error: SCRIPT_REFUSED }, 403);
     const ticketId = c.req.param("id");
     if (await hasActiveRun(ticketId)) return c.json({ error: "run in progress for this ticket" }, 409);
     const { paths } = await c.req.json().catch(() => ({}));
@@ -837,6 +853,7 @@ export function registerForgeRoutes(app: Hono<AppEnv>): void {
   // every gate block to a warning on this and all later runs. Audited and
   // actor-attributed, and visible in the ticket body itself.
   app.post("/forge/tickets/:id/override-gate", requireAdmin, async (c) => {
+    if (isScript(c)) return c.json({ error: SCRIPT_REFUSED }, 403);
     const ticketId = c.req.param("id");
     if (await hasActiveRun(ticketId)) return c.json({ error: "run in progress for this ticket" }, 409);
     const ticket = await getTicket(ticketId);

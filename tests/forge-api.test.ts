@@ -48,7 +48,8 @@ function initRepo(): string {
 
 async function adminHeaders(): Promise<Record<string, string>> {
   const { apiKey } = await createActor({ name: uniq("forge-api-admin"), kind: "human", role: "admin" });
-  return { Authorization: `Bearer ${apiKey}`, "Content-Type": "application/json" };
+  // These tests exercise the app's promote/approve/override/waive flows, not script calls.
+  return { Authorization: `Bearer ${apiKey}`, "Content-Type": "application/json", "X-VibeOps-Client": "app" };
 }
 
 async function seedTicket() {
@@ -331,7 +332,7 @@ describe("forge API", () => {
     const res = await app.request(url, { method: "POST", headers: h, body: JSON.stringify({ into: "other" }) });
     expect(res.status).toBe(200);
     expect(existsSync(join(workdir, "forge-made.txt"))).toBe(true);
-    expect((await listComments(ticket.id)).map((c) => c.body)).toContain("forge: promoted into other");
+    expect((await listComments(ticket.id)).some((c) => c.body.startsWith("forge: promoted into other\nPromoted by ") && c.body.endsWith(" in the app"))).toBe(true);
   });
 
   it("promote on the unchanged branch names it", async () => {
@@ -341,7 +342,7 @@ describe("forge API", () => {
     await runToPassed(h, ticket.id);
     const res = await app.request(`/forge/tickets/${ticket.id}/promote`, { method: "POST", headers: h });
     expect(res.status).toBe(200);
-    expect((await listComments(ticket.id)).map((c) => c.body)).toContain("forge: promoted into main");
+    expect((await listComments(ticket.id)).some((c) => c.body.startsWith("forge: promoted into main\nPromoted by ") && c.body.endsWith(" in the app"))).toBe(true);
   });
 
   it("promote without a passing review returns 409; admin approve override opens the gate", async () => {
@@ -2065,7 +2066,8 @@ it("boot reconcile does NOT touch a review ticket whose last run failed", async 
       const exportDest = mkdtempSync(join(tmpdir(), "forge-api-dest-"));
       try {
         const { actor: adminActor, apiKey: adminKey } = await createActor({ name: uniq("forge-api-admin"), kind: "human", role: "admin" });
-        const h = { Authorization: `Bearer ${adminKey}`, "Content-Type": "application/json" };
+        // App header: exercises promote with EXPORT-TO rather than a script call.
+        const h = { Authorization: `Bearer ${adminKey}`, "Content-Type": "application/json", "X-VibeOps-Client": "app" };
         const project = await createProject({ key: uniq("forge-api-proj"), name: "Forge API" });
         const ticket = await createTicket(adminActor.id, {
           projectId: project.id,
@@ -2101,7 +2103,8 @@ it("boot reconcile does NOT touch a review ticket whose last run failed", async 
     it("promote with EXPORT-TO inside workdir is refused with 409 and does not close ticket", async () => {
       const badExport = join(workdir, "sub-export");
       const { actor: adminActor, apiKey: adminKey } = await createActor({ name: uniq("forge-api-admin"), kind: "human", role: "admin" });
-      const h = { Authorization: `Bearer ${adminKey}`, "Content-Type": "application/json" };
+      // App header: exercises promote with EXPORT-TO refusal rather than a script call.
+      const h = { Authorization: `Bearer ${adminKey}`, "Content-Type": "application/json", "X-VibeOps-Client": "app" };
       const project = await createProject({ key: uniq("forge-api-proj"), name: "Forge API" });
       const ticket = await createTicket(adminActor.id, {
         projectId: project.id,

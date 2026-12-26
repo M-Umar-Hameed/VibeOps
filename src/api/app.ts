@@ -23,7 +23,7 @@ import { requireAdmin } from "./auth.js";
 import { bump, snapshot } from "../services/metrics.js";
 import { getBackupStatus } from "../services/offsite.js";
 import { getSystemMetrics, getSystemLogs, getAiUsage, getSystemStatus, getKnowledgeUsage, recordError } from "../services/system.js";
-import { getSetting, isSecretSetting, maskSecret, setSetting } from "../services/settings.js";
+import { deleteSetting, getSetting, isSecretSetting, maskSecret, setSetting } from "../services/settings.js";
 import { getCorsOrigins } from "../services/settings-cache.js";
 import { applyVaultProjectMap, getVaultStatus, startWatcher, stopWatcher, rescanProjectVaults, getProjectVaultStatus } from "../ingest/watch.js";
 import { fetchDocs } from "../knowledge/docs.js";
@@ -362,7 +362,7 @@ app.post("/projects/import", requireAdmin, async (c) => {
   }
 });
 
-const PROJECT_FORGE_KEYS = ["forge.allowedCommands", "forge.depsDirs", "forge.frontendDeps", "forge.checks"];
+const PROJECT_FORGE_KEYS = ["forge.allowedCommands", "forge.depsDirs", "forge.frontendDeps", "forge.checks", "forge.scriptPromote"];
 
 app.get("/projects/:id/settings", requireAdmin, async (c) => {
   const id = c.req.param("id");
@@ -650,6 +650,15 @@ app.patch("/settings/:key", requireAdmin, async (c) => {
     const program = parseReadProgram(value);
     if (!program || !statSync(program, { throwIfNoEntry: false })?.isFile()) {
       return c.json({ error: "chat.read.program must be the full path of an existing file named obscura or obscura.exe; empty switches it off" }, 400);
+    }
+  }
+  if (c.req.param("key").startsWith("forge.scriptPromote.")) {
+    if (value !== "true" && value !== "") {
+      return c.json({ error: 'forge.scriptPromote must be "true" or empty' }, 400);
+    }
+    if (value === "") {
+      await deleteSetting(c.req.param("key"));
+      return c.json({ ok: true });
     }
   }
   // The app sends back what it was shown when the person did not change it.

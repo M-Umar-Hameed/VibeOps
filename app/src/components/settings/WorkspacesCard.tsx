@@ -19,6 +19,7 @@ export function ProjectWorkspaceRow({ project }: { project: Project }) {
   const queryClient = useQueryClient();
   const [editValue, setEditValue] = useState("");
   const [error, setError] = useState("");
+  const [scriptPromoteError, setScriptPromoteError] = useState("");
   const [indexResult, setIndexResult] = useState("");
   const [briefNotice, setBriefNotice] = useState("");
   const [canBrowse, setCanBrowse] = useState(false);
@@ -34,6 +35,21 @@ export function ProjectWorkspaceRow({ project }: { project: Project }) {
   useEffect(() => {
     setEditValue(project.repoPath || "");
   }, [project.repoPath]);
+
+  const settingsQ = useQuery<Record<string, string>>({
+    queryKey: ["projects", project.id, "settings"],
+    queryFn: async () => await api.get(`/projects/${project.id}/settings`),
+  });
+  const scriptPromote = settingsQ.data?.["forge.scriptPromote"] === "true";
+
+  const toggleScriptPromote = useMutation({
+    mutationFn: async (enabled: boolean) => {
+      await api.patch(`/settings/forge.scriptPromote.${project.id}`, { value: enabled ? "true" : "" });
+    },
+    onSettled: () => {
+      queryClient.invalidateQueries({ queryKey: ["projects", project.id, "settings"] });
+    },
+  });
 
   const savePath = useMutation({
     mutationFn: async ({ id, repoPath }: { id: string; repoPath: string }) => {
@@ -218,6 +234,34 @@ export function ProjectWorkspaceRow({ project }: { project: Project }) {
           Index docs: re-read this project's docs into knowledge search
         </div>
       )}
+
+      <div className="flex flex-col gap-1 mt-1">
+        <label className="inline-flex items-center gap-2 text-xs text-on-surface cursor-pointer w-fit">
+          <input
+            type="checkbox"
+            role="switch"
+            aria-checked={scriptPromote}
+            checked={scriptPromote}
+            disabled={toggleScriptPromote.isPending}
+            onChange={(e) => {
+              setScriptPromoteError("");
+              toggleScriptPromote.mutate(e.target.checked, {
+                onError: (err: any) => {
+                  setScriptPromoteError(err instanceof Error ? err.message : "Failed to save setting");
+                },
+              });
+            }}
+            className="accent-primary-fixed-dim disabled:opacity-50 disabled:cursor-not-allowed"
+          />
+          Scripts may promote
+        </label>
+        <div className="text-xs text-outline">
+          Off: only a click in the app merges a reviewed ticket into this project.
+        </div>
+        {scriptPromoteError && (
+          <div className="text-xs text-error">{scriptPromoteError}</div>
+        )}
+      </div>
 
       {error && (
         <div className="text-xs text-error">{error}</div>

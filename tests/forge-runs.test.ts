@@ -1119,7 +1119,8 @@ describe("forge run manager", () => {
     const fresh = await updateTicket(actorId, ticket.id, ticket.version, { body: "spec before plan" });
     await addComment(actorId, ticket.id, "seeded plan", "plan");
     const fresh2 = await updateTicket(actorId, ticket.id, fresh.version, { status: "planned" });
-    const res = await app.request(`/forge/tickets/${ticket.id}/override-gate`, { method: "POST", headers: { Authorization: `Bearer ${apiKey}` } });
+    // App header: override-gate refuses script calls.
+    const res = await app.request(`/forge/tickets/${ticket.id}/override-gate`, { method: "POST", headers: { Authorization: `Bearer ${apiKey}`, "X-VibeOps-Client": "app" } });
     expect(res.status).toBe(200);
     expect((await getTicket(ticket.id)).body).toContain("GATE-OVERRIDE: all");
     setScript("work,review-pass", true);

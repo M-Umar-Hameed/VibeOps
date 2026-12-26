@@ -38,7 +38,8 @@ function initRepo(): string {
 
 async function adminHeaders(): Promise<Record<string, string>> {
   const { apiKey } = await createActor({ name: uniq("prompt-inj-admin"), kind: "human", role: "admin" });
-  return { Authorization: `Bearer ${apiKey}`, "Content-Type": "application/json" };
+  // Exercises the app's approve/promote flow rather than a script call.
+  return { Authorization: `Bearer ${apiKey}`, "Content-Type": "application/json", "X-VibeOps-Client": "app" };
 }
 
 async function seedTicket(body: string) {

@@ -1,5 +1,5 @@
 import { beforeEach, expect, test, vi } from "vitest";
-import { apiFetch, setFetchImpl, setSettingsImpl } from "./client.js";
+import { apiFetch, apiFetchBlob, setFetchImpl, setSettingsImpl } from "./client.js";
 import { AuthError, StaleVersionError, NotFoundError, ApiError, DatabaseDownError } from "./errors.js";
 
 beforeEach(() => {
@@ -10,12 +10,21 @@ function mockRes(status: number, body: any) {
   return { ok: status >= 200 && status < 300, status, statusText: "s", json: async () => body } as Response;
 }
 
-test("injects bearer + base url", async () => {
+test("injects bearer + base url + app client header", async () => {
   const spy = vi.fn(async () => mockRes(200, { ok: 1 }));
   setFetchImpl(spy as any);
   await apiFetch("/tickets", {});
   expect(spy).toHaveBeenCalledWith("http://x/tickets", expect.objectContaining({
-    headers: expect.objectContaining({ Authorization: "Bearer KEY" }),
+    headers: expect.objectContaining({ Authorization: "Bearer KEY", "X-VibeOps-Client": "app" }),
+  }));
+});
+
+test("apiFetchBlob sends app client header", async () => {
+  const spy = vi.fn(async () => Object.assign(mockRes(200, {}), { blob: async () => new Blob(["ok"]) }));
+  setFetchImpl(spy as any);
+  await apiFetchBlob("/file");
+  expect(spy).toHaveBeenCalledWith("http://x/file", expect.objectContaining({
+    headers: expect.objectContaining({ Authorization: "Bearer KEY", "X-VibeOps-Client": "app" }),
   }));
 });
 

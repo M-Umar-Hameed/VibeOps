@@ -11,6 +11,9 @@ let settingsImpl: () => Promise<Settings> = getSettings;
 export function setFetchImpl(f: FetchImpl) { fetchImpl = f; }
 export function setSettingsImpl(f: () => Promise<Settings>) { settingsImpl = f; }
 
+// Identifies app requests for honest scripts and promote attribution, not as a security boundary.
+const CLIENT_HEADER = { "X-VibeOps-Client": "app" };
+
 export async function apiFetch(
   path: string,
   init: { method?: string; body?: unknown; query?: Record<string, string | undefined>; signal?: AbortSignal } = {},
@@ -24,7 +27,7 @@ export async function apiFetch(
   try {
     res = await fetchImpl(`${baseUrl}${path}${qs}`, {
       method: init.method ?? "GET",
-      headers: { Authorization: `Bearer ${apiKey}`, "Content-Type": "application/json" },
+      headers: { Authorization: `Bearer ${apiKey}`, "Content-Type": "application/json", ...CLIENT_HEADER },
       body: init.body != null ? JSON.stringify(init.body) : undefined,
       signal: init.signal,
     });
@@ -50,7 +53,7 @@ export async function apiFetchBlob(path: string): Promise<Blob> {
   const { baseUrl, apiKey } = await settingsImpl();
   let res: Response;
   try {
-    res = await fetchImpl(`${baseUrl}${path}`, { headers: { Authorization: `Bearer ${apiKey}` } });
+    res = await fetchImpl(`${baseUrl}${path}`, { headers: { Authorization: `Bearer ${apiKey}`, ...CLIENT_HEADER } });
   } catch (e) {
     throw new ApiError(`cannot reach server: ${(e as Error).message}`, 0, true);
   }

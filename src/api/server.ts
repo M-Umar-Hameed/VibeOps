@@ -11,6 +11,7 @@ import { reapStaleTickets } from "../services/reaper.js";
 import { startLeftoverSweep } from "../runtime/leftovers.js";
 import { startDailyStorageSweep } from "../services/storage.js";
 import { markInterruptedRuns, reconcileMergedTickets, reopenLostPromotes, sweepStalledRunsWithConfig } from "../forge/runs.js";
+import { watchWaiting } from "../forge/waiting.js";
 import { restoreCouncilSessions } from "../council/runs.js";
 import { markInterruptedChats } from "../chat/store.js";
 import { endLeftOverPrograms } from "../chat/program.js";
@@ -119,7 +120,9 @@ async function bootNormally() {
     const reopened = await reopenLostPromotes();
     if (reopened.length) console.log(`forge: reopened ${reopened.length} ticket(s) whose promote never merged`);
   }
-  void handleInterruptedRuns().catch(() => {});
+  void handleInterruptedRuns()
+    .then(() => watchWaiting())
+    .catch((e) => console.warn(`forge: waiting watcher failed to start: ${(e as Error).message}`));
 
   const pruneQueryLogs = () => void pruneKnowledgeQueryLogs()
     .catch((e) => console.warn(`knowledge query log cleanup failed: ${(e as Error).message}`));

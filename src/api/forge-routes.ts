@@ -16,6 +16,7 @@ import { runLocalCheck } from "../relay/local-check.js";
 import { runDoctor } from "../relay/doctor.js";
 import { parseVerdict, fenceUntrusted, UNTRUSTED_CLAUSE } from "../relay/prompts.js";
 import { startPipeline, resolvePicks, downEngineLanes, composite, listRunsWithHistory, getRunOutput, getSettledRunOutput, stopRun, resolveWorkdir, hasActiveRun, latestRunStatus, reviewDiffPayload, activeStageForTicket, latestRunPolicy, latestRunPolicies, markPolicyWaived, listInterruptedRuns, cleanupMergedSandboxes, parsePair, RUN_STATUSES, type RunListOpts, resolveMinFreeBytes } from "../forge/runs.js";
+import { openBlockers, queueStart, takeBack } from "../forge/waiting.js";
 import {
   sandboxExists, branchName, currentBranch, sandboxBaseBranch, sandboxDiff, promoteSandbox, discardSandbox, assertTicketId, hasCommitsToPromote, sandboxDiffSummary, sandboxHeadHash, sandboxActivity, sandboxWorkingDiff, withReadOnlyView,
   attachmentsDir, exportOutputs, validateExportPath, workdirDirtyFiles, checkSandboxDisk, sandboxUsage,
@@ -421,7 +422,7 @@ export function registerForgeRoutes(app: Hono<AppEnv>): void {
 
   app.post("/forge/pipeline", requireAdmin, async (c) => {
     const body = await c.req.json().catch(() => ({}));
-    const { ticketId, planAgent, workAgent, reviewAgent, extraPrompt, planModel, workModel, reviewModel, force, operatorNotes, effort } = body;
+    const { ticketId, planAgent, workAgent, reviewAgent, extraPrompt, planModel, workModel, reviewModel, force, operatorNotes, effort, runAnyway } = body;
     if (typeof ticketId !== "string" || !ticketId) return c.json({ error: "ticketId required" }, 400);
     if (!UUID.test(ticketId)) return c.json({ error: "ticketId must be a uuid" }, 400);
     if (typeof planAgent !== "string" || !planAgent) return c.json({ error: "planAgent required" }, 400);
@@ -432,6 +433,9 @@ export function registerForgeRoutes(app: Hono<AppEnv>): void {
     }
     if (operatorNotes !== undefined && typeof operatorNotes !== "string") {
       return c.json({ error: "operatorNotes must be a string" }, 400);
+    }
+    if (runAnyway !== undefined && typeof runAnyway !== "boolean") {
+      return c.json({ error: "runAnyway must be a boolean" }, 400);
     }
     for (const [key, val] of Object.entries({ planModel, workModel, reviewModel })) {
       if (val !== undefined && typeof val !== "string") return c.json({ error: `${key} must be a string` }, 400);
@@ -444,9 +448,20 @@ export function registerForgeRoutes(app: Hono<AppEnv>): void {
     try {
       // The reviewer must know the instructions of the owner, or it refuses work that follows them.
       const notes = [extraPrompt?.trim() && `The planner and the worker got these instructions:\n${extraPrompt.trim()}`, operatorNotes].filter(Boolean).join("\n\n");
+      const startOpts = {
+        planAgent, workAgent, reviewAgent, extraPrompt, planModel, workModel, reviewModel, force, operatorNotes: notes || undefined, effort,
+      };
+      if (!runAnyway) {
+        const waitsFor = await openBlockers(ticketId);
+        if (waitsFor.length) {
+          await queueStart(c.get("actor").id, ticketId, startOpts);
+          return c.json({ waiting: true, waitsFor, runId: null }, 202);
+        }
+      }
       const { runId, doctorWarnings } = await startPipeline(c.get("actor").id, forgeConfig(), {
-        ticketId, planAgent, workAgent, reviewAgent, extraPrompt, planModel, workModel, reviewModel, force, operatorNotes: notes || undefined, effort,
+        ticketId, ...startOpts,
       });
+      if (runAnyway) await takeBack(ticketId);
       return c.json({ runId, doctorWarnings }, 201);
     } catch (e) {
       if (e instanceof ConflictError || e instanceof NotFoundError) throw e;
@@ -504,6 +519,11 @@ export function registerForgeRoutes(app: Hono<AppEnv>): void {
       return c.json({ error: "invalid ticket id" }, 400);
     }
     await next();
+  });
+
+  app.delete("/forge/tickets/:id/waiting", requireAdmin, async (c) => {
+    const removed = await takeBack(c.req.param("id"));
+    return c.json({ removed });
   });
 
   app.get("/forge/tickets/:id/sandbox", requireAdmin, async (c) => {

@@ -28,6 +28,9 @@ type PipelineSettingsPaneProps = {
   runError: string;
   effortError?: string;
   onRun: (force?: boolean) => void;
+  onRunAnyway?: () => void;
+  onTakeBack?: () => void;
+  waitingFor?: { id: string; title: string }[];
   onStop: () => void;
   onResume: () => void;
   recovery?: { resumable: boolean; reason: string };
@@ -60,6 +63,9 @@ export function PipelineSettingsPane({
   runError,
   effortError,
   onRun,
+  onRunAnyway,
+  onTakeBack,
+  waitingFor,
   onStop,
   onResume,
   recovery,
@@ -219,6 +225,21 @@ export function PipelineSettingsPane({
           </div>
         )}
       </div>
+      {waitingFor && waitingFor.length > 0 && !activeRunId && (
+        <div className="flex flex-wrap items-center gap-3 text-sm text-on-surface-variant">
+          <span>Waits for {waitingFor.map((b) => b.title).join(", ")}</span>
+          {onRunAnyway && (
+            <button type="button" onClick={onRunAnyway} disabled={isSubmitting} className={BTN}>
+              Run anyway
+            </button>
+          )}
+          {onTakeBack && (
+            <button type="button" onClick={onTakeBack} disabled={isSubmitting} className={BTN}>
+              Take back
+            </button>
+          )}
+        </div>
+      )}
       {runError && <div className="text-error text-sm">{runError}</div>}
     </div>
   );

@@ -142,7 +142,7 @@ export function ForgeScreen() {
   useEffect(() => {
     if (!selectedTicket) return;
     const fresh = tickets.find((t) => t.id === selectedTicket.id) ?? closedTickets.find((t) => t.id === selectedTicket.id);
-    if (fresh && fresh.version > selectedTicket.version) setSelectedTicket(fresh);
+    if (fresh && (fresh.version > selectedTicket.version || fresh.waitingStart !== selectedTicket.waitingStart)) setSelectedTicket(fresh);
   }, [tickets, closedTickets, selectedTicket]);
 
   // Another project was chosen: its page does not keep the ticket of the old one.
@@ -235,7 +235,7 @@ export function ForgeScreen() {
               onExtraPromptChange={run.setExtraPrompt} activeRunId={run.activeRunId} isSubmitting={run.isSubmitting}
               interruptedRun={run.interruptedRun} runStage={run.runStage} runStatus={run.runStatus} runError={run.runError}
               effortError={isEffortError(run.runError) ? run.runError : undefined}
-              onRun={run.handleRun} onStop={run.handleStop} onResume={run.handleResume}
+              onRun={run.handleRun} onRunAnyway={run.handleRunAnyway} onTakeBack={run.handleTakeBack} waitingFor={run.waitingFor} onStop={run.handleStop} onResume={run.handleResume}
               autoPicks={autoPicksQ.data} runAgents={activeRunAgents}
               runMain={sandboxQ.data?.lastVerdict !== "pass"}
             />

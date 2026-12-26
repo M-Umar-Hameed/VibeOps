@@ -4,6 +4,14 @@ import { PAGE, pageAll, rowsPerPage } from "../db/page-all.js";
 import type { Db } from "./backup.js";
 import { tickets, events, type Ticket, type Event } from "../db/schema.js";
 import { NotFoundError } from "./errors.js";
+import { blockedByFor, type BlockerInfo } from "./tickets.js";
+
+export async function withBlockedBy<T extends { id: string }>(
+  rows: T[],
+): Promise<(T & { blockedBy: BlockerInfo[] })[]> {
+  const map = await blockedByFor(rows.map((r) => r.id));
+  return rows.map((r) => ({ ...r, blockedBy: map.get(r.id) ?? [] }));
+}
 
 export async function getTicket(id: string): Promise<Ticket> {
   const [t] = await db.select().from(tickets).where(eq(tickets.id, id)).limit(1);

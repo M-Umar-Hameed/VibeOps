@@ -180,6 +180,12 @@ export function ListScreen() {
                     <div className="flex items-center gap-2 min-w-0">
                       <StageTrack {...ticketTrack(t.status, t.activeRun)} />
                       <StatusBadge status={t.status} />
+                      {(() => {
+                        const open = (t.blockedBy ?? []).filter((b) => b.status !== "closed");
+                        return open.length > 0 ? (
+                          <span className="text-xs text-outline shrink-0" title={open.map((b) => b.title).join(", ")}>waits</span>
+                        ) : null;
+                      })()}
                       {t.activeRun && <span data-testid="active-run-badge" className="text-xs text-outline truncate">{t.activeRun.stage}</span>}
                     </div>
                   </td>

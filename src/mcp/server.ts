@@ -3,7 +3,7 @@ import { z } from "zod";
 import { resolveActor } from "../services/actors.js";
 import { createTicket, updateTicket } from "../services/tickets.js";
 import { addComment } from "../services/comments.js";
-import { getTicket, getTicketHistory, searchTicketsPreview } from "../services/history.js";
+import { getTicket, getTicketHistory, searchTicketsPreview, withBlockedBy } from "../services/history.js";
 import { saveNote, updateNote, deleteNote, listNotes, similarActiveDecisions, getNote } from "../services/notes.js";
 import { getKnowledgeSource, searchCaveat, searchKnowledge } from "../services/knowledge.js";
 import { listProjects } from "../services/projects.js";
@@ -86,8 +86,9 @@ export async function buildServer(apiKey: string, turn?: string, browserWaitMs =
   };
 
   server.registerTool("create_ticket",
-    { inputSchema: { projectId: z.string(), title, body: z.string().max(1_000_000).optional() } },
+    { inputSchema: { projectId: z.string(), title, body: z.string().max(1_000_000).optional(), blockedBy: z.array(z.string()).optional() } },
     async (a) => {
+      if (a.blockedBy?.length) refuseInChat("create_ticket", { title: a.title }, "a chat cannot set blockedBy; the owner does that");
       // While a chat turn of a command line lane runs, the owner decides.
       const sink = await proposeInChat({ kind: "ticket", title: a.title, text: a.body ?? "", scope: "project", refId: a.projectId }, inChat);
       if (sink) {
@@ -98,7 +99,7 @@ export async function buildServer(apiKey: string, turn?: string, browserWaitMs =
     });
 
   server.registerTool("update_ticket",
-    { inputSchema: { id: z.string(), expectedVersion: z.number(), status: z.enum(["open", "in_progress", "closed", "planned", "review"]).optional(), title: title.optional(), body: z.string().max(1_000_000).optional() } },
+    { inputSchema: { id: z.string(), expectedVersion: z.number(), status: z.enum(["open", "in_progress", "closed", "planned", "review"]).optional(), title: title.optional(), body: z.string().max(1_000_000).optional(), blockedBy: z.array(z.string()).optional() } },
     async ({ id, expectedVersion, ...patch }) => {
       await chatWriteRefusal("update_ticket", { id });
       // A Forge pipeline owns its ticket's status while a run is live (incident:
@@ -143,7 +144,10 @@ export async function buildServer(apiKey: string, turn?: string, browserWaitMs =
   server.registerTool("get_ticket",
     { description: "Get one ticket by id, including its full body.",
       inputSchema: { id: z.string() } },
-    async ({ id }) => ({ content: [{ type: "text", text: JSON.stringify(await getTicket(id)) }] }));
+    async ({ id }) => {
+      const [ticket] = await withBlockedBy([await getTicket(id)]);
+      return { content: [{ type: "text", text: JSON.stringify(ticket) }] };
+    });
 
   server.registerTool("get_ticket_history",
     { inputSchema: { ticketId: z.string() } },

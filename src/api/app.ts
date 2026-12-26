@@ -3,9 +3,10 @@ import { cors } from "hono/cors";
 import { streamSSE } from "hono/streaming";
 import { events } from "./events.js";
 import { auth } from "./auth.js";
-import { createTicket, updateTicket } from "../services/tickets.js";
+import { addBlocker, createTicket, removeBlocker, updateTicket } from "../services/tickets.js";
 import { addComment, listComments } from "../services/comments.js";
-import { getTicket, getTicketHistory, listTickets, searchTickets } from "../services/history.js";
+import { getTicket, getTicketHistory, listTickets, searchTickets, withBlockedBy } from "../services/history.js";
+import { hasWaitingStart, waitingTicketIds } from "../forge/waiting.js";
 import { assertTicketId, sandboxExists } from "../forge/sandbox.js";
 import { saveNote, updateNote, deleteNote, listNotes, getNote } from "../services/notes.js";
 import { searchKnowledge, getKnowledgeSource, upsertSourceDoc, listSessionDocs, listSources, similarSources, indexRepoDocs, titled, searchCaveat } from "../services/knowledge.js";
@@ -199,8 +200,33 @@ function ticketFieldError(b: Record<string, unknown>): string | null {
   if (typeof b.body === "string" && b.body.length > TICKET_BODY_MAX) return `body must be at most ${TICKET_BODY_MAX} characters`;
   if (b.requiresVerification !== undefined && typeof b.requiresVerification !== "boolean") return "requiresVerification must be a boolean";
   if (b.assigneeId !== undefined && b.assigneeId !== null && typeof b.assigneeId !== "string") return "assigneeId must be a string or null";
+  if (b.blockedBy !== undefined && (!Array.isArray(b.blockedBy) || b.blockedBy.some((x) => typeof x !== "string"))) return "blockedBy must be an array of strings";
   return null;
 }
+
+app.post("/tickets/:id/blocked-by", async (c) => {
+  const id = c.req.param("id");
+  try { assertTicketId(id); } catch { return c.json({ error: "invalid ticket id" }, 400); }
+  const parsed = await jsonBody(c);
+  if (parsed === BAD_JSON || typeof parsed !== "object" || parsed === null) return c.json({ error: "invalid JSON body" }, 400);
+  const { blockedById } = parsed as { blockedById?: unknown };
+  if (typeof blockedById !== "string" || !UUID.test(blockedById)) {
+    return c.json({ error: "blockedById must be a uuid" }, 400);
+  }
+  return c.json(await addBlocker(c.get("actor").id, id, blockedById));
+});
+
+app.delete("/tickets/:id/blocked-by", async (c) => {
+  const id = c.req.param("id");
+  try { assertTicketId(id); } catch { return c.json({ error: "invalid ticket id" }, 400); }
+  const parsed = await jsonBody(c);
+  if (parsed === BAD_JSON || typeof parsed !== "object" || parsed === null) return c.json({ error: "invalid JSON body" }, 400);
+  const { blockedById } = parsed as { blockedById?: unknown };
+  if (typeof blockedById !== "string" || !UUID.test(blockedById)) {
+    return c.json({ error: "blockedById must be a uuid" }, 400);
+  }
+  return c.json(await removeBlocker(c.get("actor").id, id, blockedById));
+});
 
 app.patch("/tickets/:id", async (c) => {
   const parsed = await jsonBody(c);
@@ -254,12 +280,14 @@ app.post("/tickets/:id/verify", requireAdmin, async (c) => {
   return c.json({ verified: true });
 });
 app.get("/tickets/:id", async (c) => {
+  const id = c.req.param("id");
   try {
-    assertTicketId(c.req.param("id"));
+    assertTicketId(id);
   } catch {
     return c.json({ error: "invalid ticket id" }, 400);
   }
-  return c.json(await getTicket(c.req.param("id")));
+  const [ticket] = await withBlockedBy([await getTicket(id)]);
+  return c.json({ ...ticket, waitingStart: await hasWaitingStart(id) });
 });
 const TICKET_LIST_MAX = 200;
 app.get("/tickets", async (c) => {
@@ -267,16 +295,18 @@ app.get("/tickets", async (c) => {
   const limit = Number.isFinite(n) && n > 0 ? Math.min(n, TICKET_LIST_MAX) : undefined;
   // Opt-in: the relay and the forge board read full bodies (prompts, GATE-OVERRIDE lines) from this list.
   const bodyPreview = c.req.query("bodyPreview") === "1" ? 500 : undefined;
-  const list = await listTickets({ projectId: c.req.query("projectId"), status: c.req.query("status"), limit, bodyPreview });
+  const list = await withBlockedBy(await listTickets({ projectId: c.req.query("projectId"), status: c.req.query("status"), limit, bodyPreview }));
   // Fold sandbox status for review rows so the forge screen needs no per-ticket
   // /sandbox poll (kills the client N+1). Non-review rows are returned untouched.
   const verdicts = await lastVerdicts(list.filter((t) => t.status === "review").map((t) => t.id));
+  const waiting = await waitingTicketIds(list.map((t) => t.id));
   const enriched = list.map((t) => {
     const active = activeRunForTicket(t.id);
     const base = t.status === "review"
       ? { ...t, sandbox: { exists: sandboxExists(t.id), lastVerdict: verdicts.get(t.id) ?? null } }
       : t;
-    return active ? { ...base, activeRun: active } : base;
+    const withRun = active ? { ...base, activeRun: active } : base;
+    return waiting.has(t.id) ? { ...withRun, waitingStart: true } : withRun;
   });
   return c.json(enriched);
 });

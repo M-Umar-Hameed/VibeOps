@@ -57,6 +57,41 @@ export function DetailScreen({ id }: { id: string }) {
   });
   const commentError = addComment.isError && addComment.error instanceof Error ? addComment.error.message : undefined;
 
+  const [addingBlocker, setAddingBlocker] = useState(false);
+  const [blockerQ, setBlockerQ] = useState("");
+  const [debouncedBlockerQ, setDebouncedBlockerQ] = useState("");
+  const [blockerError, setBlockerError] = useState<string | undefined>();
+  useEffect(() => {
+    const timer = setTimeout(() => setDebouncedBlockerQ(blockerQ), 200);
+    return () => clearTimeout(timer);
+  }, [blockerQ]);
+  const blockerSearchQ = useQuery({
+    queryKey: ["tickets", "blocker-search", debouncedBlockerQ],
+    queryFn: () => tickets.search(debouncedBlockerQ),
+    enabled: addingBlocker && debouncedBlockerQ.trim().length > 0,
+  });
+  const addBlocker = useMutation({
+    mutationFn: (blockedById: string) => tickets.addBlocker(id, blockedById),
+    onSuccess: () => {
+      setBlockerError(undefined);
+      setBlockerQ("");
+      setDebouncedBlockerQ("");
+      setAddingBlocker(false);
+      qc.invalidateQueries({ queryKey: ["ticket", id] });
+      qc.invalidateQueries({ queryKey: ["history", id] });
+    },
+    onError: (e) => setBlockerError(e instanceof Error ? e.message : "Failed to add blocker"),
+  });
+  const removeBlocker = useMutation({
+    mutationFn: (blockedById: string) => tickets.removeBlocker(id, blockedById),
+    onSuccess: () => {
+      setBlockerError(undefined);
+      qc.invalidateQueries({ queryKey: ["ticket", id] });
+      qc.invalidateQueries({ queryKey: ["history", id] });
+    },
+    onError: (e) => setBlockerError(e instanceof Error ? e.message : "Failed to remove blocker"),
+  });
+
   const verifyTicket = useMutation({
     mutationFn: () => api.post(`/tickets/${id}/verify`),
     onSuccess: () => { 
@@ -143,6 +178,78 @@ export function DetailScreen({ id }: { id: string }) {
           </div>
           <div className="pt-2">
             <StageTrack size="large" {...ticketTrack(t.status, t.activeRun)} />
+          </div>
+          <div className="space-y-2 pt-2">
+            <div className="flex flex-wrap items-center gap-x-3 gap-y-2 text-sm">
+              <span className="text-xs text-outline">Waits for</span>
+              {(t.blockedBy ?? []).map((b) => (
+                <span key={b.id} className="inline-flex items-center gap-1.5 min-w-0">
+                  <Link to="/tickets/$id" params={{ id: b.id }} className="text-on-surface hover:underline truncate max-w-[36ch]">
+                    {b.title}
+                  </Link>
+                  {b.status === "closed" && <span className="text-xs text-outline">(closed)</span>}
+                  <button
+                    type="button"
+                    aria-label={`Remove ${b.title}`}
+                    disabled={removeBlocker.isPending}
+                    onClick={() => removeBlocker.mutate(b.id)}
+                    className="text-xs text-outline hover:text-on-surface cursor-pointer disabled:opacity-50"
+                  >
+                    Remove
+                  </button>
+                </span>
+              ))}
+              <button
+                type="button"
+                aria-expanded={addingBlocker}
+                onClick={() => { setAddingBlocker((v) => !v); setBlockerError(undefined); }}
+                className={BTN}
+              >
+                Add
+              </button>
+              {blockerError && <span role="alert" className="text-error text-xs">{blockerError}</span>}
+            </div>
+            {addingBlocker && (
+              <div className="relative max-w-md space-y-1">
+                <input
+                  type="text"
+                  aria-label="Search blocker ticket"
+                  placeholder="Search by title"
+                  className={`${FIELD} w-full`}
+                  value={blockerQ}
+                  onChange={(e) => setBlockerQ(e.target.value)}
+                  onKeyDown={(e) => { if (e.key === "Escape") { setAddingBlocker(false); setBlockerQ(""); } }}
+                />
+                {debouncedBlockerQ.trim().length > 0 && (
+                  <div className="border border-white/10 bg-surface-container-high rounded-lg overflow-hidden">
+                    {blockerSearchQ.isLoading && <div className="px-3 py-2 text-xs text-outline">Searching</div>}
+                    {blockerSearchQ.isError && <div className="px-3 py-2 text-xs text-error">Failed to search</div>}
+                    {blockerSearchQ.isSuccess && (() => {
+                      const existing = new Set([id, ...(t.blockedBy ?? []).map((b) => b.id)]);
+                      const hits = blockerSearchQ.data.tickets.filter((hit) => !existing.has(hit.id));
+                      if (!hits.length) return <div className="px-3 py-2 text-xs text-outline">No tickets found</div>;
+                      return (
+                        <ul className="max-h-48 overflow-y-auto divide-y divide-white/5">
+                          {hits.slice(0, 20).map((hit) => (
+                            <li key={hit.id}>
+                              <button
+                                type="button"
+                                disabled={addBlocker.isPending}
+                                onClick={() => addBlocker.mutate(hit.id)}
+                                className="w-full text-left px-3 py-2 text-sm text-on-surface hover:bg-white/5 cursor-pointer flex items-center justify-between gap-2 disabled:opacity-50"
+                              >
+                                <span className="truncate">{hit.title}</span>
+                                <span className="text-xs text-outline shrink-0">{statusLabel(hit.status)}</span>
+                              </button>
+                            </li>
+                          ))}
+                        </ul>
+                      );
+                    })()}
+                  </div>
+                )}
+              </div>
+            )}
           </div>
         </section>
 

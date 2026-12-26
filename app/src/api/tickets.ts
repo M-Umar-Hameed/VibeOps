@@ -1,5 +1,5 @@
 import { apiFetch } from "./client.js";
-import type { Ticket } from "./types.js";
+import type { Blocker, Ticket } from "./types.js";
 export const tickets = {
   list: (f: { projectId?: string; status?: string } = {}) =>
     apiFetch("/tickets", { query: { ...f, bodyPreview: "1" } }) as Promise<Ticket[]>,
@@ -10,4 +10,8 @@ export const tickets = {
     apiFetch("/tickets", { method: "POST", body: input }) as Promise<Ticket>,
   update: (id: string, expectedVersion: number, patch: Record<string, unknown>) =>
     apiFetch(`/tickets/${id}`, { method: "PATCH", body: { expectedVersion, ...patch } }) as Promise<Ticket>,
+  addBlocker: (id: string, blockedById: string) =>
+    apiFetch(`/tickets/${id}/blocked-by`, { method: "POST", body: { blockedById } }) as Promise<Blocker[]>,
+  removeBlocker: (id: string, blockedById: string) =>
+    apiFetch(`/tickets/${id}/blocked-by`, { method: "DELETE", body: { blockedById } }) as Promise<Blocker[]>,
 };

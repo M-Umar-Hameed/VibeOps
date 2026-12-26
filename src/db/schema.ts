@@ -148,6 +148,40 @@ export type NewEmbedding = typeof embeddings.$inferInsert;
 export type SyncLink = typeof syncLinks.$inferSelect;
 export type SyncCommentLink = typeof syncCommentLinks.$inferSelect;
 
+export const ticketBlockers = pgTable("ticket_blockers", {
+  ticketId: uuid("ticket_id").notNull().references(() => tickets.id, { onDelete: "cascade" }),
+  blockedById: uuid("blocked_by_id").notNull().references(() => tickets.id, { onDelete: "cascade" }),
+  createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+}, (t) => ({
+  pk: primaryKey({ columns: [t.ticketId, t.blockedById] }),
+  blockedByIdx: index("ticket_blockers_blocked_by_idx").on(t.blockedById),
+  noSelf: check("ticket_blockers_no_self_ck", sql`${t.ticketId} <> ${t.blockedById}`),
+}));
+
+export type TicketBlocker = typeof ticketBlockers.$inferSelect;
+
+export type ForgeWaitingOpts = {
+  planAgent: string;
+  workAgent: string;
+  reviewAgent: string;
+  planModel?: string;
+  workModel?: string;
+  reviewModel?: string;
+  extraPrompt?: string;
+  operatorNotes?: string;
+  effort?: "quick" | "standard" | "max";
+  force?: boolean;
+};
+
+export const forgeWaitingStarts = pgTable("forge_waiting_starts", {
+  ticketId: uuid("ticket_id").primaryKey().references(() => tickets.id, { onDelete: "cascade" }),
+  actorId: uuid("actor_id").notNull(),
+  opts: jsonb("opts").$type<ForgeWaitingOpts>().notNull(),
+  createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+});
+
+export type ForgeWaitingStart = typeof forgeWaitingStarts.$inferSelect;
+
 export const settings = pgTable('settings', {
   key: text('key').primaryKey(),
   value: text('value').notNull(),

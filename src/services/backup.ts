@@ -7,7 +7,7 @@ import { PAGE, pageAll, rowsPerPage } from "../db/page-all.js";
 import { vibeopsHome } from "../runtime/home.js";
 import * as schema from "../db/schema.js";
 import { isSecretSetting } from "./settings.js";
-import { projects, actors, tickets, notes, comments, events, settings, chatSessions, chatMessages, chatSchedules, syncLinks, syncCommentLinks, projectSettings } from "../db/schema.js";
+import { projects, actors, tickets, notes, comments, events, settings, chatSessions, chatMessages, chatSchedules, syncLinks, syncCommentLinks, projectSettings, ticketBlockers } from "../db/schema.js";
 
 // Cross-driver handle: app db is PostgresJs, embedded/tests are PGlite; both
 // extend PgDatabase. Any-typed so either assigns without `as never` at callsites.
@@ -18,7 +18,7 @@ export type Db = PgDatabase<any, typeof schema, any>;
 // ai_usage_logs, agent_sessions) are out of scope for this backup by ticket definition.
 const MCP_SERVERS = "chat.mcp_servers"; // its connections can carry tokens
 
-export const DURABLE = ["projects", "actors", "tickets", "notes", "comments", "events", "settings", "chatSessions", "chatMessages", "chatSchedules", "syncLinks", "syncCommentLinks", "projectSettings"] as const;
+export const DURABLE = ["projects", "actors", "tickets", "notes", "comments", "events", "settings", "chatSessions", "chatMessages", "chatSchedules", "syncLinks", "syncCommentLinks", "projectSettings", "ticketBlockers"] as const;
 export type Counts = Record<(typeof DURABLE)[number], number>;
 
 export type Dump = {
@@ -37,6 +37,8 @@ export type Dump = {
   syncLinks?: (typeof syncLinks.$inferSelect)[];
   syncCommentLinks?: (typeof syncCommentLinks.$inferSelect)[];
   projectSettings?: (typeof projectSettings.$inferSelect)[];
+  // absent in exports written before ticket blockers were included
+  ticketBlockers?: (typeof ticketBlockers.$inferSelect)[];
 };
 
 // Whole tables outgrow one PGlite result (see page-all.ts). Keyset pages on the
@@ -77,6 +79,8 @@ export async function dumpDurable(source: Db = db): Promise<Dump> {
     syncCommentLinks: await readAll(source, syncCommentLinks, "id"),
     projectSettings: await pageAll(source, (tx, limit, offset) => tx.select().from(projectSettings)
       .orderBy(projectSettings.projectId, projectSettings.key).limit(limit).offset(offset)),
+    ticketBlockers: await pageAll(source, (tx, limit, offset) => tx.select().from(ticketBlockers)
+      .orderBy(ticketBlockers.ticketId, ticketBlockers.blockedById).limit(limit).offset(offset)),
   };
 }
 
@@ -88,6 +92,7 @@ export function countDump(d: Dump): Counts {
     chatSessions: d.chatSessions?.length ?? 0, chatMessages: d.chatMessages?.length ?? 0, chatSchedules: d.chatSchedules?.length ?? 0,
     syncLinks: d.syncLinks?.length ?? 0, syncCommentLinks: d.syncCommentLinks?.length ?? 0,
     projectSettings: d.projectSettings?.length ?? 0,
+    ticketBlockers: d.ticketBlockers?.length ?? 0,
   };
 }
 
@@ -103,6 +108,7 @@ export async function countTables(d: Db = db): Promise<Counts> {
     chatSessions: await one(chatSessions), chatMessages: await one(chatMessages), chatSchedules: await one(chatSchedules),
     syncLinks: await one(syncLinks), syncCommentLinks: await one(syncCommentLinks),
     projectSettings: await one(projectSettings),
+    ticketBlockers: await one(ticketBlockers),
   };
 }
 
@@ -179,6 +185,16 @@ export async function restoreDurable(target: Db, dump: Dump): Promise<Counts> {
     }));
     await insertBatched(tx as unknown as Db, tickets, withParents("tickets", ticketRows, (t) => projectIds.has(t.projectId)));
     const ticketIds = await idsOf(tickets);
+    const blockerRows = (dump.ticketBlockers ?? []).map((b) => ({
+      ...b, createdAt: new Date(b.createdAt),
+    }));
+    await insertBatched(
+      tx as unknown as Db,
+      ticketBlockers,
+      withParents("ticket blockers", blockerRows, (b) => b.ticketId !== b.blockedById && ticketIds.has(b.ticketId) && ticketIds.has(b.blockedById)),
+      BATCH,
+      true,
+    );
 
     const noteRows = dump.notes.map((n) => ({
       ...n,

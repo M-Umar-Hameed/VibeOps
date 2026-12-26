@@ -1,0 +1,303 @@
+import { expect, test, vi } from "vitest";
+import { eq } from "drizzle-orm";
+import { fileURLToPath } from "node:url";
+import { randomUUID } from "node:crypto";
+import { db } from "../src/db/client.js";
+import * as schema from "../src/db/schema.js";
+import { projects, actors, tickets } from "../src/db/schema.js";
+import { createActor } from "../src/services/actors.js";
+import { createTicket, updateTicket } from "../src/services/tickets.js";
+import { dumpDurable, restoreDurable, countDump, countTables } from "../src/services/backup.js";
+import { ConflictError } from "../src/services/errors.js";
+import { app } from "../src/api/app.js";
+
+async function freshDb() {
+  const { PGlite } = await import("@electric-sql/pglite");
+  const { vector } = await import("@electric-sql/pglite/vector");
+  const { drizzle } = await import("drizzle-orm/pglite");
+  const { migrate } = await import("drizzle-orm/pglite/migrator");
+  const client = new PGlite({ extensions: { vector } });
+  await client.exec("CREATE EXTENSION IF NOT EXISTS vector");
+  const d: any = drizzle(client as never, { schema });
+  await migrate(d, { migrationsFolder: fileURLToPath(new URL("../drizzle", import.meta.url)) });
+  return { d, client };
+}
+
+async function setup() {
+  const suffix = `${Date.now()}-${Math.random()}`;
+  const admin = await createActor({ name: `bb-admin-${suffix}`, kind: "human", role: "admin" });
+  const member = await createActor({ name: `bb-member-${suffix}`, kind: "human", role: "member" });
+  const [p1] = await db.insert(projects).values({ key: `bb1-${suffix}`, name: "Proj 1" }).returning();
+  const [p2] = await db.insert(projects).values({ key: `bb2-${suffix}`, name: "Proj 2" }).returning();
+  return {
+    admin,
+    member,
+    adminH: { Authorization: `Bearer ${admin.apiKey}`, "Content-Type": "application/json" },
+    memberH: { Authorization: `Bearer ${member.apiKey}`, "Content-Type": "application/json" },
+    p1,
+    p2,
+  };
+}
+
+test("link across projects, self-link refused, circle over three tickets refused with titles", async () => {
+  const { admin, adminH, p1, p2 } = await setup();
+  const a = await createTicket(admin.actor.id, { projectId: p1.id, title: "Alpha task" });
+  const b = await createTicket(admin.actor.id, { projectId: p2.id, title: "Beta task" });
+  const c = await createTicket(admin.actor.id, { projectId: p1.id, title: "Gamma task" });
+
+  // Self-link -> 400
+  const selfRes = await app.request(`/tickets/${a.id}/blocked-by`, {
+    method: "POST", headers: adminH, body: JSON.stringify({ blockedById: a.id }),
+  });
+  expect(selfRes.status).toBe(400);
+
+  // A blocked by B (across two projects)
+  const r1 = await app.request(`/tickets/${a.id}/blocked-by`, {
+    method: "POST", headers: adminH, body: JSON.stringify({ blockedById: b.id }),
+  });
+  expect(r1.status).toBe(200);
+  expect(await r1.json()).toEqual([{ id: b.id, title: "Beta task", status: "open" }]);
+
+  // B blocked by C
+  const r2 = await app.request(`/tickets/${b.id}/blocked-by`, {
+    method: "POST", headers: adminH, body: JSON.stringify({ blockedById: c.id }),
+  });
+  expect(r2.status).toBe(200);
+
+  // C blocked by A -> closes circle A -> B -> C -> A
+  const r3 = await app.request(`/tickets/${c.id}/blocked-by`, {
+    method: "POST", headers: adminH, body: JSON.stringify({ blockedById: a.id }),
+  });
+  expect(r3.status).toBe(400);
+  const body = await r3.json() as { error: string };
+  expect(body.error).toContain("Alpha task");
+  expect(body.error).toContain("Beta task");
+  expect(body.error).toContain("Gamma task");
+
+  // GET /tickets/:id includes blockedBy
+  const got = await app.request(`/tickets/${a.id}`, { headers: adminH });
+  expect(got.status).toBe(200);
+  expect((await got.json()).blockedBy).toEqual([{ id: b.id, title: "Beta task", status: "open" }]);
+});
+
+test("member and admin can both add and remove blockers", async () => {
+  const { admin, adminH, memberH, p1 } = await setup();
+  const a = await createTicket(admin.actor.id, { projectId: p1.id, title: "Target" });
+  const b = await createTicket(admin.actor.id, { projectId: p1.id, title: "Blocker M" });
+  const c = await createTicket(admin.actor.id, { projectId: p1.id, title: "Blocker A" });
+
+  const mAdd = await app.request(`/tickets/${a.id}/blocked-by`, {
+    method: "POST", headers: memberH, body: JSON.stringify({ blockedById: b.id }),
+  });
+  expect(mAdd.status).toBe(200);
+
+  const aAdd = await app.request(`/tickets/${a.id}/blocked-by`, {
+    method: "POST", headers: adminH, body: JSON.stringify({ blockedById: c.id }),
+  });
+  expect(aAdd.status).toBe(200);
+  expect(await aAdd.json()).toHaveLength(2);
+
+  const mDel = await app.request(`/tickets/${a.id}/blocked-by`, {
+    method: "DELETE", headers: memberH, body: JSON.stringify({ blockedById: b.id }),
+  });
+  expect(mDel.status).toBe(200);
+  expect(await mDel.json()).toEqual([{ id: c.id, title: "Blocker A", status: "open" }]);
+
+  const aDel = await app.request(`/tickets/${a.id}/blocked-by`, {
+    method: "DELETE", headers: adminH, body: JSON.stringify({ blockedById: c.id }),
+  });
+  expect(aDel.status).toBe(200);
+  expect(await aDel.json()).toEqual([]);
+});
+
+test("deleting a ticket cascades its blocker links", async () => {
+  const { adminH, p1 } = await setup();
+  // Insert directly so append-only events rows do not block deleting the ticket itself.
+  const [a] = await db.insert(tickets).values({ projectId: p1.id, title: "Waiter" }).returning();
+  const [b] = await db.insert(tickets).values({ projectId: p1.id, title: "Soon gone" }).returning();
+  await db.insert(schema.ticketBlockers).values({ ticketId: a.id, blockedById: b.id });
+
+  await db.delete(tickets).where(eq(tickets.id, b.id));
+  const got = await app.request(`/tickets/${a.id}`, { headers: adminH });
+  expect(got.status).toBe(200);
+  expect((await got.json()).blockedBy).toEqual([]);
+});
+
+test("backup and restore preserves blocker links", async () => {
+  const src = await freshDb();
+  const [proj] = await src.d.insert(projects).values({ key: "bk", name: "BK" }).returning();
+  const [owner] = await src.d.insert(actors).values({ name: "owner", kind: "human", role: "admin", apiKeyHash: randomUUID() }).returning();
+  const [a] = await src.d.insert(tickets).values({ projectId: proj.id, title: "A" }).returning();
+  const [b] = await src.d.insert(tickets).values({ projectId: proj.id, title: "B" }).returning();
+  await src.d.insert((schema as any).ticketBlockers).values({ ticketId: a.id, blockedById: b.id });
+
+  const dump = JSON.parse(JSON.stringify(await dumpDurable(src.d)));
+  const tgt = await freshDb();
+  const want = countDump(dump);
+  expect(want.ticketBlockers).toBe(1);
+  expect(await restoreDurable(tgt.d, dump)).toEqual(want);
+  expect(await countTables(tgt.d)).toEqual(want);
+  const restored = await tgt.d.select().from((schema as any).ticketBlockers);
+  expect(restored).toHaveLength(1);
+  expect(restored[0].ticketId).toBe(a.id);
+  expect(restored[0].blockedById).toBe(b.id);
+
+  await src.client.close();
+  await tgt.client.close();
+});
+
+test("GET /tickets loads blockedBy in one query, not one per row", async () => {
+  const { admin, adminH, p1 } = await setup();
+  const b = await createTicket(admin.actor.id, { projectId: p1.id, title: "Shared blocker" });
+  const waiters = await Promise.all(
+    Array.from({ length: 10 }, (_, i) => createTicket(admin.actor.id, { projectId: p1.id, title: `W${i}` })),
+  );
+  for (const w of waiters) {
+    await app.request(`/tickets/${w.id}/blocked-by`, {
+      method: "POST", headers: adminH, body: JSON.stringify({ blockedById: b.id }),
+    });
+  }
+
+  let selectCount = 0;
+  const origSelect = db.select.bind(db);
+  const spy = vi.spyOn(db, "select").mockImplementation((...args: any[]) => {
+    selectCount++;
+    return (origSelect as (...a: any[]) => any)(...args);
+  });
+  try {
+    const res = await app.request(`/tickets?projectId=${p1.id}`, { headers: adminH });
+    expect(res.status).toBe(200);
+    const rows = await res.json() as any[];
+    expect(rows).toHaveLength(11);
+    const w0 = rows.find((r) => r.id === waiters[0].id);
+    expect(w0.blockedBy).toEqual([{ id: b.id, title: "Shared blocker", status: "open" }]);
+    // Must stay constant rather than scaling with the 11 rows.
+    expect(selectCount).toBeLessThan(8);
+  } finally {
+    spy.mockRestore();
+  }
+});
+
+test("the start waits and begins by itself after the last of two blockers is closed", async () => {
+  const { admin, adminH, p1 } = await setup();
+  const { releaseWaiting, openBlockers, queueStart, takeBack } = await import("../src/forge/waiting.js");
+
+  const b1 = await createTicket(admin.actor.id, { projectId: p1.id, title: "Blocker One" });
+  const b2 = await createTicket(admin.actor.id, { projectId: p1.id, title: "Blocker Two" });
+  const target = await createTicket(admin.actor.id, { projectId: p1.id, title: "Target" });
+
+  await app.request(`/tickets/${target.id}/blocked-by`, {
+    method: "POST", headers: adminH, body: JSON.stringify({ blockedById: b1.id }),
+  });
+  await app.request(`/tickets/${target.id}/blocked-by`, {
+    method: "POST", headers: adminH, body: JSON.stringify({ blockedById: b2.id }),
+  });
+
+  // POST /forge/pipeline returns 202 and queues instead of starting
+  const startRes = await app.request("/forge/pipeline", {
+    method: "POST",
+    headers: adminH,
+    body: JSON.stringify({
+      ticketId: target.id, planAgent: "auto", workAgent: "auto", reviewAgent: "auto",
+      extraPrompt: "keep it small", effort: "standard",
+    }),
+  });
+  expect(startRes.status).toBe(202);
+  const startBody = await startRes.json();
+  expect(startBody.waiting).toBe(true);
+  expect(startBody.runId).toBeNull();
+  expect(startBody.waitsFor.map((x: any) => x.title).sort()).toEqual(["Blocker One", "Blocker Two"]);
+
+  // Ticket detail shows waitingStart: true
+  const detail = await (await app.request(`/tickets/${target.id}`, { headers: adminH })).json();
+  expect(detail.waitingStart).toBe(true);
+
+  const calls: Array<{ actorId: string; ticketId: string; opts: any }> = [];
+  const stubStart = async (actorId: string, ticketId: string, opts: any) => {
+    calls.push({ actorId, ticketId, opts });
+    return { runId: "stub-run" };
+  };
+
+  // Sweep with both open -> nothing starts
+  await releaseWaiting(stubStart);
+  expect(calls).toHaveLength(0);
+
+  // Close first blocker -> still waiting on second
+  await updateTicket(admin.actor.id, b1.id, b1.version, { status: "closed" });
+  expect((await openBlockers(target.id)).map((x) => x.id)).toEqual([b2.id]);
+  await releaseWaiting(stubStart);
+  expect(calls).toHaveLength(0);
+
+  // Discard/refuse simulation: blocker moved to planned -> still waiting
+  await updateTicket(admin.actor.id, b2.id, b2.version, { status: "planned" });
+  await releaseWaiting(stubStart);
+  expect(calls).toHaveLength(0);
+
+  // Concurrency cap simulation: ConflictError keeps waiting row
+  await updateTicket(admin.actor.id, b2.id, 2, { status: "closed" });
+  await releaseWaiting(async () => { throw new ConflictError("concurrency cap reached"); });
+  expect((await (await app.request(`/tickets/${target.id}`, { headers: adminH })).json()).waitingStart).toBe(true);
+
+  // Fresh releaseWaiting call simulates restart (reads from DB) and starts with saved opts
+  await releaseWaiting(stubStart);
+  expect(calls).toHaveLength(1);
+  expect(calls[0].ticketId).toBe(target.id);
+  expect(calls[0].actorId).toBe(admin.actor.id);
+  expect(calls[0].opts.extraPrompt).toBe("keep it small");
+  expect(calls[0].opts.effort).toBe("standard");
+
+  // Waiting row cleared after start
+  const after = await (await app.request(`/tickets/${target.id}`, { headers: adminH })).json();
+  expect(after.waitingStart).toBe(false);
+
+  // Queue again and take back
+  await queueStart(admin.actor.id, target.id, { planAgent: "auto", workAgent: "auto", reviewAgent: "auto" });
+  const delRes = await app.request(`/forge/tickets/${target.id}/waiting`, { method: "DELETE", headers: adminH });
+  expect(delRes.status).toBe(200);
+  expect(await delRes.json()).toEqual({ removed: true });
+  expect((await (await app.request(`/tickets/${target.id}`, { headers: adminH })).json()).waitingStart).toBe(false);
+  expect(await takeBack(target.id)).toBe(false);
+});
+
+test("runAnyway bypasses open blockers and does not return 202 waiting", async () => {
+  const { admin, adminH, p1 } = await setup();
+  const blocker = await createTicket(admin.actor.id, { projectId: p1.id, title: "Still open" });
+  const target = await createTicket(admin.actor.id, { projectId: p1.id, title: "Urgent" });
+  await app.request(`/tickets/${target.id}/blocked-by`, {
+    method: "POST", headers: adminH, body: JSON.stringify({ blockedById: blocker.id }),
+  });
+
+  // Without a relay config or agents, startPipeline throws/fails rather than returning 202 waiting.
+  const res = await app.request("/forge/pipeline", {
+    method: "POST",
+    headers: adminH,
+    body: JSON.stringify({
+      ticketId: target.id, planAgent: "auto", workAgent: "auto", reviewAgent: "auto", runAnyway: true,
+    }),
+  });
+  expect(res.status).not.toBe(202);
+  const detail = await (await app.request(`/tickets/${target.id}`, { headers: adminH })).json();
+  expect(detail.waitingStart).toBe(false);
+});
+
+test("a refused blocker keeps the waiting ticket paused", async () => {
+  const { admin, adminH, p1 } = await setup();
+  const { releaseWaiting } = await import("../src/forge/waiting.js");
+
+  const blocker = await createTicket(admin.actor.id, { projectId: p1.id, title: "Refused blocker" });
+  const waiter = await createTicket(admin.actor.id, { projectId: p1.id, title: "Waiter" });
+  await app.request(`/tickets/${waiter.id}/blocked-by`, {
+    method: "POST", headers: adminH, body: JSON.stringify({ blockedById: blocker.id }),
+  });
+  await app.request("/forge/pipeline", {
+    method: "POST",
+    headers: adminH,
+    body: JSON.stringify({ ticketId: waiter.id, planAgent: "auto", workAgent: "auto", reviewAgent: "auto" }),
+  });
+
+  // Blocker moved to review (e.g., rejected run) — not closed
+  await updateTicket(admin.actor.id, blocker.id, blocker.version, { status: "review" });
+  const start = vi.fn(async () => ({ runId: "nope" }));
+  await releaseWaiting(start);
+  expect(start).not.toHaveBeenCalled();
+});

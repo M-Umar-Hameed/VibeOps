@@ -1,8 +1,11 @@
+export type Blocker = { id: string; title: string; status: string };
 export type Ticket = {
   id: string; projectId: string; title: string; body: string;
   status: "open" | "planned" | "in_progress" | "review" | "closed"; priority: "low" | "normal" | "high" | "urgent" | "critical";
   assigneeId: string | null; requiresVerification: boolean; version: number; createdAt: string; updatedAt: string;
   activeRun?: { stage: string; agent?: string };
+  blockedBy?: Blocker[];
+  waitingStart?: boolean;
 };
 export type Comment = { id: string; ticketId: string; authorId: string; body: string; createdAt: string; kind?: string };
 export type Event = {

@@ -25,14 +25,24 @@ export function useForgeRun(
   const [ticketRunActive, setTicketRunActive] = useState(false);
   const [sandboxActivity, setSandboxActivity] = useState<SandboxActivityData | null>(null);
   const [extraPrompt, setExtraPrompt] = useState("");
+  const [waitingFor, setWaitingFor] = useState<{ id: string; title: string }[]>([]);
 
   const nextOffsetRef = useRef<number>(0);
   const prevStageRef = useRef("");
   const lastDerivedRunTicketRef = useRef<string | null>(null);
 
   const resetForTicket = () => {
-    setSandboxActivity(null); setOutputUnavailable(false); setRunStartedAt(null); setShowDetails(false); setExtraPrompt("");
+    setSandboxActivity(null); setOutputUnavailable(false); setRunStartedAt(null); setShowDetails(false); setExtraPrompt(""); setWaitingFor([]);
   };
+
+  useEffect(() => {
+    if (!selectedTicket) { setWaitingFor([]); return; }
+    if (selectedTicket.waitingStart) {
+      setWaitingFor((selectedTicket.blockedBy ?? []).filter((b) => b.status !== "closed").map((b) => ({ id: b.id, title: b.title })));
+    } else {
+      setWaitingFor([]);
+    }
+  }, [selectedTicket?.id, selectedTicket?.waitingStart]);
 
   const initRunStart = () => {
     setIsSubmitting(true); setRunError(""); setRunChunks([]); setOutputUnavailable(false);
@@ -139,7 +149,7 @@ export function useForgeRun(
     return () => clearInterval(id);
   }, [runStatus]);
 
-  const handleRun = async (force = false) => {
+  const handleRun = async (force = false, runAnyway = false) => {
     if (!selectedTicket) return;
     initRunStart();
     try {
@@ -147,13 +157,42 @@ export function useForgeRun(
       const body: Record<string, any> = {
         ticketId: selectedTicket.id, planAgent: plan.agent, workAgent: work.agent, reviewAgent: review.agent, extraPrompt, force,
       };
+      if (runAnyway) body.runAnyway = true;
       if (plan.model) body.planModel = plan.model;
       if (work.model) body.workModel = work.model;
       if (review.model) body.reviewModel = review.model;
-      const res = await api.post("/forge/pipeline", body) as { runId: string };
-      setActiveRunId(res.runId);
+      const res = await api.post("/forge/pipeline", body) as { runId: string | null; waiting?: boolean; waitsFor?: { id: string; title: string }[] };
+      if (res.waiting) {
+        setActiveRunId(null);
+        setRunStatus("waiting");
+        setRunStartedAt(null);
+        setWaitingFor(res.waitsFor ?? []);
+        queryClient.invalidateQueries({ queryKey: ["forge", "tickets"] });
+        queryClient.invalidateQueries({ queryKey: ["ticket", selectedTicket.id] });
+      } else {
+        setWaitingFor([]);
+        setActiveRunId(res.runId);
+      }
     } catch (e: any) {
       setRunError(e.message || "Pipeline start failed"); setRunStatus("error");
+    } finally {
+      setIsSubmitting(false);
+    }
+  };
+
+  const handleRunAnyway = () => handleRun(false, true);
+
+  const handleTakeBack = async () => {
+    if (!selectedTicket) return;
+    setIsSubmitting(true); setRunError("");
+    try {
+      await api.del(`/forge/tickets/${selectedTicket.id}/waiting`);
+      setWaitingFor([]);
+      setRunStatus("");
+      queryClient.invalidateQueries({ queryKey: ["forge", "tickets"] });
+      queryClient.invalidateQueries({ queryKey: ["ticket", selectedTicket.id] });
+    } catch (e: any) {
+      setRunError(e.message || "Failed to take back waiting start");
     } finally {
       setIsSubmitting(false);
     }
@@ -209,8 +248,9 @@ export function useForgeRun(
     ticketRunActive,
     sandboxActivity, setSandboxActivity,
     extraPrompt, setExtraPrompt,
+    waitingFor,
     runActiveForTicket: runStatus === "running" || ticketRunActive,
     latestRunKey,
-    handleRun, handleStop, handleResume, handleRework, resetForTicket,
+    handleRun, handleRunAnyway, handleTakeBack, handleStop, handleResume, handleRework, resetForTicket,
   };
 }

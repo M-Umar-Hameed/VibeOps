@@ -73,7 +73,7 @@ export function CreateScreen() {
               planAgent: "auto", workAgent: work?.agent ?? "auto", reviewAgent: "auto",
               ...(work?.model ? { workModel: work.model } : {}),
               extraPrompt: "", force: false, effort,
-            }) as Promise<{ runId: string; doctorWarnings?: string[] }>}
+            }) as Promise<{ runId: string | null; waiting?: boolean; waitsFor?: { id: string; title: string }[]; doctorWarnings?: string[] }>}
             onCreated={(t, { pipelineError, reason }) => {
               qc.invalidateQueries({ queryKey: ["tickets"] });
               nav(

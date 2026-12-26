@@ -126,7 +126,7 @@ export const TicketListPane = memo(function TicketListPane({
             if (plan.model) body.planModel = plan.model;
             if (w.model) body.workModel = w.model;
             if (review.model) body.reviewModel = review.model;
-            return api.post("/forge/pipeline", body) as Promise<{ runId: string; doctorWarnings?: string[] }>;
+            return api.post("/forge/pipeline", body) as Promise<{ runId: string | null; waiting?: boolean; waitsFor?: { id: string; title: string }[]; doctorWarnings?: string[] }>;
           }}
           onCreated={async (t) => {
             await queryClient.invalidateQueries({ queryKey: ["forge", "tickets"] });
@@ -149,7 +149,15 @@ export const TicketListPane = memo(function TicketListPane({
                   onKeyDown={(e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); onSelectTicket(t); } }}
                   className={rowClass(selectedTicketId === t.id)}
                 >
-                  <div className="text-sm truncate" title={t.title}>{t.title}</div>
+                  <div className="flex items-center gap-2 min-w-0">
+                    <span className="text-sm truncate" title={t.title}>{t.title}</span>
+                    {(() => {
+                      const open = (t.blockedBy ?? []).filter((b) => b.status !== "closed");
+                      return open.length > 0 ? (
+                        <span className="text-xs text-outline shrink-0" title={open.map((b) => b.title).join(", ")}>waits</span>
+                      ) : null;
+                    })()}
+                  </div>
                   {t.activeRun && (
                     <div className="text-xs text-outline truncate">
                       {`${t.activeRun.stage} running${t.activeRun.agent ? ` - ${shownModel(t.activeRun.agent)}` : ""}`}
@@ -191,7 +199,15 @@ export const TicketListPane = memo(function TicketListPane({
                   onKeyDown={(e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); onSelectTicket(t); } }}
                   className={rowClass(selectedTicketId === t.id)}
                 >
-                  <div className="text-sm truncate" title={t.title}>{t.title}</div>
+                  <div className="flex items-center gap-2 min-w-0">
+                    <span className="text-sm truncate" title={t.title}>{t.title}</span>
+                    {(() => {
+                      const open = (t.blockedBy ?? []).filter((b) => b.status !== "closed");
+                      return open.length > 0 ? (
+                        <span className="text-xs text-outline shrink-0" title={open.map((b) => b.title).join(", ")}>waits</span>
+                      ) : null;
+                    })()}
+                  </div>
                 </div>
               )} />
               {closedTickets.filter(t => t.title.toLowerCase().includes(closedFilter.toLowerCase())).length === 0 && (

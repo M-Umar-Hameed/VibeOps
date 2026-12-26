@@ -751,6 +751,20 @@ describe("relay-firewall own temp folder", () => {
     fs.rmSync(root, { recursive: true, force: true });
   });
 
+  it("the name of the temp folder does not help when the command itself changes or removes it", () => {
+    const own = [ownTmp];
+    for (const cmd of [
+      "TMPDIR=~/Documents; rm -rf $TMPDIR/x", "export TMPDIR=/ && rm -rf $TMPDIR/x", "unset TMPDIR; rm -rf $TMPDIR/x", "read TMP < f; rm -rf $TMP/x",
+      "for TEMP in /a /b; do rm -rf $TEMP/x; done", "rm -rf ${TMPDIR:=/home}/x", "TMPDIR=/home bash -c 'rm -rf $TMPDIR/x'", "rm -rf $tmpdir/x",
+    ]) expect(commandRisk(cmd, ws, [], "posix", own), cmd).not.toBeNull();
+    for (const cmd of [
+      '$env:TEMP = "C:/Users"; Remove-Item -Recurse -Force $env:TEMP/x', '$TMP = "C:/Users"; Remove-Item -Recurse -Force $TMP/x', "Remove-Item -Recurse -Force $TMPDIR/x",
+      '[Environment]::SetEnvironmentVariable("TEMP", "C:/Users"); Remove-Item -Recurse -Force $env:TEMP/x', "Remove-Item env:TEMP; Remove-Item -Recurse -Force $env:TEMP/x",
+    ]) expect(commandRisk(cmd, ws, [], "powershell", own), cmd).not.toBeNull();
+    expect(commandRisk("mkdir -p $TMPDIR/a && rm -rf $TMPDIR/a ${TMP}/b", ws, [], "posix", own)).toBeNull();
+    expect(commandRisk("Remove-Item -Recurse -Force $env:TEMP/x", ws, [], "powershell", own)).toBeNull();
+  });
+
   it("allows deleting and writing inside own temp folder, including $TMPDIR and its root, and refuses real TEMP deletes", () => {
     expect(commandRisk(`rm -rf ${ownTmp}/sub`, ws, [], "posix", [ownTmp])).toBeNull();
     expect(commandRisk(`rm -rf $TMPDIR/sub`, ws, [], "posix", [ownTmp])).toBeNull();

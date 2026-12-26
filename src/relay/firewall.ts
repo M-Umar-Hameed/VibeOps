@@ -21,7 +21,7 @@ type Word = { t: "w"; text: string; raw: string; quoted: boolean; dynamic: boole
 type Tok = Word | { t: "op"; op: string } | { t: "re"; op: string; dup: boolean };
 type Lexed = { toks: Tok[]; subs: string[]; bodies: string[]; end: number };
 type Simple = { words: Word[]; redirs: Word[]; inputs: Word[]; docs: Word[]; pipe: number; pid: number; call: boolean };
-type Ctx = { dialect: Dialect; depth: number; cwd: string | null; ws: string; win: boolean; home: string; hosts: string[]; tmp: string[]; own: string[]; guard?: { dirs: string[]; ws: string[]; allow: string[]; ports: string[] }; lift?: (hit: LiftHit) => boolean };
+type Ctx = { dialect: Dialect; depth: number; cwd: string | null; ws: string; win: boolean; home: string; hosts: string[]; tmp: string[]; own: string[]; ownVar: boolean; guard?: { dirs: string[]; ws: string[]; allow: string[]; ports: string[] }; lift?: (hit: LiftHit) => boolean };
 type K = { name: string; args: Word[]; a: string[]; c: Ctx; pipe: number; stdin: boolean; seg: string; sql?: string; docs: string[] };
 
 class ParseError extends Error {}
@@ -527,7 +527,18 @@ function canonical(abs: string, win: boolean, follow: boolean): string {
 }
 
 const HOME = /^(\$HOME|\$\{HOME\}|\$env:USERPROFILE|\$env:HOME|%USERPROFILE%|\$USERPROFILE)(?=$|[/\\])/i;
-const OWN_TMP = /^(\$TMPDIR|\$\{TMPDIR\}|\$TEMP|\$\{TEMP\}|\$TMP|\$\{TMP\}|\$env:(TMPDIR|TEMP|TMP)|%(TMPDIR|TEMP|TMP)%)(?=$|[/\\])/i;
+const OWN_TMP: Record<Dialect, RegExp> = {
+  posix: /^(\$(?:TMPDIR|TEMP|TMP)|\$\{(?:TMPDIR|TEMP|TMP)\})(?=$|[/\\])/,
+  powershell: /^(\$env:(?:TMPDIR|TEMP|TMP))(?=$|[/\\])/i, // a plain $TMP is an ordinary variable there
+};
+
+// $TMPDIR is the agent's own folder only as long as the command does nothing but use it: "TMPDIR=~/x; rm -rf $TMPDIR/y",
+// "unset TEMP" or "read TMP" would send a later part somewhere else.
+export function onlyUsesTmp(command: string, dialect: Dialect): boolean {
+  if (dialect === "posix") return !/\b(TMPDIR|TEMP|TMP)\b/.test(command.replace(/\$(TMPDIR|TEMP|TMP)\b|\$\{(TMPDIR|TEMP|TMP)\}/g, " "));
+  const used = command.replace(/\$env:(TMPDIR|TEMP|TMP)\b(?!\s*[+\-*/%?]*=)/gi, " ").replace(/[\\/](TMPDIR|TEMP|TMP)\b/gi, " ");
+  return !/\b(TMPDIR|TEMP|TMP)\b/i.test(used);
+}
 
 function resolvePath(w: Word, c: Ctx, del = false, unlinked = false): string | null {
   let t = w.text;
@@ -538,8 +549,8 @@ function resolvePath(w: Word, c: Ctx, del = false, unlinked = false): string | n
     if (!m && /^~[^/\\]/.test(t)) return null;
   }
   if (m) t = c.home + t.slice(m[0].length);
-  else if (c.own.length) {
-    const tm = OWN_TMP.exec(t);
+  else if (c.ownVar) {
+    const tm = t.match(OWN_TMP[c.dialect]);
     if (tm) t = c.own[0] + t.slice(tm[0].length);
   }
   if (w.dynamic) {
@@ -1512,6 +1523,7 @@ export function checkCommand(command: string, opts: FirewallOptions): Verdict {
       hosts: (opts.allowHosts ?? []).map((h) => h.toLowerCase()),
       tmp,
       own,
+      ownVar: own.length > 0 && onlyUsesTmp(command, opts.dialect ?? "posix"),
       guard: opts.guard && {
         // On the default port the server answers on the old one too.
         ports: opts.guard.port === String(DEFAULT_PORT) ? [opts.guard.port, String(OLD_PORT)] : [opts.guard.port],

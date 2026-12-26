@@ -464,7 +464,7 @@ test("total line is hidden when only one answer changed files", async () => {
 
 test("list rows show state for needs and works without extra requests", async () => {
   sessionsList = [
-    { ...baseSession, id: "s1", title: "Needs row", running: false, last: null, state: "needs" },
+    { ...baseSession, id: "s1", title: "Needs row", running: true, last: null, state: "needs" },
     { ...baseSession, id: "s2", title: "Works row", running: true, last: null, state: "works" },
     { ...baseSession, id: "s3", title: "Idle row", running: false, last: null, state: null },
   ];

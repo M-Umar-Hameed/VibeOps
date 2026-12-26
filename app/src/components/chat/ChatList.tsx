@@ -96,8 +96,8 @@ export function ChatList({ openId, activeProjectId, projects, options, actions, 
             const project = projects.find((p) => p.id === s.projectId)?.name ?? "No project";
             const model = splitEffort(s.model).model ?? s.model;
             const agent = (options.find((o) => o.value === model || o.value.endsWith(`::${model}`))?.value ?? model).split("::")[0];
-            const works = s.state === "works" || s.running;
-            const needs = !works && s.state === "needs";
+            const needs = s.state === "needs"; // a turn that waits for an answer runs, too
+            const works = !needs && (s.state === "works" || s.running);
             const unread = s.id !== openId && !works && !needs && s.last === "assistant" && stamp(s) > (seen.get(s.id) ?? "");
             const what = editing?.id === s.id ? editing.what : null;
             return (

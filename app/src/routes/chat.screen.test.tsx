@@ -321,7 +321,7 @@ test("new chat effort select sends model with level, keeps or drops on model cha
   expect(calls("/chat/sessions").at(-1)?.[1].body.model).toBe("agent-a::model-a#high");
 });
 
-test("chat header effort select sends level on message and disables when model has no levels", async () => {
+test("composer row effort select sends level on message and disables when model has no levels", async () => {
   const effortRoster = [{
     agent: "agent-a", toolCapable: true,
     models: [
@@ -339,6 +339,9 @@ test("chat header effort select sends level on message and disables when model h
   });
   openS1();
   const effort = await screen.findByLabelText("Effort") as HTMLSelectElement;
+  const header = screen.getByRole("banner");
+  expect(within(header).queryByLabelText("Agent")).toBeNull();
+  expect(within(header).queryByLabelText("Effort")).toBeNull();
   fireEvent.change(effort, { target: { value: "high" } });
   type("hello"); enter();
   await waitFor(() => expect(calls("/chat/sessions/s1/messages")[0]?.[1].body.model).toBe("agent-a::model-a#high"));

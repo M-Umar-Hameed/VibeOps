@@ -174,6 +174,25 @@ async function loadTopicVectors(id: string | null): Promise<TopicVec[]> {
   return all;
 }
 
+const wordsOf = (t: TopicVec) => new Set((t.title ?? "").toLowerCase().split(/[^\p{L}\p{N}]+/u).filter((w) => w.length > 3 && !GAP_STOP.has(w) && !/^[\da-f]*\d[\da-f]*$/.test(w)));
+
+// A group is called by the three words that many of its documents have and few of the others: "invoice, picker, keyboard".
+// Files have no text here: the nearest one gives its name.
+function topicNames(groups: TopicVec[][]): string[] {
+  const words = groups.map((g) => g.map(wordsOf));
+  const total = groups.reduce((n, g) => n + g.length, 0);
+  const inAll = new Map<string, number>();
+  for (const w of words.flat()) for (const x of w) inAll.set(x, (inAll.get(x) ?? 0) + 1);
+  return groups.map((g, i) => {
+    const here = new Map<string, number>();
+    for (const w of words[i]) for (const x of w) here.set(x, (here.get(x) ?? 0) + 1);
+    const best = [...here].filter(([, n]) => n > 1)
+      .map(([x, n]) => ({ x, s: (n / g.length) * Math.log((1 + total) / inAll.get(x)!) }))
+      .sort((a, b) => b.s - a.s || (a.x < b.x ? -1 : 1)).slice(0, 3).map((b) => b.x);
+    return best.length ? best.join(", ") : firstLine(g[0].title) ?? g[0].ref.split(/[\\/:]/).pop()!;
+  });
+}
+
 // Deterministic k-means: farthest-point start from newest document (index 0).
 async function cluster(vs: TopicVec[]): Promise<TopicGroup[]> {
   const n = vs.length;
@@ -239,19 +258,13 @@ async function cluster(vs: TopicVec[]): Promise<TopicGroup[]> {
     buckets[c].push({ idx: i, sim: dotF32(vs[i].v, centers[c]) });
     if (i > 0 && i % YIELD_EVERY === 0) await yieldLoop();
   }
-  const groups: TopicGroup[] = [];
-  for (const b of buckets) {
-    if (!b.length) continue;
-    b.sort((a, z) => z.sim - a.sim || (vs[a.idx].ref < vs[z.idx].ref ? -1 : 1));
-    const members: TopicEntry[] = b.map(({ idx }) => ({
-      kind: vs[idx].kind,
-      ref: vs[idx].ref,
-      title: firstLine(vs[idx].title),
-    }));
-    const nearest = members[0];
-    const name = nearest.title ?? nearest.ref.replace(/^[0-9a-f-]{36}:/, "");
-    groups.push({ name, count: members.length, typical: members.slice(0, 3), members });
-  }
+  const full = buckets.filter((b) => b.length);
+  for (const b of full) b.sort((a, z) => z.sim - a.sim || (vs[a.idx].ref < vs[z.idx].ref ? -1 : 1));
+  const names = topicNames(full.map((b) => b.map(({ idx }) => vs[idx])));
+  const groups: TopicGroup[] = full.map((b, i) => {
+    const members: TopicEntry[] = b.map(({ idx }) => ({ kind: vs[idx].kind, ref: vs[idx].ref, title: firstLine(vs[idx].title) }));
+    return { name: names[i], count: members.length, typical: members.slice(0, 3), members };
+  });
   groups.sort((a, b) => b.count - a.count || a.name.localeCompare(b.name));
   return groups;
 }

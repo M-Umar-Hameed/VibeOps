@@ -323,10 +323,10 @@ test("topics queries the most frequent dim only and does not stop early on mixed
   const P = await project("MixedDims");
   const base = randomVec();
   const vStr = `[${base.join(",")}]`;
-  // 260 rows of dim 1024 (older) and 200 rows of dim 512 (newer): page 0 would mix both without dim filter.
+  // 260 rows of the space 2048 (older; the stored vector has 1024 numbers) and 200 of the space 512 (newer): page 0 would mix both without the filter.
   await db.execute(dsql`
     insert into embeddings (source_kind, source_ref, chunk_index, content, embedding, model, dim, content_hash, project_id, created_at)
-    select 'vault'::source_kind, ${`md-1024-${P.id}-`} || g || '.md', 0, 'doc ' || g, ${vStr}::vector, 'fake', 1024, 'h' || g, ${P.id}::uuid,
+    select 'vault'::source_kind, ${`md-1024-${P.id}-`} || g || '.md', 0, 'doc ' || g, ${vStr}::vector, 'fake', 2048, 'h' || g, ${P.id}::uuid,
       now() - make_interval(mins => 1000 + g)
     from generate_series(1, 260) g`);
   await db.execute(dsql`
@@ -395,3 +395,25 @@ test("topics with 1000 documents keeps event loop responsive and deduplicates co
   const rebuilt = await getTopics(P.id);
   expect(rebuilt).toEqual(first);
 }, 30_000);
+
+test("a topic is called by the words that many of its notes have and few others", async () => {
+  const { headers } = await memberHeaders();
+  const { actor } = await createActor({ name: `Topic Author ${randomUUID()}`, kind: "human", role: "member" });
+  const P = await project("TopicNames");
+  const a = randomVec();
+  const sets = [[a, "The invoice picker keeps the keyboard focus"], [ortho([a]), "The backup server copies the database at night"]] as const;
+  for (const [vec, text] of sets) {
+    for (let i = 0; i < 7; i++) {
+      const n = await saveNote(actor.id, { body: `${text}, change number ${i} with 4f2a9c11`, scope: "project", refId: P.id }, emb);
+      await upsertSourceDoc("note", n.id, n.body, emb, undefined, P.id);
+      await place(n.id, near(vec, 0.99));
+    }
+  }
+  const { groups } = await (await app.request(`/knowledge/brain/${P.id}/topics`, { headers })).json() as { groups: { name: string; count: number }[] };
+  for (const g of groups) {
+    const words = g.name.split(", ");
+    if (g.count > 3) expect(words).toHaveLength(3);
+    const from = words.some((w) => ["invoice", "picker", "keeps", "keyboard", "focus"].includes(w)) ? sets[0][1] : sets[1][1];
+    for (const w of words) expect(from.toLowerCase()).toContain(w);
+  }
+});

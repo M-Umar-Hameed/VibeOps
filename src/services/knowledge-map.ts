@@ -68,8 +68,8 @@ export async function vectorsOf(id: string | null, limit = VECTORS_PER_PROJECT, 
     where ${scope(id)} and e.source_kind in ('note', 'vault') and e.chunk_index = 0 ${dimCond}
     order by e.created_at desc, e.source_ref limit ${limit} offset ${offset}`);
   const rows = rowsOf(res).map((r) => ({ kind: r.kind as MapKind, ref: r.ref as string, title: r.title as string | null, v: JSON.parse(r.v) as number[] }));
-  const keep = dim ?? rows[0]?.v.length;
-  return rows.filter((r) => r.v.length === keep); // a vector of another space means nothing here
+  // A vector of another space means nothing here. `dim` names the space (2048 for the Voyage 4 family), not the length that is stored.
+  return dim !== undefined ? rows : rows.filter((r) => r.v.length === rows[0].v.length);
 }
 
 export const dot = (a: number[], b: number[]) => a.reduce((s, x, i) => s + x * b[i], 0);

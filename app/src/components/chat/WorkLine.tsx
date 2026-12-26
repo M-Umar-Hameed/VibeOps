@@ -38,7 +38,7 @@ export function AnswerChangedLine({ sessionId, changed, checkpoint, copy, pendin
   }, [sessionId]);
 
   const diffQuery = useQuery<{ diff: string }>({
-    queryKey: ["chat", "copy", sessionId, "diff", checkpoint],
+    queryKey: ["chat", "copy-diff", sessionId, checkpoint],
     queryFn: () => api.get(`/chat/sessions/${sessionId}/copy/diff?commit=${encodeURIComponent(checkpoint!)}`) as Promise<{ diff: string }>,
     enabled: openDiff && inList,
   });

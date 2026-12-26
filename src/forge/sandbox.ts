@@ -1152,6 +1152,59 @@ export async function sandboxRangePatch(workdir: string, ticketId: string): Prom
   return out;
 }
 
+// Uncapped final tree diff (base..branch) so a secret only in older commits is
+// not confused with one still in HEAD. Throws on git failure so callers never
+// treat an unreadable diff as clean.
+export async function sandboxFinalPatch(workdir: string, ticketId: string): Promise<string> {
+  const { code, out, err } = await gitRaw(workdir, ["diff", "--no-color", "--no-renames", `HEAD...${branchName(ticketId)}`]);
+  if (code !== 0) throw new Error(`git diff failed: ${err.trim()}`);
+  return out.toString("utf-8");
+}
+
+// Fold the branch's commits onto the current merge-base as one commit with the
+// exact same tree. Returns true iff the ref moved and tree + count verified.
+export async function foldBranchCommits(workdir: string, ticketId: string, title: string): Promise<boolean> {
+  const branch = branchName(ticketId);
+  const ref = `refs/heads/${branch}`;
+  let oldHead = "";
+  let newCommit = "";
+  let updated = false;
+  try {
+    const headRes = await git(workdir, "rev-parse", branch);
+    if (headRes.code !== 0 || !headRes.out.trim()) return false;
+    oldHead = headRes.out.trim();
+    const base = await sandboxBaseCommit(workdir, ticketId);
+    const treeRes = await git(workdir, "rev-parse", `${branch}^{tree}`);
+    if (treeRes.code !== 0 || !treeRes.out.trim()) return false;
+    const oldTree = treeRes.out.trim();
+    const countRes = await git(workdir, "rev-list", "--count", `${base}..${branch}`);
+    if (countRes.code !== 0 || !(parseInt(countRes.out.trim(), 10) > 1)) return false;
+
+    const id = await forgeIdentity();
+    const commitRes = await git(workdir, ...id, "commit-tree", oldTree, "-p", base, "-m", `forge: ${title}`);
+    if (commitRes.code !== 0 || !commitRes.out.trim()) return false;
+    newCommit = commitRes.out.trim();
+
+    const upd = await git(workdir, "update-ref", ref, newCommit, oldHead);
+    if (upd.code !== 0) return false;
+    updated = true;
+
+    const newTreeRes = await git(workdir, "rev-parse", `${branch}^{tree}`);
+    const newCountRes = await git(workdir, "rev-list", "--count", `${base}..${branch}`);
+    if (
+      newTreeRes.code !== 0 || newTreeRes.out.trim() !== oldTree ||
+      newCountRes.code !== 0 || parseInt(newCountRes.out.trim(), 10) !== 1
+    ) {
+      await git(workdir, "update-ref", ref, oldHead, newCommit);
+      return false;
+    }
+    return true;
+  } catch {
+    if (updated) await git(workdir, "update-ref", ref, oldHead, newCommit).catch(() => {});
+    return false;
+  }
+}
+
 export async function sandboxDiffNameStatus(workdir: string, ticketId: string): Promise<{ status: "A" | "M" | "D"; path: string }[]> {
   const { out } = await git(workdir, "diff", "--no-renames", "--name-status", `HEAD...${branchName(ticketId)}`);
   return out.split("\n").map(stripCR).map(l => l.match(/^([AMD])\t(.+)$/)).filter(Boolean)

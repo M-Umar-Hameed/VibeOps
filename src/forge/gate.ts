@@ -6,9 +6,10 @@ import { join } from "node:path";
 import { findSecrets, redactSecrets } from "./redact.js";
 import { matchAny, parseAllowFiles, parseGateOverrides } from "./policy.js";
 import { runChecks } from "./checks.js";
+import { getTicket } from "../services/history.js";
 import {
-  sandboxPath, sandboxRangePatch, sandboxDiffNameStatus, sandboxBaseCommit,
-  sandboxCheckout, sandboxDeletePaths, sandboxDiffNames,
+  sandboxPath, sandboxRangePatch, sandboxFinalPatch, sandboxDiffNameStatus, sandboxBaseCommit,
+  sandboxCheckout, sandboxDeletePaths, sandboxDiffNames, foldBranchCommits,
 } from "./sandbox.js";
 
 // --- Types ---
@@ -218,10 +219,19 @@ export function resolveMutationCmd(setting: string | null, sandbox: string): (fi
 // --- Orchestrator ---
 
 const REPORT_CAP = 8_000;
+const SECRET_FOLD_NOTE = "forge: a secret stood only in older commits of this branch; the commits are folded into one";
+const SECRET_HINT = "Put a made-up key in a test together from two parts; a real key belongs in the environment.";
+
+function patchAdditions(patch: string): string {
+  return patch.split("\n")
+    .filter(l => l.startsWith("+") && !l.startsWith("+++"))
+    .join("\n");
+}
 
 export async function runGate(deps: {
   workdir: string;
   ticketId: string;
+  ticketTitle?: string;
   planText: string;
   ticketBody: string;
   maxSourceFiles: number;
@@ -240,18 +250,35 @@ export async function runGate(deps: {
   let changedPathsCache = deps.changedPaths;
   const getChangedPaths = async () => (changedPathsCache ??= await sandboxDiffNames(workdir, ticketId));
 
+  // If secrets exist only in older commits of this branch (not in the final tree),
+  // fold the branch onto its merge-base before scanning history.
+  let foldNote = "";
+  try {
+    const rangePatch = await getRangePatch();
+    if (findSecrets(patchAdditions(rangePatch)).length) {
+      const finalPatch = await sandboxFinalPatch(workdir, ticketId);
+      if (!findSecrets(patchAdditions(finalPatch)).length) {
+        let title = deps.ticketTitle;
+        if (title === undefined) {
+          try { title = (await getTicket(ticketId)).title; } catch { /* lookup failure skips fold */ }
+        }
+        if (title && await foldBranchCommits(workdir, ticketId, title)) {
+          rangePatchCache = await sandboxRangePatch(workdir, ticketId);
+          foldNote = SECRET_FOLD_NOTE;
+        }
+      }
+    }
+  } catch { /* best-effort; check 1 blocks if the secret remains */ }
+
   // 1. Secret scan — scan '+' addition lines from the full range patch
   try {
     const patch = await getRangePatch();
-    const additions = patch.split("\n")
-      .filter(l => l.startsWith("+") && !l.startsWith("+++"))
-      .join("\n");
-    const secrets = findSecrets(additions);
+    const secrets = findSecrets(patchAdditions(patch));
     if (secrets.length) {
       findings.push({
         check: "secret",
         severity: "block",
-        detail: `Secret(s) detected in branch history (base..HEAD): ${secrets.join(", ")}`,
+        detail: `Secret(s) detected in branch history (base..HEAD): ${secrets.join(", ")}. ${SECRET_HINT}`,
       });
     }
   } catch (e) {
@@ -385,7 +412,7 @@ export async function runGate(deps: {
   // Build report
   const blocks = findings.filter(f => f.severity === "block");
   const warns = findings.filter(f => f.severity === "warn");
-  let report = "";
+  let report = foldNote ? `${foldNote}\n\n` : "";
   for (const f of blocks) {
     report += `AUTOMATIC BLOCK — promotion is blocked regardless of the review verdict.\n[${f.check}] ${f.detail}\n\n`;
   }

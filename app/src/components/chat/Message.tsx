@@ -54,12 +54,13 @@ export function stepsOf(m: ChatMessage): Step[] {
 
 const ENDED = { timeout: "ran out of time.", stopped: "Stopped.", interrupted: "Interrupted." };
 
-export function AgentMessage({ message: m, onRetry, onTicket, onOtherAgent, options, children }: {
+export function AgentMessage({ message: m, onRetry, onTicket, onOtherAgent, options, openId, children }: {
   message: ChatMessage;
   onRetry?: () => void;
   onTicket: () => void;
   onOtherAgent?: (model: string) => void;
   options: ModelOption[];
+  openId?: number | null;
   children?: ReactNode;
 }) {
   const [choosing, setChoosing] = useState(false);
@@ -73,8 +74,8 @@ export function AgentMessage({ message: m, onRetry, onTicket, onOtherAgent, opti
   ].filter(Boolean).join(", ");
   const retry = onRetry && <button type="button" className={button} onClick={onRetry}>Try again</button>;
   return (
-    <div className="space-y-2">
-      <Steps steps={stepsOf(m)} />
+    <div data-message-id={m.id} className="space-y-2">
+      <Steps steps={stepsOf(m)} openId={openId} />
       {m.body && <Markdown text={m.body} />}
       {children}
       {meta?.status === "failed" && (

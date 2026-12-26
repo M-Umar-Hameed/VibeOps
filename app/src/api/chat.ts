@@ -41,7 +41,17 @@ export type Meta = { status: "ok" | "failed" | "stopped" | "timeout" | "interrup
   error?: string; omitted?: number; memory?: number; steps?: Step[]; proposals?: Proposal[];
   changed?: { files: number; additions: number; deletions: number }; checkpoint?: string;
   build?: { ticketId: string; runId: string; status: string } };
-export type BuildRun = { id: string; status: string; stage: string; startedAt: string; finishedAt?: string };
+export type BuildRun = {
+  id: string;
+  ticketId?: string;
+  status: string;
+  stage: string;
+  startedAt: string;
+  finishedAt?: string;
+  stageTimes?: { stage: string; attempt: number; startedAt: string; endedAt?: string }[];
+  attempts?: { stage: string; state: string }[];
+  promoteOnPass?: boolean;
+};
 export const RUN_ACTIVE = (s: string) => s === "running";
 export type ChatEvent = { t: "text"; s: string } | { t: "step"; step: Step } | { t: "proposal"; proposal: Proposal };
 

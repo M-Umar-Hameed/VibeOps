@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { api } from "../../lib/api.js";
 import { FIELD } from "../../lib/ui.js";
@@ -103,6 +103,7 @@ export function FilePanel({
   onClose,
   view,
   onViewChange,
+  graph,
   openFile,
   onOpenFile,
   tree,
@@ -116,8 +117,9 @@ export function FilePanel({
   wide: boolean;
   onToggleWide: () => void;
   onClose: () => void;
-  view: "files" | "changes";
-  onViewChange: (view: "files" | "changes") => void;
+  view: "files" | "changes" | "graph";
+  onViewChange: (view: "files" | "changes" | "graph") => void;
+  graph?: ReactNode;
   openFile: { path: string; line?: number } | null;
   onOpenFile: (file: { path: string; line?: number } | null) => void;
   tree?: FileTree;
@@ -222,6 +224,11 @@ export function FilePanel({
         <button type="button" aria-pressed={view === "changes"} onClick={() => onViewChange("changes")} className={tabClass(view === "changes")}>
           Changes
         </button>
+        {graph && (
+          <button type="button" aria-pressed={view === "graph"} onClick={() => onViewChange("graph")} className={tabClass(view === "graph")}>
+            Graph
+          </button>
+        )}
         <div className="flex-1" />
         <button type="button" aria-label={wide ? "Narrow panel" : "Half width"} onClick={onToggleWide} className="h-8 px-2 rounded-lg text-xs text-on-surface-variant hover:text-on-surface hover:bg-surface-container">
           {wide ? "Narrow" : "Half"}
@@ -231,7 +238,9 @@ export function FilePanel({
         </button>
       </div>
 
-      {view === "changes" ? (
+      {view === "graph" && graph ? (
+        graph
+      ) : view === "changes" ? (
         <ChangesView sessionId={sessionId} pending={pending} />
       ) : (
         <div className="flex-1 min-h-0 flex flex-col">

@@ -1,12 +1,12 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
-import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { useQueries, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useRouter } from "@tanstack/react-router";
 import { api } from "../lib/api.js";
 import { useProject } from "../context/project.js";
 import { FilePaths, go, Markdown } from "../components/Markdown.js";
 import {
   MODEL_KEY, TICKET_DRAFT_KEY, MESSAGE_MAX, modelOptions, resolveModel, splitEffort,
-  type ChatMessage, type ChatSession, type CopyState, type FileTree, type Freedom, type Proposal, type RosterEntry, type SessionDetail,
+  type BuildRun, type ChatMessage, type ChatSession, type CopyState, type FileTree, type Freedom, type Proposal, type Question, type RosterEntry, type SessionDetail,
 } from "../api/chat.js";
 import { ChatList } from "../components/chat/ChatList.js";
 import { ChatHeader, ModelSelect, type ChatActions } from "../components/chat/ChatHeader.js";
@@ -20,6 +20,9 @@ import { BuildResult } from "../components/chat/BuildLine.js";
 import { QuestionList } from "../components/chat/QuestionCard.js";
 import { AnswerChangedLine, WorkLine } from "../components/chat/WorkLine.js";
 import { FilePanel, getPanelState, setPanelState } from "../components/chat/FilePanel.js";
+import { TurnGraph } from "../components/chat/TurnGraph.js";
+import { waitingStepIds, type GraphNode, type GraphRun } from "../components/chat/layoutGraph.js";
+import { SELECTED_TICKET_KEY } from "./forge/types.js";
 import { dropDraft, getDraft, nextKey, patchDraft, postMessage, useDraft, useTurn, startEdit, endEdit, type Outgoing } from "../components/chat/useTurn.js";
 
 // The open chat is the address (/chat?s=<id>), so reload, Back and links work.
@@ -53,8 +56,9 @@ export function ChatScreen() {
   const [freedomError, setFreedomError] = useState("");
   const [older, setOlder] = useState<{ sid: string; messages: ChatMessage[]; more: boolean } | null>(null);
   const [panel, setPanel] = useState(() => (sid ? getPanelState(sid) : { open: false, wide: false }));
-  const [panelView, setPanelView] = useState<"files" | "changes">("files");
+  const [panelView, setPanelView] = useState<"files" | "changes" | "graph">("files");
   const [openFile, setOpenFile] = useState<{ path: string; line?: number } | null>(null);
+  const [openStep, setOpenStep] = useState<{ messageId: string; stepId: number } | null>(null);
   const filesBtnRef = useRef<HTMLButtonElement>(null);
   const searchRef = useRef<HTMLInputElement>(null);
 
@@ -62,6 +66,7 @@ export function ChatScreen() {
     setPanel(sid ? getPanelState(sid) : { open: false, wide: false });
     setPanelView("files");
     setOpenFile(null);
+    setOpenStep(null);
   }, [sid]);
 
   const updatePanel = useCallback((patch: Partial<{ open: boolean; wide: boolean }>) => {
@@ -452,6 +457,58 @@ export function ChatScreen() {
   for (const m of messages) {
     if (m.meta?.build?.ticketId) newestBuild.set(m.meta.build.ticketId, m.id);
   }
+  const buildTicketIds = [...newestBuild.keys()];
+  const runQueries = useQueries({
+    queries: buildTicketIds.map((ticketId) => ({
+      queryKey: ["chat", "graph-runs", ticketId],
+      queryFn: () => api.get(`/forge/runs?ticketId=${encodeURIComponent(ticketId)}`) as Promise<BuildRun[]>,
+      retry: false,
+    })),
+  });
+  const graphRuns: GraphRun[] = runQueries.flatMap((q, i) =>
+    (Array.isArray(q.data) ? q.data : []).map((r) => ({
+      id: r.id,
+      ticketId: r.ticketId ?? buildTicketIds[i],
+      status: r.status,
+      stage: r.stage,
+      attempts: r.attempts,
+      stageTimes: r.stageTimes,
+    })),
+  );
+  const questionsQ = useQuery<{ questions?: Question[] }>({
+    queryKey: ["chat", "questions", sid],
+    queryFn: () => api.get(`/chat/sessions/${sid}/questions`) as Promise<{ questions?: Question[] }>,
+    enabled: !!sid,
+  });
+  const lastAssistant = [...messages].reverse().find((m) => m.role === "assistant" && !m.meta?.build);
+  const graphSteps = pending && live ? live.steps : lastAssistant ? stepsOf(lastAssistant) : [];
+  const waitingSteps = useMemo(
+    () => waitingStepIds(graphSteps, questionsQ.data?.questions ?? [], turn),
+    [graphSteps, questionsQ.data?.questions, turn],
+  );
+  const hasGraph = graphSteps.length > 0 || graphRuns.length > 0;
+  useEffect(() => {
+    if (panelView === "graph" && !hasGraph) setPanelView("files");
+  }, [panelView, hasGraph]);
+  const handleGraphOpen = useCallback((node: GraphNode) => {
+    if (node.kind === "run" && node.ticketId) {
+      localStorage.setItem(SELECTED_TICKET_KEY, node.ticketId);
+      go("/forge");
+      return;
+    }
+    if (node.kind === "step") {
+      if (node.filePath) {
+        openFileInPanel(node.filePath);
+        return;
+      }
+      const messageId = pending && live ? "live" : lastAssistant?.id;
+      const stepId = node.stepIds[0];
+      if (messageId !== undefined && stepId !== undefined) {
+        setOpenStep({ messageId, stepId });
+        pane.current?.querySelector(`[data-message-id="${messageId}"]`)?.scrollIntoView?.({ block: "nearest" });
+      }
+    }
+  }, [openFileInPanel, pending, live, lastAssistant?.id]);
 
   return (
     <div className="absolute inset-0 !m-0 flex">
@@ -503,6 +560,7 @@ export function ChatScreen() {
                     const retry = isLast && !pending && asked ? () => send(asked.body, asked.id) : undefined;
                     return (
                       <AgentMessage key={m.id} message={m} options={options} onRetry={retry} onTicket={() => makeTicket(m)}
+                        openId={openStep?.messageId === m.id ? openStep.stepId : undefined}
                         onOtherAgent={asked ? (v) => { patchDraft(key, { model: v }); send(asked.body, asked.id, v); } : undefined}>
                         {sid && m.meta?.changed && (
                           <AnswerChangedLine
@@ -521,8 +579,8 @@ export function ChatScreen() {
                     );
                   })}
                   {pending && (
-                    <div className="space-y-2">
-                      {live && <Steps steps={live.steps} live />}
+                    <div data-message-id="live" className="space-y-2">
+                      {live && <Steps steps={live.steps} live openId={openStep?.messageId === "live" ? openStep.stepId : undefined} />}
                       {live?.text && <Markdown text={live.text} />}
                       {live?.proposals.map((p, n) => <ProposalCard key={n} proposal={p} project={scope} />)}
                       <p data-testid="chat-pending" className="flex items-center gap-2 text-xs text-on-surface-variant">
@@ -558,6 +616,7 @@ export function ChatScreen() {
           onClose={closePanel}
           view={panelView}
           onViewChange={setPanelView}
+          graph={hasGraph ? <TurnGraph steps={graphSteps} runs={graphRuns} waiting={waitingSteps} onOpen={handleGraphOpen} /> : undefined}
           openFile={openFile}
           onOpenFile={setOpenFile}
           tree={treeQuery.data}

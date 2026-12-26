@@ -39,9 +39,15 @@ function Timer() {
 const show = (v: unknown) => (typeof v === "string" ? v : JSON.stringify(v, null, 2));
 const monoClass = "max-h-[240px] overflow-auto rounded-lg bg-surface-container-lowest p-3 font-mono text-xs whitespace-pre-wrap [overflow-wrap:anywhere]";
 
-export function Steps({ steps, live }: { steps: Step[]; live?: boolean }) {
+export function Steps({ steps, live, openId }: { steps: Step[]; live?: boolean; openId?: number | null }) {
   const [open, setOpen] = useState(false);
   const [detail, setDetail] = useState<number | null>(null);
+  useEffect(() => {
+    if (openId != null && steps.some((s) => s.id === openId)) {
+      setOpen(true);
+      setDetail(openId);
+    }
+  }, [openId]);
   if (!steps.length) return null;
   const ms = steps.reduce((sum, s) => sum + (s.ms ?? 0), 0);
   const count = `${steps.length} ${steps.length === 1 ? "step" : "steps"}`;

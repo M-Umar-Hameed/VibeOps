@@ -74,8 +74,8 @@ afterEach(() => {
   delete process.env.FAKE_SCRIPT;
   delete process.env.FAKE_COUNTER_FILE;
   delete process.env.FAKE_WRITE;
-  rmSync(workdir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
-  rmSync(sandboxRoot, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
+  // The lesson after a failed review runs in the background and may still stand in the folder; the lane removes what is left.
+  for (const dir of [workdir, sandboxRoot]) try { rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 }); } catch { /* held */ }
 });
 
 function setScript(script: string, write?: boolean): void {

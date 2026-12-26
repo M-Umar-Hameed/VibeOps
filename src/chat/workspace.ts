@@ -3,6 +3,7 @@ import { randomBytes } from "node:crypto";
 import { devNull, tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import * as store from "./store.js";
+import { forgetLoop } from "./loop-memory.js";
 import { stopSessionPrograms } from "./program.js";
 import { projectWorkdir } from "../services/projects.js";
 import { ConflictError, ValidationError } from "../services/errors.js";
@@ -231,6 +232,7 @@ export async function checkpoint(sessionId: string, message: string): Promise<bo
 }
 
 export async function undoLast(sessionId: string): Promise<void> {
+  forgetLoop(sessionId);
   const key = chatKey(sessionId);
   if (!sandboxExists(key)) throw new ConflictError("chat copy does not exist");
   const { workdir } = await copyContext(sessionId);
@@ -291,6 +293,7 @@ export async function proposeSquashMessage(sessionId: string): Promise<string> {
 }
 
 export async function takeOverSquash(sessionId: string, message: string): Promise<void> {
+  forgetLoop(sessionId);
   const trimmed = typeof message === "string" ? message.trim() : "";
   if (!trimmed) throw new ValidationError("commit message is required");
   const key = chatKey(sessionId);
@@ -323,6 +326,7 @@ export async function takeOverSquash(sessionId: string, message: string): Promis
 }
 
 export async function keepAsBranch(sessionId: string, name: string): Promise<{ branch: string }> {
+  forgetLoop(sessionId);
   const trimmed = typeof name === "string" ? name.trim() : "";
   if (!FEATURE_BRANCH_RE.test(trimmed)) {
     throw new ValidationError("branch name must start with feature/ and contain only letters, digits, ., _, / or -");
@@ -351,6 +355,7 @@ export async function keepAsBranch(sessionId: string, name: string): Promise<{ b
 }
 
 export async function takeOver(sessionId: string): Promise<void> {
+  forgetLoop(sessionId);
   const key = chatKey(sessionId);
   if (!sandboxExists(key)) throw new ConflictError("chat copy does not exist");
   const { session, workdir, base } = await copyContext(sessionId);
@@ -447,6 +452,7 @@ export async function assertCopyPublishable(sessionId: string): Promise<void> {
 }
 
 export async function updateFromBase(sessionId: string): Promise<ChatCopyState> {
+  forgetLoop(sessionId);
   const key = chatKey(sessionId);
   if (!sandboxExists(key)) throw new ConflictError("chat copy does not exist");
   const { workdir } = await copyContext(sessionId);
@@ -523,6 +529,7 @@ export async function chatCopyRewind(sessionId: string, fromMessageId: string): 
 }
 
 export async function rewindCopy(sessionId: string, fromMessageId: string): Promise<"restored" | "kept" | "none"> {
+  forgetLoop(sessionId);
   const r = await rewindTarget(sessionId, fromMessageId);
   if (!r || !r.hadCheckpoints) return "none";
   if (!r.restorable) return "kept";
@@ -533,6 +540,7 @@ export async function rewindCopy(sessionId: string, fromMessageId: string): Prom
 }
 
 export async function discardChatCopy(sessionId: string): Promise<void> {
+  forgetLoop(sessionId);
   await stopSessionPrograms(sessionId);
   // The copy knows its repository itself, so this works although the project folder was moved or is gone.
   if (sandboxExists(chatKey(sessionId))) await discardOrphanChatCopy(sessionId);

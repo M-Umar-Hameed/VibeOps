@@ -8,6 +8,7 @@ import { formatTodo, type LoopTool, type TodoItem } from "./file-tools.js";
 import { addUsage, addUse, failedRequest, formatRefusal, providerError, requestSignal, type HttpTurnResult, type ToolDef } from "./http-lane.js";
 import { contextWindow } from "./context-window.js";
 import { needsSummary } from "./roster.js";
+import { completePairs, type LoopMessage } from "./loop-memory.js";
 
 export const DEFAULT_CONTEXT_TOKENS = 32_768;
 export const DEFAULT_MAX_ROUNDS = 100;
@@ -115,7 +116,7 @@ export async function resolveContextTokens(
   return (await findContextWindow(agent, baseUrl, apiKey, model)) ?? DEFAULT_CONTEXT_TOKENS;
 }
 
-export type ChatMessage = { role: string; content: any; tool_calls?: any[]; tool_call_id?: string };
+export type ChatMessage = LoopMessage;
 
 export type AgentLoopParams = {
   baseUrl: string;
@@ -142,7 +143,7 @@ export type AgentLoopParams = {
   turnStart?: number;
 };
 
-export type AgentLoopResult = HttpTurnResult & { ended: "done" | "stopped" | "rounds" | "repeat" };
+export type AgentLoopResult = HttpTurnResult & { ended: "done" | "stopped" | "rounds" | "repeat"; messages: ChatMessage[] };
 
 type ParsedToolCall = { id: string; type: "function"; function: { name: string; arguments: string } };
 type ParsedTurn = {
@@ -433,6 +434,7 @@ export async function runAgentLoop(p: AgentLoopParams): Promise<AgentLoopResult>
     ok,
     text: textSoFar,
     ended,
+    messages: completePairs(messages.filter((m) => m.role !== "system")),
     ...(error ? { error } : {}),
     ...(usage ? { usage } : {}),
     ...(use ? { use } : {}),
@@ -595,6 +597,7 @@ export async function runAgentLoop(p: AgentLoopParams): Promise<AgentLoopResult>
         continue;
       }
       if (!textSoFar) say(ranToolRound ? NO_TEXT_REPLY : EMPTY_REPLY);
+      messages.push({ role: "assistant", content: turn.content || textSoFar });
       return finish(true, "done");
     }
 

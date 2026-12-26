@@ -17,7 +17,8 @@ import { upsertSourceDoc, deleteChatDoc, moveChatDoc } from "../services/knowled
 import { getEmbedder } from "../knowledge/embedder.js";
 import { runAgent, killTree, dropTestHome } from "../relay/invoke.js";
 import { newTestHome } from "../runtime/test-home.js";
-import { runAgentLoop, LOOP_INSTRUCTIONS, findContextWindow, DEFAULT_CONTEXT_TOKENS } from "./loop.js";
+import { runAgentLoop, LOOP_INSTRUCTIONS, findContextWindow, DEFAULT_CONTEXT_TOKENS, type ChatMessage } from "./loop.js";
+import { forgetLoop, keepLoop, recallLoop } from "./loop-memory.js";
 import { contextWindow } from "./context-window.js";
 import { buildFileTools, type TodoItem } from "./file-tools.js";
 import { buildProgramTool, touchPrograms } from "./program.js";
@@ -31,7 +32,7 @@ import { applyEffort, splitEffort, EFFORTS, type EffortLevel } from "../relay/ef
 import { chatCodexCmd, readOnlyCmd } from "../relay/wall.js";
 import { redactSecrets } from "../forge/redact.js";
 import { mcpRegistration } from "../relay/doctor.js";
-import { chatHistoryMessages, parseModelRef, history, historyText, isSdkLane, runsOwnLoop, isCodexLane, isAgyLane, takesEntry, CODEX_NO_ASK_REASON } from "./roster.js";
+import { chatHistoryMessages, needsSummary, parseModelRef, history, historyText, isSdkLane, runsOwnLoop, isCodexLane, isAgyLane, takesEntry, CODEX_NO_ASK_REASON } from "./roster.js";
 import { DEFAULT_PORT } from "../runtime/port.js";
 import { recallBlock } from "../services/recall.js";
 import { fenceUntrusted, UNTRUSTED_CLAUSE } from "../relay/prompts.js";
@@ -414,6 +415,7 @@ export async function runTurn(
         keptFilesNote = "The files of the deleted answers stay in the copy: it was updated or taken over since.";
       }
       await store.deleteFrom(sessionId, opts.replaceFrom);
+      forgetLoop(sessionId);
       // The SDK session still holds the deleted messages.
       await store.updateSessionRuntime(sessionId, { sdkSessionId: null });
       session = { ...session, sdkSessionId: null };
@@ -771,15 +773,29 @@ export async function runTurn(
               ? [LOOP_INSTRUCTIONS, memBlock, projInstr, skillBlock].filter(Boolean).join("\n\n")
               : sysBase + (modelHasTools ? CHAT_CAPABILITIES : NO_TOOLS_CLAUSE) + (skillBlock ? `\n\n${skillBlock}` : "");
             if (copyNote) onData(copyNote);
-            omit();
-            const loopMessages = all.messages.map((m) => ({
-              role: m.role === "assistant" ? "assistant" : "user",
-              content: m.body,
-            }));
+            // Go on from the kept list only when nothing came between; the system text stays as it was sent.
+            const group = writes ? "work" : "read";
+            const mem = recallLoop(sessionId);
+            const goOn = !!mem && mem.answerId === prior.filter((m) => m.role === "assistant").at(-1)?.id
+              && mem.agent === agentName && mem.model === useModelName && mem.project === session.projectId
+              && mem.group === group && (mem.context === undefined || !needsSummary(mem.context, contextTokens));
+            let sentSystem = system;
+            let loopMessages: ChatMessage[];
+            if (goOn) {
+              sentSystem = mem.system;
+              const front = [memBlock, skillBlock !== mem.skillBlock ? skillBlock : "", projInstr !== mem.projInstr ? projInstr : ""].filter(Boolean).join("\n\n");
+              loopMessages = [...mem.messages, { role: "user", content: front ? `${front}\n\n${userBody}` : userBody }];
+            } else {
+              omit();
+              loopMessages = all.messages.map((m) => ({
+                role: m.role === "assistant" ? "assistant" : "user",
+                content: m.body,
+              }));
+            }
             const loopRes = await runAgentLoop({
               baseUrl: agentDef.baseUrl!, apiKey, model: useModelName, effort: httpApplied.effort,
               local: !!agentDef.local, maxTokens, images,
-              system, messages: loopMessages,
+              system: sentSystem, messages: loopMessages,
               tools: [...fileTools, ...webTools],
               extraTools: [...baseExtra, ...mcpTools, ...helperExtra],
               contextTokens, maxRounds, signal: ac.signal, onData, turnStart: started,
@@ -788,6 +804,12 @@ export async function runTurn(
               onSummary: () => hooks.step("summary", {})({ state: "ok", summary: "Earlier part summarised" }),
               getTodo: () => todoItems,
             });
+            if (row && loopRes.messages.length) {
+              keepLoop(sessionId, {
+                answerId: row, agent: agentName, model: useModelName, project: session.projectId, group,
+                system: sentSystem, skillBlock, projInstr, context: loopRes.use?.context, messages: loopRes.messages,
+              });
+            }
             const mappedLoopRes = loopRes.error?.startsWith("agent loop exceeded")
               ? { ...loopRes, error: `Stopped after ${maxRounds} rounds` }
               : loopRes;

@@ -13,6 +13,7 @@ import { formatRefusal, providerError } from "./http-lane.js";
 import { SUMMARY_SYSTEM, summaryPrompt } from "./loop.js";
 import { callChatAgent } from "./agent.js";
 import { chatHistoryMessages, history, isSdkLane, needsSummary, parseModelRef } from "./roster.js";
+import { forgetLoop } from "./loop-memory.js";
 import * as store from "./store.js";
 import { isRunning } from "./live.js";
 
@@ -172,6 +173,7 @@ export async function compactChat(
   const body = latest?.foreignRead ? fenceUntrusted("summary", text) : text;
   const meta: Meta = { status: "ok", summary: { upTo: split.upTo, count: split.count } };
   const message = await store.appendMessage({ sessionId, role: "assistant", body, meta });
+  forgetLoop(sessionId);
   if (lane === "sdk") {
     await store.updateSessionRuntime(sessionId, { sdkSessionId: null });
   }

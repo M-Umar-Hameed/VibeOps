@@ -7,6 +7,7 @@ import { getSetting, setSetting } from "../services/settings.js";
 import { endLeftOver } from "../runtime/proc-start.js";
 import { errorReason } from "../services/errors.js";
 import { emitEvent } from "../api/events.js";
+import { forgetLoop } from "./loop-memory.js";
 
 export const FREEDOM_LEVELS: readonly ChatFreedom[] = ["read", "ask", "edit", "free"];
 export const isFreedom = (v: unknown): v is ChatFreedom => typeof v === "string" && (FREEDOM_LEVELS as readonly string[]).includes(v);
@@ -190,6 +191,7 @@ export async function updateMessage(id: string, patch: { body?: string; meta?: M
 
 // Edit and resend: this message and every later one go.
 export async function deleteFrom(sessionId: string, messageId: string): Promise<void> {
+  forgetLoop(sessionId);
   await db.delete(chatMessages).where(and(eq(chatMessages.sessionId, sessionId), olderOrSame(messageId, ">=")));
 }
 
@@ -213,6 +215,7 @@ export async function updateSessionRuntime(
 }
 
 export async function deleteSession(id: string): Promise<void> {
+  forgetLoop(id);
   await db.transaction(async (tx) => {
     await tx.delete(chatQuestions).where(eq(chatQuestions.sessionId, id));
     await tx.delete(chatMessages).where(eq(chatMessages.sessionId, id));

@@ -47,6 +47,7 @@ Click **Chat** in the sidebar.
 - **API models**: a key for OpenRouter, Google, Moonshot or OpenAI (Settings, AI models) puts their models into the list. When a provider limits the requests per minute, the chat waits and goes on. OpenRouter models that end in `:free` cost nothing, but their hosts may keep what they get: the chat sends them no memory, only your words and what the model reads for the task.
 - **Work freely** allows commands, including inline code such as `node -e` and `python -c`, without a card, until the chat reads foreign text. Commands that name a secret file or something in `~/.ssh`, `~/.aws`, `~/.gnupg` or `~/.config/gh` always ask, and git reading commands that write to a file or run a program are never covered by "always".
 - **Web search**: pages built by JavaScript come back almost empty from plain reading. Enter the full path of an installed Obscura under **Settings > AI models > Web search** to read them with it; VibeOps neither ships nor downloads one.
+- A program the chat started on this computer, such as a dev server, opens next to the chat with **Open**, in a **Preview** tab with **Reload** and **Open in browser**.
 
 Finished answers go into the knowledge index, so you can find them later under **Knowledge**. Deleting a chat removes them there too.
 

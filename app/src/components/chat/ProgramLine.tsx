@@ -3,14 +3,24 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { api } from "../../lib/api.js";
 import { BTN } from "../../lib/ui.js";
 import { elapsedLabel } from "../../lib/run-summary.js";
+import { hostPort, previewUrl } from "../../lib/preview-address.js";
 import type { ChatProgram } from "../../api/chat.js";
 import { openOutside } from "../Markdown.js";
+import { useOwnOrigins, usePrograms } from "./usePrograms.js";
 
-function hostPort(address: string): string {
-  return address.replace(/^https?:\/\//i, "");
-}
-
-function ProgramRow({ sessionId, program, now }: { sessionId: string; program: ChatProgram; now: number }) {
+function ProgramRow({
+  sessionId,
+  program,
+  now,
+  own,
+  onPreview,
+}: {
+  sessionId: string;
+  program: ChatProgram;
+  now: number;
+  own: readonly string[] | null;
+  onPreview?: (name: string) => void;
+}) {
   const queryClient = useQueryClient();
   const [open, setOpen] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -44,12 +54,21 @@ function ProgramRow({ sessionId, program, now }: { sessionId: string; program: C
     program.address ? hostPort(program.address) : "",
   ].filter(Boolean).join(", ");
 
+  const openAddress = () => {
+    const address = program.address!;
+    if (onPreview && own && previewUrl(address, own) !== null) {
+      onPreview(program.name);
+      return;
+    }
+    void openOutside(address);
+  };
+
   return (
     <div className="space-y-1">
       <div className="flex flex-wrap items-center gap-2">
         <p className="text-xs text-on-surface-variant flex-1 min-w-0 truncate">{label}</p>
         {program.address && (
-          <button type="button" className={BTN} onClick={() => void openOutside(program.address!)}>
+          <button type="button" className={BTN} onClick={openAddress}>
             Open
           </button>
         )}
@@ -76,15 +95,9 @@ function ProgramRow({ sessionId, program, now }: { sessionId: string; program: C
   );
 }
 
-export function ProgramLine({ sessionId }: { sessionId: string }) {
-  const { data } = useQuery<{ programs: ChatProgram[] }>({
-    queryKey: ["chat", "copy", "programs", sessionId],
-    queryFn: () => api.get(`/chat/sessions/${sessionId}/programs`) as Promise<{ programs: ChatProgram[] }>,
-    refetchIntervalInBackground: false,
-    refetchInterval: () => (document.visibilityState === "visible" ? 5000 : false),
-  });
-
-  const running = (data?.programs ?? []).filter((p) => p.state === "running");
+export function ProgramLine({ sessionId, onPreview }: { sessionId: string; onPreview?: (name: string) => void }) {
+  const running = usePrograms(sessionId);
+  const own = useOwnOrigins();
   const [now, setNow] = useState(() => Date.now());
 
   useEffect(() => {
@@ -99,7 +112,7 @@ export function ProgramLine({ sessionId }: { sessionId: string }) {
   return (
     <div className="space-y-1.5">
       {running.map((p) => (
-        <ProgramRow key={`${sessionId}:${p.name}:${p.startedAt}`} sessionId={sessionId} program={p} now={now} />
+        <ProgramRow key={`${sessionId}:${p.name}:${p.startedAt}`} sessionId={sessionId} program={p} now={now} own={own} onPreview={onPreview} />
       ))}
     </div>
   );

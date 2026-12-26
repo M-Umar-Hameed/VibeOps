@@ -25,6 +25,9 @@ import { QuestionList } from "../components/chat/QuestionCard.js";
 import { AnswerChangedLine, WorkLine } from "../components/chat/WorkLine.js";
 import { PrLine } from "../components/chat/PrLine.js";
 import { ProgramLine } from "../components/chat/ProgramLine.js";
+import { PreviewView } from "../components/chat/PreviewView.js";
+import { useOwnOrigins, usePrograms } from "../components/chat/usePrograms.js";
+import { previewUrl } from "../lib/preview-address.js";
 import { ScheduleForm, ScheduleLine, type ScheduleSaveValues } from "../components/chat/ScheduleLine.js";
 import { FilePanel, getPanelState, setPanelState } from "../components/chat/FilePanel.js";
 import { TurnGraph } from "../components/chat/TurnGraph.js";
@@ -81,7 +84,8 @@ export function ChatScreen() {
   const [freedomError, setFreedomError] = useState("");
   const [older, setOlder] = useState<{ sid: string; messages: ChatMessage[]; more: boolean } | null>(null);
   const [panel, setPanel] = useState(() => (sid ? getPanelState(sid) : { open: false, wide: false }));
-  const [panelView, setPanelView] = useState<"files" | "changes" | "graph">("files");
+  const [panelView, setPanelView] = useState<"files" | "changes" | "preview" | "graph">("files");
+  const [previewName, setPreviewName] = useState<string | null>(null);
   const [openFile, setOpenFile] = useState<{ path: string; line?: number } | null>(null);
   const [openStep, setOpenStep] = useState<{ messageId: string; stepId: number } | null>(null);
   const [deleteAsk, setDeleteAsk] = useState<{ session: ChatSession; files: number; running: boolean; busy: boolean; error: string } | null>(null);
@@ -97,6 +101,7 @@ export function ChatScreen() {
   useEffect(() => {
     setPanel(sid ? getPanelState(sid) : { open: false, wide: false });
     setPanelView("files");
+    setPreviewName(null);
     setOpenFile(null);
     setOpenStep(null);
     liveSteps.current = null;
@@ -113,10 +118,17 @@ export function ChatScreen() {
 
   // One button per view; the one that is open closes the panel.
   const togglePanel = (view: "files" | "graph") => {
-    const shown = panel.open && (panelView === "graph") === (view === "graph");
+    const isSame = view === "graph" ? panelView === "graph" : panelView === "files" || panelView === "changes";
+    const shown = panel.open && isSame;
     if (!shown) setPanelView(view);
     updatePanel({ open: !shown });
   };
+
+  const openPreview = useCallback((name: string) => {
+    setPreviewName(name);
+    setPanelView("preview");
+    updatePanel({ open: true });
+  }, [updatePanel]);
 
   const closePanel = useCallback(() => {
     updatePanel({ open: false });
@@ -722,6 +734,9 @@ export function ChatScreen() {
     () => waitingStepIds(graphSteps, questionsQ.data?.questions ?? [], turn),
     [graphSteps, questionsQ.data?.questions, turn],
   );
+  const runningPrograms = usePrograms(sid);
+  const ownOrigins = useOwnOrigins();
+  const hasPreview = !!ownOrigins && runningPrograms.some((p) => p.address && previewUrl(p.address, ownOrigins) !== null);
   const hasGraph = graphSteps.length > 0 || graphRuns.length > 0;
   useEffect(() => {
     if (panelView === "graph" && !hasGraph) setPanelView("files");
@@ -757,7 +772,7 @@ export function ChatScreen() {
           omitted={omitted}
           actions={actions}
           onChats={() => setDrawer(true)}
-          files={hasProject ? { open: panel.open && panelView !== "graph", onToggle: () => togglePanel("files"), buttonRef: filesBtnRef } : undefined}
+          files={hasProject ? { open: panel.open && (panelView === "files" || panelView === "changes"), onToggle: () => togglePanel("files"), buttonRef: filesBtnRef } : undefined}
           graph={hasGraph ? { open: panel.open && panelView === "graph", onToggle: () => togglePanel("graph") } : undefined}
         />
         {!sid ? (
@@ -864,7 +879,7 @@ export function ChatScreen() {
             </div>
             <div className="shrink-0 px-4 pb-4 pt-2">
               <div className="max-w-[760px] mx-auto space-y-2">
-                {sid && <ProgramLine sessionId={sid} />}
+                {sid && <ProgramLine sessionId={sid} onPreview={openPreview} />}
                 {retryAsk && (
                   <div className="flex items-center gap-2 text-xs text-on-surface-variant">
                     <span className="flex-1">Send again from here{takenBack(0, retryAsk.files)}</span>
@@ -880,7 +895,7 @@ export function ChatScreen() {
           </>
         )}
       </section>
-      {sid && panel.open && (hasProject || panelView === "graph") && (
+      {sid && panel.open && (hasProject || panelView === "graph" || panelView === "preview") && (
         <FilePanel
           sessionId={sid}
           pending={pending}
@@ -890,6 +905,9 @@ export function ChatScreen() {
           hasProject={hasProject}
           view={panelView}
           onViewChange={setPanelView}
+          preview={hasPreview || panelView === "preview"
+            ? (resizing) => <PreviewView sessionId={sid} name={previewName} onName={setPreviewName} resizing={resizing} />
+            : undefined}
           graph={hasGraph ? <TurnGraph steps={graphSteps} runs={graphRuns} waiting={waitingSteps} onOpen={handleGraphOpen} /> : undefined}
           openFile={openFile}
           onOpenFile={setOpenFile}

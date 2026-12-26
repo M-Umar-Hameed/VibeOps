@@ -272,6 +272,8 @@ const relayConfigPath = join(dir, "relay.json");
 const pretendLanePath = join(dir, "pretend-lane.mjs");
 const step7PidFile = join(dir, "step7-pids.json");
 const step7SleepPath = join(dir, "step7-sleep.mjs");
+const step12PidFile = join(dir, "step12-pids.json");
+const step12SitePath = join(dir, "step12-site.mjs");
 
 mkdirSync(home, { recursive: true });
 mkdirSync(projectDir, { recursive: true });
@@ -302,6 +304,21 @@ writeFileSync(step7SleepPath, [
   `const child = spawn(process.execPath, ["-e", "setTimeout(()=>{},60000)"], { stdio: "ignore" });`,
   `writeFileSync(pidFile, JSON.stringify([process.pid, child.pid]));`,
   `setTimeout(() => {}, 60000);`,
+].join("\n"), "utf8");
+
+writeFileSync(step12SitePath, [
+  `import { writeFileSync } from "node:fs";`,
+  `import { createServer } from "node:http";`,
+  `const pidFile = process.argv[2];`,
+  `const server = createServer((_req, res) => {`,
+  `  res.writeHead(200, { "content-type": "text/html; charset=utf-8" });`,
+  `  res.end("<!doctype html><body>preview ok</body>");`,
+  `});`,
+  `server.listen(0, "127.0.0.1", () => {`,
+  `  const addr = server.address();`,
+  `  writeFileSync(pidFile, JSON.stringify([process.pid]));`,
+  `  console.log(\`http://localhost:\${addr.port}\`);`,
+  `});`,
 ].join("\n"), "utf8");
 
 let counterHits = 0;
@@ -421,6 +438,13 @@ const modelServer = createServer(async (req, res) => {
     if (round === 0) return sendJson(res, 200, toolCallReply("browser_act", { instanceId: standInId, targetOrigin: origin, steps: [{ verb: "newTab", url: `${origin}/` }] }));
     if (round === 1) return sendJson(res, 200, toolCallReply("browser_act", { instanceId: standInId, targetOrigin: origin, steps: [{ verb: "click", ref: "ref1" }] }));
     return sendJson(res, 200, textReply("Opened the page and clicked."));
+  }
+  if (task.includes("TASK12:")) {
+    if (round === 0) {
+      const cmd = `node "${step12SitePath.replace(/\\/g, "/")}" "${step12PidFile.replace(/\\/g, "/")}"`;
+      return sendJson(res, 200, toolCallReply("program", { action: "start", command: cmd, name: "site" }));
+    }
+    return sendJson(res, 200, textReply("Started the site."));
   }
   sendJson(res, 200, textReply("Scripted fallback reply."));
 });
@@ -965,13 +989,44 @@ try {
       await poller;
     }
   });
+  // Step 12: Preview panel shows a local program started by the chat, and Stop ends it with the ended line.
+  await runStep("12. preview panel: Open shows local program in iframe, Stop ends it", async () => {
+    await startNewChat(page, projectName, "Work freely", "TASK12: start the site");
+    let sid = "";
+    try {
+      const card = page.locator('section[aria-label="Question from the agent"]').first();
+      const openBtn = page.locator("button", { hasText: /^Open$/ }).first();
+      await Promise.race([
+        card.waitFor({ state: "visible", timeout: 30_000 }).catch(() => {}),
+        openBtn.waitFor({ state: "visible", timeout: 30_000 }).catch(() => {}),
+      ]);
+      if (await card.isVisible()) {
+        const allowChat = card.locator("button", { hasText: /^Allow in this chat$/ });
+        if (await allowChat.isVisible()) await allowChat.click();
+        else await card.locator("button", { hasText: /^Allow once$/ }).click();
+      }
+      await waitTurnDone(page);
+      sid = sessionIdFromUrl(page.url());
+      await openBtn.waitFor({ state: "visible", timeout: 30_000 });
+      await openBtn.click();
+      await page.frameLocator('iframe[title^="Preview of"]').locator("body").filter({ hasText: "preview ok" }).waitFor({ state: "visible", timeout: 15_000 });
+      await shot(page, "12-preview.png");
+      await page.locator("button", { hasText: /^Stop$/ }).first().click();
+      await page.getByText("The program has ended.").waitFor({ state: "visible", timeout: 15_000 });
+    } finally {
+      const currentSid = sid || new URL(page.url()).searchParams.get("s") || "";
+      if (currentSid) await apiCall("POST", `/chat/sessions/${currentSid}/programs/site/stop`).catch(() => {});
+    }
+  });
 } catch (e) {
   record("setup/runtime", false, Date.now() - runStart, String((e as Error)?.stack ?? e));
 } finally {
-  if (existsSync(step7PidFile)) {
-    try {
-      for (const pid of JSON.parse(readFileSync(step7PidFile, "utf8")) as number[]) killPidBestEffort(pid);
-    } catch { /* ignore */ }
+  for (const pidFile of [step7PidFile, step12PidFile]) {
+    if (existsSync(pidFile)) {
+      try {
+        for (const pid of JSON.parse(readFileSync(pidFile, "utf8")) as number[]) killPidBestEffort(pid);
+      } catch { /* ignore */ }
+    }
   }
   await ctx?.close().catch(() => {});
   await Promise.all([closeServer(appServer), closeServer(modelServer), closeServer(siteServer), closeServer(counterServer)]);

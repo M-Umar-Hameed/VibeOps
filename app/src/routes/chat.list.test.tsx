@@ -56,6 +56,19 @@ test("session list shows active-project and global sessions, hides other project
   expect(screen.queryByText("Other P2")).not.toBeInTheDocument();
 });
 
+test("the effort level of a chat never shows with its hash", async () => {
+  apiFetch.mockImplementation(async (path: string) => {
+    if (path.replace("?projectId=p1", "") === "/chat/sessions")
+      return { sessions: [{ ...sess("s1", "With level", "p1"), model: "agent-a::model-a#high" }, { ...sess("s2", "Old form", "p1"), model: "sonnet#high" }], more: false };
+    if (path === "/chat/models") return [];
+    return {};
+  });
+
+  render(wrap(<ChatScreen />));
+  await screen.findByText("Old form");
+  expect(document.body.textContent).not.toContain("#high");
+});
+
 test("renaming a session issues PATCH with the new title", async () => {
   apiFetch.mockImplementation(async (path: string, opts: any) => {
     if (path.replace("?projectId=p1", "") === "/chat/sessions" && opts.method === "GET") return { sessions: [sess("s1", "Old Name", "p1")], more: false };

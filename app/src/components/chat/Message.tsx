@@ -3,7 +3,7 @@ import { attachmentFile, Markdown } from "../Markdown.js";
 import { AttachmentImage } from "../AttachmentImage.js";
 import { Steps, duration } from "./Steps.js";
 import { button } from "./ProposalCard.js";
-import type { ChatMessage, ModelOption, Step } from "../../api/chat.js";
+import { shownModel, type ChatMessage, type ModelOption, type Step } from "../../api/chat.js";
 
 const IMAGE_RE = /!\[([^[\]\n]{0,500})\]\(([^()\n]{1,2000})\)/g;
 
@@ -66,7 +66,7 @@ export function AgentMessage({ message: m, onRetry, onTicket, onOtherAgent, opti
   const meta = m.meta;
   const agent = meta?.agent ?? "The agent";
   const info = [
-    meta?.agent && (meta.model ? `${meta.agent} / ${meta.model}` : meta.agent),
+    meta?.agent && (meta.model ? `${meta.agent} / ${shownModel(meta.model)}` : meta.agent),
     meta?.ms ? duration(meta.ms) : "",
     meta?.tokens ? `${meta.tokens.toLocaleString("en-US")} tokens` : "",
     meta?.cost ? `$${(meta.cost / 1e6).toFixed(meta.cost < 10_000 ? 4 : 2)}` : "",

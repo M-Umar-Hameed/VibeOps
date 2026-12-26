@@ -14,6 +14,7 @@ import { AgentMessage, UserMessage, splitImages, stepsOf } from "../components/c
 import { Steps } from "../components/chat/Steps.js";
 import { Composer } from "../components/chat/Composer.js";
 import { NewChat } from "../components/chat/NewChat.js";
+import { isEffortError } from "../components/EffortSelect.js";
 import { button, Card, done, ProposalCard } from "../components/chat/ProposalCard.js";
 import { BuildResult } from "../components/chat/BuildLine.js";
 import { dropDraft, getDraft, nextKey, patchDraft, postMessage, useDraft, useTurn, startEdit, endEdit, type Outgoing } from "../components/chat/useTurn.js";
@@ -45,6 +46,7 @@ export function ChatScreen() {
   const closeDrawer = useCallback(() => setDrawer(false), []);
   const [decided, setDecided] = useState<Map<string, Decision>>(new Map());
   const [busy, setBusy] = useState(false);
+  const [effortError, setEffortError] = useState("");
   const [older, setOlder] = useState<{ sid: string; messages: ChatMessage[]; more: boolean } | null>(null);
 
   const { data: roster = [] } = useQuery<RosterEntry[]>({
@@ -66,6 +68,12 @@ export function ChatScreen() {
   const model = resolveModel(options, draft.model, session?.model, lastUsed)?.value ?? "";
   const newProject = draft.project ?? activeProjectId ?? "";
 
+  const latestNotSent = draft.notSent.at(-1);
+  useEffect(() => {
+    if (latestNotSent && isEffortError(latestNotSent.error)) setEffortError(latestNotSent.error);
+  }, [latestNotSent?.key]);
+  useEffect(() => { setEffortError(""); }, [key]);
+
   const refresh = (id: string) =>
     queryClient.invalidateQueries({ queryKey: ["chat", "session", id], refetchType: "all" }, { throwOnError: true });
   const refreshList = () => queryClient.invalidateQueries({ queryKey: ["chat", "sessions"] });
@@ -86,7 +94,9 @@ export function ChatScreen() {
     try {
       made = (await api.post("/chat/sessions", { ...(chosen ? { model: chosen } : {}), projectId: projectId || null })) as ChatSession;
     } catch (e: any) {
-      patchDraft("new", (d) => ({ sending: undefined, notSent: [...d.notSent, { ...out, error: e.message || "Failed to create the chat" }] }));
+      const msg = e.message || "Failed to create the chat";
+      if (isEffortError(msg)) setEffortError(msg);
+      patchDraft("new", (d) => ({ sending: undefined, notSent: [...d.notSent, { ...out, error: msg }] }));
       return;
     }
     const waiting = getDraft("new");
@@ -320,10 +330,11 @@ export function ChatScreen() {
         open={drawer} onClose={closeDrawer} onOpen={(id) => { setDrawer(false); openChat(id); }} />
       <section className="flex-1 min-w-0 flex flex-col text-sm">
         <ChatHeader session={session} projects={projects} options={sid ? options : []} model={model}
-          onModel={(v) => patchDraft(key, { model: v })} omitted={omitted} actions={actions} onChats={() => setDrawer(true)} />
+          onModel={(v) => { setEffortError(""); patchDraft(key, { model: v }); }} effortError={effortError || undefined}
+          omitted={omitted} actions={actions} onChats={() => setDrawer(true)} />
         {!sid ? (
-          <NewChat projects={projects} projectId={newProject} options={options} model={model}
-            onProject={(id) => patchDraft("new", { project: id })} onModel={(v) => patchDraft("new", { model: v })} onStart={(t) => send(t)}>
+          <NewChat projects={projects} projectId={newProject} options={options} model={model} effortError={effortError || undefined}
+            onProject={(id) => patchDraft("new", { project: id })} onModel={(v) => { setEffortError(""); patchDraft("new", { model: v }); }} onStart={(t) => send(t)}>
             {draft.sending && <UserMessage body={draft.sending.body}><span className="text-xs text-outline">Sending...</span></UserMessage>}
             {notSent}
             {composer}

@@ -1,6 +1,38 @@
 import { api } from "../lib/api.js";
 import { getKnownModelsForAgent } from "../lib/knownModels.js";
 
+// Mirrors src/relay/effort.ts so app tsc does not pull server modules into its lib target.
+export const EFFORTS = ["low", "medium", "high", "xhigh", "max"] as const;
+export type EffortLevel = (typeof EFFORTS)[number];
+const EFFORT_SET: ReadonlySet<string> = new Set(EFFORTS);
+
+export function splitEffort(model?: string): { model?: string; effort?: EffortLevel } {
+  if (model === undefined) return {};
+  const i = model.lastIndexOf("#");
+  if (i === -1) return { model };
+  const tail = model.slice(i + 1);
+  if (!EFFORT_SET.has(tail)) return { model };
+  return { model: model.slice(0, i), effort: tail as EffortLevel };
+}
+
+export const EFFORT_WORDS: Record<EffortLevel, string> = {
+  low: "Low",
+  medium: "Medium",
+  high: "High",
+  xhigh: "Extra high",
+  max: "Maximum",
+};
+
+export function withEffort(model: string, level?: string): string {
+  const bare = splitEffort(model).model ?? model;
+  return level && (EFFORTS as readonly string[]).includes(level) ? `${bare}#${level}` : bare;
+}
+
+export function shownModel(text: string): string {
+  const { model, effort } = splitEffort(text);
+  return effort ? `${model}, ${EFFORT_WORDS[effort].toLowerCase()}` : text;
+}
+
 export type Step = { id: number; name: string; input: unknown; state: "running" | "ok" | "failed"; summary: string; result?: string; ms?: number; grantOrigin?: string };
 export type Proposal = { kind: "rule" | "decision" | "ticket"; text: string; title?: string; rationale?: string; domain?: string; state: "open" | "accepted" | "declined"; ref?: string;
   runId?: string; buildError?: string;
@@ -22,9 +54,9 @@ export type SessionList = { sessions: ListedSession[]; more: boolean };
 export type SessionDetail = { session: ChatSession; messages: ChatMessage[]; more?: boolean; running?: boolean; turn?: string | null };
 export type Output = { turn: string | null; status: "running" | "idle"; next: number; events: ChatEvent[] };
 export type Files = "read" | "write" | "none";
-export type RosterEntry = { agent: string; files?: Files; secrets?: boolean; toolCapable: boolean; models: { name: string; toolCapable?: boolean }[] };
+export type RosterEntry = { agent: string; files?: Files; secrets?: boolean; toolCapable: boolean; models: { name: string; toolCapable?: boolean; efforts?: string[] }[] };
 
-export type ModelOption = { value: string; label: string; tools: boolean; files?: Files; secrets?: boolean };
+export type ModelOption = { value: string; label: string; tools: boolean; files?: Files; secrets?: boolean; efforts?: string[] };
 
 export const MESSAGE_MAX = 200_000; // the server's limit per message
 export const MODEL_KEY = "vibeops.chat.model";
@@ -41,13 +73,14 @@ export function listSessions(q: string, before?: string, projectId?: string | nu
 
 export function modelOptions(roster: RosterEntry[]): ModelOption[] {
   return roster.flatMap((r) => {
-    const models = r.models?.length ? r.models : getKnownModelsForAgent(r.agent).map((k) => ({ name: k.id || k.name, toolCapable: r.toolCapable }));
-    return (models.length ? models : [{ name: "", toolCapable: r.toolCapable }]).map((m) => ({
+    const models = r.models?.length ? r.models : getKnownModelsForAgent(r.agent).map((k) => ({ name: k.id || k.name, toolCapable: r.toolCapable, efforts: [] as string[] }));
+    return (models.length ? models : [{ name: "", toolCapable: r.toolCapable, efforts: [] as string[] }]).map((m) => ({
       value: `${r.agent}::${m.name}`,
       label: `${r.agent} / ${m.name || "default"}`,
       tools: m.toolCapable ?? r.toolCapable,
       files: r.files,
       secrets: r.secrets,
+      efforts: m.efforts ?? [],
     }));
   });
 }
@@ -56,9 +89,15 @@ export function modelOptions(roster: RosterEntry[]): ModelOption[] {
 export function resolveModel(options: ModelOption[], ...wanted: (string | null | undefined)[]): ModelOption | undefined {
   for (const w of wanted) {
     if (!w) continue;
+    const { model: bare, effort } = splitEffort(w);
+    if (!bare) continue;
     // "agent::" is an agent that takes no model: a chat stored with one stays with it.
-    const hit = options.find((o) => o.value === w) ?? (w.includes("::") ? options.find((o) => o.value === `${w.split("::")[0]}::`) : options.find((o) => o.value.endsWith(`::${w}`)));
-    if (hit) return hit;
+    const hit = options.find((o) => o.value === bare) ?? (bare.includes("::") ? options.find((o) => o.value === `${bare.split("::")[0]}::`) : options.find((o) => o.value.endsWith(`::${bare}`)));
+    if (hit) {
+      return effort && hit.efforts?.includes(effort)
+        ? { ...hit, value: withEffort(hit.value, effort) }
+        : hit;
+    }
   }
   return options[0];
 }

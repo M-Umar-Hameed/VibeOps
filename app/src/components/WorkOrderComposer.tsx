@@ -1,6 +1,7 @@
 import { BTN, BTN_MAIN } from "../lib/ui.js";
-import { TICKET_DRAFT_KEY } from "../api/chat.js";
+import { TICKET_DRAFT_KEY, splitEffort } from "../api/chat.js";
 import { useState, useEffect, type ReactNode } from "react";
+import { EffortSelect, isEffortError, keepEffort } from "./EffortSelect.js";
 import { useImageAttachments } from "./useImageAttachments.js";
 import { getKnownModelsForAgent } from "../lib/knownModels.js";
 
@@ -21,7 +22,7 @@ type Props = {
   inlineControls?: ReactNode;
   moreOptions?: ReactNode;
   quiet?: boolean; // another button on the same screen is the main one
-  modelOptions?: { value: string; label: string }[];
+  modelOptions?: { value: string; label: string; efforts?: string[] }[];
   defaultModel?: string;
 };
 
@@ -85,6 +86,11 @@ export function WorkOrderComposer({ createTicket, launchPipeline, onCreated, sub
     }
   };
 
+  const bareModel = splitEffort(model).model ?? model;
+  const selectedOpt = modelOptions?.find(o => o.value === bareModel);
+  const effortErr = isEffortError(error) ? error : undefined;
+  const hasModels = !!(modelOptions && modelOptions.length > 0);
+
   return (
     <div className="space-y-2">
       <textarea
@@ -99,7 +105,7 @@ export function WorkOrderComposer({ createTicket, launchPipeline, onCreated, sub
         }}
       />
       <div className="flex items-center flex-wrap gap-2">
-        <div className="flex items-center gap-1" role="group" aria-label="Effort">
+        <div className="flex items-center gap-1" role="group" aria-label="Routing">
           {(["quick", "standard", "max"] as const).map(lvl => (
             <button
               key={lvl}
@@ -112,17 +118,33 @@ export function WorkOrderComposer({ createTicket, launchPipeline, onCreated, sub
             </button>
           ))}
         </div>
-        {modelOptions && modelOptions.length > 0 && (
-          <select
-            aria-label="Model"
-            value={model}
-            onChange={e => setModel(e.target.value)}
-            title="Model for the work role; plan and review use their defaults"
-            className="bg-surface-container-lowest border border-white/10 rounded-lg px-2 py-1 text-xs text-on-surface outline-none focus-visible:ring-1 focus-visible:ring-primary-fixed-dim cursor-pointer"
-          >
-            <option value="">Auto</option>
-            {modelOptions.map(o => <option key={o.value} value={o.value}>{o.label}</option>)}
-          </select>
+        {hasModels && (
+          <>
+            <select
+              aria-label="Model"
+              value={bareModel}
+              onChange={e => {
+                const next = e.target.value;
+                const nextOpt = modelOptions!.find(o => o.value === next);
+                setModel(next ? keepEffort(model, next, nextOpt?.efforts) : "");
+                if (effortErr) setError("");
+              }}
+              title="Model for the work role; plan and review use their defaults"
+              className="bg-surface-container-lowest border border-white/10 rounded-lg px-2 py-1 text-xs text-on-surface outline-none focus-visible:ring-1 focus-visible:ring-primary-fixed-dim cursor-pointer"
+            >
+              <option value="">Auto</option>
+              {modelOptions!.map(o => <option key={o.value} value={o.value}>{o.label}</option>)}
+            </select>
+            <EffortSelect
+              model={model}
+              levels={selectedOpt?.efforts}
+              onChange={v => {
+                setModel(v);
+                if (effortErr) setError("");
+              }}
+              error={effortErr}
+            />
+          </>
         )}
         {inlineControls}
       </div>
@@ -179,22 +201,22 @@ export function WorkOrderComposer({ createTicket, launchPipeline, onCreated, sub
         </div>
       )}
       {attachError && <div className="text-error text-xs">{attachError}</div>}
-      {error && <div className="text-error text-xs">{error}</div>}
+      {error && (!effortErr || !hasModels) && <div className="text-error text-xs">{error}</div>}
     </div>
   );
 }
 
 export function modelOptionsForRole(
-  agents: { name: string; roles: string[]; models?: { name: string }[] }[],
+  agents: { name: string; roles: string[]; models?: { name: string; efforts?: string[] }[] }[],
   role: string,
-): { value: string; label: string }[] {
+): { value: string; label: string; efforts: string[] }[] {
   return agents.filter(a => a.roles.includes(role)).flatMap(a => {
     const list = a.models?.length
       ? a.models
-      : getKnownModelsForAgent(a.name).map(k => ({ name: k.id || k.name }));
+      : getKnownModelsForAgent(a.name).map(k => ({ name: k.id || k.name, efforts: [] as string[] }));
     return list.length
-      ? list.map(m => ({ value: `${a.name}:${m.name}`, label: `${a.name} / ${m.name}` }))
-      : [{ value: a.name, label: a.name }];
+      ? list.map(m => ({ value: `${a.name}:${m.name}`, label: `${a.name} / ${m.name}`, efforts: m.efforts ?? [] }))
+      : [{ value: a.name, label: a.name, efforts: [] }];
   });
 }
 

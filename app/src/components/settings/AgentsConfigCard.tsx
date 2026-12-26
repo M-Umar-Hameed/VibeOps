@@ -2,10 +2,12 @@ import { BTN, FIELD } from "../../lib/ui.js";
 import { useState, useEffect } from "react";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { api } from "../../lib/api.js";
+import { splitEffort } from "../../api/chat.js";
+import { EffortSelect, keepEffort } from "../EffortSelect.js";
 import { modelOptionsForRole } from "../WorkOrderComposer.js";
 import { getKnownModelsForAgent } from "../../lib/knownModels.js";
 
-type AgentModel = { name: string; tier: string; quality: number };
+type AgentModel = { name: string; tier: string; quality: number; efforts?: string[] };
 type AgentConfig = { name: string; roles: string[]; models: AgentModel[]; type?: "cli" | "sdk" | "http" };
 
 export function AgentsConfigCard() {
@@ -326,18 +328,32 @@ function RoleDefaultSelect({ role, agents }: { role: "plan" | "work" | "review";
     onSuccess: () => queryClient.invalidateQueries({ queryKey: ["settings", key] }),
   });
   const options = modelOptionsForRole(agents, role);
+  const current = data ?? "";
+  const bare = splitEffort(current).model ?? current;
+  const selected = options.find(o => o.value === bare);
   return (
-    <div className="flex items-center gap-2">
-      <span className="text-xs text-on-surface w-16 capitalize">{role}</span>
+    <div className="flex items-start gap-2">
+      <span className="text-xs text-on-surface w-16 h-9 flex items-center capitalize">{role}</span>
       <select
         aria-label={`Default model for ${role}`}
-        value={data ?? ""}
-        onChange={e => save.mutate(e.target.value)}
+        value={bare}
+        onChange={e => {
+          const next = e.target.value;
+          const nextOpt = options.find(o => o.value === next);
+          save.mutate(next ? keepEffort(current, next, nextOpt?.efforts) : "");
+        }}
         className={`${FIELD} flex-1 min-w-0`}
       >
         <option value="">Auto (routing strategy)</option>
         {options.map(o => <option key={o.value} value={o.value}>{o.label}</option>)}
       </select>
+      <EffortSelect
+        label={`Effort for ${role}`}
+        model={current}
+        levels={selected?.efforts}
+        onChange={v => save.mutate(v)}
+        error={save.error ? (save.error as Error).message : undefined}
+      />
     </div>
   );
 }

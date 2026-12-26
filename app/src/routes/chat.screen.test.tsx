@@ -279,3 +279,90 @@ test("search asks the server from two characters and load older asks before the 
   fireEvent.change(screen.getByRole("searchbox", { name: "Search chats" }), { target: { value: "ab" } });
   await waitFor(() => expect(apiFetch).toHaveBeenCalledWith("/chat/sessions?projectId=p1&q=ab", { method: "GET" }));
 });
+
+test("new chat effort select sends model with level, keeps or drops on model change, and shows 400 error", async () => {
+  const effortRoster = [{
+    agent: "agent-a", toolCapable: true,
+    models: [
+      { name: "model-a", efforts: ["low", "medium", "high"] },
+      { name: "model-b", efforts: ["low", "high"] },
+      { name: "model-c", efforts: ["low"] },
+    ],
+  }];
+  apiFetch.mockImplementation(async (path: string, o: any) => {
+    if (path === "/chat/models") return effortRoster;
+    if (path.replace("?projectId=p1", "") === "/chat/sessions" && o.method === "GET") return { sessions: [], more: false };
+    if (path.replace("?projectId=p1", "") === "/chat/sessions" && o.method === "POST") {
+      if (o.body.model === "agent-a::model-b#high") throw new Error("agent-a / model-b has no effort level \"high\"");
+      return { ...sess, id: "s2", model: o.body.model };
+    }
+    if (path === "/chat/sessions/s2") return { session: { ...sess, id: "s2", model: "agent-a::model-a#high" }, messages: [], more: false, running: false, turn: null };
+    if (path.endsWith("/messages")) return { turn: "t1" };
+    return {};
+  });
+  show();
+  const effort = await screen.findByLabelText("Effort") as HTMLSelectElement;
+  fireEvent.change(effort, { target: { value: "high" } });
+  // Keep level when switching to a model that supports it.
+  fireEvent.change(screen.getByLabelText("Agent"), { target: { value: "agent-a::model-b" } });
+  expect((screen.getByLabelText("Effort") as HTMLSelectElement).value).toBe("high");
+  // Server 400 about effort level is shown at the select.
+  type("hi"); enter();
+  await waitFor(() => expect(screen.getByRole("alert")).toHaveTextContent('has no effort level "high"'));
+  // Drop level when switching to a model that lacks it.
+  fireEvent.change(screen.getByLabelText("Agent"), { target: { value: "agent-a::model-c" } });
+  expect((screen.getByLabelText("Effort") as HTMLSelectElement).value).toBe("");
+  expect(screen.queryByRole("alert")).toBeNull();
+  // Switching back to model-a and choosing high sends model with #high.
+  fireEvent.change(screen.getByLabelText("Agent"), { target: { value: "agent-a::model-a" } });
+  fireEvent.change(screen.getByLabelText("Effort"), { target: { value: "high" } });
+  type("hello"); enter();
+  await waitFor(() => expect(calls("/chat/sessions/s2/messages")[0]?.[1].body.model).toBe("agent-a::model-a#high"));
+  expect(calls("/chat/sessions").at(-1)?.[1].body.model).toBe("agent-a::model-a#high");
+});
+
+test("chat header effort select sends level on message and disables when model has no levels", async () => {
+  const effortRoster = [{
+    agent: "agent-a", toolCapable: true,
+    models: [
+      { name: "model-a", efforts: ["low", "high"] },
+      { name: "model-plain", efforts: [] },
+    ],
+  }];
+  detail = { session: { ...sess, model: "agent-a::model-a" }, messages: [], more: false, running: false, turn: null };
+  apiFetch.mockImplementation(async (path: string, o: any) => {
+    if (path === "/chat/models") return effortRoster;
+    if (path.replace("?projectId=p1", "") === "/chat/sessions" && o.method === "GET") return { sessions: [{ ...sess, updatedAt: at, running: false, last: null }], more: false };
+    if (path === "/chat/sessions/s1") return detail;
+    if (path.endsWith("/messages")) return post(o.body);
+    return {};
+  });
+  openS1();
+  const effort = await screen.findByLabelText("Effort") as HTMLSelectElement;
+  fireEvent.change(effort, { target: { value: "high" } });
+  type("hello"); enter();
+  await waitFor(() => expect(calls("/chat/sessions/s1/messages")[0]?.[1].body.model).toBe("agent-a::model-a#high"));
+  fireEvent.change(screen.getByLabelText("Agent"), { target: { value: "agent-a::model-plain" } });
+  expect(screen.queryByLabelText("Effort")).toBeNull();
+});
+
+test("answer info shows effort without hash and chat list shows no hash", async () => {
+  detail = {
+    session: { ...sess, model: "agent-a::model-a#high" },
+    messages: [user, reply({ status: "ok", agent: "agent-a", model: "model-a#high" })],
+    more: false, running: false, turn: null,
+  };
+  apiFetch.mockImplementation(async (path: string, o: any) => {
+    if (path === "/chat/models") return [{ agent: "agent-a", toolCapable: true, models: [{ name: "model-a", efforts: ["high"] }] }];
+    if (path.replace("?projectId=p1", "") === "/chat/sessions" && o.method === "GET") {
+      return { sessions: [{ ...sess, model: "agent-a::model-a#high", updatedAt: at, running: false, last: null }], more: false };
+    }
+    if (path === "/chat/sessions/s1") return detail;
+    return {};
+  });
+  openS1();
+  expect(await screen.findByText("agent-a / model-a, high")).toBeInTheDocument();
+  expect(screen.queryByText(/#high/)).toBeNull();
+  const nav = screen.getByRole("navigation", { name: "Chats" });
+  expect(nav.textContent).not.toContain("#high");
+});

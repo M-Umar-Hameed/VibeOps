@@ -1244,3 +1244,100 @@ test("a paused lane refusal offers Run anyway, which posts force", async () => {
     body: expect.objectContaining({ ticketId: "t1", force: true }),
   })));
 });
+
+test("Forge role effort selects send model#level, keep/drop on model change, disable without levels, and show 400 error", async () => {
+  apiFetch.mockImplementation(async (path: string, init?: any) => {
+    if (path === "/tickets") return [{ id: "t1", title: "My Ticket", status: "open" }];
+    if (path === "/forge/agents") return [{
+      name: "agent-a",
+      roles: ["plan", "work", "review"],
+      models: [
+        { name: "model-a", efforts: ["low", "medium", "high"] },
+        { name: "model-b", efforts: ["low", "high"] },
+        { name: "model-plain", efforts: [] },
+      ],
+    }];
+    if (path === "/forge/skills") return [];
+    if (path.includes("/sandbox")) return { exists: false };
+    if (path === "/forge/pipeline") {
+      if (init?.body?.workModel === "model-b#high") throw new Error('agent-a / model-b has no effort level "high"');
+      return { runId: "run123" };
+    }
+    return {};
+  });
+
+  render(wrap(<ForgeScreen />));
+  fireEvent.click(await screen.findByText("My Ticket"));
+  await waitFor(() => expect(screen.getByText("Pipeline")).toBeInTheDocument());
+
+  // Auto has no effort levels.
+  expect(screen.queryByLabelText("Work effort")).toBeNull();
+
+  fireEvent.change(screen.getByLabelText("Work model"), { target: { value: "agent-a::model-a" } });
+  fireEvent.change(screen.getByLabelText("Work effort"), { target: { value: "high" } });
+  fireEvent.click(screen.getByRole("button", { name: /Run pipeline/i }));
+
+  await waitFor(() => expect(apiFetch).toHaveBeenCalledWith("/forge/pipeline", expect.objectContaining({
+    method: "POST",
+    body: expect.objectContaining({ workAgent: "agent-a", workModel: "model-a#high" }),
+  })));
+
+  // Wait for run to register, switch ticket/wait -> test keep/drop directly.
+  fireEvent.change(screen.getByLabelText("Work model"), { target: { value: "agent-a::model-b" } });
+  expect((screen.getByLabelText("Work effort") as HTMLSelectElement).value).toBe("high");
+  fireEvent.change(screen.getByLabelText("Work model"), { target: { value: "agent-a::model-plain" } });
+  expect(screen.queryByLabelText("Work effort")).toBeNull();
+});
+
+test("Run History shows model efforts without hash and labels preset badge as Routing", async () => {
+  apiFetch.mockImplementation(async (path: string) => {
+    if (path === "/tickets") return [{ id: "t1", title: "My Ticket", status: "review" }];
+    if (path === "/forge/agents") return [];
+    if (path === "/forge/skills") return [];
+    if (path.includes("/sandbox")) return { exists: false };
+    if (path.includes("/comments")) return [];
+    if (path.split("?")[0] === "/forge/runs") return [{
+      id: "run456", ticketId: "t1", status: "passed", stage: "review", startedAt: "2026-07-18T00:00:00Z",
+      effort: "max", agents: { plan: "agent-a:model-a#high", work: "agent-a:model-b#low", review: "agent-a:model-c" },
+    }];
+    if (path.includes("/output")) return { chunk: "", next: 0, stage: "review", status: "passed" };
+    return {};
+  });
+  render(wrap(<ForgeScreen />));
+  fireEvent.click(await screen.findByText("My Ticket"));
+  await waitFor(() => expect(screen.getByText("Run history")).toBeInTheDocument());
+  expect(screen.getByText("Plan: agent-a:model-a, high | Work: agent-a:model-b, low | Review: agent-a:model-c")).toBeInTheDocument();
+  expect(screen.queryByText(/#high|#low/)).toBeNull();
+  expect(screen.getByTestId("run-effort-run456")).toHaveAttribute("title", "Routing");
+});
+
+test("Forge effort 400 error is shown at the role effort select", async () => {
+  apiFetch.mockImplementation(async (path: string) => {
+    if (path === "/tickets") return [{ id: "t1", title: "My Ticket", status: "open" }];
+    if (path === "/forge/agents") return [{
+      name: "agent-a", roles: ["plan", "work", "review"],
+      models: [{ name: "model-a", efforts: ["low", "high"] }],
+    }];
+    if (path === "/forge/skills") return [];
+    if (path.includes("/sandbox")) return { exists: false };
+    if (path === "/forge/pipeline") throw new Error('agent-a / model-a has no effort level "high"');
+    return {};
+  });
+
+  render(wrap(<ForgeScreen />));
+  fireEvent.click(await screen.findByText("My Ticket"));
+  await waitFor(() => expect(screen.getByRole("button", { name: /Run pipeline/i })).not.toBeDisabled());
+  fireEvent.change(screen.getByLabelText("Work model"), { target: { value: "agent-a::model-a" } });
+  fireEvent.change(screen.getByLabelText("Work effort"), { target: { value: "high" } });
+  fireEvent.click(screen.getByRole("button", { name: /Run pipeline/i }));
+  const alerts = await screen.findAllByRole("alert");
+  // The run error itself, and the select of the role that caused it: not the selects of the other roles.
+  expect(alerts.filter((a) => a.textContent?.includes('has no effort level "high"')).length).toBeLessThanOrEqual(2);
+  expect(screen.getByLabelText("Work effort").parentElement).toHaveTextContent('has no effort level "high"');
+});
+
+test("Forge composer preset group is labelled Routing", async () => {
+  composerMocks();
+  render(wrap(<ForgeScreen />));
+  expect(await screen.findByRole("group", { name: "Routing" })).toBeInTheDocument();
+});

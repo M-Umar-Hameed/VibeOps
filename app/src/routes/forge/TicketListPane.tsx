@@ -1,5 +1,6 @@
 import { FIELD } from "../../lib/ui.js";
 import { statusLabel } from "../../lib/status.js";
+import { shownModel } from "../../api/chat.js";
 import { useState, memo, type ReactNode } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { api } from "../../lib/api.js";
@@ -143,7 +144,7 @@ export const TicketListPane = memo(function TicketListPane({
                   <div className="text-sm truncate" title={t.title}>{t.title}</div>
                   {t.activeRun && (
                     <div className="text-xs text-outline truncate">
-                      {`${t.activeRun.stage} running${t.activeRun.agent ? ` - ${t.activeRun.agent}` : ""}`}
+                      {`${t.activeRun.stage} running${t.activeRun.agent ? ` - ${shownModel(t.activeRun.agent)}` : ""}`}
                     </div>
                   )}
                   {status === "review" && t.sandbox?.lastVerdict === "pass" && (

@@ -1,4 +1,5 @@
 import { statusLabel } from "../../lib/status.js";
+import { shownModel } from "../../api/chat.js";
 import { useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { api } from "../../lib/api.js";
@@ -142,7 +143,7 @@ export function RunHistoryPane({
                     {statusLabel(run.status)}
                   </span>
                   {run.effort && (
-                    <span data-testid={`run-effort-${run.id}`} className="px-2 py-0.5 rounded text-xs font-code-label border border-white/10 bg-surface-container text-on-surface-variant">
+                    <span data-testid={`run-effort-${run.id}`} title="Routing" className="px-2 py-0.5 rounded text-xs font-code-label border border-white/10 bg-surface-container text-on-surface-variant">
                       {run.effort}
                     </span>
                   )}
@@ -158,7 +159,7 @@ export function RunHistoryPane({
               </div>
               <div className="flex flex-wrap items-center gap-2 text-right">
                 <span className="text-xs text-on-surface-variant">
-                  Plan: {run.agents?.plan || 'auto'} | Work: {run.agents?.work || 'auto'} | Review: {run.agents?.review || 'auto'}
+                  Plan: {run.agents?.plan ? shownModel(run.agents.plan) : 'auto'} | Work: {run.agents?.work ? shownModel(run.agents.work) : 'auto'} | Review: {run.agents?.review ? shownModel(run.agents.review) : 'auto'}
                 </span>
                 {run.modelVerified === false ? (
                   <span className="px-2 py-0.5 border border-amber-500/30 bg-amber-500/10 text-amber-500 text-xs rounded" title="Executed model did not match requested tier">

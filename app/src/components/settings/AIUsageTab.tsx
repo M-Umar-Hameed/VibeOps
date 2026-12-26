@@ -2,6 +2,7 @@ import { BTN } from "../../lib/ui.js";
 import { useQuery } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
 import { api } from "../../lib/api.js";
+import { shownModel } from "../../api/chat.js";
 import { fetchAccounts, ACCOUNTS_KEY } from "./AccountsCard.js";
 
 type AgentTokens = {
@@ -186,7 +187,7 @@ export function AIUsageTab() {
         ) : (
           usageLogs.map((row: any, i: number) => (
             <div key={`${row.provider}-${row.model}-${i}`} className="py-2 flex justify-between items-center text-sm">
-              <span className="text-on-surface">{row.provider} / {row.model}</span>
+              <span className="text-on-surface">{row.provider} / {shownModel(row.model)}</span>
               <span className="font-code-sm text-on-surface-variant">{formatTokens(Number(row.tokens) || 0)} tokens</span>
             </div>
           ))

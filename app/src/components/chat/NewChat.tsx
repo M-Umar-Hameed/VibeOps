@@ -1,14 +1,16 @@
 import { resolveModel, type ModelOption } from "../../api/chat.js";
 import type { Project } from "../../api/types.js";
+import { EffortSelect } from "../EffortSelect.js";
 import { ModelSelect } from "./ChatHeader.js";
 
 export const STARTERS = ["Which tickets wait for me", "What did we decide last week", "Explain the last failed run"];
 
-export function NewChat({ projects, projectId, options, model, onProject, onModel, onStart, children }: {
+export function NewChat({ projects, projectId, options, model, effortError, onProject, onModel, onStart, children }: {
   projects: Project[];
   projectId: string;
   options: ModelOption[];
   model: string;
+  effortError?: string;
   onProject: (id: string) => void;
   onModel: (v: string) => void;
   onStart: (text: string) => void;
@@ -43,7 +45,12 @@ export function NewChat({ projects, projectId, options, model, onProject, onMode
             <option value="">No project</option>
             {projects.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}
           </select>
-          {options.length > 0 && <ModelSelect options={options} value={chosen?.value ?? ""} onChange={onModel} />}
+          {options.length > 0 && (
+            <>
+              <ModelSelect options={options} value={chosen?.value ?? ""} onChange={onModel} />
+              <EffortSelect model={chosen?.value ?? ""} levels={chosen?.efforts} onChange={onModel} error={effortError} />
+            </>
+          )}
         </div>
         <p className="text-xs text-on-surface-variant [overflow-wrap:anywhere]">{line}</p>
         <ul className="border-t border-white/10">

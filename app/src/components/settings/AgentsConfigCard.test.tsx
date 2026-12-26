@@ -260,3 +260,62 @@ test("the per-agent Save button sits in a sticky header with the agent name", as
   expect(bar).not.toBeNull();
   expect(bar?.textContent).toContain("fake");
 });
+
+test("role default effort select PATCHes model#level, keeps/drops on model change, disables without levels, and shows error", async () => {
+  let workVal = "fake:model-a#high";
+  apiFetch.mockReset().mockImplementation((path: string, opts?: any) => {
+    if (path === "/forge/agents" && !opts) {
+      return Promise.resolve([{
+        name: "fake",
+        roles: ["plan", "work", "review"],
+        models: [
+          { name: "model-a", tier: "expensive", quality: 5, efforts: ["low", "high"] },
+          { name: "model-b", tier: "cheap", quality: 3, efforts: ["low", "high"] },
+          { name: "model-c", tier: "free", quality: 2, efforts: ["low"] },
+          { name: "model-plain", tier: "free", quality: 1, efforts: [] },
+        ],
+      }]);
+    }
+    if (path === "/settings/forge.defaultModel.work" && !opts) return Promise.resolve({ value: workVal });
+    if (path === "/settings/forge.defaultModel.plan" && !opts) return Promise.resolve({ value: "" });
+    if (path === "/settings/forge.defaultModel.work" && opts?.method === "PATCH") {
+      if (opts.body.value === "fake:model-b#high") return Promise.reject(new Error('fake / model-b has no effort level "high"'));
+      workVal = opts.body.value;
+      return Promise.resolve({ value: workVal });
+    }
+    if (path.startsWith("/settings/forge.defaultModel.") && opts?.method === "PATCH") {
+      return Promise.resolve({ value: opts.body.value });
+    }
+    return Promise.resolve({ value: "" });
+  });
+  const client = new QueryClient({ defaultOptions: { mutations: { retry: false } } });
+  render(<QueryClientProvider client={client}><AgentsConfigCard /></QueryClientProvider>);
+
+  await waitFor(() => expect((screen.getByLabelText("Default model for work") as HTMLSelectElement).value).toBe("fake:model-a"));
+  expect((screen.getByLabelText("Effort for work") as HTMLSelectElement).value).toBe("high");
+  expect(screen.queryByLabelText("Effort for plan")).toBeNull();
+
+  // Keep level when changing to model-b (server rejects to test error surface).
+  fireEvent.change(screen.getByLabelText("Default model for work"), { target: { value: "fake:model-b" } });
+  await waitFor(() =>
+    expect(apiFetch).toHaveBeenCalledWith("/settings/forge.defaultModel.work", { method: "PATCH", body: { value: "fake:model-b#high" } }),
+  );
+  expect(await screen.findByRole("alert")).toHaveTextContent('has no effort level "high"');
+
+  // Drop level when changing to model-c.
+  fireEvent.change(screen.getByLabelText("Default model for work"), { target: { value: "fake:model-c" } });
+  await waitFor(() =>
+    expect(apiFetch).toHaveBeenCalledWith("/settings/forge.defaultModel.work", { method: "PATCH", body: { value: "fake:model-c" } }),
+  );
+
+  // Choosing Low saves model#low.
+  await waitFor(() => expect((screen.getByLabelText("Default model for work") as HTMLSelectElement).value).toBe("fake:model-c"));
+  fireEvent.change(screen.getByLabelText("Effort for work"), { target: { value: "low" } });
+  await waitFor(() =>
+    expect(apiFetch).toHaveBeenCalledWith("/settings/forge.defaultModel.work", { method: "PATCH", body: { value: "fake:model-c#low" } }),
+  );
+
+  // Switching to model-plain disables effort select.
+  fireEvent.change(screen.getByLabelText("Default model for work"), { target: { value: "fake:model-plain" } });
+  await waitFor(() => expect(screen.queryByLabelText("Effort for work")).toBeNull());
+});

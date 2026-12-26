@@ -1,5 +1,7 @@
 import { BTN, BTN_MAIN, FIELD } from "../../lib/ui.js";
 import { statusLabel } from "../../lib/status.js";
+import { shownModel, splitEffort } from "../../api/chat.js";
+import { EffortSelect, keepEffort } from "../../components/EffortSelect.js";
 import { PromptComposer } from "./PromptComposer.js";
 import type { Agent, Skill, DoctorStatus, Ticket, ModelOption } from "./types.js";
 
@@ -22,6 +24,7 @@ type PipelineSettingsPaneProps = {
   runStage: string;
   runStatus: string;
   runError: string;
+  effortError?: string;
   onRun: (force?: boolean) => void;
   onStop: () => void;
   onResume: () => void;
@@ -52,6 +55,7 @@ export function PipelineSettingsPane({
   runStage,
   runStatus,
   runError,
+  effortError,
   onRun,
   onStop,
   onResume,
@@ -62,8 +66,8 @@ export function PipelineSettingsPane({
 }: PipelineSettingsPaneProps) {
   // An active run's agents win: the selects do not describe a run already started.
   function pickLine(role: Role, value: string) {
-    const text = runAgents?.[role] ? `Running: ${runAgents[role]}`
-      : value === "auto::" && autoPicks?.[role] ? `Auto: ${autoPicks[role]}` : "";
+    const text = runAgents?.[role] ? `Running: ${shownModel(runAgents[role]!)}`
+      : value === "auto::" && autoPicks?.[role] ? `Auto: ${shownModel(autoPicks[role]!)}` : "";
     return text ? <div data-testid={`pick-${role}`} className="text-xs text-on-surface-variant truncate">{text}</div> : null;
   }
 
@@ -80,8 +84,45 @@ export function PipelineSettingsPane({
   function roleOptions(list: Agent[]): ModelOption[] {
     return list.flatMap(a =>
       a.models && a.models.length > 0
-        ? a.models.map(m => ({ agent: a.name, model: m.name, label: `${a.name} - ${m.name}` }))
-        : [{ agent: a.name, model: "", label: a.name }]
+        ? a.models.map(m => ({ agent: a.name, model: m.name, label: `${a.name} - ${m.name}`, efforts: m.efforts ?? [] }))
+        : [{ agent: a.name, model: "", label: a.name, efforts: [] }]
+    );
+  }
+
+  function renderRoleSelect(role: Role, heading: string, roleAgents: Agent[], value: string, setValue: (v: string) => void) {
+    const opts = roleOptions(roleAgents);
+    const bare = splitEffort(value).model ?? value;
+    const selected = opts.find(o => `${o.agent}::${o.model}` === bare);
+    return (
+      <div className="flex flex-col gap-1 min-w-0">
+        <label className="text-xs text-on-surface-variant">{heading}</label>
+        <select
+          aria-label={heading}
+          value={bare}
+          onChange={e => {
+            const next = e.target.value;
+            const nextOpt = opts.find(o => `${o.agent}::${o.model}` === next);
+            setValue(keepEffort(value, next, nextOpt?.efforts));
+          }}
+          className={`${FIELD} cursor-pointer`}
+        >
+          <option value="auto::">Auto (routing strategy)</option>
+          {opts.map(o => (
+            <option key={`${o.agent}::${o.model}`} value={`${o.agent}::${o.model}`}>{o.label}</option>
+          ))}
+        </select>
+        <EffortSelect label={`${heading.replace(" model", "")} effort`} model={value} levels={selected?.efforts} onChange={setValue}
+          error={selected && effortError?.startsWith(`${selected.agent} / ${selected.model} `) ? effortError : undefined} />
+        {pickLine(role, bare)}
+        <div className="flex flex-wrap gap-2 mt-1">
+          {roleAgents.map(a => (
+            <span key={a.name} className="inline-flex items-center gap-1 text-xs text-on-surface-variant">
+              <span data-testid={`doctor-dot-${a.name}`} className={`w-1.5 h-1.5 rounded-full ${dotColor(a.name)}`} />
+              {a.name}
+            </span>
+          ))}
+        </div>
+      </div>
     );
   }
 
@@ -94,60 +135,9 @@ export function PipelineSettingsPane({
       <h3 className="text-[15px] font-semibold text-on-surface">Pipeline</h3>
       
       <div className="grid grid-cols-1 @xl:grid-cols-3 gap-4">
-        <div className="flex flex-col gap-1 min-w-0">
-          <label className="text-xs text-on-surface-variant">Plan model</label>
-          <select aria-label="Plan model" value={planAgent} onChange={e => setPlanAgent(e.target.value)} className={`${FIELD} cursor-pointer`}>
-            <option value="auto::">Auto (routing strategy)</option>
-            {roleOptions(planAgents).map(o => (
-              <option key={`${o.agent}::${o.model}`} value={`${o.agent}::${o.model}`}>{o.label}</option>
-            ))}
-          </select>
-          {pickLine("plan", planAgent)}
-          <div className="flex flex-wrap gap-2 mt-1">
-            {planAgents.map(a => (
-              <span key={a.name} className="inline-flex items-center gap-1 text-xs text-on-surface-variant">
-                <span data-testid={`doctor-dot-${a.name}`} className={`w-1.5 h-1.5 rounded-full ${dotColor(a.name)}`} />
-                {a.name}
-              </span>
-            ))}
-          </div>
-        </div>
-        <div className="flex flex-col gap-1 min-w-0">
-          <label className="text-xs text-on-surface-variant">Work model</label>
-          <select aria-label="Work model" value={workAgent} onChange={e => setWorkAgent(e.target.value)} className={`${FIELD} cursor-pointer`}>
-            <option value="auto::">Auto (routing strategy)</option>
-            {roleOptions(workAgents).map(o => (
-              <option key={`${o.agent}::${o.model}`} value={`${o.agent}::${o.model}`}>{o.label}</option>
-            ))}
-          </select>
-          {pickLine("work", workAgent)}
-          <div className="flex flex-wrap gap-2 mt-1">
-            {workAgents.map(a => (
-              <span key={a.name} className="inline-flex items-center gap-1 text-xs text-on-surface-variant">
-                <span data-testid={`doctor-dot-${a.name}`} className={`w-1.5 h-1.5 rounded-full ${dotColor(a.name)}`} />
-                {a.name}
-              </span>
-            ))}
-          </div>
-        </div>
-        <div className="flex flex-col gap-1 min-w-0">
-          <label className="text-xs text-on-surface-variant">Review model</label>
-          <select aria-label="Review model" value={reviewAgent} onChange={e => setReviewAgent(e.target.value)} className={`${FIELD} cursor-pointer`}>
-            <option value="auto::">Auto (routing strategy)</option>
-            {roleOptions(reviewAgents).map(o => (
-              <option key={`${o.agent}::${o.model}`} value={`${o.agent}::${o.model}`}>{o.label}</option>
-            ))}
-          </select>
-          {pickLine("review", reviewAgent)}
-          <div className="flex flex-wrap gap-2 mt-1">
-            {reviewAgents.map(a => (
-              <span key={a.name} className="inline-flex items-center gap-1 text-xs text-on-surface-variant">
-                <span data-testid={`doctor-dot-${a.name}`} className={`w-1.5 h-1.5 rounded-full ${dotColor(a.name)}`} />
-                {a.name}
-              </span>
-            ))}
-          </div>
-        </div>
+        {renderRoleSelect("plan", "Plan model", planAgents, planAgent, setPlanAgent)}
+        {renderRoleSelect("work", "Work model", workAgents, workAgent, setWorkAgent)}
+        {renderRoleSelect("review", "Review model", reviewAgents, reviewAgent, setReviewAgent)}
       </div>
 
       <PromptComposer

@@ -12,12 +12,12 @@ const OPTS = [{ value: "fake:smart", label: "fake / smart" }];
 
 test("modelOptionsForRole builds agent:model pairs for the given role", () => {
   const agents = [
-    { name: "fake", roles: ["work", "plan"], models: [{ name: "smart" }, { name: "fast" }] },
+    { name: "fake", roles: ["work", "plan"], models: [{ name: "smart", efforts: ["low", "high"] }, { name: "fast" }] },
     { name: "planner", roles: ["plan"], models: [{ name: "x" }] },
   ];
   expect(modelOptionsForRole(agents, "work")).toEqual([
-    { value: "fake:smart", label: "fake / smart" },
-    { value: "fake:fast", label: "fake / fast" },
+    { value: "fake:smart", label: "fake / smart", efforts: ["low", "high"] },
+    { value: "fake:fast", label: "fake / fast", efforts: [] },
   ]);
 });
 
@@ -54,4 +54,59 @@ test("defaultModel preselects the control", async () => {
     />,
   );
   await waitFor(() => expect((screen.getByLabelText("Model") as HTMLSelectElement).value).toBe("fake:smart"));
+});
+
+test("preset group is labelled Routing and effort select sends level, keeps/drops on model change, disables without levels, and shows 400 error", async () => {
+  const opts = [
+    { value: "fake:model-a", label: "fake / model-a", efforts: ["low", "medium", "high"] },
+    { value: "fake:model-b", label: "fake / model-b", efforts: ["low", "high"] },
+    { value: "fake:model-plain", label: "fake / model-plain", efforts: [] },
+  ];
+  const failLaunch = vi.fn(async (_t: any, _effort: any, _work?: any) => { throw new Error('fake / model-b has no effort level "high"'); });
+  render(
+    <WorkOrderComposer
+      createTicket={createTicket}
+      launchPipeline={failLaunch}
+      onCreated={onCreated}
+      modelOptions={opts}
+      defaultModel=""
+    />,
+  );
+  expect(screen.getByRole("group", { name: "Routing" })).toBeInTheDocument();
+  expect(screen.queryByLabelText("Effort")).toBeNull();
+
+  fireEvent.change(screen.getByLabelText("Model"), { target: { value: "fake:model-a" } });
+  fireEvent.change(screen.getByLabelText("Effort"), { target: { value: "high" } });
+  // Keep level when new model has it.
+  fireEvent.change(screen.getByLabelText("Model"), { target: { value: "fake:model-b" } });
+  expect((screen.getByLabelText("Effort") as HTMLSelectElement).value).toBe("high");
+
+  // Run triggers error shown inline at the select.
+  fireEvent.change(screen.getByPlaceholderText(/Describe the work/i), { target: { value: "Do it" } });
+  fireEvent.click(screen.getByRole("button", { name: /Run it/i }));
+  await waitFor(() => expect(failLaunch).toHaveBeenCalled());
+  expect(failLaunch.mock.calls[0][2]).toEqual({ agent: "fake", model: "model-b#high" });
+  expect(await screen.findByRole("alert")).toHaveTextContent('has no effort level "high"');
+
+  // Drop level and disable when switching to model without levels.
+  fireEvent.change(screen.getByLabelText("Model"), { target: { value: "fake:model-plain" } });
+  expect(screen.queryByLabelText("Effort")).toBeNull();
+  expect(screen.queryByRole("alert")).toBeNull();
+});
+
+test("defaultModel with effort splits across model and effort selects", async () => {
+  const opts = [{ value: "fake:model-a", label: "fake / model-a", efforts: ["low", "high"] }];
+  render(
+    <WorkOrderComposer
+      createTicket={createTicket}
+      launchPipeline={launchPipeline}
+      onCreated={onCreated}
+      modelOptions={opts}
+      defaultModel="fake:model-a#high"
+    />,
+  );
+  await waitFor(() => {
+    expect((screen.getByLabelText("Model") as HTMLSelectElement).value).toBe("fake:model-a");
+    expect((screen.getByLabelText("Effort") as HTMLSelectElement).value).toBe("high");
+  });
 });

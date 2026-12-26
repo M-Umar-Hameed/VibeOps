@@ -170,3 +170,9 @@ test("TicketListPane shows a load error and does not call the groups empty", () 
   expect(screen.queryByText("None")).toBeNull();
   expect(screen.getByText("Old row")).toBeInTheDocument();
 });
+
+test("PipelineSettingsPane formats effort without hash in pick lines", () => {
+  render(wrap(<PipelineSettingsPane {...settingsProps} autoPicks={{ plan: "agent-a:model-a#high", work: "agent-a:model-b", review: "agent-a:model-c#low" }} />));
+  expect(screen.getByTestId("pick-plan").textContent).toBe("Auto: agent-a:model-a, high");
+  expect(screen.getByTestId("pick-review").textContent).toBe("Auto: agent-a:model-c, low");
+});

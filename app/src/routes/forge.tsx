@@ -4,6 +4,8 @@ import { api } from "../lib/api.js";
 import { useStreamConnected } from "../lib/events.js";
 import { useProject } from "../context/project.js";
 import { SpecEditor } from "../components/SpecEditor.js";
+import { shownModel } from "../api/chat.js";
+import { isEffortError } from "../components/EffortSelect.js";
 import {
   type Ticket, type Agent, type Skill, type SandboxStatus, type DoctorStatus, SELECTED_TICKET_KEY,
 } from "./forge/types.js";
@@ -101,6 +103,12 @@ export function ForgeScreen() {
     enabled: !!selectedTicket,
   });
   const activeRunAgents = run.activeRunId ? ticketRuns.find((r: any) => r.id === run.activeRunId)?.agents : undefined;
+  const shownAgents = (a?: Partial<Record<"plan" | "work" | "review", string>>) =>
+    a ? { plan: a.plan ? shownModel(a.plan) : undefined, work: a.work ? shownModel(a.work) : undefined, review: a.review ? shownModel(a.review) : undefined } : undefined;
+  const clearEffortErr = (setter: (v: string) => void) => (v: string) => {
+    if (isEffortError(run.runError)) run.setRunError("");
+    setter(v);
+  };
 
   const latestRun = ticketRuns[0];
   const runAgent: string | undefined =
@@ -167,7 +175,7 @@ export function ForgeScreen() {
                 verdict: sandboxQ.data?.lastVerdict,
                 resumable: run.interruptedRun || !!recoveryByTicket.get(selectedTicket.id)?.resumable,
               })}
-              agents={activeRunAgents ?? latestRun?.agents} durations={run.runStatus === "running" ? undefined : latestRun?.stageDurationsMs}
+              agents={shownAgents(activeRunAgents ?? latestRun?.agents)} durations={run.runStatus === "running" ? undefined : latestRun?.stageDurationsMs}
             />
             {agentsError && <div className="text-error text-sm">{agentsError}</div>}
             
@@ -179,10 +187,11 @@ export function ForgeScreen() {
             <PipelineSettingsPane
               agents={agents} skills={skills} doctorStatuses={doctorStatuses} tickets={tickets}
               recovery={selectedTicket ? recoveryByTicket.get(selectedTicket.id) : undefined}
-              planAgent={planAgent} setPlanAgent={setPlanAgent} workAgent={workAgent} setWorkAgent={setWorkAgent}
-              reviewAgent={reviewAgent} setReviewAgent={setReviewAgent} extraPrompt={run.extraPrompt}
+              planAgent={planAgent} setPlanAgent={clearEffortErr(setPlanAgent)} workAgent={workAgent} setWorkAgent={clearEffortErr(setWorkAgent)}
+              reviewAgent={reviewAgent} setReviewAgent={clearEffortErr(setReviewAgent)} extraPrompt={run.extraPrompt}
               onExtraPromptChange={run.setExtraPrompt} activeRunId={run.activeRunId} isSubmitting={run.isSubmitting}
               interruptedRun={run.interruptedRun} runStage={run.runStage} runStatus={run.runStatus} runError={run.runError}
+              effortError={isEffortError(run.runError) ? run.runError : undefined}
               onRun={run.handleRun} onStop={run.handleStop} onResume={run.handleResume}
               autoPicks={autoPicksQ.data} runAgents={activeRunAgents}
               runMain={sandboxQ.data?.lastVerdict !== "pass"}

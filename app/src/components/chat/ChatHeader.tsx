@@ -1,13 +1,19 @@
 import { useState } from "react";
 import { ContextMenu, type MenuItemSpec } from "../ContextMenu.js";
-import type { ChatSession, ModelOption } from "../../api/chat.js";
+import { EffortSelect, keepEffort } from "../EffortSelect.js";
+import { splitEffort, type ChatSession, type ModelOption } from "../../api/chat.js";
 import type { Project } from "../../api/types.js";
 
 const selectClass = "h-9 min-w-0 px-3 rounded-lg bg-surface-container-high border border-white/10 text-sm text-on-surface";
 
 export function ModelSelect({ options, value, onChange, id }: { options: ModelOption[]; value: string; onChange: (v: string) => void; id?: string }) {
+  const bare = splitEffort(value).model ?? value;
   return (
-    <select id={id} aria-label="Agent" value={value} onChange={(e) => onChange(e.target.value)} className={`${selectClass} max-w-64`}>
+    <select id={id} aria-label="Agent" value={bare} onChange={(e) => {
+      const next = e.target.value;
+      const nextOpt = options.find((o) => o.value === next);
+      onChange(keepEffort(value, next, nextOpt?.efforts));
+    }} className={`${selectClass} max-w-64`}>
       {options.map((o) => <option key={o.value} value={o.value}>{o.label}{o.tools ? "" : " (no tools)"}</option>)}
     </select>
   );
@@ -60,12 +66,13 @@ export function MoveSelect({ session: s, projects, onDone }: { session: ChatSess
   );
 }
 
-export function ChatHeader({ session: s, projects, options, model, onModel, omitted, actions, onChats }: {
+export function ChatHeader({ session: s, projects, options, model, onModel, effortError, omitted, actions, onChats }: {
   session: ChatSession | undefined;
   projects: Project[];
   options: ModelOption[];
   model: string;
   onModel: (v: string) => void;
+  effortError?: string;
   omitted?: number;
   actions: ChatActions;
   onChats: () => void;
@@ -74,6 +81,7 @@ export function ChatHeader({ session: s, projects, options, model, onModel, omit
   const [menu, setMenu] = useState<{ x: number; y: number } | null>(null);
   const project = projects.find((p) => p.id === s?.projectId);
   const mine = editing && editing.id === s?.id ? editing.what : null;
+  const chosen = options.find((o) => o.value === (splitEffort(model).model ?? model));
   return (
     <header className={`h-14 shrink-0 flex items-center gap-3 px-4 border-b border-white/10 ${s ? "" : "min-[1100px]:hidden"}`}>
       <button type="button" onClick={onChats} className="min-[1100px]:hidden h-9 px-3 rounded-lg bg-surface-container-high border border-white/10 text-sm">Chats</button>
@@ -96,7 +104,12 @@ export function ChatHeader({ session: s, projects, options, model, onModel, omit
       </div>
       {s && (
         <>
-          {options.length > 0 && <ModelSelect options={options} value={model} onChange={onModel} />}
+          {options.length > 0 && (
+            <>
+              <ModelSelect options={options} value={model} onChange={onModel} />
+              <EffortSelect model={model} levels={chosen?.efforts} onChange={onModel} error={effortError} />
+            </>
+          )}
           <button type="button" aria-label="Chat actions" className="h-9 w-9 shrink-0 flex items-center justify-center rounded-lg text-outline hover:text-on-surface"
             onClick={(e) => { const r = e.currentTarget.getBoundingClientRect(); setMenu({ x: r.right - 260, y: r.bottom }); }}>
             <span aria-hidden="true" className="material-symbols-outlined text-[18px]">more_vert</span>

@@ -27,7 +27,7 @@ export function CreateScreen() {
   const aq = useQuery({ queryKey: ["actors"], queryFn: actors.list });
   const agentsQ = useQuery({
     queryKey: ["forge", "agents"],
-    queryFn: () => api.get("/forge/agents") as Promise<{ name: string; roles: string[]; models?: { name: string }[] }[]>,
+    queryFn: () => api.get("/forge/agents") as Promise<{ name: string; roles: string[]; models?: { name: string; efforts?: string[] }[] }[]>,
     staleTime: Infinity,
   });
   const workDefaultQ = useQuery({

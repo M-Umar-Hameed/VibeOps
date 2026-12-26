@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { keepPreviousData, useInfiniteQuery } from "@tanstack/react-query";
 import { ContextMenu } from "../ContextMenu.js";
-import { listSessions, type ListedSession, type ModelOption } from "../../api/chat.js";
+import { listSessions, splitEffort, type ListedSession, type ModelOption } from "../../api/chat.js";
 import type { Project } from "../../api/types.js";
 import { menuItems, MoveSelect, RenameInput, type ChatActions, type Editing } from "./ChatHeader.js";
 
@@ -94,7 +94,8 @@ export function ChatList({ openId, activeProjectId, projects, options, actions, 
             const first = heading !== lastGroup;
             lastGroup = heading;
             const project = projects.find((p) => p.id === s.projectId)?.name ?? "No project";
-            const agent = (options.find((o) => o.value === s.model || o.value.endsWith(`::${s.model}`))?.value ?? s.model).split("::")[0];
+            const model = splitEffort(s.model).model ?? s.model;
+            const agent = (options.find((o) => o.value === model || o.value.endsWith(`::${model}`))?.value ?? model).split("::")[0];
             const unread = s.id !== openId && !s.running && s.last === "assistant" && stamp(s) > (seen.get(s.id) ?? "");
             const what = editing?.id === s.id ? editing.what : null;
             return (

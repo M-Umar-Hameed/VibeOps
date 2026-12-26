@@ -233,7 +233,7 @@ describe("Prompt Injection Defenses - Pipeline Level", () => {
     const seen = join(sandboxRoot, "review-prompt.txt");
     Object.assign(process.env, { FAKE_PROMPT_OUT: seen, FAKE_PROMPT_MODE: "review-fail" });
     try {
-      setScript("plan,work,review-fail", true);
+      setScript("plan,work,review-fail,plan", true); // the fourth call is the lesson in the background; it must not overwrite the file
       const startRes = await app.request("/forge/pipeline", {
         method: "POST", headers: h,
         body: JSON.stringify({ ticketId: ticket.id, planAgent: "fake", workAgent: "fake", reviewAgent: "fake", extraPrompt: "leave the slow tests alone", operatorNotes: "one more note" }),

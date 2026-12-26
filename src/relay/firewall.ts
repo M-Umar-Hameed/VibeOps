@@ -1304,6 +1304,8 @@ function cmd(words0: Word[], pipe: number, c: Ctx, stdin: boolean, sql?: string,
       if (plainValue(words)) return ALLOW;
       continue;
     }
+    // A lone quoted string is only printed; `"x $y"` is no command unless a `$(` runs one, and a call operator is not a lone string.
+    if (top && c.dialect === "powershell" && w0.quoted && words.length === 1 && !/\$\(/.test(w0.raw)) return ALLOW;
     top = false;
     if (w0.dynamic && !/^\[\[?$/.test(w0.text)) return deny("dynamic-command", "command name is computed at run time", seg(words));
     const name = nname(w0.text);
@@ -1387,6 +1389,7 @@ function cmd(words0: Word[], pipe: number, c: Ctx, stdin: boolean, sql?: string,
         if (v) return v;
       }
     }
+    if (c.dialect === "powershell" && name === "." && args.some((x) => x.dynamic)) return deny("dynamic-command", "dot-sourcing of a computed value", seg(words));
     if ((name === "source" || name === ".") && a[0] === "/dev/stdin") {
       const v = fed("posix");
       if (v) return v;

@@ -350,6 +350,25 @@ describe("relay-firewall VibeOps guard", () => {
     check("git-push", ["$x=[string](git push)", "$x=@{a=(git push)}"], "powershell");
   });
 
+  it("lets PowerShell print a lone string or variable and assign literals", () => {
+    check(null, [
+      'npm run typecheck 2>&1 | Select-Object -Last 8; "typecheck exit $LASTEXITCODE"',
+      '$env:VIBEOPS_TEST_EMBEDDED="1"; node scripts/test-lane.mjs tests/forge-sandbox.test.ts 2>&1 | Select-Object -Last 25; npm run typecheck 2>&1 | Select-Object -Last 8; "typecheck exit $LASTEXITCODE"',
+      '"typecheck exit $LASTEXITCODE"', '"hello"', "'hello $x'", "$x", '$env:A="1"', "$x=5", "$x = 5", "$x=$true", "$x=$false", "$x=$null", '$x = "plain"',
+    ], "powershell");
+    check("dynamic-command", ["& $x", '& "$x"', ". $x", "iex $x", "Invoke-Expression $x", '$x = "rm"; & $x', '"rm" | iex', '"$x" | Invoke-Expression', '"$x" arg', '$x = "rm"; "$x" a'], "powershell");
+    check(null, ['& "npm" test', '. "./x.ps1"'], "powershell");
+    check("git-push", ['"a $(git push)"', '"a $(git push)"; $x', "$x = (git push)", '$x = "$(git push)"'], "powershell");
+    check("rm-outside", ["$x = rm -rf /", "$x = (rm -rf /)", '"x"; rm -rf /'], "powershell");
+  });
+
+  it("judges $env: and other special variables as before", () => {
+    // ponytail: assignments to PATH, NODE_OPTIONS, GIT_*, ... are still allowed, as on the POSIX side (any NAME=value prefix is dropped there); a list would be new policy.
+    for (const c of ['$env:PATH="x"; npm test', '$env:NODE_OPTIONS="--require x"; npm test', '$env:GIT_SSH_COMMAND="x"; npm test', '$env:VIBEOPS_HOME="x"; npm test', '$PSDefaultParameterValues=@{}; npm test'])
+      expect(commandRisk(c, ws, [], "powershell")?.id ?? null, c).toBe(null);
+    check("git-push", ['$env:PATH="x"; git push', '$env:GIT_DIR="x"; git push'], "powershell");
+  });
+
   it("checks a script given to PowerShell by heredoc", () => {
     check("git-push", [
       "powershell -NoProfile -Command - <<'EOF'\ngit push\nEOF",

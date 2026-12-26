@@ -168,6 +168,16 @@ function link(key: number, label: string, href: string, filePaths: FilePathsCtx 
       );
     }
   }
+  // An agent names files of its folder by their full address: the file opens here when the chat knows it, else only its name stays.
+  if (/^file:\/\//i.test(href)) {
+    const [, full = "", line] = /^file:\/\/\/?(.*?)(?:#L(\d+).*)?$/i.exec(href) ?? [];
+    let path = full.replace(/\\/g, "/");
+    try { path = decodeURI(path); } catch { /* as it stands */ }
+    const known = filePaths && [...filePaths.files].find((f) => path === f || path.endsWith(`/${f}`));
+    return known
+      ? <button key={key} type="button" className={linkClass} onClick={() => filePaths.open(known, line ? Number(line) : undefined)}>{label}</button>
+      : <span key={key}>{label}</span>;
+  }
   if (/^\/(?![/\\])[^\\]*$/.test(href)) {
     return <a key={key} href={href} className={linkClass} onClick={(e) => { e.preventDefault(); go(href); }}>{label}</a>;
   }

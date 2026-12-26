@@ -978,6 +978,7 @@ export async function runTurn(
                 if (!resumed) {
                   return {
                     refused: "codex sandbox could not be set for this lane template",
+                    resumed: true,
                     prompt,
                     stream: createProgramStream("codex").finish(),
                     out: { ok: false, output: "" },
@@ -1048,7 +1049,7 @@ export async function runTurn(
             const stream = parser.finish();
             for (const rec of openSteps.values()) rec.done({ state: "failed", summary: "did not finish" });
             openSteps.clear();
-            return { refused: undefined as string | undefined, prompt, stream, out };
+            return { refused: undefined as string | undefined, resumed: !!useResume, prompt, stream, out };
           };
 
           const diagOf = (a: Awaited<ReturnType<typeof runProgramAttempt>>) =>
@@ -1091,6 +1092,12 @@ export async function runTurn(
               res = { ok: false, text: "", error: attempt.refused };
             } else if (attempt.stream.sawEvent) {
               const rawText = attempt.stream.text;
+              const { total, use } = attempt.stream;
+              if (total && use) {
+                const was = attempt.resumed ? before?.thread : undefined;
+                meta.thread = total;
+                if (was) attempt.stream.use = { in: Math.max(0, total.in - was.in), out: Math.max(0, total.out - was.out), cached: Math.max(0, total.cached - was.cached) };
+              }
               const winErr = isCodex && useUnelevated && !attempt.out.ok && isCodexWinSandboxError(diagOf(attempt));
               const forge = attempt.out.output.split("\n").filter((l) => l.startsWith("[forge:")).join("\n");
               const errMsg = winErr

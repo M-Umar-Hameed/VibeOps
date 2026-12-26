@@ -261,6 +261,8 @@ export type Meta = { status: "ok" | "failed" | "stopped" | "timeout" | "interrup
   build?: { ticketId: string; runId: string; status: string };
   // server only: the lane and project of this answer, for the SDK resume rule
   lane?: "sdk" | "http" | "cli"; project?: string | null;
+  // server only: codex counts over the whole thread; the next turn takes this off
+  thread?: { in: number; out: number; cached: number };
   // server only: the running program of a command line turn
   proc?: { pid: number; at: number } };
 

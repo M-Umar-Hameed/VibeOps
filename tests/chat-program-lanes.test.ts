@@ -640,7 +640,7 @@ const tid = isResume ? "tid-123" : (mode === "fail-resume" ? "tid-456" : "tid-12
 process.stdout.write(JSON.stringify({ type: "thread.started", thread_id: tid }) + "\\n");
 process.stdout.write(JSON.stringify({ type: "item.completed", item: { id: "c1", type: "command_execution", command: "echo ok", aggregated_output: "ok\\n", exit_code: 0, status: "completed" } }) + "\\n");
 process.stdout.write(JSON.stringify({ type: "item.completed", item: { id: "m1", type: "agent_message", text: isResume ? "resumed-reply" : "fresh-reply" } }) + "\\n");
-process.stdout.write(JSON.stringify({ type: "turn.completed", usage: { input_tokens: 100, cached_input_tokens: 40, cache_write_input_tokens: 0, output_tokens: 10 } }) + "\\n");
+process.stdout.write(JSON.stringify({ type: "turn.completed", usage: isResume ? { input_tokens: 180, cached_input_tokens: 90, cache_write_input_tokens: 0, output_tokens: 25 } : { input_tokens: 100, cached_input_tokens: 40, cache_write_input_tokens: 0, output_tokens: 10 } }) + "\\n");
 `);
     writeRelayConfig(dir, {
       codex: { cmd: [bin, script, "exec", "-C", "{workdir}", "{prompt}"], roles: ["work"] },
@@ -652,19 +652,21 @@ process.stdout.write(JSON.stringify({ type: "turn.completed", usage: { input_tok
     expect(after1.sdkSessionId).toBe("tid-123");
     const m1 = (await store.getMessages(sess.id)).at(-1)!;
     expect(m1.body).toBe("fresh-reply");
-    expect(m1.meta?.use).toMatchObject({ in: 60, cached: 40, out: 10, context: 110 });
+    expect(m1.meta?.use).toEqual({ in: 60, cached: 40, out: 10 });
     expect(m1.meta?.steps?.[0]).toMatchObject({ name: "command_execution", state: "ok", summary: "echo ok exit 0" });
 
     // Second turn resumes with only new message and -c sandbox_mode="workspace-write"
     await runTurn(actor, sess.id, "second msg");
     const m2 = (await store.getMessages(sess.id)).at(-1)!;
     expect(m2.body).toBe("resumed-reply");
+    expect(m2.meta?.use).toEqual({ in: 30, cached: 50, out: 15 }); // codex counts over the whole thread
 
     // Third turn: resume fails before text -> retries fresh with full history and same VIBEOPS_HOME
     writeFileSync(modeFile, "fail-resume");
     await runTurn(actor, sess.id, "third msg");
     after1 = (await store.getSession(sess.id))!;
     expect(after1.sdkSessionId).toBe("tid-456");
+    expect((await store.getMessages(sess.id)).at(-1)!.meta?.use).toEqual({ in: 60, cached: 40, out: 10 }); // a new thread counts from nothing
 
     const calls = readFileSync(logFile, "utf8").trim().split("\n").map((l) => JSON.parse(l));
     expect(calls).toHaveLength(4);
@@ -838,7 +840,7 @@ process.stdout.write(JSON.stringify({ event: "result", result: { conversation_id
     expect((await store.getSession(sess.id))?.sdkSessionId).toBe("conv-abc");
     const m1 = (await store.getMessages(sess.id)).at(-1)!;
     expect(m1.body).toBe("agy-first");
-    expect(m1.meta?.use).toMatchObject({ in: 100, cached: 20, out: 5, context: 125 });
+    expect(m1.meta?.use).toEqual({ in: 100, cached: 20, out: 5 });
 
     await runTurn(actor, sess.id, "second agy");
     expect((await store.getMessages(sess.id)).at(-1)?.body).toBe("agy-resumed");

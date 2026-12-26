@@ -42,6 +42,10 @@ export function unwrapErrorMessage(raw: string): string {
   return cur;
 }
 
+// The command itself, without the shell that codex starts for it.
+const SHELL_WRAP = /^"?[^"]*?\b(?:powershell|pwsh|bash|zsh|sh|cmd)(?:\.exe)?"?\s+(?:-(?!c\b|lc\b|command\b)\w+\s+)*(?:-command|-l?c|\/c)\s+(['"]?)([\s\S]*)\1$/i;
+export const innerCommand = (cmd: string): string => SHELL_WRAP.exec(cmd.trim())?.[2] ?? cmd;
+
 function codexUsage(u: Record<string, unknown>): ProgramEvent {
   const cached = Math.max(0, num(u.cached_input_tokens));
   const input = Math.max(0, num(u.input_tokens) - cached) + Math.max(0, num(u.cache_write_input_tokens));
@@ -87,7 +91,7 @@ export function parseProgramLine(kind: ProgramKind, line: string): ProgramEvent[
       const id = typeof item.id === "string" ? item.id : String(item.id ?? "");
       const done = d.type === "item.completed";
       if (item.type === "command_execution") {
-        const input = { command: typeof item.command === "string" ? item.command : "" };
+        const input = { command: typeof item.command === "string" ? innerCommand(item.command) : "" };
         if (!done) return [{ kind: "step_start", id, name: "command_execution", input }];
         const exitCode = typeof item.exit_code === "number" ? item.exit_code : null;
         const failed = item.status === "failed" || (exitCode !== null && exitCode !== 0);
@@ -193,12 +197,15 @@ export type ProgramStreamHandlers = {
   onError?: (message: string) => void;
 };
 
+export type ProgramTotal = { in: number; out: number; cached: number };
+
 export type ProgramStreamResult = {
   sawEvent: boolean;
   sessionId?: string;
   text: string;
   streamed: boolean;
   use?: Meta["use"];
+  total?: ProgramTotal; // codex: the counts of the whole thread, also of the turns before a resume
   errors: string[];
   diagnostics: string[];
   raw: string;
@@ -275,37 +282,24 @@ export function createProgramStream(kind: ProgramKind, handlers: ProgramStreamHa
       buf = "";
       handleLine(tail);
     }
-    let use: Meta["use"];
-    if (totalUsage || callUsages.length) {
-      let inTok = 0;
-      let outTok = 0;
-      let cachedTok = 0;
-      if (totalUsage) {
-        inTok = totalUsage.in;
-        outTok = totalUsage.out;
-        cachedTok = totalUsage.cached ?? 0;
-      } else {
-        for (const u of callUsages) {
-          inTok += u.in;
-          outTok += u.out;
-          cachedTok += u.cached ?? 0;
-        }
-      }
-      const lastCtx = callUsages.length ? callUsages[callUsages.length - 1] : totalUsage;
-      const context = lastCtx ? lastCtx.in + (lastCtx.cached ?? 0) + lastCtx.out : undefined;
-      use = {
-        in: inTok,
-        out: outTok,
-        ...(cachedTok > 0 ? { cached: cachedTok } : {}),
-        ...(context !== undefined ? { context } : {}),
-      };
-    }
+    const sum = (us: ProgramTotal[]) => us.reduce((n, u) => ({ in: n.in + u.in, out: n.out + u.out, cached: n.cached + u.cached }), { in: 0, out: 0, cached: 0 });
+    const counts = (u: Extract<ProgramEvent, { kind: "usage" }>): ProgramTotal => ({ in: u.in, out: u.out, cached: u.cached ?? 0 });
+    // Only a single call tells how full the window is; a sum over calls counts the same text again and again.
+    const last = callUsages.at(-1);
+    const used = callUsages.length ? sum(callUsages.map(counts)) : totalUsage && counts(totalUsage);
+    const use: Meta["use"] = used && {
+      in: used.in,
+      out: used.out,
+      ...(used.cached > 0 ? { cached: used.cached } : {}),
+      ...(last ? { context: last.in + (last.cached ?? 0) + last.out } : {}),
+    };
     return {
       sawEvent,
       ...(sessionId ? { sessionId } : {}),
       text: text || fallbackText || "",
       streamed: !!text,
       ...(use ? { use } : {}),
+      ...(kind === "codex" && totalUsage ? { total: counts(totalUsage) } : {}),
       errors,
       diagnostics,
       raw,

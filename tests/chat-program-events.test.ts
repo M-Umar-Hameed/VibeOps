@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { createProgramStream, parseProgramLine, unwrapErrorMessage, type ProgramEvent } from "../src/chat/program-events.js";
+import { createProgramStream, parseProgramLine, unwrapErrorMessage, type ProgramEvent, innerCommand } from "../src/chat/program-events.js";
 
 const CODEX_LINES = [
   '{"type":"thread.started","thread_id":"01a2b195-c6a6-7ce2-ba7a-bbc87335b66f"}',
@@ -58,7 +58,10 @@ describe("program-events", () => {
     expect(texts).toEqual(["done"]);
     expect(res.text).toBe("done");
     expect(res.streamed).toBe(true);
-    expect(res.use).toEqual({ in: 19454, cached: 19228, out: 128, context: 38810 });
+    // No context: a sum over several calls says nothing about how full the window is.
+    expect(res.use).toEqual({ in: 19454, cached: 19228, out: 128 });
+    expect(res.total).toEqual({ in: 19454, cached: 19228, out: 128 });
+    expect(ends[0].input).toEqual({ command: "echo hi > unelevated.txt; git status --short" });
     expect(res.errors).toEqual([]);
   });
 
@@ -166,5 +169,16 @@ describe("program-events", () => {
     expect(res.text).toBe("");
     expect(res.use).toBeUndefined();
     expect(res.raw).toBe("plain old program output\n");
+  });
+});
+
+describe("innerCommand", () => {
+  it("takes the command out of the shell that codex starts for it", () => {
+    expect(innerCommand('"C:\\\\W\\\\powershell.exe" -NoProfile -Command \'npm test\'')).toBe("npm test");
+    expect(innerCommand('"C:\\W\\powershell.exe" -Command "Get-Content a.js; echo \'x\'"')).toBe("Get-Content a.js; echo 'x'");
+    expect(innerCommand("/bin/bash -lc 'ls -la'")).toBe("ls -la");
+    expect(innerCommand("bash -lc ls")).toBe("ls");
+    expect(innerCommand("npm test -c x")).toBe("npm test -c x");
+    expect(innerCommand("git status")).toBe("git status");
   });
 });

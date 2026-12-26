@@ -5,7 +5,7 @@ vi.mock("../api/client.js", () => ({
   apiFetchBlob: vi.fn(async () => new Blob(["fake"], { type: "image/png" })),
 }));
 
-import { Markdown, parse } from "./Markdown.js";
+import { FilePaths, Markdown, parse } from "./Markdown.js";
 
 test("renders bold, heading, bullets, numbered list with no literal markers", () => {
   const { container } = render(
@@ -98,4 +98,20 @@ test.each([
   const t = performance.now();
   parse(text);
   expect(performance.now() - t).toBeLessThan(100);
+});
+
+test("a link to a file of this computer opens the file here, or stays a plain name", () => {
+  const open = vi.fn();
+  render(
+    <FilePaths.Provider value={{ files: new Set(["src/cart.js", "src/my file.js"]), open }}>
+      <Markdown text={"See [cart.js](file:///C:/work/copy/src/cart.js#L12), [mine](file:///home/a/copy/src/my%20file.js) and [other](file:///C:/work/secret.txt)."} />
+    </FilePaths.Provider>,
+  );
+  screen.getByRole("button", { name: "cart.js" }).click();
+  expect(open).toHaveBeenCalledWith("src/cart.js", 12);
+  screen.getByRole("button", { name: "mine" }).click();
+  expect(open).toHaveBeenLastCalledWith("src/my file.js", undefined);
+  expect(screen.queryByRole("button", { name: "other" })).toBeNull();
+  expect(screen.queryByRole("link")).toBeNull();
+  expect(document.body.textContent).toContain("cart.js, mine and other.");
 });

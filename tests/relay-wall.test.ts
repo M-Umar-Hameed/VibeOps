@@ -74,6 +74,9 @@ test("claude: edit rights only when write is true", () => {
   expect(wallCmd(["claude", "-p"], ["npm test"], true).slice(0, 5))
     .toEqual(["claude", "-p", "--restricted", "--permission-mode", "acceptEdits"]);
   expect(wallCmd(["claude", "-p"], ["npm test"])).not.toContain("acceptEdits");
+  // the worker gets no VibeOps tools (ticket c083e072)
+  expect(denyOf(wallCmd(["claude", "-p"], ["npm test"], true)).allow).not.toContain("mcp__vibeops");
+  expect(denyOf(wallCmd(["claude", "-p"], ["npm test"], false)).allow).toContain("mcp__vibeops");
 });
 
 test("codex: an existing -s, --sandbox= or bypass flag is left alone", () => {

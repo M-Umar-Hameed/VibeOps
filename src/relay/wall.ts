@@ -80,7 +80,7 @@ export function wallCmd(cmd: string[], allowed: string[], write = false, addDirs
       ...(write ? ["--permission-mode", "acceptEdits"] : []),
       "--permission-prompts", "none",
       "--tools", "Read,Edit,Write,Glob,Grep,Bash,PowerShell",
-      "--settings", JSON.stringify({ permissions: { allow: [...allowRules(allowed), "mcp__vibeops"], deny: [...DENY_RULES, ...denyPatterns(lifted)] }, hooks: firewallHooks() }),
+      "--settings", JSON.stringify({ permissions: { allow: [...allowRules(allowed), ...(write ? [] : ["mcp__vibeops"])], deny: [...DENY_RULES, ...denyPatterns(lifted)] }, hooks: firewallHooks() }),
       ...addDirs.flatMap((d) => ["--add-dir", d])];
   }
   if (bin === "codex") return codexConfineCmd(cmd);

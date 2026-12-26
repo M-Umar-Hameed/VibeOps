@@ -128,6 +128,8 @@ MCP Wiring: Run once to reach VibeOps tools:
 `claude mcp add --transport http vibeops http://127.0.0.1:41787/mcp --header "Authorization: Bearer <key>"`
 VibeOps does this for you: `ensureMcpWiring` (src/mcp/autowire.ts) registers the server at startup and records it as `"mcp": true` in `relay.json`. The command above is the manual fallback. Set `"mcp": false` to opt a lane out -- auto-wiring skips it and chat never nags about it.
 
+In a Forge run, `--restricted` ignores Claude's own MCP config, so the plan and review stages pass `--mcp-config` and `--strict-mcp-config` with an in-memory per-stage token (`VIBEOPS_STAGE_KEY` in env, never in argv or logs) that only `/mcp` accepts and that exposes seven read tools (`search_knowledge`, `read_source`, `get_ticket`, `get_ticket_history`, `search_tickets`, `list_notes`, `list_projects`). The work stage receives no MCP config and no `mcp__vibeops` allow rule.
+
 ```json
 "claude": {
   "cmd": ["claude", "-p", "{promptFile}"],
@@ -148,7 +150,7 @@ Deny list: claude CLI lanes now run the PreToolUse firewall hook (`src/relay/fir
 
 MCP Wiring: Run once to reach VibeOps tools:
 `agy mcp add --header "Authorization: Bearer <key>" vibeops http://127.0.0.1:41787/mcp`
-VibeOps does this for you: `ensureMcpWiring` (src/mcp/autowire.ts) registers the server at startup and records it as `"mcp": true` in `relay.json`. The command above is the manual fallback. Set `"mcp": false` to opt a lane out -- auto-wiring skips it and chat never nags about it.
+VibeOps does this for you: `ensureMcpWiring` (src/mcp/autowire.ts) registers the server at startup and records it as `"mcp": true` in `relay.json`. The command above is the manual fallback. Set `"mcp": false` to opt a lane out -- auto-wiring skips it and chat never nags about it. agy keeps whatever its own settings give it during Forge runs.
 
 ```json
 "agy": {
@@ -165,7 +167,7 @@ Install: `npm install -g @openai/codex`
 
 Login Flow: Run `codex login` once in a terminal on this machine. Signs in with your ChatGPT/OpenAI account.
 
-MCP Support: No streamable-HTTP MCP support verified (deferred in VibeOps one-click architecture). The lane remains tool-incapable (`mcp: false` / omitted).
+MCP Support: No persistent config auto-wiring. In Forge plan and review stages, VibeOps passes `-c mcp_servers.vibeops.url=...` and `-c mcp_servers.vibeops.bearer_token_env_var='VIBEOPS_STAGE_KEY'` with an in-memory per-stage token restricted to the seven read tools (`search_knowledge`, `read_source`, `get_ticket`, `get_ticket_history`, `search_tickets`, `list_notes`, `list_projects`). The work stage receives no MCP entry.
 
 ```json
 "codex": {

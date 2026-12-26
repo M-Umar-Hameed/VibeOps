@@ -4,6 +4,7 @@ import type { Actor } from "../db/schema.js";
 import { buildServer } from "../mcp/server.js";
 import { buildClaudeCommand, buildMcpConfig, installClientConfig, INSTALLABLE_CLIENTS, type InstallableClient } from "../mcp/clients.js";
 import { getLaneKey } from "../mcp/autowire.js";
+import { stageScope } from "../relay/stage-tools.js";
 import { requireAdmin } from "./auth.js";
 import { DEFAULT_PORT } from "../runtime/port.js";
 
@@ -42,7 +43,9 @@ export function registerMcpRoutes(app: Hono<AppEnv>): void {
 
   app.all("/mcp", async (c) => {
     const { StreamableHTTPServerTransport } = await import("@modelcontextprotocol/sdk/server/streamableHttp.js");
-    const server = await buildServer(bearer(c.req.header("authorization")), c.req.header("x-vibeops-turn"));
+    const token = bearer(c.req.header("authorization"));
+    const scope = stageScope(token);
+    const server = await buildServer(token, scope ? undefined : c.req.header("x-vibeops-turn"), undefined, scope);
     const transport = new StreamableHTTPServerTransport({ sessionIdGenerator: undefined });
     await server.connect(transport);
     // Raw node req/res from @hono/node-server; hono must not write the response itself.

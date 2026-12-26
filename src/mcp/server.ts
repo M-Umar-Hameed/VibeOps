@@ -22,6 +22,8 @@ import { snapshotText, formatActSnapshot, refusalText, withAsked } from "../brow
 import { randomUUID } from "node:crypto";
 import { ConflictError, NotFoundError, clientError, errorStack } from "../services/errors.js";
 import { redactSecrets } from "../forge/redact.js";
+import { getLaneKey } from "./autowire.js";
+import { STAGE_TOOLS, type StageScope } from "../relay/stage-tools.js";
 const title = z.string().max(1000).refine((s) => s.trim().length > 0, "title required");
 const text = z.string().refine((s) => s.trim().length > 0, "text required");
 const SOURCE_MAX = 100_000;
@@ -42,8 +44,9 @@ function toolErrorText(err: unknown): string {
 export const MCP_BROWSER_WAIT_MS = 50_000;
 
 // turn: the id a chat turn's program sends; calls without one are outside a chat.
-export async function buildServer(apiKey: string, turn?: string, browserWaitMs = MCP_BROWSER_WAIT_MS) {
-  const actor = await resolveActor(apiKey);
+// scope: set for Forge plan/review stage tokens; restricts the server to STAGE_TOOLS and defaults project searches.
+export async function buildServer(apiKey: string, turn?: string, browserWaitMs = MCP_BROWSER_WAIT_MS, scope?: StageScope) {
+  const actor = await resolveActor(scope ? await getLaneKey() : apiKey);
   const server = new McpServer({ name: "tickets", version: "0.1.0" });
   const register = server.registerTool.bind(server) as (...a: unknown[]) => unknown;
   // A plain shape drops an argument it does not know, so the agent never learns that it was ignored.
@@ -51,11 +54,13 @@ export async function buildServer(apiKey: string, turn?: string, browserWaitMs =
     const { inputSchema } = config as { inputSchema?: z.ZodRawShape };
     return inputSchema ? { ...(config as object), inputSchema: z.strictObject(inputSchema) } : config;
   };
-  (server as { registerTool: unknown }).registerTool = (name: string, config: unknown, cb: (...a: unknown[]) => unknown) =>
-    register(name, strict(config), async (...args: unknown[]) => {
+  (server as { registerTool: unknown }).registerTool = (name: string, config: unknown, cb: (...a: unknown[]) => unknown) => {
+    if (scope && !STAGE_TOOLS.has(name)) return;
+    return register(name, strict(config), async (...args: unknown[]) => {
       if (turn && !cliSinks.has(turn)) return { isError: true, content: [{ type: "text", text: "this chat turn has ended; nothing was done" }] };
       try { return await cb(...args); } catch (e) { return { isError: true, content: [{ type: "text", text: toolErrorText(e) }] }; }
     });
+  };
 
   const knownProject = async (id?: string) => {
     if (id !== undefined && !(await listProjects()).some((p) => p.id === id)) throw new NotFoundError(`project not found: ${id}`);
@@ -129,8 +134,9 @@ export async function buildServer(apiKey: string, turn?: string, browserWaitMs =
         status: z.enum(["open", "in_progress", "closed", "planned", "review"]).optional(),
       } },
     async ({ q, limit, projectId, status }) => {
-      await knownProject(projectId);
-      const { total, tickets } = await searchTicketsPreview(q, { limit, projectId, status });
+      const pid = projectId || scope?.projectId || undefined;
+      await knownProject(pid);
+      const { total, tickets } = await searchTicketsPreview(q, { limit, projectId: pid, status });
       return { content: [{ type: "text", text: JSON.stringify({ total, returned: tickets.length, tickets }) }] };
     });
 
@@ -230,9 +236,9 @@ export async function buildServer(apiKey: string, turn?: string, browserWaitMs =
       inputSchema: { query: z.string(), limit: z.number().optional(), project: z.string().optional(), projectId: z.string().optional() },
     },
     async ({ query, limit, project, projectId }) => {
-      const scope = project || projectId || undefined;
-      await knownProject(scope);
-      const hits = await searchKnowledge(query, { limit, projectId: scope, caller: "mcp:search_knowledge" });
+      const projectScope = project || projectId || scope?.projectId || undefined;
+      await knownProject(projectScope);
+      const hits = await searchKnowledge(query, { limit, projectId: projectScope, caller: "mcp:search_knowledge" });
       if (hits.length) await markForeignFromKnowledge(inChat()?.sessionId, hits);
       const caveat = searchCaveat(hits);
       return { content: [{ type: "text", text: JSON.stringify(hits) }, ...(caveat ? [{ type: "text" as const, text: caveat }] : [])] };

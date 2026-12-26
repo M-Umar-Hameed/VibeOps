@@ -6,6 +6,7 @@ import { isLocalAgent, type RelayConfig, type RelayAgent } from "../relay/config
 import { splitEffort } from "../relay/effort.js";
 import { roleStyle } from "../relay/style.js";
 import { composePlanPrompt, composeWorkPrompt, fenceUntrusted, parseVerdict, type ReworkContext } from "../relay/prompts.js";
+import { withStageTools } from "../relay/stage-tools.js";
 import { loadWall } from "../relay/wall.js";
 import { listSkills, formatSkillIndex, formatSkillBodies, parseOperatorSkills, parsePlanSkills, parseSkillAllowlist, skillsForAgent, type SkillMeta } from "./skills.js";
 import { agentTimeoutMs, killTree, type AgentResult, type TimeoutExtension } from "../relay/invoke.js";
@@ -421,19 +422,21 @@ export async function pipeline(
       }
     }
     append(run, impactLog);
-    const runPlanAttempt = (correction = "") => withReadOnlyView(workdir, ticket.id, "plan", "HEAD", (view) => {
-      const opEv = operatorEvidence ? mirrorOperatorEvidence(operatorEvidence.dir, view, operatorEvidence.files) : [];
-      const planPrompt = composePlanPrompt({
-        ticket, knowledge, memory,
-        skillIndex: formatSkillIndex(skillsForAgent(catalogue, agents.plan.skillAllowlist), `${ticket.title}\n${ticket.body ?? ""}`),
-        operatorEvidence: opEv.length ? opEv : undefined,
-      }) + impactBlock + PLAN_ONLY + slmDirective + lessons + sizingClause + roleStyle("plan", styleSetting) + extra + branchClause + correction;
-      return track(actorId, ticket.id, "plan", run.agents.plan, planPrompt.length, () => runAgent(
-        { ...agents.plan, projectId: ticket.projectId, stage: "plan", ...evidenceDirs }, planPrompt, view, onData,
-        (child) => recordSpawn(run, child),
-        (abort) => { run.abort = abort; }, modelOf(run.agents.plan), run.logPath,
-      ).then((r) => noteAccount(run, "plan", r)));
-    });
+    const runPlanAttempt = (correction = "") => withReadOnlyView(workdir, ticket.id, "plan", "HEAD", (view) =>
+      withStageTools(agents.plan, ticket.projectId, (planAgent, on) => {
+        const opEv = operatorEvidence ? mirrorOperatorEvidence(operatorEvidence.dir, view, operatorEvidence.files) : [];
+        const planPrompt = composePlanPrompt({
+          ticket, knowledge, memory,
+          skillIndex: formatSkillIndex(skillsForAgent(catalogue, agents.plan.skillAllowlist), `${ticket.title}\n${ticket.body ?? ""}`),
+          operatorEvidence: opEv.length ? opEv : undefined,
+          stageTools: on,
+        }) + impactBlock + PLAN_ONLY + slmDirective + lessons + sizingClause + roleStyle("plan", styleSetting) + extra + branchClause + correction;
+        return track(actorId, ticket.id, "plan", run.agents.plan, planPrompt.length, () => runAgent(
+          { ...planAgent, projectId: ticket.projectId, stage: "plan", ...evidenceDirs }, planPrompt, view, onData,
+          (child) => recordSpawn(run, child),
+          (abort) => { run.abort = abort; }, modelOf(run.agents.plan), run.logPath,
+        ).then((r) => noteAccount(run, "plan", r)));
+      }));
     // One plan stage makes at most two attempts: the first, plus one correction
     // (SLM step-plan rule or ACCEPTANCE-TEST line, whichever fires first).
     let planAttempts = 1;

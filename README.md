@@ -355,6 +355,8 @@ VibeOps serves MCP at `http://127.0.0.1:41787/mcp` (streamable HTTP, bearer-key 
 
 Give each agent its own key (Settings > Local server > Actors) so the audit trail can tell them apart. CLI lanes wired through the MCP card share one member key, `mcp-lanes`, which is stored in the settings table. An admin key never ends up in a config: an admin caller gets the shared member key. Clients that were connected with an older version can still hold the owner's admin key, so connect them again once.
 
+During a Forge run, the plan and review stages of Claude Code and Codex lanes do not get the lane key or the owner key. They get a random per-stage token held in memory only (`VIBEOPS_STAGE_KEY`), accepted only by `/mcp`, dropped when the stage ends, fails, or stops, and limited to seven read tools (`search_knowledge`, `read_source`, `get_ticket`, `get_ticket_history`, `search_tickets`, `list_notes`, `list_projects`) scoped to the run's project by default. The work stage gets no VibeOps tools. agy keeps whatever its own settings give it.
+
 Make agents actually use the shared brain: add a few lines to your agent instructions (CLAUDE.md / AGENTS.md / GEMINI.md): search knowledge before starting, save decisions after finishing, track multi-step work as tickets. This repo's `AGENTS.md` has the canonical block.
 
 ## Agent pack

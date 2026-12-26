@@ -3,6 +3,7 @@ import { createMiddleware } from "hono/factory";
 import { resolveActorCached } from "../services/actor-cache.js";
 import { AuthError, ForbiddenError } from "../services/errors.js";
 import type { Actor } from "../db/schema.js";
+import { stageScope } from "../relay/stage-tools.js";
 
 const failures = new Map<string, { count: number; until: number }>();
 // ponytail: in-memory throttle, 20 failures/min per presented key; per-IP
@@ -36,6 +37,8 @@ export const auth = createMiddleware<{ Variables: { actor: Actor } }>(async (c, 
   // Empty/absent token is unauthorized before it ever touches a bucket: every
   // no-token probe would otherwise share the sha256("") bucket and trip 429.
   if (!key) throw new AuthError("unauthorized");
+  // Stage tokens are valid only for /mcp (read-only Forge plan/review tools).
+  if (c.req.path === "/mcp" && stageScope(key)) return next();
   const bucket = bucketOf(key);
   const now = Date.now();
 

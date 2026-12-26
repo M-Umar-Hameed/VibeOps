@@ -5,6 +5,7 @@ import { db } from "../db/client.js";
 import { projects, type ChatFreedom, type ChatQuestion } from "../db/schema.js";
 import { commandRisk, guard } from "../relay/risk.js";
 import { SECRET_FILE_RULES } from "../relay/wall.js";
+import { chatKey, sandboxExists, sandboxPath } from "../forge/sandbox.js";
 import { relayConfigPath } from "../relay/bootstrap-config.js";
 import { ConflictError, NotFoundError, ValidationError } from "../services/errors.js";
 import { emitEvent } from "../api/events.js";
@@ -17,7 +18,7 @@ export const TIMEOUT_REFUSAL = "The owner did not answer. Stop here and report w
 export type Decision = { kind: "allow" } | { kind: "refuse"; text: string };
 export type QuestionAnswer = "once" | "always" | "no";
 
-type ToolKind = "read" | "edit" | "command";
+type ToolKind = "read" | "edit" | "command" | "other";
 
 const COMMAND_TOOLS = new Set(["bash", "powershell", "shell", "run_command", "exec", "terminal"]);
 const EDIT_TOOLS = new Set([
@@ -25,11 +26,16 @@ const EDIT_TOOLS = new Set([
   "write_file", "edit_file", "create_file", "delete_file", "patch", "apply_patch",
   "write_to_file", "replace_file_content", "multi_replace_file_content", "save_file",
 ]);
+const READ_TOOLS = new Set([
+  "read", "glob", "grep", "ls", "notebookread", "todowrite", "todoread", "task", "agent",
+  "read_file", "list_files", "search", "todo", "view_file", "list_dir", "grep_search", "find_by_name",
+]);
 const PATH_KEYS = [
   "file_path", "path", "filePath", "file", "target", "notebook_path",
   "filename", "cwd", "dir", "directory", "Path", "TargetFile", "DirectoryPath", "SearchPath",
 ];
-const SHELL_CHAIN = /&&|\|\||;|\||`|\$\(/;
+// Anything that can put a second command or another target behind the first one.
+const SHELL_CHAIN = /[&|;<>`\r\n]|\$\(/;
 
 function globToRegExp(glob: string): RegExp {
   let re = "";
@@ -55,7 +61,9 @@ function classifyTool(tool: string): ToolKind {
   const lower = tool.trim().toLowerCase();
   if (COMMAND_TOOLS.has(lower)) return "command";
   if (EDIT_TOOLS.has(lower)) return "edit";
-  return "read";
+  // The chat's own tools (browser, knowledge, tickets) have their own checks.
+  if (READ_TOOLS.has(lower) || lower.startsWith("mcp__chat__")) return "read";
+  return "other";
 }
 
 function extractCommand(input: unknown): string {
@@ -104,7 +112,7 @@ function realpathDeepest(absPath: string): string | null {
     const st = lstatSync(cur, { throwIfNoEntry: false });
     if (st) {
       try {
-        const real = realpathSync(cur);
+        const real = realpathSync.native(cur); // native: also turns a short name of Windows (GIT~1) into the real one
         return tail.length ? path.join(real, ...tail.reverse()) : real;
       } catch {
         return null;
@@ -127,20 +135,42 @@ async function projectDirFor(projectId: string | null): Promise<string | null> {
   }
 }
 
-function checkPathLimits(rawPath: string, projectDir: string | null): string | null {
-  const resolved = path.resolve(projectDir ?? ".", rawPath);
+// The chat's own copy: the only folder it may change. It lies inside the protected VibeOps folder, so it is told apart from it.
+function chatCopyDir(sessionId: string): string | null {
+  const key = chatKey(sessionId);
+  return sandboxExists(key) ? sandboxPath(key) : null;
+}
+
+function checkPathLimits(rawPath: string, copyDir: string | null, projectDir: string | null, write: boolean): string | null {
+  // Reading also reaches the project itself: linked dependencies of the copy lie there.
+  const roots = [copyDir, write ? null : projectDir].filter((d): d is string => !!d);
+  const resolved = path.resolve(roots[0] ?? ".", rawPath);
+  // Windows reads "name.", "name " and "name:stream" as other spellings of a file.
+  if (process.platform === "win32" && resolved.slice(2).split("\\").some((part) => /[. ]$|:/.test(part))) {
+    return `refused: ${rawPath} is no plain file name`;
+  }
   const realTarget = realpathDeepest(resolved);
   const candidates = realTarget ? [resolved, realTarget] : [resolved];
 
   if (candidates.some(isSecretFile)) {
     return `refused: ${rawPath} is a secret file`;
   }
+  // Settings and hooks in .git would run later, outside of every check.
+  if (write && candidates.some((c) => c.split(/[\\/]/).some((part) => part.toLowerCase() === ".git"))) {
+    return `refused: ${rawPath} belongs to git itself`;
+  }
+  const within = (root: string | null) => {
+    const real = root && realpathDeepest(path.resolve(root));
+    return !!real && !!realTarget && isInside(realTarget, real);
+  };
+  const inCopy = !!copyDir && isInside(resolved, copyDir) && within(copyDir);
+  const inRoot = roots.some((root) => isInside(resolved, root)) && roots.some(within);
 
   const protectedDirs = guard().dirs.map((d) => path.resolve(d));
   const protectedFiles = [path.resolve(relayConfigPath())];
   for (const dir of protectedDirs) {
     const realDir = realpathDeepest(dir);
-    if (candidates.some((c) => isInside(c, dir) || (realDir ? isInside(c, realDir) : false))) {
+    if (!inCopy && candidates.some((c) => isInside(c, dir) || (realDir ? isInside(c, realDir) : false))) {
       return `refused: ${rawPath} is inside the protected VibeOps folder`;
     }
   }
@@ -151,23 +181,15 @@ function checkPathLimits(rawPath: string, projectDir: string | null): string | n
     }
   }
 
-  if (!projectDir) {
-    return "refused: this chat has no project folder";
-  }
-  const realProject = realpathDeepest(path.resolve(projectDir));
-  if (!realProject || !realTarget) {
-    return `refused: ${rawPath} could not be resolved inside the project folder`;
-  }
-  if (!isInside(resolved, projectDir) || !isInside(realTarget, realProject)) {
-    return `refused: ${rawPath} is outside the project folder`;
-  }
-  return null;
+  if (!roots.length) return "refused: this chat has no project folder";
+  if (!realTarget) return `refused: ${rawPath} could not be resolved inside the project folder`;
+  return inRoot ? null : `refused: ${rawPath} is outside the project folder`;
 }
 
 type Waiter = {
   turnId: string;
   sessionId: string;
-  kind: "edit" | "command";
+  kind: Exclude<ToolKind, "read">;
   prefix?: string;
   timer: NodeJS.Timeout;
   cleanupAbort: () => void;
@@ -215,6 +237,7 @@ export async function answerQuestion(id: string, input: { answer: QuestionAnswer
     throw new ConflictError("this turn has ended");
   }
   const session = await store.getSession(q.sessionId);
+  if (answer === "always" && waiter.kind === "other") throw new ConflictError("this tool is asked for every time");
   if (answer === "always" && session?.foreignRead) {
     throw new ConflictError("cannot allow always while this chat has read foreign text");
   }
@@ -251,28 +274,32 @@ export async function decide(req: {
   }
 
   const projectDir = await projectDirFor(session.projectId);
+  const copyDir = chatCopyDir(session.id);
+  if (kind !== "read" && !copyDir) {
+    return { kind: "refuse", text: projectDir ? "refused: this chat has no copy of the project yet" : "refused: this chat has no project folder" };
+  }
 
   if (kind === "command") {
     const cmd = extractCommand(req.input).trim();
     if (!cmd) return { kind: "refuse", text: "refused: empty command" };
-    if (!projectDir) return { kind: "refuse", text: "refused: this chat has no project folder" };
     const dialect = req.tool.trim().toLowerCase() === "powershell" ? "powershell" : "posix";
-    const hit = commandRisk(cmd, projectDir, req.lifted ?? [], dialect);
+    const hit = commandRisk(cmd, copyDir!, req.lifted ?? [], dialect);
     if (hit) return { kind: "refuse", text: `refused by command firewall (${hit.id}): ${hit.reason}` };
   } else {
     const paths = extractPaths(req.input);
+    if (kind === "edit" && !paths.length) return { kind: "refuse", text: `refused: ${req.tool} names no file` };
     for (const p of paths) {
-      const refusal = checkPathLimits(p, projectDir);
+      const refusal = checkPathLimits(p, copyDir, projectDir, kind !== "read");
       if (refusal) return { kind: "refuse", text: refusal };
     }
     if (kind === "read") return { kind: "allow" };
-    if (!projectDir) return { kind: "refuse", text: "refused: this chat has no project folder" };
   }
 
   const marked = !!session.foreignRead;
   const effective: ChatFreedom = marked && (freedom === "edit" || freedom === "free") ? "ask" : freedom;
 
-  if (effective === "free") return { kind: "allow" };
+  // A tool that nobody here knows is always asked for.
+  if (effective === "free" && kind !== "other") return { kind: "allow" };
   if (effective === "edit" && kind === "edit") return { kind: "allow" };
 
   const cmd = kind === "command" ? extractCommand(req.input).trim() : "";
@@ -286,7 +313,9 @@ export async function decide(req: {
   }
 
   const paths = extractPaths(req.input);
-  const summary = kind === "command" ? cmd : `${req.tool}${paths[0] ? ` ${paths[0]}` : ""}`;
+  const summary = kind === "command" ? cmd
+    : kind === "other" ? `${req.tool} ${JSON.stringify(req.input ?? {}).slice(0, 300)}`
+    : `${req.tool}${paths[0] ? ` ${paths[0]}` : ""}`;
   const origins = session.foreignRead?.origins ?? [];
   const lastSentence = lastAgentSentence(req.sessionId);
 

@@ -159,6 +159,8 @@ export async function appendMessage(m: {
     body: noZeroBytes(m.body),
     toolCalls: m.toolCalls ? clean(m.toolCalls) : null,
     meta: m.meta ? clean(m.meta) : null,
+    // Two messages of one millisecond would stand in random order, an answer above its question.
+    createdAt: sql`greatest(now(), (select max(${chatMessages.createdAt}) + interval '1 millisecond' from ${chatMessages} where ${chatMessages.sessionId} = ${m.sessionId}))`,
   }).returning();
   await touch(m.sessionId);
   return row;
@@ -330,6 +332,8 @@ export async function renameSession(id: string, title: string): Promise<ChatSess
 // message without any answer, was cut off by a crash or restart.
 export async function markInterruptedChats(): Promise<number> {
   const error = "interrupted by a server restart";
+  // Nobody waits for these answers any more.
+  await db.update(chatQuestions).set({ status: "stopped" }).where(eq(chatQuestions.status, "open"));
   const marked = await db.update(chatMessages)
     .set({ meta: sql`jsonb_set(${chatMessages.meta}, '{error}', ${JSON.stringify(error)}::jsonb)` })
     .where(and(sql`${chatMessages.meta}->>'status' = 'interrupted'`, isNull(sql`${chatMessages.meta}->>'error'`)))

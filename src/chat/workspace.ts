@@ -174,10 +174,8 @@ export async function updateFromBase(sessionId: string): Promise<ChatCopyState> 
 }
 
 export async function discardChatCopy(sessionId: string): Promise<void> {
-  const key = chatKey(sessionId);
-  if (!sandboxExists(key)) return;
-  const { workdir } = await copyContext(sessionId);
-  await discardSandbox(workdir, key);
+  // The copy knows its repository itself, so this works although the project folder was moved or is gone.
+  if (sandboxExists(chatKey(sessionId))) await discardOrphanChatCopy(sessionId);
 }
 
 export async function discardOrphanChatCopy(sessionId: string): Promise<{ workdir: string; bytes: number } | null> {

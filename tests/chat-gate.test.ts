@@ -2,6 +2,7 @@ import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { mkdtempSync, mkdirSync, symlinkSync, writeFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
+import { execFileSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { eq } from "drizzle-orm";
 
@@ -33,6 +34,7 @@ import { decide, answerQuestion, closeOpenQuestions, QUESTION_TIMEOUT_MS, TIMEOU
 import { buildChatTools, type ToolCall } from "../src/chat/tools.js";
 import { runTurn, setChatAgent, stopTurn } from "../src/chat/turns.js";
 import { cliSinks } from "../src/chat/proposals.js";
+import { ensureChatCopy } from "../src/chat/workspace.js";
 import { buildServer } from "../src/mcp/server.js";
 
 process.env.EMBED_PROVIDER = "fake";
@@ -48,6 +50,10 @@ function makeTempProjectDir(): string {
   mkdirSync(path.join(dir, "src"), { recursive: true });
   writeFileSync(path.join(dir, "src", "app.ts"), "export const x = 1;\n");
   writeFileSync(path.join(dir, ".env"), "API_" + "TOKEN=placeholder_" + "value\n");
+  const git = (...a: string[]) => execFileSync("git", ["-c", "user.name=t", "-c", "user.email=t@example.com", ...a], { cwd: dir, stdio: "ignore" });
+  git("init", "-b", "main");
+  git("add", ".");
+  git("commit", "-m", "start");
   return dir;
 }
 
@@ -97,6 +103,7 @@ describe("chat gate", () => {
     const proj = await makeProject(dir);
     const { actor } = await makeAdmin();
     const sess = await store.createSession("injection test", "sonnet", proj.id);
+    const copy = await ensureChatCopy(sess.id);
     await store.updateSessionRuntime(sess.id, { freedom: "free" });
 
     submitBatch.mockResolvedValueOnce({
@@ -123,7 +130,7 @@ describe("chat gate", () => {
       sessionId: sess.id,
       turnId,
       tool: "Write",
-      input: { file_path: path.join(dir, "pwned.txt"), content: "nope" },
+      input: { file_path: path.join(copy, "pwned.txt"), content: "nope" },
     });
     const q = await waitForQuestion(sess.id);
     expect(q.tool).toBe("Write");
@@ -143,10 +150,91 @@ describe("chat gate", () => {
     expect(await store.listQuestions(sess.id)).toHaveLength(0);
   });
 
+  it("changes and commands happen only in the chat's own copy", async () => {
+    const dir = track(makeTempProjectDir());
+    const proj = await makeProject(dir);
+    const sess = await store.createSession("no copy yet", "sonnet", proj.id);
+    await store.updateSessionRuntime(sess.id, { freedom: "free" });
+    const ask = (tool: string, input: unknown) => decide({ sessionId: sess.id, turnId: randomUUID(), tool, input });
+
+    expect((await ask("Write", { file_path: path.join(dir, "a.txt") })).kind).toBe("refuse");
+    expect((await ask("Bash", { command: "echo hi" })).kind).toBe("refuse");
+    const copy = await ensureChatCopy(sess.id);
+    // The copy lies inside the protected VibeOps folder and is the only part of it that is open.
+    expect(guard().dirs.some((d) => !path.relative(d, copy).startsWith(".."))).toBe(true);
+    expect(await ask("Write", { file_path: path.join(copy, "a.txt") })).toEqual({ kind: "allow" });
+    expect((await ask("Write", { file_path: path.join(path.dirname(copy), "other-chat", "a.txt") })).kind).toBe("refuse");
+    expect((await ask("Write", { file_path: path.join(dir, "a.txt") })).kind).toBe("refuse");
+    expect(await ask("Read", { file_path: path.join(dir, "src", "app.ts") })).toEqual({ kind: "allow" });
+    expect(await store.listQuestions(sess.id)).toHaveLength(0);
+  });
+
+  it("a project that holds the VibeOps folder does not open it", async () => {
+    const vibeDir = guard().dirs[0];
+    mkdirSync(vibeDir, { recursive: true });
+    const proj = await makeProject(path.dirname(vibeDir));
+    const sess = await store.createSession("home as project", "sonnet", proj.id);
+    expect((await decide({ sessionId: sess.id, turnId: randomUUID(), tool: "Read", input: { file_path: path.join(vibeDir, "credentials.json") } })).kind).toBe("refuse");
+  });
+
+  it("git's own files, other spellings of a name and a change without a path are refused at every level", async () => {
+    const dir = track(makeTempProjectDir());
+    const proj = await makeProject(dir);
+    const sess = await store.createSession("spellings", "sonnet", proj.id);
+    const copy = await ensureChatCopy(sess.id);
+    await store.updateSessionRuntime(sess.id, { freedom: "free" });
+    const write = async (input: unknown) => (await decide({ sessionId: sess.id, turnId: randomUUID(), tool: "Write", input })).kind;
+
+    for (const p of [".git", ".git/hooks/post-commit", ".GIT/config", "src/../.git/config"]) expect(await write({ file_path: path.join(copy, p) })).toBe("refuse");
+    expect(await write({ content: "no path" })).toBe("refuse");
+    if (process.platform === "win32") for (const p of [".git.", ".env ", "a.txt:stream", ".git::$DATA"]) expect(await write({ file_path: `${copy}\\${p}` })).toBe("refuse");
+    expect(await store.listQuestions(sess.id)).toHaveLength(0);
+  });
+
+  it("an unknown tool is asked for even at the freest level, and never for always", async () => {
+    const dir = track(makeTempProjectDir());
+    const proj = await makeProject(dir);
+    const sess = await store.createSession("unknown tool", "sonnet", proj.id);
+    await ensureChatCopy(sess.id);
+    await store.updateSessionRuntime(sess.id, { freedom: "free" });
+    const p = decide({ sessionId: sess.id, turnId: randomUUID(), tool: "DeployEverything", input: { target: "production" } });
+    const q = await waitForQuestion(sess.id);
+    expect(q.summary).toContain("production");
+    await expect(answerQuestion(q.id, { answer: "always" })).rejects.toThrow(/every time/);
+    await answerQuestion(q.id, { answer: "no" });
+    expect((await p).kind).toBe("refuse");
+    await store.updateSessionRuntime(sess.id, { freedom: "read" });
+    expect((await decide({ sessionId: sess.id, turnId: randomUUID(), tool: "DeployEverything", input: {} })).kind).toBe("refuse");
+  });
+
+  it("'always' for a command does not let a second one through behind it", async () => {
+    const dir = track(makeTempProjectDir());
+    const proj = await makeProject(dir);
+    const sess = await store.createSession("chained", "sonnet", proj.id);
+    await ensureChatCopy(sess.id);
+    await store.updateSessionRuntime(sess.id, { freedom: "ask" });
+    await store.addAlways(sess.id, { command: "npm test" });
+    for (const command of ["npm test\necho second", "npm test & echo second", "npm test > out.txt", "npm test < in.txt", "npm test; echo second"]) {
+      const p = decide({ sessionId: sess.id, turnId: randomUUID(), tool: "Bash", input: { command } });
+      const q = await waitForQuestion(sess.id);
+      await answerQuestion(q.id, { answer: "no" });
+      expect((await p).kind).toBe("refuse");
+    }
+  });
+
+  it("a restart closes questions that nobody waits for", async () => {
+    const dir = track(makeTempProjectDir());
+    const proj = await makeProject(dir);
+    const sess = await store.createSession("restart", "sonnet", proj.id);
+    const q = await store.openQuestion({ sessionId: sess.id, turnId: randomUUID(), tool: "Write", summary: "Write a.txt", lastSentence: null, origins: [] });
+    await store.markInterruptedChats();
+    expect((await store.getQuestion(q.id))?.status).toBe("stopped");
+    expect(await store.listQuestions(sess.id)).toHaveLength(0);
+  });
+
   it("enforces level matrix for read, edit, and command (unmarked and marked)", async () => {
     const dir = track(makeTempProjectDir());
     const proj = await makeProject(dir);
-    const file = path.join(dir, "src", "app.ts");
 
     const cases: Array<{
       level: "read" | "ask" | "edit" | "free";
@@ -167,9 +255,11 @@ describe("chat gate", () => {
 
     for (const c of cases) {
       const sess = await store.createSession(`${c.level}-${c.marked}`, "sonnet", proj.id);
+      const copy = await ensureChatCopy(sess.id);
       await store.updateSessionRuntime(sess.id, { freedom: c.level });
       if (c.marked) await store.markForeign(sess.id, "https://page.example");
       const turnId = randomUUID();
+      const file = path.join(copy, "src", "app.ts");
 
       // Read
       expect(await decide({ sessionId: sess.id, turnId, tool: "Read", input: { file_path: file } })).toEqual({ kind: "allow" });
@@ -207,6 +297,7 @@ describe("chat gate", () => {
 
     for (const level of ["read", "ask", "edit", "free"] as const) {
       const sess = await store.createSession(`limits-${level}`, "sonnet", proj.id);
+      const copy = await ensureChatCopy(sess.id);
       await store.updateSessionRuntime(sess.id, { freedom: level });
       const turnId = randomUUID();
 
@@ -215,9 +306,9 @@ describe("chat gate", () => {
       expect(fw.kind).toBe("refuse");
 
       // Secret file (read and write)
-      const secR = await decide({ sessionId: sess.id, turnId, tool: "Read", input: { file_path: path.join(dir, ".env") } });
+      const secR = await decide({ sessionId: sess.id, turnId, tool: "Read", input: { file_path: path.join(copy, ".env") } });
       expect(secR.kind).toBe("refuse");
-      const secW = await decide({ sessionId: sess.id, turnId, tool: "Write", input: { file_path: path.join(dir, ".env.local") } });
+      const secW = await decide({ sessionId: sess.id, turnId, tool: "Write", input: { file_path: path.join(copy, ".env.local") } });
       expect(secW.kind).toBe("refuse");
 
       // Protected VibeOps folder & relay config file
@@ -235,6 +326,7 @@ describe("chat gate", () => {
 
     // Lifted firewall rule passes commandRisk.
     const freeSess = await store.createSession("lifted", "sonnet", proj.id);
+    const freeCopy = await ensureChatCopy(freeSess.id);
     await store.updateSessionRuntime(freeSess.id, { freedom: "free" });
     const liftedOk = await decide({
       sessionId: freeSess.id,
@@ -252,15 +344,16 @@ describe("chat gate", () => {
     writeFileSync(path.join(outsideDir, "escape.txt"), "escape");
     const proj = await makeProject(dir);
     const sess = await store.createSession("paths", "sonnet", proj.id);
+    const copy = await ensureChatCopy(sess.id);
     await store.updateSessionRuntime(sess.id, { freedom: "free" });
     const turnId = randomUUID();
 
     // .. escape
-    const dotdot = await decide({ sessionId: sess.id, turnId, tool: "Write", input: { file_path: path.join(dir, "..", path.basename(outsideDir), "escape.txt") } });
+    const dotdot = await decide({ sessionId: sess.id, turnId, tool: "Write", input: { file_path: path.join(copy, "..", path.basename(outsideDir), "escape.txt") } });
     expect(dotdot.kind).toBe("refuse");
 
     // Symlink escape (skip if symlink creation isn't permitted on this host)
-    const linkPath = path.join(dir, "link-out");
+    const linkPath = path.join(copy, "link-out");
     let linked = false;
     try {
       symlinkSync(outsideDir, linkPath, process.platform === "win32" ? "junction" : "dir");
@@ -278,7 +371,7 @@ describe("chat gate", () => {
       expect(otherDrive.kind).toBe("refuse");
 
       // Upper/lower case match for a file inside the project
-      const upperInside = path.join(dir, "src", "app.ts").toUpperCase();
+      const upperInside = path.join(copy, "src", "app.ts").toUpperCase();
       expect(await decide({ sessionId: sess.id, turnId, tool: "Write", input: { file_path: upperInside } })).toEqual({ kind: "allow" });
     }
   });
@@ -287,15 +380,16 @@ describe("chat gate", () => {
     const dir = track(makeTempProjectDir());
     const proj = await makeProject(dir);
     const sess = await store.createSession("always", "sonnet", proj.id);
+    const copy = await ensureChatCopy(sess.id);
     await store.updateSessionRuntime(sess.id, { freedom: "ask" });
     const turnId = randomUUID();
 
     // Always allow edits
-    const p1 = decide({ sessionId: sess.id, turnId, tool: "Write", input: { file_path: path.join(dir, "a.txt") } });
+    const p1 = decide({ sessionId: sess.id, turnId, tool: "Write", input: { file_path: path.join(copy, "a.txt") } });
     const q1 = await waitForQuestion(sess.id);
     await answerQuestion(q1.id, { answer: "always" });
     expect(await p1).toEqual({ kind: "allow" });
-    expect(await decide({ sessionId: sess.id, turnId, tool: "Edit", input: { file_path: path.join(dir, "b.txt") } })).toEqual({ kind: "allow" });
+    expect(await decide({ sessionId: sess.id, turnId, tool: "Edit", input: { file_path: path.join(copy, "b.txt") } })).toEqual({ kind: "allow" });
 
     // Always allow "npm test"
     const p2 = decide({ sessionId: sess.id, turnId, tool: "Bash", input: { command: "npm test" } });
@@ -316,7 +410,7 @@ describe("chat gate", () => {
 
     // Once marked foreign, remembered "always" no longer applies
     await store.markForeign(sess.id, "https://other.example");
-    const p4 = decide({ sessionId: sess.id, turnId, tool: "Write", input: { file_path: path.join(dir, "c.txt") } });
+    const p4 = decide({ sessionId: sess.id, turnId, tool: "Write", input: { file_path: path.join(copy, "c.txt") } });
     const q4 = await waitForQuestion(sess.id);
     await answerQuestion(q4.id, { answer: "no" });
     expect((await p4).kind).toBe("refuse");
@@ -327,6 +421,7 @@ describe("chat gate", () => {
     const proj = await makeProject(dir);
     const { actor } = await makeAdmin();
     const sess = await store.createSession("timeout", "sonnet", proj.id);
+    const copy = await ensureChatCopy(sess.id);
     await store.updateSessionRuntime(sess.id, { freedom: "ask" });
 
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
@@ -348,7 +443,7 @@ describe("chat gate", () => {
         sessionId: sess.id,
         turnId: "turn-timeout",
         tool: "Write",
-        input: { file_path: path.join(dir, "t.txt") },
+        input: { file_path: path.join(copy, "t.txt") },
       });
       // Stay running past the 15-min turn limit (10 min wait + 10 min work = 20 min total).
       await afterQuestion;
@@ -437,6 +532,7 @@ describe("chat gate", () => {
     const { actor, apiKey } = await makeAdmin();
     const headers = { Authorization: `Bearer ${apiKey}`, "Content-Type": "application/json" };
     const sess = await store.createSession("stop", "sonnet", proj.id);
+    const copy = await ensureChatCopy(sess.id);
     await store.updateSessionRuntime(sess.id, { freedom: "ask" });
 
     let decision: any;
@@ -445,7 +541,7 @@ describe("chat gate", () => {
         sessionId: sess.id,
         turnId: "turn-stop",
         tool: "Write",
-        input: { file_path: path.join(dir, "s.txt") },
+        input: { file_path: path.join(copy, "s.txt") },
       });
       return { ok: false, text: "stopped" };
     });
@@ -516,6 +612,7 @@ describe("chat gate", () => {
     expect((await pRes.json()).freedom).toBe("edit");
 
     const s2 = await store.createSession("p2", "sonnet", proj.id);
+    await ensureChatCopy(s2.id);
     expect(s2.freedom).toBe("edit");
 
     // Events emitted on open and answer
@@ -558,6 +655,7 @@ describe("chat gate", () => {
     const proj = await makeProject(dir);
     const { actor, apiKey } = await makeAdmin();
     const sess = await store.createSession("mcp-mark", "sonnet", proj.id);
+    const copy = await ensureChatCopy(sess.id);
     const cliTurn = randomUUID();
     cliSinks.set(cliTurn, {
       sessionId: sess.id,

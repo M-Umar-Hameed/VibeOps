@@ -40,6 +40,13 @@ describe("chat store", () => {
     ]);
   });
 
+  it("messages stored in one moment keep their order", async () => {
+    const sess = await store.createSession("order", "sonnet");
+    const written: string[] = [];
+    for (let i = 0; i < 40; i++) written.push((await store.appendMessage({ sessionId: sess.id, role: i % 2 ? "assistant" : "user", body: `m${i}` })).body);
+    expect((await store.getMessages(sess.id)).map((m) => m.body)).toEqual(written);
+  });
+
   it("updates session runtime fields", async () => {
     const sess = await store.createSession("update test", "sonnet");
     await store.updateSessionRuntime(sess.id, { model: "opus", sdkSessionId: "sdk-123" });

@@ -99,7 +99,7 @@ export function ChatScreen() {
   const create = async (out: Outgoing) => {
     const chosen = resolveModel(options, getDraft("new").model, lastUsed)?.value ?? "";
     const projectId = getDraft("new").project ?? activeProjectId ?? "";
-    const freedom = projectId ? getDraft("new").freedom : undefined;
+    const freedom = projectId ? getDraft("new").freedom ?? "ask" : undefined; // what the select shows
     patchDraft("new", { sending: out });
     let made: ChatSession;
     try {

@@ -68,7 +68,7 @@ test("a new chat is created with the first message, never before, and its id goe
   type("hello");
   enter();
   await waitFor(() => expect(calls("/chat/sessions/s2/messages")).toHaveLength(1));
-  expect(calls("/chat/sessions")[0][1].body).toEqual({ model: "claude::sonnet", projectId: "p1" });
+  expect(calls("/chat/sessions")[0][1].body).toEqual({ model: "claude::sonnet", projectId: "p1", freedom: "ask" });
   expect(window.location.search).toBe("?s=s2");
 });
 

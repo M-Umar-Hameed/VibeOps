@@ -107,6 +107,7 @@ function makeEntry(answerId: string, over: Partial<LoopEntry> = {}): LoopEntry {
     project: null,
     group: "read",
     system: "sys",
+    memBlock: "",
     skillBlock: "",
     projInstr: "",
     messages: [{ role: "user", content: "hi" }, { role: "assistant", content: "hello" }],
@@ -386,7 +387,12 @@ describe("chat loop memory", () => {
     expect(lastUser.role).toBe("user");
     expect(lastUser.content).toContain("MEM_TURN_2");
     expect(lastUser.content).toContain("SKILL_BODY_MARKER");
-    expect(lastUser.content.endsWith("/quick-check inspect")).toBe(true);
+    expect(lastUser.content.endsWith("\n\nThe owner's message:\n/quick-check inspect")).toBe(true);
+
+    // The same memory again is not sent twice.
+    recallSpy.mockResolvedValueOnce("MEM_TURN_2");
+    const { body: turn3Body } = await runFollowup(actor, sess.id, "and now");
+    expect(turn3Body.messages.at(-1).content).not.toContain("MEM_TURN_2");
   });
 
   it("two chats with the same model do not share a list", async () => {

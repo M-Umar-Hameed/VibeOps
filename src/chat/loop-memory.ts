@@ -9,6 +9,7 @@ export type LoopEntry = {
   project: string | null;
   group: "read" | "work";
   system: string;
+  memBlock: string; // the last one that was sent
   skillBlock: string;
   projInstr: string;
   context?: number;

@@ -368,6 +368,7 @@ async function executeBatch(batch) {
 }
 
 const NEW_TAB_LOAD_MS = 15000;
+const TAB_LOOK_MS = 250;
 const CLOSE_TAB_MS = 3000;
 
 // Resolves when the tab reports status complete, or after the cap; a slow page
@@ -375,11 +376,18 @@ const CLOSE_TAB_MS = 3000;
 function waitForTabLoad(tabId) {
   return new Promise((resolve) => {
     let done = false;
-    const finish = (ok) => { if (done) return; done = true; chrome.tabs.onUpdated.removeListener(onUpdated); clearTimeout(t); resolve(ok); };
+    const finish = (ok) => { if (done) return; done = true; chrome.tabs.onUpdated.removeListener(onUpdated); clearTimeout(t); clearInterval(look); resolve(ok); };
     const onUpdated = (id, info) => { if (id === tabId && info.status === "complete") finish(true); };
     const t = setTimeout(() => finish(false), NEW_TAB_LOAD_MS);
     chrome.tabs.onUpdated.addListener(onUpdated);
-    chrome.tabs.get(tabId).then((tab) => { if (tab.status === "complete") finish(true); }).catch(() => finish(false));
+    // The event is missed at times, and a tab can stay "loading" although its page is ready: the page itself counts too.
+    const ask = () => {
+      chrome.tabs.get(tabId).then((tab) => { if (tab.status === "complete") finish(true); }).catch(() => finish(false));
+      chrome.scripting.executeScript({ target: { tabId }, injectImmediately: true, func: () => document.readyState === "complete" && location.href !== "about:blank" })
+        .then(([r] = []) => { if (r?.result === true) finish(true); }).catch(() => {});
+    };
+    const look = setInterval(ask, TAB_LOOK_MS);
+    ask();
   });
 }
 

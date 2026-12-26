@@ -820,8 +820,9 @@ export async function runTurn(
             let loopMessages: ChatMessage[];
             if (goOn) {
               sentSystem = mem.system;
-              const front = [memBlock, skillBlock !== mem.skillBlock ? skillBlock : "", projInstr !== mem.projInstr ? projInstr : ""].filter(Boolean).join("\n\n");
-              loopMessages = [...mem.messages, { role: "user", content: front ? `${front}\n\n${userBody}` : userBody }];
+              const front = [memBlock !== mem.memBlock ? memBlock : "", skillBlock !== mem.skillBlock ? skillBlock : "", projInstr !== mem.projInstr ? projInstr : ""].filter(Boolean).join("\n\n");
+              // Older chats stand in the memory block: the owner's own words must not blend with them.
+              loopMessages = [...mem.messages, { role: "user", content: front ? `${front}\n\nThe owner's message:\n${userBody}` : userBody }];
             } else {
               omit();
               loopMessages = all.messages.map((m) => ({
@@ -844,7 +845,7 @@ export async function runTurn(
             if (row && loopRes.messages.length) {
               keepLoop(sessionId, {
                 answerId: row, agent: agentName, model: useModelName, project: session.projectId, group,
-                system: sentSystem, skillBlock, projInstr, context: loopRes.use?.context, messages: loopRes.messages,
+                system: sentSystem, memBlock, skillBlock, projInstr, context: loopRes.use?.context, messages: loopRes.messages,
               });
             }
             const mappedLoopRes = loopRes.error?.startsWith("agent loop exceeded")

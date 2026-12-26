@@ -99,7 +99,7 @@ test("sending a message renders the user bubble optimistically before the post r
   serve(() => ({}), () => idle, () => posted);
   await openMine();
   type("Hello optimistic");
-  fireEvent.click(screen.getByRole("button", { name: /send/i }));
+  fireEvent.click(screen.getByRole("button", { name: /^send$/i }));
   expect(screen.getByText("Hello optimistic", { selector: "p" })).toBeInTheDocument();
   resolvePost({ turn: "t1" });
 });
@@ -108,7 +108,7 @@ test("a send the server refuses leaves the message as Not sent", async () => {
   serve(() => ({}), () => idle, () => ({ error: "Network error" }));
   await openMine();
   type("Will fail");
-  fireEvent.click(screen.getByRole("button", { name: /send/i }));
+  fireEvent.click(screen.getByRole("button", { name: /^send$/i }));
   await screen.findByText("Not sent: Network error");
   expect(screen.getAllByText("Will fail", { selector: "p" })).toHaveLength(1);
 });

@@ -350,7 +350,7 @@ const modelServer = createServer(async (req, res) => {
       break;
     }
   }
-  const task = userIdx >= 0 ? textOf(messages[userIdx].content) : "";
+  const task = userIdx >= 0 ? textOf(messages[userIdx].content).split("The owner's message:\n").pop()! : "";
   const toolMsgs = messages.slice(userIdx + 1).filter((m) => m.role === "tool");
   const round = toolMsgs.length;
 
@@ -494,6 +494,8 @@ function stepErrorsSince(startLen: number, allow?: (err: string) => boolean): st
   return fresh.length ? fresh.join(" | ") : "";
 }
 
+let openPage: Page | undefined; // the page whose picture is taken when a step fails
+
 async function runStep(name: string, fn: () => Promise<string | void>, allow?: (err: string) => boolean) {
   const t0 = Date.now();
   const errStart = consoleErrors.length;
@@ -502,6 +504,7 @@ async function runStep(name: string, fn: () => Promise<string | void>, allow?: (
     const errs = stepErrorsSince(errStart, allow);
     record(name, !detail && !errs, Date.now() - t0, [detail, errs].filter(Boolean).join(" | "));
   } catch (e) {
+    if (openPage) await shot(openPage, `failed-${name.split(".")[0]}.png`).catch(() => {});
     const errs = stepErrorsSince(errStart, allow);
     record(name, false, Date.now() - t0, [String((e as Error)?.message ?? e), errs].filter(Boolean).join(" | "));
   }
@@ -617,6 +620,7 @@ try {
   const instanceId = await until("the extension", async () => (await apiCall("GET", "/browser/instances")).body?.[0]?.instanceId as string, 30_000);
 
   const page = browser.pages()[0] ?? await browser.newPage();
+  openPage = page;
   watchPage(page);
   await page.goto(`${appOrigin}/chat`, { waitUntil: "domcontentloaded" });
   await page.locator('textarea[aria-label="Message"]').waitFor({ state: "visible", timeout: 30_000 });

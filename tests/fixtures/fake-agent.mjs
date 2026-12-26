@@ -3,7 +3,7 @@
 // falling back to stdin) and prints a canned response selected by FAKE_MODE, or, when
 // FAKE_SCRIPT is set, by a comma list consumed left-to-right via FAKE_COUNTER_FILE
 // (clamped to the last entry once the script is exhausted).
-import { readFileSync, writeFileSync, existsSync, mkdirSync, rmdirSync, appendFileSync, readdirSync } from "node:fs";
+import { readFileSync, writeFileSync, existsSync, mkdirSync, rmdirSync, appendFileSync, readdirSync, unlinkSync } from "node:fs";
 import { join, dirname } from "node:path";
 import { spawn } from "node:child_process";
 
@@ -224,6 +224,17 @@ if (process.env.FAKE_WRITE && mode === "work") {
 // Write a file NOT in the plan's declared set — triggers file-set gate block.
 if (process.env.FAKE_WRITE_STRAY && mode === "work") {
   writeFileSync(join(process.cwd(), "stray-file.txt"), "unexpected file\n");
+}
+// Outside-files retry fixture: first work call writes outside-extra.txt; second call keeps, reverts, or reports NEEDS-FILE.
+if (process.env.FAKE_OUTSIDE && mode === "work") {
+  const extraPath = join(process.cwd(), "outside-extra.txt");
+  if (!existsSync(extraPath)) {
+    writeFileSync(extraPath, "outside change\n");
+  } else if (process.env.FAKE_OUTSIDE === "revert") {
+    unlinkSync(extraPath);
+  } else if (process.env.FAKE_OUTSIDE === "need") {
+    out += "\nNEEDS-FILE: outside-extra.txt: shared helper";
+  }
 }
 if (process.env.FAKE_WRITE_MARKERS && mode === "work") {
   writeFileSync(join(process.cwd(), "markers.txt"), "<<<<<<< HEAD\nours\n=======\ntheirs\n>>>>>>> base\n");

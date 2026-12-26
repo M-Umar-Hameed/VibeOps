@@ -6,6 +6,7 @@ import {
   AcceptanceReportMissing,
   acceptanceCommand,
   acceptanceCommandNode,
+  acceptanceTarget,
   checkAcceptance,
   failureDetailFromReport,
   failureDetailFromTap,
@@ -729,6 +730,144 @@ describe("failureDetailFromReport", () => {
       ),
     ).toBe("");
   });
+});
+
+describe("acceptanceTarget", () => {
+  it("acceptanceTarget finds the package folder of the test file", () => {
+    const outer = mkdtempSync(join(tmpdir(), "forge-acc-target-"));
+    const root = join(outer, "sandbox");
+    try {
+      mkdirSync(join(root, "app", "src", "routes"), { recursive: true });
+      mkdirSync(join(root, "a", "b", "sub"), { recursive: true });
+      mkdirSync(join(root, "no-pkg", "nested"), { recursive: true });
+      writeFileSync(join(outer, "package.json"), "{}");
+      writeFileSync(join(root, "package.json"), "{}");
+      writeFileSync(join(root, "app", "package.json"), "{}");
+      writeFileSync(join(root, "a", "b", "package.json"), "{}");
+
+      // Test in the root's package: unchanged cwd and path
+      expect(acceptanceTarget(root, "tests/a.test.ts")).toEqual({
+        cwd: root,
+        path: "tests/a.test.ts",
+      });
+      // Test in app/
+      expect(acceptanceTarget(root, "app/src/routes/chat.work.test.tsx")).toEqual({
+        cwd: join(root, "app"),
+        path: "src/routes/chat.work.test.tsx",
+      });
+      // Package two levels down
+      expect(acceptanceTarget(root, "a/b/sub/deep.test.ts")).toEqual({
+        cwd: join(root, "a", "b"),
+        path: "sub/deep.test.ts",
+      });
+      // No package.json below root
+      expect(acceptanceTarget(root, "no-pkg/nested/x.test.ts")).toEqual({
+        cwd: root,
+        path: "no-pkg/nested/x.test.ts",
+      });
+      // Walk never leaves the root (even when outer has package.json)
+      expect(acceptanceTarget(root, "../outside.test.ts")).toEqual({
+        cwd: root,
+        path: "../outside.test.ts",
+      });
+      // Root-less sandbox still stays at root
+      const bare = join(outer, "bare");
+      mkdirSync(join(bare, "sub"), { recursive: true });
+      expect(acceptanceTarget(bare, "sub/x.test.ts")).toEqual({
+        cwd: bare,
+        path: "sub/x.test.ts",
+      });
+    } finally {
+      rmSync(outer, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
+    }
+  });
+
+  it("acceptanceCommand and acceptanceCommandNode keep root defaults and accept a report override", () => {
+    const root = mkdtempSync(join(tmpdir(), "forge-acc-cmds-"));
+    try {
+      mkdirSync(join(root, "app", "src"), { recursive: true });
+      mkdirSync(join(root, "a", "b"), { recursive: true });
+      writeFileSync(join(root, "package.json"), "{}");
+      writeFileSync(join(root, "app", "package.json"), "{}");
+      writeFileSync(join(root, "a", "b", "package.json"), "{}");
+
+      // Root package commands stay identical to before
+      expect(acceptanceCommand({ path: "tests/a.test.ts", name: "t" })).toBe(
+        'npx vitest run "tests/a.test.ts" -t "t" --reporter=default --reporter=json --outputFile=.forge/tmp/acceptance.json',
+      );
+      expect(acceptanceCommandNode({ path: "tests/a.test.mjs", name: "t" })).toBe(
+        'node --test --test-name-pattern="t" --test-reporter=tap --test-reporter-destination=.forge/tmp/acceptance.tap "tests/a.test.mjs"',
+      );
+
+      // Subpackage commands run with relative path and root .forge/tmp report override
+      const appTarget = acceptanceTarget(root, "app/src/x.test.ts");
+      const jsonOut = `"${join(root, ".forge", "tmp", "acceptance.json").replace(/\\/g, "/")}"`;
+      const tapOut = `"${join(root, ".forge", "tmp", "acceptance.tap").replace(/\\/g, "/")}"`;
+      expect(acceptanceCommand({ path: appTarget.path, name: "t" }, jsonOut)).toBe(
+        `npx vitest run "src/x.test.ts" -t "t" --reporter=default --reporter=json --outputFile=${jsonOut}`,
+      );
+      expect(acceptanceCommandNode({ path: appTarget.path, name: "t" }, tapOut)).toBe(
+        `node --test --test-name-pattern="t" --test-reporter=tap --test-reporter-destination=${tapOut} "src/x.test.ts"`,
+      );
+
+      // Two levels down
+      const deepTarget = acceptanceTarget(root, "a/b/c.test.ts");
+      expect(acceptanceCommand({ path: deepTarget.path, name: "t" }, jsonOut)).toContain('"c.test.ts"');
+      expect(acceptanceCommandNode({ path: deepTarget.path, name: "t" }, tapOut)).toContain('"c.test.ts"');
+    } finally {
+      rmSync(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
+    }
+  });
+
+  it("runAcceptanceTest runs in the package folder and reads the report from the root .forge/tmp", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "forge-acc-subpkg-"));
+    try {
+      mkdirSync(join(dir, "app", "src"), { recursive: true });
+      writeFileSync(join(dir, "app", "package.json"), "{}");
+      const spy = vi.spyOn(checks, "runChecks").mockImplementation(async (cmds, cwd) => {
+        const isNode = cmds[0].startsWith("node --test");
+        expect(cwd).toBe(join(dir, "app"));
+        const expectedReport = join(dir, ".forge", "tmp", isNode ? "acceptance.tap" : "acceptance.json").replace(/\\/g, "/");
+        expect(cmds[0]).toContain(`"${expectedReport}"`);
+        expect(cmds[0]).toContain('"src/x.test.ts"');
+        expect(cmds[0]).not.toMatch(/\bcd\s+/);
+        if (isNode) {
+          writeFileSync(join(dir, ".forge", "tmp", "acceptance.tap"), "TAP version 13\nok 1 - runs here\n# pass 1\n# fail 0\n");
+        } else {
+          writeFileSync(join(dir, ".forge", "tmp", "acceptance.json"), JSON.stringify({ numPassedTests: 1, numFailedTests: 0 }));
+        }
+        return [{ command: cmds[0], code: 0, tail: "", timedOut: false }];
+      });
+
+      const vRes = await runAcceptanceTest(dir, { path: "app/src/x.test.ts", name: "runs here" }, undefined, "vitest");
+      expect(vRes.code).toBe(0);
+      const nRes = await runAcceptanceTest(dir, { path: "app/src/x.test.ts", name: "runs here" }, undefined, "node");
+      expect(nRes.code).toBe(0);
+      expect(spy).toHaveBeenCalledTimes(2);
+    } finally {
+      vi.restoreAllMocks();
+      rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
+    }
+  });
+
+  it("runAcceptanceTest with node runner executes in a subpackage and writes TAP to root .forge/tmp", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "forge-acc-subpkg-node-"));
+    try {
+      mkdirSync(join(dir, "pkg", "sub"), { recursive: true });
+      writeFileSync(join(dir, "pkg", "package.json"), "{}");
+      writeFileSync(join(dir, "pkg", "sub", "a.test.mjs"), [
+        'import { test } from "node:test";',
+        'import assert from "node:assert";',
+        'test("runs in pkg", () => { assert.equal(process.cwd().endsWith("pkg"), true); });',
+        "",
+      ].join("\n"));
+      const r = await runAcceptanceTest(dir, { path: "pkg/sub/a.test.mjs", name: "runs in pkg" }, undefined, "node");
+      expect(r.code).toBe(0);
+      expect(existsSync(join(dir, ".forge", "tmp", "acceptance.tap"))).toBe(true);
+    } finally {
+      rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
+    }
+  }, 60_000);
 });
 
 describe("withTicketAcceptance", () => {

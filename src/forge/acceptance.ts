@@ -1,5 +1,5 @@
 import type { ChildProcess } from "node:child_process";
-import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { CHECK_TIMEOUT_MS, isDatabaseCrash, isEnvironmentFailure, runChecks, type CheckResult } from "./checks.js";
 import { isTestPath } from "./gate.js";
@@ -87,12 +87,25 @@ function escapeName(name: string): string {
   return name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 }
 
-export function acceptanceCommand(s: { path: string; name: string }): string {
-  return `npx vitest run "${s.path}" -t "${escapeName(s.name)}" --reporter=default --reporter=json --outputFile=${REPORT_REL}`;
+export function acceptanceTarget(root: string, testPath: string): { cwd: string; path: string } {
+  const norm = testPath.replace(/\\/g, "/").replace(/^\.\//, "");
+  const parts = norm.split("/");
+  if (norm.startsWith("/") || parts.includes("..")) return { cwd: root, path: testPath };
+  for (let i = parts.length - 1; i >= 1; i--) {
+    const dir = parts.slice(0, i).join("/");
+    if (existsSync(join(root, dir, "package.json"))) {
+      return { cwd: join(root, dir), path: parts.slice(i).join("/") };
+    }
+  }
+  return { cwd: root, path: testPath };
 }
 
-export function acceptanceCommandNode(s: { path: string; name: string }): string {
-  return `node --test --test-name-pattern="${escapeName(s.name)}" --test-reporter=tap --test-reporter-destination=${NODE_REPORT_REL} "${s.path}"`;
+export function acceptanceCommand(s: { path: string; name: string }, report = REPORT_REL): string {
+  return `npx vitest run "${s.path}" -t "${escapeName(s.name)}" --reporter=default --reporter=json --outputFile=${report}`;
+}
+
+export function acceptanceCommandNode(s: { path: string; name: string }, report = NODE_REPORT_REL): string {
+  return `node --test --test-name-pattern="${escapeName(s.name)}" --test-reporter=tap --test-reporter-destination=${report} "${s.path}"`;
 }
 
 export function passedFromReport(json: string): boolean {
@@ -211,9 +224,12 @@ export async function runAcceptanceTest(
   const reportPath = join(cwd, node ? NODE_REPORT_REL : REPORT_REL);
   rmSync(reportPath, { force: true });
 
+  const target = acceptanceTarget(cwd, spec.path);
+  const runSpec = target.cwd === cwd ? spec : { ...spec, path: target.path };
+  const reportArg = target.cwd === cwd ? undefined : `"${reportPath.replace(/\\/g, "/")}"`;
   const [r] = await runChecks(
-    [node ? acceptanceCommandNode(spec) : acceptanceCommand(spec)],
-    cwd,
+    [node ? acceptanceCommandNode(runSpec, reportArg) : acceptanceCommand(runSpec, reportArg)],
+    target.cwd,
     CHECK_TIMEOUT_MS,
     onSpawn,
   );

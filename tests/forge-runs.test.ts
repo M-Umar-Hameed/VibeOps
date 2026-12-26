@@ -3249,6 +3249,82 @@ describe("missing planned files retry", () => {
   });
 });
 
+describe("outside files retry", () => {
+  let cwdOut: string, promptOut: string;
+  beforeEach(() => {
+    cwdOut = join(counterDir, "cwd.txt");
+    promptOut = join(counterDir, "prompt.txt");
+    process.env.FAKE_CWD_OUT = cwdOut;
+    process.env.FAKE_PROMPT_OUT = promptOut;
+  });
+  afterEach(() => {
+    delete process.env.FAKE_CWD_OUT;
+    delete process.env.FAKE_PROMPT_OUT;
+    delete process.env.FAKE_OUTSIDE;
+  });
+  const modes = () => readFileSync(cwdOut, "utf-8").trim().split("\n").map((l) => l.split("\t")[0]);
+
+  it("all taken back: reaches review with two work calls", async () => {
+    const { actorId, ticket } = await seedTicket("Outside file reverted");
+    process.env.FAKE_OUTSIDE = "revert";
+    setScript("plan-files-ok,work,work,review-pass", true);
+    const { runId } = await startPipeline(actorId, relayConfig(), {
+      ticketId: ticket.id, planAgent: "fake", workAgent: "fake", reviewAgent: "fake",
+    });
+    await awaitRun(runId);
+    const chunk = getRunOutput(runId, 0)?.chunk ?? "";
+    expect(chunk).toContain("forge: file(s) outside the plan: outside-extra.txt; running one local retry before review");
+    expect(modes().filter((m) => m === "work")).toHaveLength(2);
+    expect(readFileSync(promptOut, "utf-8")).toContain("outside-extra.txt");
+    expect(readFileSync(promptOut, "utf-8")).toContain("NEEDS-FILE:");
+    expect(modes()).toContain("review-pass");
+    expect(getRunOutput(runId, 0)?.status).toBe("passed");
+  });
+
+  it("NEEDS-FILE: fails before review with cause gate and path/reason detail", async () => {
+    const { actorId, ticket } = await seedTicket("Outside file needed");
+    process.env.FAKE_OUTSIDE = "need";
+    setScript("plan-files-ok,work,work,review-pass", true);
+    const { runId } = await startPipeline(actorId, relayConfig(), {
+      ticketId: ticket.id, planAgent: "fake", workAgent: "fake", reviewAgent: "fake",
+    });
+    const persisted = await waitForPersistedRun(runId);
+    expect(persisted.status).toBe("failed");
+    expect(persisted.cause).toBe("gate");
+    expect(persisted.causeDetail).toContain("outside-extra.txt");
+    expect(persisted.causeDetail).toContain("shared helper");
+    expect(modes().filter((m) => m === "work")).toHaveLength(2);
+    expect(modes()).not.toContain("review-pass");
+  });
+
+  it("still there without a line: review gate blocks as today", async () => {
+    const { actorId, ticket } = await seedTicket("Outside file kept");
+    process.env.FAKE_OUTSIDE = "keep";
+    setScript("plan-files-ok,work,work,review-pass", true);
+    const { runId } = await startPipeline(actorId, relayConfig(), {
+      ticketId: ticket.id, planAgent: "fake", workAgent: "fake", reviewAgent: "fake",
+    });
+    await awaitRun(runId);
+    expect(modes().filter((m) => m === "work")).toHaveLength(2);
+    expect(modes()).toContain("review-pass");
+    expect(getRunOutput(runId, 0)?.status).toBe("rejected");
+    const review = [...(await listComments(ticket.id))].reverse().find((c) => c.kind === "review");
+    expect(review?.body).toContain("File(s) outside the plan-declared set: outside-extra.txt");
+  });
+
+  it("no outside files: makes one work call and no retry log", async () => {
+    const { actorId, ticket } = await seedTicket("No outside files");
+    setScript("plan-files-ok,work,review-pass", true);
+    const { runId } = await startPipeline(actorId, relayConfig(), {
+      ticketId: ticket.id, planAgent: "fake", workAgent: "fake", reviewAgent: "fake",
+    });
+    await awaitRun(runId);
+    expect(modes().filter((m) => m === "work")).toHaveLength(1);
+    expect(getRunOutput(runId, 0)?.chunk ?? "").not.toContain("outside the plan");
+    expect(modes()).toContain("review-pass");
+  });
+});
+
 describe("protected paths named in the plan", () => {
   let cwdOut: string;
   beforeEach(() => {

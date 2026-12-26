@@ -3,7 +3,7 @@ import { mkdtempSync, writeFileSync, rmSync, mkdirSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
-  isTestPath, extractDeclaredPaths, unexpectedFiles,
+  isTestPath, extractDeclaredPaths, unexpectedFiles, filesOutsidePlan,
   extractAcceptanceCriteria, unmatchedCriteria, mutationCandidate,
   isDocPath, addedLinesByFile, extractCitations, resolveCitation,
   declaredFullPaths, overlappingDeclared, plannedFiles, missingPlannedFiles,
@@ -108,6 +108,18 @@ describe("unexpectedFiles", () => {
     const declared = new Set(["gate.ts"]);
     const result = unexpectedFiles(["src/forge/gate.ts"], declared, []);
     expect(result).toEqual([]);
+  });
+});
+
+describe("filesOutsidePlan", () => {
+  it("matches unexpectedFiles using extractDeclaredPaths and parseAllowFiles", () => {
+    const plan = "1. do it\nFiles: src/a.ts, tests/a.test.ts";
+    const body = "spec\nALLOW-FILES: docs/*.md\n";
+    const changed = ["src/a.ts", "tests/a.test.ts", "docs/note.md", "extra.ts"];
+    expect(filesOutsidePlan(changed, plan, body)).toEqual(
+      unexpectedFiles(changed, extractDeclaredPaths(plan), ["docs/*.md"]),
+    );
+    expect(filesOutsidePlan(changed, plan, body)).toEqual(["extra.ts"]);
   });
 });
 

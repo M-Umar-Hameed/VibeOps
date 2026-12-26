@@ -28,7 +28,7 @@ import { type Ticket, projects } from "../db/schema.js";
 import { db } from "../db/client.js";
 import { eq } from "drizzle-orm";
 import { resolveChecks, runChecks, formatChecks, selectChecks, filterCheckOutputToChanged, environmentFailure, resolveRequiredTools, missingRequiredTools, resolveCheckTimeoutMs, type CheckResult } from "./checks.js";
-import { declaredFullPaths, overlappingDeclared, plannedFiles, missingPlannedFiles } from "./gate.js";
+import { declaredFullPaths, overlappingDeclared, plannedFiles, missingPlannedFiles, filesOutsidePlan } from "./gate.js";
 import { isImpactOn, buildImpactBlock } from "./impact-list.js";
 import { parseAcceptanceTest, withTicketAcceptance, checkAcceptance, runAcceptanceTest, resolveAcceptanceRunner, withBaseSource, healBaseSource, type AcceptanceSpec, type AcceptanceOutcome } from "./acceptance.js";
 import { type Run, type Stage, append, enterStage, recordSpawn, recordChecksSpawn, setCause, settle, bounce, setStatus, activeRuns } from "./run-state.js";
@@ -795,6 +795,34 @@ export async function pipeline(
         checks: workCheckCmds,
         rework: { findings: `The plan requires these files, tests included, but your diff does not change them: ${missing.join(", ")}. Create, modify or delete each one as the plan says. Do not redo work already in the sandbox. A file may stay unchanged when the report of the first pass gives a reason for that or when a rule of the ticket forbids the change; then change nothing and repeat that reason in the report. Never undo what the first pass took back on purpose.${firstPassReport()}` },
       }), `${ticket.title} (missing files)`);
+    }
+    const afterMissing = missing.length ? await sandboxDiffNamesNoRenames(workdir, ticket.id).catch(() => null) : changed;
+    const outside = afterMissing ? filesOutsidePlan(afterMissing, run.fastPath ? "" : plan, ticket.body ?? "") : [];
+    if (outside.length && !run.stopped && !run.limit && !run.stallReason) {
+      append(run, `\nforge: file(s) outside the plan: ${outside.join(", ")}; running one local retry before review\n`);
+      const before = laterReports.length;
+      await retryWork("outside-files", composeWorkPrompt({
+        ticket, plan, knowledge, workdir: sandbox, memory,
+        skills: selectedSkills.bodies,
+        operatorEvidence: workEv.length ? workEv : undefined,
+        allowedCommands: (await loadWall(ticket.projectId, true, sandbox)).allowed,
+        checks: workCheckCmds,
+        rework: { findings: `These files are outside the plan-declared set: ${outside.join(", ")}. For each file, choose one: (1) take back your change to it (restore or delete it), or (2) if the ticket cannot be done without it, leave it and write one line \`NEEDS-FILE: <path>: <reason>\` into your report. Do not redo work already in the sandbox.${firstPassReport()}` },
+      }), `${ticket.title} (outside files)`);
+      const passReport = laterReports.slice(before);
+      const afterOutside = await sandboxDiffNamesNoRenames(workdir, ticket.id).catch(() => null);
+      const still = afterOutside ? filesOutsidePlan(afterOutside, run.fastPath ? "" : plan, ticket.body ?? "") : [];
+      const stillSet = new Set(still);
+      const needs = [...passReport.matchAll(/^\s*NEEDS-FILE:\s*(\S+):\s*(.+?)\s*$/gm)]
+        .map((m) => ({ path: m[1], reason: m[2] }))
+        .filter((n) => stillSet.has(n.path));
+      if (!run.stopped && still.length && needs.length) {
+        const detail = needs.map((n) => `${n.path}: ${n.reason}`).join("; ");
+        await bounce(run, actorId, `file outside the plan needed: ${detail}`, redactSecrets(passReport));
+        setCause(run, "gate", detail);
+        settle(run, "failed");
+        return;
+      }
     }
   }
   if (!crashed && (await getSetting("forge.preReviewCheck")) === "true") {

@@ -96,6 +96,10 @@ export function unexpectedFiles(changed: string[], declared: Set<string>, allowG
   );
 }
 
+export function filesOutsidePlan(changed: string[], planText: string, ticketBody: string): string[] {
+  return unexpectedFiles(changed, extractDeclaredPaths(planText), parseAllowFiles(ticketBody));
+}
+
 // "Acceptance criteria" bullet/line block from the ticket body.
 export function extractAcceptanceCriteria(body: string): string[] {
   const lines = body.split(/\r?\n/);
@@ -257,9 +261,7 @@ export async function runGate(deps: {
   // 2. File-set check
   try {
     const changed = await getChangedPaths();
-    const declared = extractDeclaredPaths(planText);
-    const allow = parseAllowFiles(ticketBody);
-    const unexpected = unexpectedFiles(changed, declared, allow);
+    const unexpected = filesOutsidePlan(changed, planText, ticketBody);
     if (unexpected.length) {
       findings.push({
         check: "file-set",

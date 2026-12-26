@@ -273,14 +273,16 @@ describe("sessions", () => {
     const a = await store.createSession(undefined, "sonnet");
     await runTurn(actor, a.id, `Please repair the login page because it is broken since the last deploy ${marker}\nsecond line`);
     const b = await store.createSession("Owner title", "sonnet");
-    await runTurn(actor, b.id, "other");
+    const pair = uniq("pair");
+    await runTurn(actor, a.id, pair);
+    await runTurn(actor, b.id, pair);
     expect((await store.getSession(a.id))!.title).toBe("Please repair the login page because it is broken since the");
     expect((await store.getSession(b.id))!.title).toBe("Owner title");
 
-    const page = await api("/chat/sessions?limit=1");
+    const page = await api(`/chat/sessions?limit=1&q=${pair}`);
     expect(page.body.sessions).toMatchObject([{ id: b.id, running: false, last: "assistant" }]);
     expect(page.body.more).toBe(true);
-    const next = await api(`/chat/sessions?limit=1&before=${page.body.sessions[0].updatedAt}`);
+    const next = await api(`/chat/sessions?limit=1&q=${pair}&before=${page.body.sessions[0].updatedAt}`);
     expect(next.body.sessions[0].id).toBe(a.id);
     const found = await api(`/chat/sessions?q=${encodeURIComponent(marker)}`);
     expect(found.body.sessions.map((s: any) => s.id)).toEqual([a.id]);

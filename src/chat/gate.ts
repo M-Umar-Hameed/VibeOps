@@ -64,6 +64,7 @@ function globToRegExp(glob: string): RegExp {
 
 // Reuse wall.ts entries ("Read(**/<glob>)") so there is one secret-file list.
 const SECRET_RES = SECRET_FILE_RULES.map((r) => globToRegExp(r.slice("Read(**/".length, -1)));
+const SECRET_NAMES = SECRET_FILE_RULES.map((r) => r.slice("Read(**/".length, -1).replace("*", "local"));
 const NON_SECRET_ENV_RE = /^\.env\.(?:example|sample|template)$/i;
 const SECRET_DIR_RE = /(?:^|[\\/])(?:\.ssh|\.aws|\.gnupg|\.config[\\/]gh)(?:[\\/]|$)/i;
 
@@ -77,6 +78,8 @@ export function commandNamesSecret(cmd: string): boolean {
     if (!w) continue;
     if (SECRET_DIR_RE.test(w)) return true;
     if (!w.startsWith("-") && isSecretFile(w)) return true;
+    const name = w.split(/[\\/]/).at(-1)!;
+    if (/^[^*?[-].*[*?[]/.test(name) && SECRET_NAMES.some((n) => globToRegExp(name.replace(/\[[^\]]*\]?/g, "?")).test(n))) return true;
   }
   return false;
 }

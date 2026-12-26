@@ -654,10 +654,11 @@ function patterns(words: Word[]): Word[] {
   return out;
 }
 
-function expandBraces(s: string): string[] {
+function expandBraces(s: string): string[] | null {
   const out: string[] = [];
-  const queue = [s];
-  while (queue.length && out.length < 64) {
+  const queue = [s.replace(/\{[^{},/]*\.\.[^{},/]*\}/g, "*")];
+  while (queue.length) {
+    if (queue.length + out.length > 256) return null;
     const cur = queue.shift()!;
     let expanded = false;
     for (let i = 0; i < cur.length; i++) {
@@ -684,10 +685,7 @@ function expandBraces(s: string): string[] {
       parts.push(body.slice(pStart));
       const pre = cur.slice(0, i);
       const post = cur.slice(j);
-      for (const p of parts) {
-        if (queue.length + out.length >= 64) break;
-        queue.push(pre + p + post);
-      }
+      for (const p of parts) queue.push(pre + p + post);
       break;
     }
     if (!expanded) out.push(cur);
@@ -695,27 +693,11 @@ function expandBraces(s: string): string[] {
   return out;
 }
 
+// A character class counts as any character: a class read wrong would let a guarded name through.
 function globSegMatch(pat: string, lit: string, win: boolean): boolean {
-  let re = "";
-  for (let i = 0; i < pat.length; i++) {
-    const ch = pat[i];
-    if (ch === "*") re += "[^/]*";
-    else if (ch === "?") re += "[^/]";
-    else if (ch === "[") {
-      let j = i + 1;
-      if (j < pat.length && (pat[j] === "!" || pat[j] === "^")) j++;
-      if (j < pat.length && pat[j] === "]") j++;
-      while (j < pat.length && pat[j] !== "]") j++;
-      if (j >= pat.length) re += "\\[";
-      else {
-        const inner = pat.slice(i + 1, j);
-        re += `[${inner.startsWith("!") ? "^" + inner.slice(1) : inner}]`;
-        i = j;
-      }
-    } else if (".+^${}()|\\".includes(ch)) re += "\\" + ch;
-    else re += ch;
-  }
-  return new RegExp(`^${re}$`, win ? "i" : "").test(lit);
+  const re = pat.replace(/\[[!^]?\]?(?:\[:\w+:\]|[^\]])*\]|[\s\S]/g, (t) =>
+    t === "*" ? ".*" : t === "?" || t.length > 1 ? "." : t.replace(/[.+^${}()|[\]\\]/, "\\$&"));
+  return new RegExp(`^${re}$`, win ? "is" : "s").test(lit);
 }
 
 function globStandsFor(w: Word, rawPart: string, c: Ctx): boolean {
@@ -733,6 +715,7 @@ function globStandsFor(w: Word, rawPart: string, c: Ctx): boolean {
   if (/[$`]|%[A-Za-z_]\w*%/.test(t)) return false;
   if (c.win || c.dialect === "powershell") t = t.replace(/\\/g, "/");
   const alts = !w.quoted && c.dialect === "posix" && t.includes("{") ? expandBraces(t) : [t];
+  if (!alts) return true;
   for (const alt of alts) {
     let abs: string;
     if (/^[A-Za-z]:/.test(alt)) abs = alt.length === 2 ? alt + "/" : alt;
@@ -765,6 +748,53 @@ function globStandsFor(w: Word, rawPart: string, c: Ctx): boolean {
   return false;
 }
 
+const UNKNOWN = /\$\([^)]*\)|`[^`]*`|\$\{?\w+\}?/g;
+
+function fileFits(dir: string, segs: string[]): boolean {
+  try {
+    if (!segs.length) return fs.statSync(dir).isFile();
+    const [head, ...rest] = segs;
+    if (!/[*?[{$`]/.test(head)) return fileFits(`${dir}/${head}`, rest);
+    const pat = head.replace(/[{$`].*$/s, "*");
+    return fs.readdirSync(dir).some((n) => globSegMatch(pat, n, true) && fileFits(`${dir}/${n}`, rest));
+  } catch {
+    return false;
+  }
+}
+
+// The start of the word is not known: refuse only when the rest of it names a file in a guarded folder.
+// ponytail: a word that is nothing but the unknown part passes, like a path that inline code builds.
+function unknownMayBeGuarded(w: Word, c: Ctx): boolean {
+  const last = [...w.text.matchAll(UNKNOWN)].at(-1);
+  if (!last) return false;
+  const rest = w.text.slice(last.index + last[0].length).replace(/\\/g, "/");
+  if (!rest.includes("/")) return false;
+  const segs = rest.slice(rest.indexOf("/")).split("/").filter(Boolean);
+  return c.guard!.dirs.some((dir) => fileFits(dir, segs.slice(segs.indexOf(dir.slice(dir.lastIndexOf("/") + 1)) + 1)));
+}
+
+const TREE_READERS = new Set(["rg", "ag", "ack", "tar", "rsync", "robocopy", "xcopy", "7z", "compress-archive"]);
+const TREE_WITH_FLAG = new Set(["grep", "egrep", "fgrep", "findstr", "zip", "cp", "scp", "copy-item", "copy", "cpi"]);
+const TREE_LISTERS = new Set(["find", "fd", "ls", "dir", "gci", "get-childitem"]);
+const TREE_FLAG = /^(?:-[a-z]*[ra][a-z]*|--recursive|--archive|\/[se])$/i;
+const FED_READERS = new Set(["xargs", "while", "get-content", "gc", "cat", "type", "select-string", "sls", "foreach-object", "foreach", "%", "copy-item", "cpio"]);
+
+// Reading a whole folder above a guarded one reads the guarded one too.
+function treeAbove(s: Simple, list: Simple[], c: Ctx): Word | undefined {
+  const at = s.words.findIndex((w) => [TREE_READERS, TREE_WITH_FLAG, TREE_LISTERS].some((x) => x.has(nname(w.text))));
+  if (at < 0) return;
+  const name = nname(s.words[at].text);
+  const args = s.words.slice(at + 1);
+  if (!TREE_READERS.has(name) && name !== "find" && name !== "fd" && !args.some((w) => TREE_FLAG.test(w.text))) return;
+  if (TREE_LISTERS.has(name) && !args.some((w) => /^-(?:exec|execdir|ok|x|X)$/.test(w.text))
+    && !list.some((o) => o.pid === s.pid && o !== s && o.words.some((w) => FED_READERS.has(nname(w.text))))) return;
+  const above = (p: string | null) => p !== null && c.guard!.dirs.some((dir) => dir.startsWith(p.replace(/\/*$/, "/")));
+  const skip = patterns(s.words);
+  const paths = args.filter((w) => !w.text.startsWith("-") && !skip.includes(w));
+  return paths.find((w) => above(resolvePath(w, c, false, true)))
+    ?? (paths.length ? undefined : above(c.cwd) ? s.words[at] : undefined);
+}
+
 function guardedWord(s: Simple, c: Ctx): Word | undefined {
   const skip = patterns(s.words);
   return [...s.words, ...s.redirs, ...s.inputs].find((w) => {
@@ -777,6 +807,7 @@ function guardedWord(s: Simple, c: Ctx): Word | undefined {
         let text = part.replace(/^@/, "").replace(/^\$(PWD|\{PWD\})(?=$|[/\\])/i, ".");
         if (c.dialect === "powershell") text = text.replace(/^-\w+:/, "");
         if (text && w.dynamic && globStandsFor(w, text, c)) return true;
+        if (/\$\(|`/.test(text) && unknownMayBeGuarded(w, c)) return true;
         if (!w.quoted) text = text.replace(/(?<!\$)\{.*$/, "");
         const p = text ? resolvePath({ ...w, text }, c, false, true) : null;
         return p !== null && guarded(p, c);
@@ -1654,31 +1685,6 @@ function cmd(words0: Word[], pipe: number, c: Ctx, stdin: boolean, sql?: string,
   }
 }
 
-function run(command: string, c: Ctx): Verdict {
-  if (c.depth > 6) return deny("nesting-too-deep", "commands are nested too deeply", command.trim());
-  if (/:\(\)\s*\{\s*:\s*\|\s*:\s*&\s*\}\s*;\s*:/.test(command)) return deny("system", "fork bomb", command.trim());
-  if (/\[(System\.)?IO\.(Directory|File)\]::(Delete|Move|WriteAll)/i.test(command)) return deny("system", "direct .NET file deletion or write", command.trim());
-  if (c.dialect === "powershell" && /\bNet\.(WebClient|Http\.HttpClient|WebRequest)\b/i.test(command)) {
-    const host = urlHosts([command.replace(/['"`(),;{}|]/g, " ")]).find((h) => !okHost(h, c));
-    if (host) return deny("egress", `network access to non-allowed host ${host}`, command.trim());
-    if (c.guard && (command.match(/https?:\/\/[^\s'"`(),;{}|<>]+/gi) ?? []).some((u) => apiAddress(u, c, true)))
-      return deny("vibeops-api", "calls the VibeOps API; only /mcp is open", command.trim());
-  }
-  if (c.guard && guardedText(command, c)) return deny("vibeops-home", "names a path in the VibeOps folder", command.trim());
-  const lx = lex(command, c.dialect === "powershell");
-  for (const s of lx.subs) {
-    const v = run(s, { ...c, depth: c.depth + 1 });
-    if (!v.allow) return v;
-  }
-  const list = parse(lx.toks, c.dialect === "powershell");
-  const sqlOf = (pid: number) => {
-    const g = list.filter((s) => s.pid === pid);
-    const has = g.some((s) => {
-      const f = s.words.find((x) => !/^[A-Za-z_]\w*=/.test(x.text));
-      return f && SQL_CLIENTS.has(nname(f.text));
-    });
-    return has ? [...g.flatMap((s) => s.words.map((x) => x.text)), ...lx.bodies].join(" ") : undefined;
-  };
 const CMD_VAR_RE = /(?<!\$)\$(?:env:)?(?:(\{([A-Za-z_]\w*)\})|([A-Za-z_]\w*))/g;
 
 function subVars(w: Word, vars: Map<string, string | null>, c: Ctx): { word: Word; bad: boolean } {
@@ -1720,7 +1726,7 @@ function recordVar(name: string, valText: string, valQuoted: boolean, vars: Map<
     });
     if (bad) { vars.set(key, null); return; }
   }
-  vars.set(key, /[$*?[{`]|%[A-Za-z_]\w*%/.test(v) ? null : v);
+  vars.set(key, /[$`]|%[A-Za-z_]\w*%/.test(v) ? null : v);
 }
 
 function collectVars(words: Word[], vars: Map<string, string | null>, c: Ctx): void {
@@ -1753,17 +1759,39 @@ function collectVars(words: Word[], vars: Map<string, string | null>, c: Ctx): v
   }
 }
 
+
+function run(command: string, c: Ctx): Verdict {
+  if (c.depth > 6) return deny("nesting-too-deep", "commands are nested too deeply", command.trim());
+  if (/:\(\)\s*\{\s*:\s*\|\s*:\s*&\s*\}\s*;\s*:/.test(command)) return deny("system", "fork bomb", command.trim());
+  if (/\[(System\.)?IO\.(Directory|File)\]::(Delete|Move|WriteAll)/i.test(command)) return deny("system", "direct .NET file deletion or write", command.trim());
+  if (c.dialect === "powershell" && /\bNet\.(WebClient|Http\.HttpClient|WebRequest)\b/i.test(command)) {
+    const host = urlHosts([command.replace(/['"`(),;{}|]/g, " ")]).find((h) => !okHost(h, c));
+    if (host) return deny("egress", `network access to non-allowed host ${host}`, command.trim());
+    if (c.guard && (command.match(/https?:\/\/[^\s'"`(),;{}|<>]+/gi) ?? []).some((u) => apiAddress(u, c, true)))
+      return deny("vibeops-api", "calls the VibeOps API; only /mcp is open", command.trim());
+  }
+  if (c.guard && guardedText(command, c)) return deny("vibeops-home", "names a path in the VibeOps folder", command.trim());
+  const lx = lex(command, c.dialect === "powershell");
+  for (const s of lx.subs) {
+    const v = run(s, { ...c, depth: c.depth + 1 });
+    if (!v.allow) return v;
+  }
+  const list = parse(lx.toks, c.dialect === "powershell");
+  const sqlOf = (pid: number) => {
+    const g = list.filter((s) => s.pid === pid);
+    const has = g.some((s) => {
+      const f = s.words.find((x) => !/^[A-Za-z_]\w*=/.test(x.text));
+      return f && SQL_CLIENTS.has(nname(f.text));
+    });
+    return has ? [...g.flatMap((s) => s.words.map((x) => x.text)), ...lx.bodies].join(" ") : undefined;
+  };
   const vars = new Map<string, string | null>();
   for (const s of list) {
     let eff: Simple = s;
     if (c.guard && vars.size) {
-      const mapWord = (w: Word): Word | null => {
-        const r = subVars(w, vars, c);
-        return r.bad ? null : r.word;
-      };
       // Leave s.words[0] untouched so command names stay judged as dynamic-command (and PowerShell method calls like $w.Method() are not treated as paths).
       const all = [...s.words.slice(1), ...s.redirs, ...s.inputs];
-      const bad = all.find((w) => mapWord(w) === null);
+      const bad = all.find((w) => subVars(w, vars, c).bad && unknownMayBeGuarded(w, c));
       if (bad) return deny("vibeops-home", `cannot resolve ${bad.raw}`, seg(s.words));
       eff = {
         ...s,
@@ -1772,7 +1800,7 @@ function collectVars(words: Word[], vars: Map<string, string | null>, c: Ctx): v
         inputs: s.inputs.map((w) => subVars(w, vars, c).word),
       };
     }
-    const hidden = c.guard && guardedWord(eff, c);
+    const hidden = c.guard && (guardedWord(eff, c) ?? treeAbove(eff, list, c));
     if (hidden) return deny("vibeops-home", `names a path in the VibeOps folder: ${hidden.raw}`, seg(s.words));
     for (const r of eff.redirs) {
       const bad = wcheck(r, c);

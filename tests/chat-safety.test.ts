@@ -17,7 +17,7 @@ import { setSetting } from "../src/services/settings.js";
 import { checkCommand } from "../src/relay/firewall.js";
 import { refusedPart } from "../src/relay/loop-agent.js";
 import { fileToolRefusal } from "../src/chat/agent.js";
-import { answerQuestion, commandPrefix, decide, isSecretFile } from "../src/chat/gate.js";
+import { answerQuestion, commandNamesSecret, commandPrefix, decide, isSecretFile } from "../src/chat/gate.js";
 import { buildChatTools, type ToolCall } from "../src/chat/tools.js";
 import { ensureChatCopy } from "../src/chat/workspace.js";
 import { createSchedule, tickSchedules } from "../src/chat/schedule.js";
@@ -143,6 +143,51 @@ describe("chat safety", () => {
     });
   });
 
+  describe("1a. unusual spellings, whole folders and values nobody knows", () => {
+    const judge = (dialect: "posix" | "powershell", allow: boolean, commands: string[]) => {
+      const home = track(mkdtempSync(path.join(tmpdir(), "fw-home-")));
+      const guardDir = path.join(home, ".vibeops");
+      const ws = path.join(home, "work");
+      mkdirSync(guardDir);
+      mkdirSync(path.join(ws, "src"), { recursive: true });
+      writeFileSync(path.join(guardDir, "relay.json"), "{}");
+      for (const cmd of commands) {
+        const v = checkCommand(cmd, { workspace: ws, home, guard: { dirs: [guardDir], port: "1" }, dialect });
+        expect(v.allow ? "allowed" : v.rule, cmd.slice(0, 120)).toBe(allow ? "allowed" : "vibeops-home");
+      }
+    };
+    const many = Array.from({ length: 300 }, (_, i) => `x${i}`).join(",");
+
+    it("refuses other spellings of the guarded folder", () => {
+      judge("posix", false, [
+        "cat ~/.vibe{n..p}ps/relay.json", `cat ~/{${many},.vibeops}/relay.json`, "cat ~/.vibe[[:alpha:]]ps/relay.json",
+        "cat ~/.vibe[z-a]ps/relay.json", "cat ~/.vibe[!x]ps/relay.json", "cd ~ && cat .vib*/relay.json",
+        "d=$(echo x); cat ${d}ops/relay.json", "d=$(echo x); cat $d/*.json", "cat $(echo x)/relay.json", "cat $(echo ~)/.vibeops/relay.json",
+      ]);
+      judge("powershell", false, ['$d = Join-Path $HOME x; Get-Content "$d/relay.json"', "Get-Content ~\\.vibe*\\relay.json"]);
+    });
+
+    it("refuses reading a whole folder above the guarded one", () => {
+      judge("posix", false, [
+        "grep -r key ~", "grep -rn key ..", "cd ~ && rg key", "timeout 5 grep -r key ~", "cp -r ~ copy", "tar cf a.tar ~",
+        "find ~ -name '*.json' -exec cat {} +", "find ~ -name '*.json' | xargs cat",
+      ]);
+      judge("powershell", false, ["Get-ChildItem ~ -Recurse | Select-String key", "Copy-Item $HOME copy -Recurse"]);
+    });
+
+    it("leaves everyday commands alone", () => {
+      judge("posix", true, [
+        "n=$(date); echo $n", "i=0; i=$((i+1)); echo $i", "root=$(git rev-parse --show-toplevel); ls $root/src/*.ts", "p='src/*.ts'; ls $p",
+        "for d in src lib; do wc -l $d/*.ts; done", "ls {1..5}.txt", "cat $(git rev-parse --show-toplevel)/package.json", "t=$(mktemp -d); ls $t/x",
+        "grep -rn key .", "rg key", "find . -name '*.ts' | xargs wc -l", "find ~ -name readme.md | head", "ls -la ~",
+      ]);
+      judge("powershell", true, [
+        "$x = Get-Content src/a.ts; Write-Host $x", "$r = 1 + 2; Write-Output $r", "$files = Get-ChildItem src; $files | ForEach-Object { $_.Name }",
+        "Get-ChildItem . -Recurse | Select-String key",
+      ]);
+    });
+  });
+
   describe("1b. git writes with targets outside the workspace", () => {
     it("refuses outside targets and allows workspace targets", () => {
       const root = track(mkdtempSync(path.join(tmpdir(), "fw-git-")));
@@ -203,6 +248,11 @@ describe("chat safety", () => {
   });
 
   describe("2. secret files in commands and file tools", () => {
+    it("knows a secret file behind a wildcard", () => {
+      for (const c of ["cat .env*", "cat .e?v", "cat id_*", "cat conf/.en[v]"]) expect(commandNamesSecret(c), c).toBe(true);
+      for (const c of ["ls *", "cat *.ts", "cat src/environment.ts", "git status"]) expect(commandNamesSecret(c), c).toBe(false);
+    });
+
     it("treats .env as secret and .env.example as non-secret", () => {
       expect(isSecretFile(".env")).toBe(true);
       expect(isSecretFile("sub/.env")).toBe(true);

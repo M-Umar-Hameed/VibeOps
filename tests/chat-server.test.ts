@@ -8,6 +8,7 @@ import { fileURLToPath } from "node:url";
 import { and, eq } from "drizzle-orm";
 import { db } from "../src/db/client.js";
 import { embeddings, notes, tickets, chatSessions, forgeRuns } from "../src/db/schema.js";
+import { saveNote } from "../src/services/notes.js";
 import * as store from "../src/chat/store.js";
 import * as turns from "../src/chat/turns.js";
 import { buildChatTools } from "../src/chat/tools.js";
@@ -189,7 +190,7 @@ describe("turn", () => {
     const s = await store.createSession("lanes", "sonnet");
     await runTurn(actor, s.id, "one");
     await runTurn(actor, s.id, "two");
-    expect(calls[1]).toEqual({ body: "two", resume: "S1" });
+    expect(calls[1]).toEqual({ body: expect.stringMatching(/two$/), resume: "S1" }); // rules of other tests may stand in front as memory
     await runTurn(actor, s.id, "the word is BANANA", "h::m");
     await runTurn(actor, s.id, "what was the word?", "sonnet");
     expect(calls[2].resume).toBeUndefined();
@@ -306,7 +307,7 @@ describe("sessions", () => {
   });
 
   it("pages messages, resends from a message, and patches the project with its document", async () => {
-    setChatAgent(async (x) => ({ ok: true, text: `re ${x.userBody.split("user: ").at(-1)}`, sessionId: "S" }));
+    setChatAgent(async (x) => ({ ok: true, text: `re ${x.userBody.split(/user: |The owner's message:\n/).at(-1)}`, sessionId: "S" }));
     const s = await store.createSession("p", "sonnet");
     await runTurn(actor, s.id, "one");
     await runTurn(actor, s.id, "two");
@@ -506,7 +507,7 @@ describe("review findings", () => {
     await inChatTurn([p.id], async (got, steps) => {
       expect(await outside("create_ticket", { projectId: p.id, title })).toContain(title);
       expect(await outside("update_ticket", { id: t.id, expectedVersion: t.version, status: "in_progress" })).toContain("in_progress");
-      expect(JSON.parse(await outside("save_rule", { text: uniq("r") })).scope).toBe("global");
+      expect(await outside("save_rule", { text: uniq("r") })).toContain("Saved as a proposal"); // a rule of an agent waits for the owner
       expect(got[0]).toEqual([]);
       expect(steps[0]).toEqual([]);
     });
@@ -534,8 +535,7 @@ describe("review findings", () => {
   it("direct writes of a chat turn show as steps, and it deletes no rule", async () => {
     const p = await createProject({ key: uniq("k"), name: uniq("P") });
     const [t] = await db.insert(tickets).values({ projectId: p.id, title: "mine", body: "" }).returning();
-    const outside = await mcpClient();
-    const rule = JSON.parse(await outside("save_rule", { text: uniq("never"), scope: "global" }));
+    const rule = await saveNote(actor.id, { body: uniq("never"), scope: "global", kind: "rule" });
     const tool = await mcpClient("t0");
     await inChatTurn([p.id], async (_got, steps) => {
       expect(await tool("delete_note", { id: rule.id, expectedVersion: rule.version })).toContain("only proposed");
@@ -585,7 +585,7 @@ describe("review findings", () => {
     const calls: any[] = [];
     setChatAgent(async (x) => {
       calls.push({ body: x.userBody, resume: x.resume });
-      if (x.userBody === "remember TWO") { turns.stopTurn(s.id); return { ok: true, text: "r" }; }
+      if (x.userBody.endsWith("remember TWO") && calls.length === 2) { turns.stopTurn(s.id); return { ok: true, text: "r" }; }
       return { ok: true, text: "r", sessionId: "S1" };
     });
     const s = await store.createSession("stop", "sonnet");

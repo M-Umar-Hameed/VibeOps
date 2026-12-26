@@ -119,6 +119,11 @@ function hasToolMessages(body: any): boolean {
   return (body.messages ?? []).some((m: any) => m.role === "tool");
 }
 
+// Memory stands in front of the message, so that the system text is the same for every chat of a project.
+function askedOf(body: any): string {
+  return [...(body.messages ?? [])].reverse().find((m: any) => m.role === "user")?.content ?? "";
+}
+
 function systemOf(body: any): string {
   return (body.messages ?? []).find((m: any) => m.role === "system")?.content ?? "";
 }
@@ -374,7 +379,8 @@ describe("chat loop memory", () => {
     const { actor, sess } = await setupSession({ dir });
     const { turn1LastBody } = await runFirstTurnWithTool(actor, sess.id);
     const turn1Sys = systemOf(turn1LastBody);
-    expect(turn1Sys).toContain("MEM_TURN_1");
+    expect(turn1Sys).not.toContain("MEM_TURN_1");
+    expect(askedOf(turn1LastBody)).toContain("MEM_TURN_1");
 
     recallSpy.mockResolvedValueOnce("MEM_TURN_2");
     const { body: turn2Body } = await runFollowup(actor, sess.id, "/quick-check inspect");
@@ -416,8 +422,8 @@ describe("chat loop memory", () => {
     recallSpy.mockResolvedValueOnce("MEM_B");
     const { body } = await runFollowup(actor, sess.id);
     expect(hasToolMessages(body)).toBe(false);
-    expect(systemOf(body)).toContain("MEM_B");
-    expect(systemOf(body)).not.toContain("MEM_A");
+    expect(askedOf(body)).toContain("MEM_B");
+    expect(askedOf(body)).not.toContain("MEM_A");
   });
 
   it("begins anew on runTurn with replaceFrom (Edit or Try again)", async () => {
@@ -429,8 +435,8 @@ describe("chat loop memory", () => {
     recallSpy.mockResolvedValueOnce("MEM_B");
     const { body } = await runFollowup(actor, sess.id, "retried", undefined, { replaceFrom: firstUser.id });
     expect(hasToolMessages(body)).toBe(false);
-    expect(systemOf(body)).toContain("MEM_B");
-    expect(systemOf(body)).not.toContain("MEM_A");
+    expect(askedOf(body)).toContain("MEM_B");
+    expect(askedOf(body)).not.toContain("MEM_A");
   });
 
   it("begins anew after compactChat", async () => {
@@ -452,8 +458,8 @@ describe("chat loop memory", () => {
     recallSpy.mockResolvedValueOnce("MEM_B");
     const { body } = await runFollowup(actor, sess.id);
     expect(hasToolMessages(body)).toBe(false);
-    expect(systemOf(body)).toContain("MEM_B");
-    expect(systemOf(body)).not.toContain("MEM_A");
+    expect(askedOf(body)).toContain("MEM_B");
+    expect(askedOf(body)).not.toContain("MEM_A");
   });
 
   it("begins anew after undoLast, takeOver, updateFromBase, and discardChatCopy", async () => {
@@ -471,7 +477,7 @@ describe("chat loop memory", () => {
     recallSpy.mockResolvedValueOnce("MEM_UNDO_2");
     const afterUndo = await runFollowup(actor, sess.id);
     expect(hasToolMessages(afterUndo.body)).toBe(false);
-    expect(systemOf(afterUndo.body)).toContain("MEM_UNDO_2");
+    expect(askedOf(afterUndo.body)).toContain("MEM_UNDO_2");
 
     // updateFromBase
     recallSpy.mockResolvedValueOnce("MEM_UPD_1");
@@ -484,7 +490,7 @@ describe("chat loop memory", () => {
     recallSpy.mockResolvedValueOnce("MEM_UPD_2");
     const afterUpdate = await runFollowup(actor, sess.id);
     expect(hasToolMessages(afterUpdate.body)).toBe(false);
-    expect(systemOf(afterUpdate.body)).toContain("MEM_UPD_2");
+    expect(askedOf(afterUpdate.body)).toContain("MEM_UPD_2");
 
     // takeOver
     recallSpy.mockResolvedValueOnce("MEM_TAKE_1");
@@ -496,7 +502,7 @@ describe("chat loop memory", () => {
     recallSpy.mockResolvedValueOnce("MEM_TAKE_2");
     const afterTake = await runFollowup(actor, sess.id);
     expect(hasToolMessages(afterTake.body)).toBe(false);
-    expect(systemOf(afterTake.body)).toContain("MEM_TAKE_2");
+    expect(askedOf(afterTake.body)).toContain("MEM_TAKE_2");
 
     // discardChatCopy
     await ensureChatCopy(sess.id);
@@ -507,7 +513,7 @@ describe("chat loop memory", () => {
     recallSpy.mockResolvedValueOnce("MEM_DISC_2");
     const afterDiscard = await runFollowup(actor, sess.id);
     expect(hasToolMessages(afterDiscard.body)).toBe(false);
-    expect(systemOf(afterDiscard.body)).toContain("MEM_DISC_2");
+    expect(askedOf(afterDiscard.body)).toContain("MEM_DISC_2");
   });
 
   it("begins anew when project, model name, or freedom group changes", async () => {
@@ -522,7 +528,7 @@ describe("chat loop memory", () => {
     recallSpy.mockResolvedValueOnce("MEM_P2");
     const afterProj = await runFollowup(actor, sess.id);
     expect(hasToolMessages(afterProj.body)).toBe(false);
-    expect(systemOf(afterProj.body)).toContain("MEM_P2");
+    expect(askedOf(afterProj.body)).toContain("MEM_P2");
 
     // Different model name
     recallSpy.mockResolvedValueOnce("MEM_M1");
@@ -530,7 +536,7 @@ describe("chat loop memory", () => {
     recallSpy.mockResolvedValueOnce("MEM_M2");
     const afterModel = await runFollowup(actor, sess.id, "other model", "loc::local-other");
     expect(hasToolMessages(afterModel.body)).toBe(false);
-    expect(systemOf(afterModel.body)).toContain("MEM_M2");
+    expect(askedOf(afterModel.body)).toContain("MEM_M2");
 
     // Different freedom group (read vs working)
     await store.updateSessionRuntime(sess.id, { freedom: "read" });
@@ -540,7 +546,7 @@ describe("chat loop memory", () => {
     recallSpy.mockResolvedValueOnce("MEM_F2");
     const afterFreedom = await runFollowup(actor, sess.id);
     expect(hasToolMessages(afterFreedom.body)).toBe(false);
-    expect(systemOf(afterFreedom.body)).toContain("MEM_F2");
+    expect(askedOf(afterFreedom.body)).toContain("MEM_F2");
   });
 
   it("keeps complete pairs on a stopped turn so the next turn sends a valid request", async () => {

@@ -3,7 +3,7 @@ import type { Embedder } from "../src/knowledge/embedder.js";
 import { createActor } from "../src/services/actors.js";
 import { createProject } from "../src/services/projects.js";
 import { saveNote } from "../src/services/notes.js";
-import { recall, RECALL_MIN_SCORE, meaningWords } from "../src/services/recall.js";
+import { asksForSomething, recall, RECALL_MIN_SCORE, meaningWords } from "../src/services/recall.js";
 import { upsertSourceDoc } from "../src/services/knowledge.js";
 
 const DIM = 1024;
@@ -30,6 +30,12 @@ function controlledEmbedder(byMatch: { test: string; vec: number[] }[], fallback
 }
 
 describe("recall relevance", () => {
+  it.each([
+    ["ok", false], ["thanks", false], ["go on", false], ["Say only: ready", false], ["yes do that", false],
+    ["sandbox cleanup?", true], ["src/forge/runs.ts", true], ["what does termQuery do", true],
+    ["如何在脚本中推广票证", true], ["メモリの制限は何ですか", true], ["วิธีสำรองฐานข้อมูล", true], ["好的", false],
+  ])("%s asks for something stored: %s", (q, want) => expect(asksForSomething(q)).toBe(want));
+
   it("skips search and returns rules only for small talk", async () => {
     const { actor } = await createActor({ name: uniq("rel-st"), kind: "agent" });
     const project = await createProject({ key: uniq("k"), name: uniq("SmallTalk") });

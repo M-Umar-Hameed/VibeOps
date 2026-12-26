@@ -21,6 +21,14 @@ export const RECALL_MAX_CHARS = 2400;
 export const RECALL_MIN_SCORE = 0.44;
 const SMALL_TALK = new Set(["ok", "okay", "thanks", "please", "go", "continue", "yes", "sure", "done", "next", "now", "say", "only"]);
 
+// Languages written without spaces: a whole question is one "word" there.
+const NO_SPACES = /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Thai}\p{Script=Lao}\p{Script=Khmer}\p{Script=Myanmar}]/gu;
+
+// "ok" and "go on" ask for nothing that is stored; a name out of the code or two words with a meaning do.
+export function asksForSomething(q: string): boolean {
+  return identifiers(q).length > 0 || (q.match(NO_SPACES)?.length ?? 0) >= 4 || meaningWords(q).length >= 2;
+}
+
 export function meaningWords(q: string): string[] {
   return (q.match(/[\p{L}\p{N}]+/gu) ?? [])
     .map((w) => w.toLowerCase())
@@ -95,9 +103,7 @@ export async function recall(
   embedder: Embedder = getEmbedder(),
 ): Promise<Recall> {
   const { rules, rulesLeftOut, domains } = await rulesFor(query, opts);
-  if (meaningWords(query).length < 3) {
-    return { rules, rulesLeftOut, decisions: [], knowledge: [], domains };
-  }
+  if (!asksForSomething(query)) return { rules, rulesLeftOut, decisions: [], knowledge: [], domains };
 
   const found = await searchKnowledge(query, { limit: opts.limit ?? 10, projectId: opts.projectId ?? undefined, caller: "recall", waitMs: opts.waitMs, minScore: MIN_SCORE, runId: opts.runId }, embedder);
   const named = identifiers(query).length > 0;

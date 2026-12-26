@@ -23,6 +23,7 @@ const updateMessageMock = vi.fn();
 vi.mock("../src/relay/invoke.js", () => ({
   runAgent: (...args: any[]) => runAgentMock(...args),
   substituteCmd: (cmd: string[]) => cmd,
+  dropTestHome: () => {},
 }));
 
 const mcpRegMock = vi.fn();

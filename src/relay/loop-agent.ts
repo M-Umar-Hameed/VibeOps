@@ -10,7 +10,6 @@ import { loadWall } from "./wall.js";
 import { buildFileTools } from "../chat/file-tools.js";
 import { checkPathLimits, isSecretFile, type Decision } from "../chat/gate.js";
 import {
-  DEFAULT_MAX_ROUNDS,
   FORGE_INSTRUCTIONS,
   resolveContextTokens,
   runAgentLoop,
@@ -20,6 +19,8 @@ import { engine, EngineUnavailable } from "../local-llm/engine.js";
 import { readEngineLane } from "../local-llm/engine-config.js";
 
 const OUTPUT_CAP = 100_000;
+// A local model takes many small steps. The time limit of the stage and the guard against repeats end a stage that leads nowhere.
+const MAX_ROUNDS = 400;
 const ALLOWED_LIST_CAP = 200;
 const activeLoops = new Map<string, Set<() => void>>();
 
@@ -227,7 +228,7 @@ export async function runLoopAgent(
       tools,
       extraTools: [],
       contextTokens,
-      maxRounds: DEFAULT_MAX_ROUNDS,
+      maxRounds: MAX_ROUNDS,
       noProgressGuard: write,
       signal: ac.signal,
       onData: writeRaw,

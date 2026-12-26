@@ -77,7 +77,7 @@ test("streams deltas to onData and returns the joined text", async () => {
   expect(seenBody.model).toBe("deepseek/deepseek-chat");
   expect(seenBody.stream).toBe(true);
   // System prompt travels as a system message, transcript as the user message.
-  expect(seenBody.messages[0]).toEqual({ role: "system", content: "be brief" });
+  expect(seenBody.messages[0]).toEqual({ role: "system", content: expect.stringMatching(/^be brief\nYou have no tools here/) });
   expect(seenBody.messages[1].role).toBe("user");
   expect(seenBody.messages[1].content).toContain("user: hi");
 });

@@ -251,7 +251,7 @@ export async function runChatTurn(params: {
         const key = message.parent_tool_use_id ?? "";
         if (e.type === "message_start") {
           gap = !!text;
-          callFirst.delete(key);
+          callFirst.set(key, Date.now()); // not the first piece: the input of a tool comes in one piece at the end
           callId.set(key, e.message?.id);
           if (key === "") ownModel = e.message?.model ?? ownModel;
         } else if (e.type === "content_block_delta") {
@@ -260,7 +260,6 @@ export async function runChatTurn(params: {
           if (isText || isThinking) {
             if (key === "" && firstMs === undefined) firstMs = Math.max(0, Date.now() - turnStart);
           }
-          if (!callFirst.has(key)) callFirst.set(key, Date.now()); // the input of a tool is written, too
           if (e.delta?.type === "text_delta") {
             streamed = true;
             append(e.delta.text);

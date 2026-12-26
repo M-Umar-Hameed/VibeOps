@@ -92,8 +92,8 @@ describe("chat usage numbers and context window", () => {
     mockQuery.mockImplementationOnce(() => (async function* () {
       const ev = (event: unknown) => ({ type: "stream_event", parent_tool_use_id: null, event });
       yield ev({ type: "message_start", message: { id: "m1", model: "big" } });
-      yield ev({ type: "content_block_delta", delta: { type: "input_json_delta", partial_json: "{" } });
       await delay(30);
+      yield ev({ type: "content_block_delta", delta: { type: "input_json_delta", partial_json: "{" } });
       yield { type: "assistant", parent_tool_use_id: null, message: { id: "m1", content: [], usage: { input_tokens: 10, output_tokens: 1 } } };
       yield ev({ type: "message_delta", usage: { output_tokens: 300 } });
       yield { type: "result", subtype: "success", is_error: false, session_id: "s", usage: {}, modelUsage: { small: { contextWindow: 1000 }, big: { contextWindow: 200000 } } };

@@ -255,7 +255,7 @@ export type Proposal = { kind: "rule" | "decision" | "ticket"; text: string; tit
   scope?: "global" | "project" | "ticket"; refId?: string; supersedesId?: string; project?: string };
 export type Meta = { status: "ok" | "failed" | "stopped" | "timeout" | "interrupted"; agent?: string; model?: string; ms?: number; tokens?: number; cost?: number;
   error?: string; omitted?: number; memory?: number; steps?: Step[]; proposals?: Proposal[];
-  changed?: { files: number; additions: number; deletions: number }; checkpoint?: string;
+  changed?: { files: number; additions: number; deletions: number }; checkpoint?: string; // the commit in the chat's copy
   build?: { ticketId: string; runId: string; status: string };
   // server only: the lane and project of this answer, for the SDK resume rule
   lane?: "sdk" | "http" | "cli"; project?: string | null;

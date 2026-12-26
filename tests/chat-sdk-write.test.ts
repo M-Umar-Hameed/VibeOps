@@ -291,15 +291,16 @@ describe("chat SDK write lane", () => {
     ]);
 
     const assistants = (await store.getMessages(sess.id)).filter((m) => m.role === "assistant");
+    const subject = (m: (typeof assistants)[number]) => git(copyPath(), "log", "-1", "--format=%s", m.meta!.checkpoint!).trim();
     expect(assistants).toHaveLength(3);
     expect(assistants[0].meta?.status).toBe("ok");
-    expect(assistants[0].meta?.checkpoint).toBe("turn 1: add normal file for testing now");
+    expect(subject(assistants[0])).toBe("chat: turn 1: add normal file for testing now");
     expect(assistants[0].meta?.changed).toEqual({ files: 1, additions: 2, deletions: 0 });
     expect(assistants[1].meta?.status).toBe("stopped");
-    expect(assistants[1].meta?.checkpoint).toBe("turn 2: second turn stopped halfway");
+    expect(subject(assistants[1])).toBe("chat: turn 2: second turn stopped halfway");
     expect(assistants[1].meta?.changed).toEqual({ files: 1, additions: 1, deletions: 0 });
     expect(assistants[2].meta?.status).toBe("failed");
-    expect(assistants[2].meta?.checkpoint).toBe("turn 3: third turn fails mid stream");
+    expect(subject(assistants[2])).toBe("chat: turn 3: third turn fails mid stream");
     expect(assistants[2].meta?.changed).toEqual({ files: 1, additions: 1, deletions: 0 });
   });
 

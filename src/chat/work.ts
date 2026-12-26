@@ -1,4 +1,4 @@
-import { detectDepsLeak, git, resolveDepsDirs, snapshotDeps, type DepsBaseline } from "../forge/sandbox.js";
+import { detectDepsLeak, git, must, resolveDepsDirs, snapshotDeps, type DepsBaseline } from "../forge/sandbox.js";
 import { projectWorkdir } from "../services/projects.js";
 import { getSetting } from "../services/settings.js";
 import { errorReason } from "../services/errors.js";
@@ -51,7 +51,7 @@ export async function finishWork(sessionId: string, work: ChatWork, label: strin
   try {
     const committed = await checkpoint(sessionId, label);
     if (committed) {
-      out.checkpoint = label;
+      out.checkpoint = (await must(work.copy, "rev-parse", "HEAD")).trim();
       let diff = await git(work.copy, "diff", "--numstat", "HEAD~1", "HEAD");
       if (diff.code !== 0) diff = await git(work.copy, "diff-tree", "--no-commit-id", "--numstat", "-r", "HEAD");
       if (diff.code === 0) {

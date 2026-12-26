@@ -178,7 +178,7 @@ export function TurnGraph({
                   }
                 }
               }}
-              className="cursor-pointer focus:outline-none focus-visible:outline-2"
+              className="cursor-pointer focus-visible:outline-2"
             >
               <title>{node.title}</title>
               <rect

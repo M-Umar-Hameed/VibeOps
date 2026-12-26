@@ -10,7 +10,7 @@ export function isEffortError(message?: string): boolean {
   return !!message && /effort level/i.test(message);
 }
 
-export const QUIET_SELECT = "h-7 min-w-0 max-w-48 px-1.5 rounded-md border-0 bg-transparent text-xs text-on-surface-variant hover:text-on-surface hover:bg-surface-container-highest focus:bg-surface-container-highest focus:text-on-surface focus-visible:outline-none [field-sizing:content] disabled:opacity-50 disabled:cursor-not-allowed";
+export const QUIET_SELECT = "h-7 min-w-0 max-w-48 px-1.5 rounded-md border-0 bg-transparent text-xs text-on-surface-variant hover:text-on-surface hover:bg-surface-container-highest focus:bg-surface-container-highest focus:text-on-surface focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-primary-fixed-dim [field-sizing:content] disabled:opacity-50 disabled:cursor-not-allowed";
 
 export function EffortSelect({ model, levels, onChange, error, label = "Effort", quiet = false }: {
   model: string;

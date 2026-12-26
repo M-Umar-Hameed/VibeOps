@@ -179,7 +179,7 @@ export function Composer({ chat, later, pending, onSend, onStop, onEditLast, pla
             const files = Array.from(e.clipboardData.files);
             if (files.length) { e.preventDefault(); void attach(chat, files); }
           }}
-          className="block w-full resize-none overflow-y-auto bg-transparent px-3 pt-3 pb-1 text-sm leading-5 max-h-[218px] focus:outline-none focus-visible:outline-none"
+          className="block w-full resize-none overflow-y-auto bg-transparent px-3 pt-3 pb-1 text-sm leading-5 max-h-[218px] outline-transparent"
         />
         <div className="flex flex-wrap items-center gap-1 px-2 pb-2">
           <button

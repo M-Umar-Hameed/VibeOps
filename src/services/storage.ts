@@ -28,11 +28,14 @@ export type StorageUsage = {
   totalBytes: number | null;
 };
 
+let epoch = 0;
 let cache: { at: number; parts: StoragePart[] } | null = null;
 let inflight: Promise<void> | null = null;
 
 export function resetStorageCache(): void {
+  epoch++;
   cache = null;
+  inflight = null;
 }
 
 async function chatCopiesBytes(): Promise<number> {
@@ -69,10 +72,14 @@ export function storageUsage(): StorageUsage {
   try { free = diskSpaceReader.read(vibeopsHome()); } catch { /* no drive info */ }
   const base = { freeBytes: free?.freeBytes ?? null, totalBytes: free?.totalBytes ?? null };
   if (cache && Date.now() - cache.at < CACHE_MS) return { state: "ready", parts: cache.parts, ...base };
-  inflight ??= countParts()
-    .then((parts) => { cache = { at: Date.now(), parts }; })
-    .catch((e) => console.warn(`storage: count failed: ${(e as Error).message}`))
-    .finally(() => { inflight = null; });
+  if (!inflight) {
+    const mine = epoch;
+    const run = countParts()
+      .then((parts) => { if (mine === epoch) cache = { at: Date.now(), parts }; })
+      .catch((e) => console.warn(`storage: count failed: ${(e as Error).message}`))
+      .finally(() => { if (inflight === run) inflight = null; });
+    inflight = run;
+  }
   return { state: "counting", parts: cache?.parts ?? [], ...base };
 }
 

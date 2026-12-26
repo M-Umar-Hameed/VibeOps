@@ -90,4 +90,13 @@ describe("relay-firewall-hook", () => {
     });
     expect(res.status).toBe(2);
   });
+
+  it("VIBEOPS_OWN_TMP allows deleting inside it while real TEMP stays refused", () => {
+    const own = join(ws + "-own", "tmp").replace(/\\/g, "/");
+    const ok = run(`rm -rf ${own}/sub`, "Bash", { VIBEOPS_OWN_TMP: own });
+    expect(ok.status).toBe(0);
+    const bad = run(`rm -rf ${tmpdir().replace(/\\/g, "/")}/other`, "Bash", { VIBEOPS_OWN_TMP: own });
+    expect(bad.status).toBe(2);
+    expect(bad.stderr).toContain("rm-outside");
+  });
 });

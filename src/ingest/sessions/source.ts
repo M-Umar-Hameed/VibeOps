@@ -31,11 +31,13 @@ export function scanLines(lines: string[], timeOf: (d: any) => unknown, each: (d
   return { startedAt, endedAt };
 }
 
+export const NAME_SLICE = 50;
+
 export interface SessionSource {
   source: string;
   listSessionDocs(sinceDays: number, cursors?: ReadonlyMap<string, number>): Promise<SessionDoc[]>;
   // Names of the sessions among `refs` whose file this source can find; the others are left out.
-  namesFor?(refs: ReadonlySet<string>): Promise<Map<string, SessionNamed>>;
+  namesFor?(refs: ReadonlySet<string>, sizes?: ReadonlyMap<string, number | null>): Promise<Map<string, SessionNamed>>;
 }
 
 // The walks over the transcript folders use synchronous file calls and took seconds in one piece; this lets the server

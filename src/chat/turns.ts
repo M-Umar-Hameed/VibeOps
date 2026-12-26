@@ -16,7 +16,7 @@ import { getSetting } from "../services/settings.js";
 import { upsertSourceDoc, deleteChatDoc, moveChatDoc } from "../services/knowledge.js";
 import { getEmbedder } from "../knowledge/embedder.js";
 import { runAgent, killTree, dropTestHome } from "../relay/invoke.js";
-import { newTestHome } from "../runtime/test-home.js";
+import { homeTemp, newTestHome } from "../runtime/test-home.js";
 import { runAgentLoop, LOOP_INSTRUCTIONS, findContextWindow, DEFAULT_CONTEXT_TOKENS, type ChatMessage } from "./loop.js";
 import { forgetLoop, keepLoop, recallLoop } from "./loop-memory.js";
 import { contextWindow } from "./context-window.js";
@@ -569,7 +569,8 @@ export async function runTurn(
     const omit = () => { if (all.omitted) meta.omitted = all.omitted; };
     const tools = (skills?: ReturnType<typeof chatSkills>, program?: { copyDir: string }, idle?: Parameters<typeof buildChatTools>[7]) =>
       buildChatTools(actor, calls, projectId, sessionId, hooks, skills, program, idle);
-    const askMcp = (tool: string, input: unknown) => decide({ sessionId, turnId: state.turn, tool, input });
+    const own = [homeTemp(home)];
+    const askMcp = (tool: string, input: unknown) => decide({ sessionId, turnId: state.turn, tool, input, own });
     const onMcpLeftOut = (name: string) =>
       hooks.step(`mcp:${name}`, {})({ state: "failed", summary: `${name} did not answer within 10 s; left out of this turn` });
 
@@ -611,7 +612,7 @@ export async function runTurn(
           : CHAT_CAPABILITIES) + (instr ? `\n\n${instr}` : "");
         const maxRounds = await chatMaxRounds();
         const ownText = [...prior.filter((m) => m.role === "user").map((m) => m.body), userBody].join("\n");
-        const sdkAsk = (tool: string, input: unknown) => decide({ sessionId, turnId: state.turn, tool, input });
+        const sdkAsk = (tool: string, input: unknown) => decide({ sessionId, turnId: state.turn, tool, input, own });
         const rawWebRead = buildSdkWebRead({
           sessionId,
           settings: { provider: "none" },
@@ -739,7 +740,7 @@ export async function runTurn(
                   reacquire: async () => { releaseEngine = await engine.acquire(agentName); },
                 }
               : undefined;
-            const ask = (tool: string, input: unknown) => decide({ sessionId, turnId: state.turn, tool, input, ...(idle ? { idle } : {}) });
+            const ask = (tool: string, input: unknown) => decide({ sessionId, turnId: state.turn, tool, input, own, ...(idle ? { idle } : {}) });
             let todoItems: TodoItem[] = [];
             if (writes && modelHasTools) work = await openWork();
             const workDir = modelHasTools ? work?.copy ?? (await projectFolder(session.projectId)) : undefined;

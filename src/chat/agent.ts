@@ -1,4 +1,4 @@
-import { existsSync, realpathSync } from "node:fs";
+import { existsSync, mkdirSync, realpathSync } from "node:fs";
 import path from "node:path";
 import { query, createSdkMcpServer, type McpServerConfig, type SdkMcpToolDefinition, type SDKUserMessage } from "@anthropic-ai/claude-agent-sdk";
 import { guard } from "../relay/risk.js";
@@ -68,7 +68,7 @@ export function fileToolRefusal(folder: string, tool: string, input: unknown): s
 }
 
 const CLAUDE_LOGIN = new Set(["CLAUDE_CODE_OAUTH_TOKEN", "ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN"]);
-const TEST_HOME = new Set(["VIBEOPS_HOME", "VIBEOPS_TEST_EMBEDDED"]);
+const TEST_HOME = new Set(["VIBEOPS_HOME", "VIBEOPS_OWN_TMP", "VIBEOPS_TEST_EMBEDDED"]);
 const SERVER_SECRET_RE = /^VIBEOPS_|KEY|TOKEN|SECRET|PASSWORD|DATABASE_URL/i;
 
 function filterEnv(env: Record<string, string>, keep: ReadonlySet<string>, login = true): Record<string, string> {
@@ -168,6 +168,7 @@ export async function runChatTurn(params: {
   if (!env.CLAUDE_CODE_OAUTH_TOKEN && !env.ANTHROPIC_API_KEY && !env.ANTHROPIC_AUTH_TOKEN && !hasCredentials(env.CLAUDE_CONFIG_DIR)) {
     return { ok: false, text: "", error: "SDK lane has no Claude credentials on this machine. Run `claude setup-token` (or `claude login`) and retry." };
   }
+  if (env.VIBEOPS_OWN_TMP) mkdirSync(env.VIBEOPS_OWN_TMP, { recursive: true });
 
   const controller = new AbortController();
   params.onAbort?.(() => controller.abort());

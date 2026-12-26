@@ -735,3 +735,29 @@ describe("relay-firewall guard with VIBEOPS_HOME elsewhere", () => {
     expect(res.output.trim().split(path.delimiter)).toEqual([path.join(data, ".vibeops"), path.join(user, ".vibeops")]);
   });
 });
+
+describe("relay-firewall own temp folder", () => {
+  let root: string, ws: string, ownTmp: string;
+
+  beforeAll(() => {
+    root = fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), "fw-own-"))).replace(/\\/g, "/");
+    ws = root + "/ws";
+    ownTmp = root + "/home/tmp";
+    fs.mkdirSync(ws, { recursive: true });
+    fs.mkdirSync(ownTmp, { recursive: true });
+  });
+
+  afterAll(() => {
+    fs.rmSync(root, { recursive: true, force: true });
+  });
+
+  it("allows deleting and writing inside own temp folder, including $TMPDIR and its root, and refuses real TEMP deletes", () => {
+    expect(commandRisk(`rm -rf ${ownTmp}/sub`, ws, [], "posix", [ownTmp])).toBeNull();
+    expect(commandRisk(`rm -rf $TMPDIR/sub`, ws, [], "posix", [ownTmp])).toBeNull();
+    expect(commandRisk(`rm -rf ${ownTmp}`, ws, [], "posix", [ownTmp])).toBeNull();
+    expect(commandRisk(`echo hi > $TMPDIR/out.txt`, ws, [], "posix", [ownTmp])).toBeNull();
+    expect(commandRisk(`rm -rf ${os.tmpdir().replace(/\\/g, "/")}/other`, ws, [], "posix", [ownTmp])?.id).toBe("rm-outside");
+    expect(commandRisk(`rm -rf $TMPDIR/../../escape`, ws, [], "posix", [ownTmp])?.id).toBe("rm-outside");
+    expect(commandRisk(`rm -rf $TMPDIR/sub`, ws, [], "posix")?.id).toBe("rm-outside");
+  });
+});

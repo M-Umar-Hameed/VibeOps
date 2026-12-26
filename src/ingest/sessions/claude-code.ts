@@ -2,7 +2,7 @@ import { existsSync, readdirSync, statSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { readJsonlDelta, readHead, readEnds, TAIL_BYTES, MAX_TAIL_BYTES } from "./tail.js";
-import { breathe, scanLines, namedFrom, ASKED_MAX, type SessionSource, type SessionDoc, type SessionNameParts, type SessionNamed } from "./source.js";
+import { breathe, NAME_SLICE, scanLines, namedFrom, ASKED_MAX, type SessionSource, type SessionDoc, type SessionNameParts, type SessionNamed } from "./source.js";
 import { pathSessionKey, keepNewest } from "./session-key.js";
 import { sandboxRoot, inside } from "../../forge/sandbox.js";
 import {
@@ -107,15 +107,21 @@ export function makeClaudeCodeSource(
 ): SessionSource {
   return {
     source: "claude-code",
-    async namesFor(refs) {
+    async namesFor(refs, sizes) {
       const out = new Map<string, SessionNamed>();
       if (!existsSync(projectsDir)) return out;
+      let n = 0;
       for (const proj of readdirSync(projectsDir)) {
-        await breathe();
         for (const ref of refs) {
-          if (/[\\/#]/.test(ref)) continue; // a Claude Code ref is a bare session id
-          const ends = readEnds(join(projectsDir, proj, `${ref}.jsonl`));
-          if (ends && !out.has(ref)) out.set(ref, namedFrom("Claude Code", claudeCodeName(ends.lines), ends.whole, ends.size));
+          if (/[\\/#]/.test(ref) || out.has(ref)) continue; // a Claude Code ref is a bare session id
+          if (++n % NAME_SLICE === 0) await breathe();
+          const path = join(projectsDir, proj, `${ref}.jsonl`);
+          let st;
+          try { st = statSync(path); } catch { continue; }
+          const stored = sizes?.get(ref);
+          if (stored != null && stored === st.size) continue;
+          const ends = readEnds(path);
+          if (ends) out.set(ref, namedFrom("Claude Code", claudeCodeName(ends.lines), ends.whole, ends.size));
         }
       }
       return out;

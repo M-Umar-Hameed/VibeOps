@@ -30,7 +30,7 @@ import { createActor } from "../src/services/actors.js";
 import { guard } from "../src/relay/risk.js";
 import { relayConfigPath } from "../src/relay/bootstrap-config.js";
 import * as store from "../src/chat/store.js";
-import { classifyTool, decide, answerQuestion, closeOpenQuestions, isForeignMcp, isOwnMcp, mcpServerOf, questionWaitMs, TIMEOUT_REFUSAL } from "../src/chat/gate.js";
+import { checkPathLimits, classifyTool, decide, answerQuestion, closeOpenQuestions, isForeignMcp, isOwnMcp, mcpServerOf, questionWaitMs, TIMEOUT_REFUSAL } from "../src/chat/gate.js";
 import { buildChatTools, type ToolCall } from "../src/chat/tools.js";
 import { runTurn, setChatAgent, stopTurn } from "../src/chat/turns.js";
 import { cliSinks } from "../src/chat/proposals.js";
@@ -811,5 +811,16 @@ describe("chat gate", () => {
     } finally {
       cliSinks.delete(cliTurn);
     }
+  });
+
+  it("checkPathLimits allows own temp folder while still guarding secrets, .git, and outside paths", () => {
+    const copy = track(makeTempProjectDir());
+    const own = track(mkdtempSync(path.join(tmpdir(), "gate-own-tmp-")));
+    const other = track(mkdtempSync(path.join(tmpdir(), "gate-other-")));
+    expect(checkPathLimits(path.join(own, "out.txt"), copy, null, true, [own])).toBeNull();
+    expect(checkPathLimits(path.join(own, "out.txt"), copy, null, true)).not.toBeNull();
+    expect(checkPathLimits(path.join(own, ".env"), copy, null, true, [own])).not.toBeNull();
+    expect(checkPathLimits(path.join(own, ".git", "config"), copy, null, true, [own])).not.toBeNull();
+    expect(checkPathLimits(path.join(other, "x.txt"), copy, null, true, [own])).not.toBeNull();
   });
 });

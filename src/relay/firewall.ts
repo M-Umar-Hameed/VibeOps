@@ -10,6 +10,7 @@ export type FirewallOptions = {
   dialect?: Dialect;
   allowHosts?: readonly string[];
   home?: string;
+  own?: readonly string[];
   guard?: { dirs: string[]; port: string; allow?: string[] };
   lift?: (hit: LiftHit) => boolean;
 };
@@ -20,7 +21,7 @@ type Word = { t: "w"; text: string; raw: string; quoted: boolean; dynamic: boole
 type Tok = Word | { t: "op"; op: string } | { t: "re"; op: string; dup: boolean };
 type Lexed = { toks: Tok[]; subs: string[]; bodies: string[]; end: number };
 type Simple = { words: Word[]; redirs: Word[]; inputs: Word[]; docs: Word[]; pipe: number; pid: number; call: boolean };
-type Ctx = { dialect: Dialect; depth: number; cwd: string | null; ws: string; win: boolean; home: string; hosts: string[]; tmp: string[]; guard?: { dirs: string[]; ws: string[]; allow: string[]; ports: string[] }; lift?: (hit: LiftHit) => boolean };
+type Ctx = { dialect: Dialect; depth: number; cwd: string | null; ws: string; win: boolean; home: string; hosts: string[]; tmp: string[]; own: string[]; guard?: { dirs: string[]; ws: string[]; allow: string[]; ports: string[] }; lift?: (hit: LiftHit) => boolean };
 type K = { name: string; args: Word[]; a: string[]; c: Ctx; pipe: number; stdin: boolean; seg: string; sql?: string; docs: string[] };
 
 class ParseError extends Error {}
@@ -526,6 +527,7 @@ function canonical(abs: string, win: boolean, follow: boolean): string {
 }
 
 const HOME = /^(\$HOME|\$\{HOME\}|\$env:USERPROFILE|\$env:HOME|%USERPROFILE%|\$USERPROFILE)(?=$|[/\\])/i;
+const OWN_TMP = /^(\$TMPDIR|\$\{TMPDIR\}|\$TEMP|\$\{TEMP\}|\$TMP|\$\{TMP\}|\$env:(TMPDIR|TEMP|TMP)|%(TMPDIR|TEMP|TMP)%)(?=$|[/\\])/i;
 
 function resolvePath(w: Word, c: Ctx, del = false, unlinked = false): string | null {
   let t = w.text;
@@ -536,6 +538,10 @@ function resolvePath(w: Word, c: Ctx, del = false, unlinked = false): string | n
     if (!m && /^~[^/\\]/.test(t)) return null;
   }
   if (m) t = c.home + t.slice(m[0].length);
+  else if (c.own.length) {
+    const tm = OWN_TMP.exec(t);
+    if (tm) t = c.own[0] + t.slice(tm[0].length);
+  }
   if (w.dynamic) {
     const gi = t.search(/[*?[]/);
     if (w.glob && gi >= 0) {
@@ -560,13 +566,14 @@ function resolvePath(w: Word, c: Ctx, del = false, unlinked = false): string | n
 }
 
 const inside = (p: string, c: Ctx) => p === c.ws || p.startsWith(c.ws.endsWith("/") ? c.ws : c.ws + "/");
+const insideOwn = (p: string, c: Ctx) => c.own.some((t) => p === t || p.startsWith(t.endsWith("/") ? t : t + "/"));
 const isRoot = (p: string, c: Ctx) => p === c.ws;
 
 function wcheck(w: Word, c: Ctx): string | null {
   if (/^(nul|\$null|\/dev\/(null|stdout|stderr))$/i.test(w.text)) return null;
   const p = resolvePath(w, c);
   if (p === null) return `cannot resolve ${w.raw}`;
-  return inside(p, c) || c.tmp.some((t) => p === t || p.startsWith(t + "/")) ? null : `${w.raw} is outside the workspace`;
+  return inside(p, c) || insideOwn(p, c) || c.tmp.some((t) => p === t || p.startsWith(t + "/")) ? null : `${w.raw} is outside the workspace`;
 }
 
 
@@ -788,7 +795,7 @@ function delRule(k: K): Verdict | undefined {
   for (const x of targets) {
     const p = resolvePath(x, k.c, true);
     if (p === null) return d(k, "delete-outside", `cannot resolve delete target ${x.raw}`);
-    if (!inside(p, k.c)) return d(k, "delete-outside", `${x.raw} is outside the workspace`);
+    if (!inside(p, k.c) && !insideOwn(p, k.c)) return d(k, "delete-outside", `${x.raw} is outside the workspace`);
     const root = x.glob ? /(^|[/\\])\.?\*+$/.test(x.text) && isRoot(p, k.c) : isRoot(p, k.c);
     if (recursive && root) return d(k, "delete-outside", `recursive delete of the workspace root (${x.raw})`);
   }
@@ -804,7 +811,7 @@ function findRule(k: K): Verdict | undefined {
     const filtered = args.some((x) => /^-(i?name|i?path|i?regex)$/.test(x.text));
     for (const s of starts) {
       const p = resolvePath(s, c);
-      if (p === null || !inside(p, c) || (isRoot(p, c) && !filtered)) {
+      if (p === null || (!inside(p, c) && !insideOwn(p, c)) || (isRoot(p, c) && !filtered)) {
         const v = d(k, "find-delete", `find -delete from ${s.raw}`);
         if (v) return v;
       }
@@ -1494,6 +1501,7 @@ export function checkCommand(command: string, opts: FirewallOptions): Verdict {
     const ws = fix(opts.workspace);
     const tmp = [fix(os.tmpdir()), "/tmp"];
     if (!win) tmp.push(canonical("/tmp", false, true));
+    const own = (opts.own ?? []).filter(Boolean).map(fix);
     return run(command, {
       dialect: opts.dialect ?? "posix",
       depth: 0,
@@ -1503,6 +1511,7 @@ export function checkCommand(command: string, opts: FirewallOptions): Verdict {
       home: fix(opts.home ?? os.homedir()),
       hosts: (opts.allowHosts ?? []).map((h) => h.toLowerCase()),
       tmp,
+      own,
       guard: opts.guard && {
         // On the default port the server answers on the old one too.
         ports: opts.guard.port === String(DEFAULT_PORT) ? [opts.guard.port, String(OLD_PORT)] : [opts.guard.port],

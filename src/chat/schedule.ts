@@ -435,6 +435,40 @@ async function patchRunStatus(
   await db.update(chatSchedules).set({ runs, updatedAt: new Date() }).where(eq(chatSchedules.id, scheduleId));
 }
 
+const ANSWER_POLL_MS = 1000;
+
+async function hasOpenQuestion(sessionId: string): Promise<boolean> {
+  const [open] = await db.select({ id: chatQuestions.id }).from(chatQuestions)
+    .where(and(eq(chatQuestions.sessionId, sessionId), eq(chatQuestions.status, "open")))
+    .limit(1);
+  return !!open;
+}
+
+function waitsForAnswer(sessionId: string): { promise: Promise<void>; stop: () => void } {
+  let stopped = false;
+  let timer: NodeJS.Timeout | undefined;
+  const promise = new Promise<void>((resolve) => {
+    const check = () => {
+      if (stopped) return;
+      void hasOpenQuestion(sessionId).then((open) => {
+        if (stopped) return;
+        if (open) resolve();
+        else {
+          timer = setTimeout(check, ANSWER_POLL_MS);
+          timer.unref();
+        }
+      }).catch(() => {
+        if (stopped) return;
+        timer = setTimeout(check, ANSWER_POLL_MS);
+        timer.unref();
+      });
+    };
+    timer = setTimeout(check, ANSWER_POLL_MS);
+    timer.unref();
+  });
+  return { promise, stop: () => { stopped = true; if (timer) clearTimeout(timer); } };
+}
+
 let plannedChain: Promise<void> = Promise.resolve();
 const claimed = new Set<string>();
 
@@ -445,7 +479,6 @@ export async function tickSchedules(opts: {
   run?: typeof runTurn;
 } = {}): Promise<void> {
   const now = opts.now ?? new Date();
-  const startup = !!opts.startup;
   const run = opts.run ?? runTurn;
 
   const dueRows = await db.select().from(chatSchedules)
@@ -465,7 +498,7 @@ export async function tickSchedules(opts: {
     const dueTime = formatLocalTime(due, row.timezone);
     const dueDate = formatLocalDate(due, row.timezone);
 
-    if (startup && ageMs >= MISSED_MAX_MS) {
+    if (ageMs >= MISSED_MAX_MS) {
       const nextAt = row.kind === "once" ? null : computeNextAt(row, now);
       const missedNote = `Missed ${dueTime} on ${dueDate} (older than 12 hours)`;
       const runs = appendRun(row.runs, { at: now.toISOString(), status: "skipped", note: missedNote });
@@ -483,52 +516,27 @@ export async function tickSchedules(opts: {
     if (row.kind === "once" && isRunning(row.sessionId)) continue;
 
     const nextAt = row.kind === "once" ? null : computeNextAt(row, now);
-    const lateNote = startup && ageMs >= TICK_MS ? `was due at ${dueTime}` : undefined;
+    const lateNote = ageMs >= TICK_MS ? `was due at ${dueTime}` : undefined;
     const msgBody = lateNote ? `${row.body}\n\n[${lateNote}]` : row.body;
     const runAt = now.toISOString();
 
-    await db.update(chatSchedules).set({
-      nextAt,
-      ...(row.kind !== "once" ? { lastRunAt: now, missedNote: null } : {}),
-      updatedAt: now,
-    }).where(eq(chatSchedules.id, row.id));
     claimed.add(row.id);
 
     const job = plannedChain.then(async () => {
       let targetId = row.sessionId;
       let runEntry: ChatScheduleRun = { at: runAt, status: "running", ...(lateNote ? { note: lateNote } : {}) };
       let recorded = false;
+      let handoff = false;
       try {
         const [fresh] = await db.select().from(chatSchedules).where(eq(chatSchedules.id, row.id)).limit(1);
         if (!fresh || !fresh.enabled) return;
         const freshSession = await store.getSession(fresh.sessionId);
-        if (!freshSession) return;
-        if (freshSession.foreignRead) {
-          await db.update(chatSchedules).set({ nextAt: due, updatedAt: new Date() }).where(eq(chatSchedules.id, row.id));
-          return;
-        }
-        if (fresh.kind === "once") {
-          await db.update(chatSchedules).set({
-            enabled: false,
-            lastRunAt: now,
-            missedNote: null,
-            updatedAt: now,
-          }).where(eq(chatSchedules.id, row.id));
-        }
+        if (!freshSession || freshSession.foreignRead) return;
 
         const actor = opts.actor ?? await ownerActor();
-        if (!actor) {
-          const [cur] = await db.select({ runs: chatSchedules.runs }).from(chatSchedules).where(eq(chatSchedules.id, row.id)).limit(1);
-          if (cur) {
-            await db.update(chatSchedules).set({
-              runs: appendRun(cur.runs, { ...runEntry, status: "failed" }),
-              updatedAt: new Date(),
-            }).where(eq(chatSchedules.id, row.id));
-          }
-          return;
-        }
+        if (!actor) return;
 
-        if (row.kind !== "once") {
+        if (fresh.kind !== "once") {
           const child = await store.createSession(
             childTitle(row.body, dueDate),
             row.model,
@@ -545,27 +553,45 @@ export async function tickSchedules(opts: {
           };
         }
 
-        const [cur] = await db.select({ runs: chatSchedules.runs }).from(chatSchedules).where(eq(chatSchedules.id, row.id)).limit(1);
-        if (cur) {
-          await db.update(chatSchedules).set({
-            runs: appendRun(cur.runs, runEntry),
-            updatedAt: new Date(),
-          }).where(eq(chatSchedules.id, row.id));
-          recorded = true;
-        }
+        await db.update(chatSchedules).set({
+          nextAt,
+          ...(fresh.kind === "once" ? { enabled: false } : {}),
+          lastRunAt: now,
+          missedNote: null,
+          runs: appendRun(fresh.runs, runEntry),
+          updatedAt: now,
+        }).where(eq(chatSchedules.id, row.id));
+        recorded = true;
         emitEvent("chat.changed", { id: row.sessionId });
         if (targetId !== row.sessionId) emitEvent("chat.changed", { id: targetId });
 
-        await run(actor, targetId, msgBody, row.model);
-        const status = await latestAssistantStatus(targetId);
-        if (recorded) await patchRunStatus(row.id, { at: runAt, sessionId: runEntry.sessionId }, status);
+        const wait = waitsForAnswer(targetId);
+        const done = (async () => {
+          try {
+            await run(actor, targetId, msgBody, row.model);
+            const status = await latestAssistantStatus(targetId);
+            if (recorded) await patchRunStatus(row.id, { at: runAt, sessionId: runEntry.sessionId }, status);
+          } catch (e) {
+            console.warn(`chat schedule ${row.id} failed: ${errorReason(e)}`);
+            if (recorded) await patchRunStatus(row.id, { at: runAt, sessionId: runEntry.sessionId }, "failed").catch(() => {});
+          } finally {
+            wait.stop();
+            claimed.delete(row.id);
+            emitEvent("chat.changed", { id: row.sessionId });
+            if (targetId !== row.sessionId) emitEvent("chat.changed", { id: targetId });
+          }
+        })();
+        handoff = true;
+        await Promise.race([done, wait.promise]);
       } catch (e) {
         console.warn(`chat schedule ${row.id} failed: ${errorReason(e)}`);
         if (recorded) await patchRunStatus(row.id, { at: runAt, sessionId: runEntry.sessionId }, "failed").catch(() => {});
       } finally {
-        claimed.delete(row.id);
-        emitEvent("chat.changed", { id: row.sessionId });
-        if (targetId !== row.sessionId) emitEvent("chat.changed", { id: targetId });
+        if (!handoff) {
+          claimed.delete(row.id);
+          emitEvent("chat.changed", { id: row.sessionId });
+          if (targetId !== row.sessionId) emitEvent("chat.changed", { id: targetId });
+        }
       }
     });
 

@@ -13,3 +13,4 @@ export function newTestHome(kind: "worker" | "check" = "worker"): string {
 
 export const releaseTestHome = (dir: string): void => { live.delete(dir); };
 export const inUseTestHome = (dir: string): boolean => live.has(dir);
+export const homeTemp = (home: string): string => join(home, "tmp");

@@ -1,10 +1,10 @@
-import { existsSync, realpathSync } from "node:fs";
+import { existsSync, mkdirSync, realpathSync } from "node:fs";
 import { homedir } from "node:os";
 import path from "node:path";
 import type { RelayAgent } from "./config.js";
 import type { AgentResult } from "./invoke.js";
 import { substituteCmd, dropTestHome } from "./invoke.js";
-import { newTestHome } from "../runtime/test-home.js";
+import { homeTemp, newTestHome } from "../runtime/test-home.js";
 import { query, type PermissionResult, type HookCallback } from "@anthropic-ai/claude-agent-sdk";
 import { loadWall, allowRules, DENY_RULES } from "./wall.js";
 import { registerEnvSecrets } from "../forge/redact.js";
@@ -113,13 +113,20 @@ export function sdkEnv(
     registerEnvSecrets(laneEnv);
   }
   // Only the lane or account may point a worker at a real home, database or port; the server's must never leak in.
-  const { VIBEOPS_HOME: _home, DATABASE_URL: _db, PORT: _port, ...serverEnv } = process.env;
+  const { VIBEOPS_HOME: _home, VIBEOPS_OWN_TMP: _ownTmp, DATABASE_URL: _db, PORT: _port, ...serverEnv } = process.env;
   const env = Object.fromEntries(Object.entries({ ...serverEnv, ...laneEnv, ...acctEnv })
     .filter((e): e is [string, string] => e[1] !== undefined));
   env.BASH_DEFAULT_TIMEOUT_MS ??= BASH_TIMEOUT_MS;
   env.BASH_MAX_TIMEOUT_MS ??= BASH_TIMEOUT_MS;
   env.VIBEOPS_TEST_EMBEDDED ??= "1";
   env.VIBEOPS_HOME ||= testHome;
+  if (env.VIBEOPS_HOME === testHome) {
+    const ownTmp = homeTemp(testHome);
+    env.TEMP = ownTmp;
+    env.TMP = ownTmp;
+    env.TMPDIR = ownTmp;
+    env.VIBEOPS_OWN_TMP = ownTmp;
+  }
   return env;
 }
 
@@ -132,11 +139,11 @@ export const denyBackground: HookCallback = async (input) => {
   return {};
 };
 
-export function riskHook(workdir: string, lifted: readonly string[], onData?: (chunk: string) => void): HookCallback {
+export function riskHook(workdir: string, lifted: readonly string[], onData?: (chunk: string) => void, own: readonly string[] = []): HookCallback {
   return async (input) => {
     const i = input as { tool_name?: string; tool_input?: { command?: unknown } };
     if ((i.tool_name !== "Bash" && i.tool_name !== "PowerShell") || typeof i.tool_input?.command !== "string") return {};
-    const hit = commandRisk(i.tool_input.command, workdir, lifted, i.tool_name === "PowerShell" ? "powershell" : "posix");
+    const hit = commandRisk(i.tool_input.command, workdir, lifted, i.tool_name === "PowerShell" ? "powershell" : "posix", own);
     if (!hit) return {};
     onData?.(`\n[forge: permission-denied Bash ${i.tool_input.command.slice(0, 120)} (${hit.id})]\n`);
     return { hookSpecificOutput: { hookEventName: "PreToolUse", permissionDecision: "deny", permissionDecisionReason: `blocked by the forge deny list (${hit.id}): ${hit.reason}` } };
@@ -179,7 +186,7 @@ export function buildSdkOptions(
     disallowedTools: [...DENY_RULES, ...NO_BACKGROUND_TOOLS],
     hooks: {
       PreToolUse: [
-        { matcher: "Bash|PowerShell", hooks: [denyBackground, riskHook(workdir, lifted, onData)] },
+        { matcher: "Bash|PowerShell", hooks: [denyBackground, riskHook(workdir, lifted, onData, env.VIBEOPS_OWN_TMP ? [env.VIBEOPS_OWN_TMP] : [])] },
         { matcher: "Read|Grep|Glob", hooks: [readHook(workdir, onData)] },
       ],
     },
@@ -213,6 +220,7 @@ export async function runAgentSdk(
   }
 
   const wall = await loadWall(agent.projectId, agent.write === true, workdir);
+  if (env.VIBEOPS_OWN_TMP) mkdirSync(env.VIBEOPS_OWN_TMP, { recursive: true });
   const controller = new AbortController();
   onAbort?.(() => controller.abort());
   const timer = setTimeout(() => controller.abort(), agent.timeoutMs ?? DEFAULT_TIMEOUT_MS);

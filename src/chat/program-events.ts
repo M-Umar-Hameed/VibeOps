@@ -267,12 +267,14 @@ export function createProgramStream(kind: ProgramKind, handlers: ProgramStreamHa
 
   const push = (chunk: string) => {
     if (raw.length < RAW_CAP) raw += chunk.slice(0, RAW_CAP - raw.length);
+    const start = buf.length;
     buf += chunk;
-    let idx: number;
-    while ((idx = buf.indexOf("\n")) !== -1) {
+    let idx = buf.indexOf("\n", start);
+    while (idx !== -1) {
       const line = buf.slice(0, idx);
       buf = buf.slice(idx + 1);
       handleLine(line);
+      idx = buf.indexOf("\n");
     }
   };
 

@@ -5,6 +5,23 @@ import { join } from "node:path";
 import { execFileSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { eq } from "drizzle-orm";
+
+const fsHook = vi.hoisted(() => ({ pauseReaddir: null as (() => Promise<void>) | null }));
+vi.mock("node:fs/promises", async (orig) => {
+  const real = await orig<typeof import("node:fs/promises")>();
+  return {
+    ...real,
+    readdir: async (p: string, o?: Parameters<typeof real.readdir>[1]) => {
+      if (fsHook.pauseReaddir && String(p).endsWith("data")) {
+        const fn = fsHook.pauseReaddir;
+        fsHook.pauseReaddir = null;
+        await fn();
+      }
+      return (real.readdir as any)(p, o);
+    },
+  };
+});
+
 import { app } from "../src/api/app.js";
 import { db } from "../src/db/client.js";
 import { forgeRuns, projects } from "../src/db/schema.js";
@@ -13,7 +30,7 @@ import { createProject } from "../src/services/projects.js";
 import { createTicket, updateTicket } from "../src/services/tickets.js";
 import { getTicket } from "../src/services/history.js";
 import { setSetting, deleteSetting } from "../src/services/settings.js";
-import { keepSandboxDays, resetStorageCache, storageCounting, storageUsage, sweepOldSandboxes } from "../src/services/storage.js";
+import { cleanUp, keepSandboxDays, resetStorageCache, storageCounting, storageUsage, sweepOldSandboxes } from "../src/services/storage.js";
 import * as store from "../src/chat/store.js";
 import { ensureChatCopy, sweepIdleChatCopies } from "../src/chat/workspace.js";
 import { ensureSandbox, forgeCommit, resetSandboxUsageCache, sandboxExists, sandboxPath } from "../src/forge/sandbox.js";
@@ -133,6 +150,34 @@ describe("storage sizes", () => {
     const body = await res.json();
     expect(Object.keys(body.freed).sort()).toEqual(["chatCopiesBytes", "leftoversBytes", "sandboxesBytes"]);
     expect(typeof body.totalBytes).toBe("number");
+  });
+
+  it("a count that began before cleanUp does not store its old sizes", async () => {
+    vi.stubEnv("VIBEOPS_HOME", fakeHome);
+    vi.stubEnv("VIBEOPS_ATTACHMENTS_DIR", join(fakeHome, "att"));
+    const home = join(fakeHome, ".vibeops");
+    put(join(home, "data", "f"), 100);
+    put(join(home, "models", "m"), 500);
+
+    let entered!: () => void;
+    let release!: () => void;
+    const hit = new Promise<void>((r) => { entered = r; });
+    const gate = new Promise<void>((r) => { release = r; });
+    fsHook.pauseReaddir = async () => { entered(); await gate; };
+
+    expect(storageUsage().state).toBe("counting");
+    await hit;
+    await cleanUp();
+    put(join(home, "models", "m2"), 700);
+    release();
+    await new Promise((r) => setTimeout(r, 50));
+
+    const next = storageUsage();
+    expect(next.state).toBe("counting");
+    await storageCounting();
+    const ready = storageUsage();
+    expect(ready.state).toBe("ready");
+    expect(ready.parts.find((p) => p.key === "models")?.bytes).toBe(1200);
   });
 });
 

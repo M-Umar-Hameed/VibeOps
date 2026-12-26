@@ -16,7 +16,7 @@ import { chooseAccount, allExhaustedResult, settleAccountResult, laneKind } from
 import { parseUsageJson } from "./usage-json.js";
 import { guard } from "./risk.js";
 import { localServerUrl } from "../runtime/port.js";
-import { newTestHome, releaseTestHome } from "../runtime/test-home.js";
+import { homeTemp, newTestHome, releaseTestHome } from "../runtime/test-home.js";
 
 const OUTPUT_CAP = 100_000;
 const DEFAULT_TIMEOUT_MS = 30 * 60_000;
@@ -324,22 +324,42 @@ async function runAgentInner(
   }
   const workerTestHome = newTestHome();
   if (chat) {
+    const chosenHome = (agent.env?.VIBEOPS_HOME ? childEnv?.VIBEOPS_HOME : undefined) ?? chat.env.VIBEOPS_HOME ?? workerTestHome;
     childEnv = {
       ...(childEnv ?? baseEnv),
       // The home of the turn (made by programEnv) is shared by all its commands.
-      VIBEOPS_HOME: (agent.env?.VIBEOPS_HOME ? childEnv?.VIBEOPS_HOME : undefined) ?? chat.env.VIBEOPS_HOME ?? workerTestHome,
+      VIBEOPS_HOME: chosenHome,
     };
+    if (chosenHome === workerTestHome) {
+      const ownTmp = homeTemp(workerTestHome);
+      childEnv.TEMP = ownTmp;
+      childEnv.TMP = ownTmp;
+      childEnv.TMPDIR = ownTmp;
+      childEnv.VIBEOPS_OWN_TMP = ownTmp;
+    } else if (agent.env?.VIBEOPS_HOME) {
+      delete childEnv.VIBEOPS_OWN_TMP;
+    }
   } else {
     const guarded = guard();
+    const chosenHome = (agent.env?.VIBEOPS_HOME ? childEnv?.VIBEOPS_HOME : undefined) ?? workerTestHome;
     childEnv = {
       ...(childEnv ?? baseEnv),
       [ALLOW_COMMAND_ENV]: (agent.liftedRules ?? []).join(","),
       VIBEOPS_TEST_EMBEDDED: childEnv?.VIBEOPS_TEST_EMBEDDED ?? process.env.VIBEOPS_TEST_EMBEDDED ?? "1",
       // Only the lane's own env may point a worker at a real home, database or port; the server's must never leak in.
-      VIBEOPS_HOME: (agent.env?.VIBEOPS_HOME ? childEnv?.VIBEOPS_HOME : undefined) ?? workerTestHome,
+      VIBEOPS_HOME: chosenHome,
       VIBEOPS_GUARD_HOME: guarded.dirs.join(delimiter),
       VIBEOPS_GUARD_PORT: guarded.port,
     };
+    if (chosenHome === workerTestHome) {
+      const ownTmp = homeTemp(workerTestHome);
+      childEnv.TEMP = ownTmp;
+      childEnv.TMP = ownTmp;
+      childEnv.TMPDIR = ownTmp;
+      childEnv.VIBEOPS_OWN_TMP = ownTmp;
+    } else {
+      delete childEnv.VIBEOPS_OWN_TMP;
+    }
   }
   if (!agent.env?.DATABASE_URL) delete childEnv.DATABASE_URL;
   if (!agent.env?.PORT) delete childEnv.PORT;
@@ -370,6 +390,7 @@ async function runAgentInner(
       if (chat?.promptFile) mkdirSync(dirname(promptFile), { recursive: true });
       await writeFile(promptFile, prompt, { encoding: "utf-8", mode: 0o600 });
     }
+    if (childEnv.VIBEOPS_OWN_TMP) mkdirSync(childEnv.VIBEOPS_OWN_TMP, { recursive: true });
     const res: AgentResult = await new Promise((resolve) => {
       // stdin ignored unless piping the prompt: headless CLIs (codex exec)
       // otherwise block reading an open stdin.

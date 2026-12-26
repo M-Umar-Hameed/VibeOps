@@ -2,7 +2,7 @@ import { existsSync, readdirSync, statSync, type Dirent } from "node:fs";
 import { homedir } from "node:os";
 import { basename, join } from "node:path";
 import { readIndexTail, readEnds } from "./tail.js";
-import { breathe, scanLines, namedFrom, ASKED_MAX, type SessionSource, type SessionDoc, type SessionNameParts, type SessionNamed } from "./source.js";
+import { breathe, NAME_SLICE, scanLines, namedFrom, ASKED_MAX, type SessionSource, type SessionDoc, type SessionNameParts, type SessionNamed } from "./source.js";
 import { antigravityKey, keepNewest } from "./session-key.js";
 
 // ponytail: not append-cursored — .md/.txt artifacts are rewritten in place, not plain append-only JSONL; keeps tail+hash replace.
@@ -81,15 +81,20 @@ export function makeAntigravitySource(
 ): SessionSource {
   return {
     source: "antigravity",
-    async namesFor(refs) {
+    async namesFor(refs, sizes) {
       const out = new Map<string, SessionNamed>();
+      let n = 0;
       for (const rootDir of rootDirs) {
         for (const ref of refs) {
           if (out.has(ref) || !/^(brain|conversations)\//.test(ref) || ref.includes("..")) continue;
+          if (++n % NAME_SLICE === 0) await breathe();
           const path = join(rootDir, ref);
-          if (!existsSync(path)) continue;
+          let st;
+          try { st = statSync(path); } catch { continue; }
+          const stored = sizes?.get(ref);
+          if (stored != null && stored === st.size) continue;
           const named = (lines: string[], whole: boolean, size: number) => namedFrom("Antigravity", antigravityName(lines, ref), whole, size);
-          if (!ref.endsWith("transcript.jsonl")) { out.set(ref, named([], false, statSync(path).size)); continue; }
+          if (!ref.endsWith("transcript.jsonl")) { out.set(ref, named([], false, st.size)); continue; }
           const ends = readEnds(path);
           if (ends) out.set(ref, named(ends.lines, ends.whole, ends.size));
         }

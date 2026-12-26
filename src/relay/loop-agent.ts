@@ -3,7 +3,7 @@ import { dirname } from "node:path";
 import { loadRelayConfig, type RelayAgent } from "./config.js";
 import { applyEffort } from "./effort.js";
 import { startTimeLimit, dropTestHome, type AgentResult } from "./invoke.js";
-import { newTestHome } from "../runtime/test-home.js";
+import { homeTemp, newTestHome } from "../runtime/test-home.js";
 import { keepEnds } from "./output.js";
 import { commandRisk } from "./risk.js";
 import { loadWall } from "./wall.js";
@@ -78,13 +78,22 @@ function commandParts(cmd: string): string[] {
 }
 
 // The first part of a command that is not allowed, or undefined. Parts are joined with &&, ||, ; or a pipe.
-export function refusedPart(command: string, allowed: string[]): string | undefined {
+export function refusedPart(command: string, allowed: string[], own: readonly string[] = []): string | undefined {
   const cmd = command.replace(/\s*2>&1(?=\s|$)/g, "").replace(/\s*2>\s*\/dev\/null(?=\s|$)/g, "").trim();
   if (/[<>`\r\n]|\$\(|(^|[^&])&([^&]|$)/.test(cmd)) return cmd;
+  const fold = (p: string) => (process.platform === "win32" ? p.toLowerCase() : p);
+  const ownNorm = own.filter(Boolean).map((d) => fold(d.replace(/\\/g, "/").replace(/\/+$/, "")));
+  const inOwn = (tok: string) => {
+    const t = fold(tok.replace(/\\/g, "/"));
+    return !/(^|\/)\.\.(\/|$)/.test(t) && ownNorm.some((d) => t === d || t.startsWith(`${d}/`));
+  };
   return commandParts(cmd).find((part) => {
     if (allowed.some((entry) => part === entry || part.startsWith(`${entry} `))) return false;
     const paths = part.replace(GREP_TEXT, "$1text");
-    return !READING.test(part) || LEAVES_FOLDER.test(paths) || paths.split(/[\s="']+/).some(isSecretFile);
+    const toks = paths.split(/[\s="']+/).filter(Boolean);
+    if (toks.some(isSecretFile)) return true;
+    const check = ownNorm.length ? toks.filter((t) => !inOwn(t)).join(" ") : paths;
+    return !READING.test(part) || LEAVES_FOLDER.test(check);
   });
 }
 
@@ -178,6 +187,7 @@ export async function runLoopAgent(
       return { ok: false, output: "" };
     }
 
+    const own = [homeTemp(stageHome)];
     const write = agent.write === true;
     const wall = await loadWall(agent.projectId, write, workdir);
     const allow = async (tool: string, input: unknown): Promise<Decision> => {
@@ -187,10 +197,10 @@ export async function runLoopAgent(
         const cmd = typeof o.command === "string" ? o.command.trim() : "";
         if (!cmd) return { kind: "refuse", text: "refused: empty command" };
         const dialect = lower === "powershell" ? "powershell" : "posix";
-        const hit = commandRisk(cmd, workdir, agent.liftedRules ?? [], dialect);
+        const hit = commandRisk(cmd, workdir, agent.liftedRules ?? [], dialect, own);
         if (hit) return { kind: "refuse", text: `refused by command firewall (${hit.id}): ${hit.reason}` };
         if (wall.on) {
-          const part = refusedPart(cmd, wall.allowed);
+          const part = refusedPart(cmd, wall.allowed, own);
           if (part !== undefined) {
             return { kind: "refuse", text: `refused: "${part.replace(/\s+/g, " ").slice(0, 80)}" may not run here. Only these commands may run here: ${formatAllowed(wall.allowed)}; reading ones (ls, cat, head, tail, grep, wc) after && or |. Change files with edit_file and write_file.` };
           }
@@ -203,7 +213,7 @@ export async function runLoopAgent(
       }
       const raw = typeof o.path === "string" ? o.path : "";
       if (!raw) return { kind: "refuse", text: `refused: ${tool} names no file` };
-      const refusal = checkPathLimits(raw, workdir, null, isWrite);
+      const refusal = checkPathLimits(raw, workdir, null, isWrite, own);
       return refusal ? { kind: "refuse", text: refusal } : { kind: "allow" };
     };
 

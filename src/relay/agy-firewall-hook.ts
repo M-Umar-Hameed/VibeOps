@@ -65,7 +65,8 @@ try {
     const workspace = wp || (typeof input.cwd === "string" ? input.cwd : "");
     if (!workspace) throw new Error("no workspace: workspacePaths and cwd are unset");
     const lifted = (process.env.VIBEOPS_ALLOW_COMMAND ?? "").split(",").map((s) => s.trim()).filter(Boolean);
-    const hit = commandRisk(cmd, workspace, lifted, DIALECT);
+    const own = process.env.VIBEOPS_OWN_TMP ? [process.env.VIBEOPS_OWN_TMP] : [];
+    const hit = commandRisk(cmd, workspace, lifted, DIALECT, own);
     out(hit ? { decision: "deny", reason: `blocked by the forge firewall (${hit.id}): ${hit.reason}` } : { decision: "allow" });
   }
 } catch (e) {

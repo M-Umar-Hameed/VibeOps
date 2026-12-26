@@ -8,15 +8,18 @@ import type { SessionNamed, SessionSource } from "./source.js";
 export const NAMES_PER_SWEEP = 200;
 
 // Every indexed session without a row, newest first, and those whose stored name is only the first question.
-async function refsToName(): Promise<{ fresh: string[]; onlyAsked: string[] }> {
+async function refsToName(): Promise<{ fresh: string[]; onlyAsked: string[]; sizes: Map<string, number | null> }> {
   const fresh = rowsOf(await db.execute(dsql`
     select e.source_ref from embeddings e left join session_names sn on sn.source_ref = e.source_ref
     where e.source_kind = 'session' and sn.source_ref is null
     group by e.source_ref order by max(e.created_at) desc`));
   const onlyAsked = rowsOf(await db.execute(dsql`
-    select sn.source_ref from session_names sn
+    select sn.source_ref, sn.size from session_names sn
     where sn.title is not distinct from sn.asked and sn.asked is not null`));
-  return { fresh: fresh.map((r) => String(r.source_ref)), onlyAsked: onlyAsked.map((r) => String(r.source_ref)) };
+  const sizes = new Map<string, number | null>(
+    onlyAsked.map((r) => [String(r.source_ref), r.size === null || r.size === undefined ? null : Number(r.size)]),
+  );
+  return { fresh: fresh.map((r) => String(r.source_ref)), onlyAsked: onlyAsked.map((r) => String(r.source_ref)), sizes };
 }
 
 const clean = (s: string | null) => (s === null ? null : redactSecrets(s));
@@ -40,16 +43,16 @@ export async function saveNames(found: Map<string, SessionNamed>): Promise<numbe
   return written;
 }
 
-async function namesFrom(sources: SessionSource[], refs: Set<string>): Promise<Map<string, SessionNamed>> {
+async function namesFrom(sources: SessionSource[], refs: Set<string>, sizes?: ReadonlyMap<string, number | null>): Promise<Map<string, SessionNamed>> {
   const found = new Map<string, SessionNamed>();
-  for (const src of sources) for (const [ref, n] of (await src.namesFor?.(refs)) ?? []) found.set(ref, n);
+  for (const src of sources) for (const [ref, n] of (await src.namesFor?.(refs, sizes)) ?? []) found.set(ref, n);
   return found;
 }
 
 // No embedding: names are read from the files again, so sessions indexed before names existed get theirs at the next sync.
 // The 200 count sessions whose file is there; a ref whose file is gone gets an empty row, so that no later sweep looks for it.
 export async function sweepNames(sources: SessionSource[]): Promise<void> {
-  const { fresh, onlyAsked } = await refsToName();
+  const { fresh, onlyAsked, sizes } = await refsToName();
   for (let named = 0, at = 0; at < fresh.length && named < NAMES_PER_SWEEP;) {
     const page = fresh.slice(at, at + NAMES_PER_SWEEP - named);
     at += page.length;
@@ -59,5 +62,5 @@ export async function sweepNames(sources: SessionSource[]): Promise<void> {
     const gone = page.filter((ref) => !found.has(ref));
     if (gone.length) await db.insert(sessionNames).values(gone.map((sourceRef) => ({ sourceRef, size: 0 }))).onConflictDoNothing();
   }
-  if (onlyAsked.length) await saveNames(await namesFrom(sources, new Set(onlyAsked)));
+  if (onlyAsked.length) await saveNames(await namesFrom(sources, new Set(onlyAsked), sizes));
 }

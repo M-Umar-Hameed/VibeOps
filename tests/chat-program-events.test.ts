@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { createProgramStream, parseProgramLine, unwrapErrorMessage, type ProgramEvent, innerCommand } from "../src/chat/program-events.js";
 
 const CODEX_LINES = [
@@ -180,5 +180,31 @@ describe("innerCommand", () => {
     expect(innerCommand("bash -lc ls")).toBe("ls");
     expect(innerCommand("npm test -c x")).toBe("npm test -c x");
     expect(innerCommand("git status")).toBe("git status");
+  });
+});
+
+describe("long lines in program stream", () => {
+  it("finds a line end when a 40 MB line arrives in small pieces fast", () => {
+    const stream = createProgramStream("codex");
+    const spy = vi.spyOn(String.prototype, "indexOf");
+    const chunk = "a".repeat(8192);
+    const chunks = 500; // 4 MB across 500 calls: verifies fromIndex moves with the new piece instead of rescanning from 0
+    for (let i = 0; i < chunks; i++) stream.push(chunk);
+    const fromArgs = spy.mock.calls.filter((c) => c[0] === "\n").map((c) => c[1] ?? 0);
+    spy.mockRestore();
+    expect(fromArgs.length).toBe(chunks);
+    expect(fromArgs[0]).toBe(0);
+    expect(fromArgs[fromArgs.length - 1]).toBe((chunks - 1) * chunk.length);
+  });
+
+  it("parses a 6 MB line whole", () => {
+    const big = "x".repeat(6 * 1024 * 1024);
+    const line = JSON.stringify({ type: "item.completed", item: { id: "m_big", type: "agent_message", text: big } });
+    const stream = createProgramStream("codex");
+    for (let i = 0; i < line.length; i += 65_536) stream.push(line.slice(i, i + 65_536));
+    stream.push("\n");
+    const res = stream.finish();
+    expect(res.sawEvent).toBe(true);
+    expect(res.text.length).toBe(big.length);
   });
 });

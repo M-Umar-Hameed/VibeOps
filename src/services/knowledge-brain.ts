@@ -30,6 +30,7 @@ const GAP_STOP = new Set((
 
 const one = async (q: ReturnType<typeof dsql>) => rowsOf(await db.execute(q))[0];
 const scopeLogs = (id: string | null) => (id ? dsql`l.project_id = ${id}` : dsql`l.project_id is null`);
+const scopeUseLogs = (id: string | null) => (id ? dsql`l.project_id = ${id}` : dsql`true`);
 const embedKind = (k: string) => (k === "decision" || k === "rule" || k === "handoff" ? "note" : k);
 const firstLine = (s: string | null) => (s ? s.split("\n").map((l) => l.trim()).find(Boolean)?.slice(0, 90) ?? null : null);
 
@@ -354,11 +355,20 @@ export async function getUse(param: string, opts: { offset?: number } = {}): Pro
   const counts30 = new Map<string, { kind: string; ref: string; count: number }>();
   const everFound = new Set<string>();
 
+  const allDocs: { kind: string; ref: string; date: string }[] = [];
+  for (const sk of EMBED_KINDS) {
+    const rows = rowsOf(await db.execute(dsql`
+      select source_ref as ref, max(created_at) as d from embeddings e
+      where ${scope(id)} and e.source_kind = ${sk}::source_kind group by source_ref`));
+    for (const r of rows) allDocs.push({ kind: sk, ref: r.ref as string, date: iso(r.d) });
+  }
+  const owned = new Set(allDocs.map((d) => `${d.kind}:${d.ref}`));
+
   // Page logs in slices so embedded Postgres never holds a large JSON expansion.
   for (let offset = 0; ; offset += LOG_PAGE) {
     const rows = rowsOf(await db.execute(dsql`
       select created_at, hits from knowledge_query_logs l
-      where ${scopeLogs(id)} and l.hits is not null
+      where ${scopeUseLogs(id)} and l.hits is not null
       order by l.created_at desc, l.id desc limit ${LOG_PAGE} offset ${offset}`));
     for (const r of rows) {
       const recent = new Date(r.created_at as string).getTime() >= cutoff;
@@ -366,6 +376,7 @@ export async function getUse(param: string, opts: { offset?: number } = {}): Pro
       for (const h of hits) {
         if (!h || typeof h.kind !== "string" || typeof h.ref !== "string") continue;
         const key = `${embedKind(h.kind)}:${h.ref}`;
+        if (!owned.has(key)) continue;
         everFound.add(key);
         if (recent) {
           const prev = counts30.get(key);
@@ -377,13 +388,6 @@ export async function getUse(param: string, opts: { offset?: number } = {}): Pro
     if (rows.length < LOG_PAGE) break;
   }
 
-  const allDocs: { kind: string; ref: string; date: string }[] = [];
-  for (const sk of EMBED_KINDS) {
-    const rows = rowsOf(await db.execute(dsql`
-      select source_ref as ref, max(created_at) as d from embeddings e
-      where ${scope(id)} and e.source_kind = ${sk}::source_kind group by source_ref`));
-    for (const r of rows) allDocs.push({ kind: sk, ref: r.ref as string, date: iso(r.d) });
-  }
   const neverAll = allDocs.filter((d) => !everFound.has(`${d.kind}:${d.ref}`));
   neverAll.sort((a, b) => (a.date < b.date ? -1 : a.date > b.date ? 1 : a.ref.localeCompare(b.ref)));
   const offset = Math.max(0, Math.floor(opts.offset ?? 0));

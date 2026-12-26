@@ -2,7 +2,7 @@ import { existsSync, readdirSync, statSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { readJsonlDelta, readEnds, TAIL_BYTES, MAX_TAIL_BYTES } from "./tail.js";
-import { scanLines, namedFrom, ASKED_MAX, type SessionSource, type SessionDoc, type SessionNameParts, type SessionNamed } from "./source.js";
+import { breathe, NAME_SLICE, scanLines, namedFrom, ASKED_MAX, type SessionSource, type SessionDoc, type SessionNameParts, type SessionNamed } from "./source.js";
 import { pathSessionKey, keepNewest } from "./session-key.js";
 
 // Rollout jsonl: clean conversation text lives in event_msg lines with payload.type user_message/agent_message, since
@@ -60,11 +60,17 @@ export function makeCodexSource(
 ): SessionSource {
   return {
     source: "codex",
-    async namesFor(refs) {
+    async namesFor(refs, sizes) {
       const out = new Map<string, SessionNamed>();
+      let n = 0;
       for (const path of walkJsonl(sessionsDir)) {
+        if (++n % NAME_SLICE === 0) await breathe();
         const ref = pathSessionKey(path);
         if (!refs.has(ref) || out.has(ref)) continue;
+        let st;
+        try { st = statSync(path); } catch { continue; }
+        const stored = sizes?.get(ref);
+        if (stored != null && stored === st.size) continue;
         const ends = readEnds(path);
         if (ends) out.set(ref, namedFrom("Codex", codexName(ends.lines), ends.whole, ends.size));
       }

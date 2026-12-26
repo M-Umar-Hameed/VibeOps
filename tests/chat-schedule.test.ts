@@ -9,7 +9,7 @@ import { drizzle as drizzlePglite } from "drizzle-orm/pglite";
 import { migrate } from "drizzle-orm/pglite/migrator";
 import { app } from "../src/api/app.js";
 import { db } from "../src/db/client.js";
-import { chatSchedules, chatSessions, projects } from "../src/db/schema.js";
+import { chatQuestions, chatSchedules, chatSessions, projects } from "../src/db/schema.js";
 import { createActor } from "../src/services/actors.js";
 import { createProject } from "../src/services/projects.js";
 import * as store from "../src/chat/store.js";
@@ -418,4 +418,142 @@ describe("chat schedule", () => {
       rmSync(tmp, { recursive: true, force: true });
     }
   }, 30_000);
+
+  it("keeps a planned row due until its turn begins", async () => {
+    const { actor } = await makeAdmin();
+    const s1 = await store.createSession("first due", "model-a");
+    const s2 = await store.createSession("second due", "model-a");
+    const base = new Date("2026-06-05T07:00:00Z");
+    const due = new Date("2026-06-05T08:00:00Z");
+    const r1 = await createSchedule(s1.id, { body: "first job", kind: "daily", timeOfDay: "08:00", timezone: "UTC" }, base);
+    const r2 = await createSchedule(s2.id, { body: "second job", kind: "daily", timeOfDay: "08:00", timezone: "UTC" }, base);
+
+    let enteredFirst!: () => void;
+    let releaseFirst!: () => void;
+    const firstEntered = new Promise<void>((r) => { enteredFirst = r; });
+    const firstGate = new Promise<void>((r) => { releaseFirst = r; });
+
+    const tick = tickSchedules({
+      now: due,
+      actor,
+      run: async (_actor, targetId, body) => {
+        if (body === "first job") {
+          enteredFirst();
+          await firstGate;
+        }
+        await store.appendMessage({ sessionId: targetId, role: "assistant", body: "ok", meta: { status: "ok" } });
+      },
+    });
+
+    try {
+      await firstEntered;
+      const [row1Mid] = await db.select().from(chatSchedules).where(eq(chatSchedules.id, r1.id));
+      const [row2Mid] = await db.select().from(chatSchedules).where(eq(chatSchedules.id, r2.id));
+      expect(row1Mid.nextAt?.toISOString()).toBe("2026-06-06T08:00:00.000Z");
+      expect(row2Mid.nextAt?.toISOString()).toBe("2026-06-05T08:00:00.000Z");
+      expect(row2Mid.lastRunAt).toBeNull();
+      expect(row2Mid.runs).toHaveLength(0);
+    } finally {
+      releaseFirst();
+      await tick.catch(() => {});
+    }
+    const [row2After] = await db.select().from(chatSchedules).where(eq(chatSchedules.id, r2.id));
+    expect(row2After.nextAt?.toISOString()).toBe("2026-06-06T08:00:00.000Z");
+    expect(row2After.runs).toHaveLength(1);
+    expect(row2After.runs[0]?.status).toBe("ok");
+  });
+
+  it("starts the next planned turn while one waits for an answer", async () => {
+    const { actor } = await makeAdmin();
+    const s1 = await store.createSession("asks question", "model-a");
+    const s2 = await store.createSession("runs anyway", "model-a");
+    const base = new Date("2026-06-05T07:00:00Z");
+    const due = new Date("2026-06-05T08:00:00Z");
+    await createSchedule(s1.id, { body: "ask job", kind: "daily", timeOfDay: "08:00", timezone: "UTC" }, base);
+    await createSchedule(s2.id, { body: "next job", kind: "daily", timeOfDay: "08:00", timezone: "UTC" }, base);
+
+    let releaseFirst!: () => void;
+    const firstGate = new Promise<void>((r) => { releaseFirst = r; });
+    const started: string[] = [];
+
+    const tick = tickSchedules({
+      now: due,
+      actor,
+      run: async (_actor, targetId, body) => {
+        started.push(body);
+        if (body === "ask job") {
+          await db.insert(chatQuestions).values({
+            sessionId: targetId,
+            turnId: "00000000-0000-0000-0000-000000000001",
+            tool: "Bash",
+            summary: "ok?",
+            status: "open",
+          });
+          await firstGate;
+        }
+        await store.appendMessage({ sessionId: targetId, role: "assistant", body: "done", meta: { status: "ok" } });
+      },
+    });
+
+    try {
+      await Promise.race([
+        tick,
+        new Promise((_r, rej) => setTimeout(() => rej(new Error("second schedule stayed blocked behind open question")), 3_000)),
+      ]);
+      expect(started).toEqual(["ask job", "next job"]);
+    } finally {
+      releaseFirst();
+      await tick.catch(() => {});
+    }
+  });
+
+  it("skips a row older than 12 hours on a tick without startup", async () => {
+    const { actor } = await makeAdmin();
+    const s = await store.createSession("sleep old", "model-a");
+    const row = await createSchedule(s.id, {
+      body: "sleep night run",
+      kind: "daily",
+      timeOfDay: "02:00",
+      timezone: "UTC",
+    }, new Date("2026-06-05T00:00:00Z"));
+
+    let ran = 0;
+    await tickSchedules({
+      now: new Date("2026-06-05T22:00:00Z"), // 20h late, no startup flag
+      actor,
+      run: async () => { ran++; },
+    });
+
+    expect(ran).toBe(0);
+    const [updated] = await db.select().from(chatSchedules).where(eq(chatSchedules.id, row.id));
+    expect(updated.missedNote).toContain("02:00");
+    expect(updated.missedNote).toContain("older than 12 hours");
+    expect(updated.runs[0]?.status).toBe("skipped");
+  });
+
+  it("adds the was due note on a late tick without startup", async () => {
+    const { actor } = await makeAdmin();
+    const s = await store.createSession("sleep late", "model-a");
+    const row = await createSchedule(s.id, {
+      body: "morning check",
+      kind: "daily",
+      timeOfDay: "08:00",
+      timezone: "UTC",
+    }, new Date("2026-06-05T00:00:00Z"));
+
+    const seen: string[] = [];
+    await tickSchedules({
+      now: new Date("2026-06-05T09:30:00Z"), // 90m late, no startup flag
+      actor,
+      run: async (_actor, targetId, body) => {
+        seen.push(body);
+        await store.appendMessage({ sessionId: targetId, role: "assistant", body: "done", meta: { status: "ok" } });
+      },
+    });
+
+    expect(seen).toHaveLength(1);
+    expect(seen[0]).toContain("was due at 08:00");
+    const [updated] = await db.select().from(chatSchedules).where(eq(chatSchedules.id, row.id));
+    expect(updated.runs[0]?.note).toBe("was due at 08:00");
+  });
 });

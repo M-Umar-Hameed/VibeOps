@@ -12,7 +12,7 @@ import { ingestSessions } from "../src/ingest/sessions/ingest.js";
 import { saveNames, sweepNames } from "../src/ingest/sessions/names.js";
 import { readEnds } from "../src/ingest/sessions/tail.js";
 import { claudeCodeName, makeClaudeCodeSource } from "../src/ingest/sessions/claude-code.js";
-import { codexName } from "../src/ingest/sessions/codex.js";
+import { codexName, makeCodexSource } from "../src/ingest/sessions/codex.js";
 import { antigravityName, makeAntigravitySource } from "../src/ingest/sessions/antigravity.js";
 import { claudeMemName, makeClaudeMemSource } from "../src/ingest/sessions/claude-mem.js";
 
@@ -270,4 +270,64 @@ test("missing files are remembered so later sweeps do not look for them", async 
   expect(seen.some((r) => gone.includes(r))).toBe(false);
   await deleteSessionDocs([...gone, found]);
   rmSync(dir, { recursive: true, force: true });
+});
+
+test("skips unchanged files by size for codex, claude-code, and antigravity and yields during large walks", async () => {
+  // Codex: unchanged size is not read; changed size is read; event loop turns during 120-file walk.
+  const codexDir = mkdtempSync(join(tmpdir(), "names-codex-"));
+  const sub = join(codexDir, "2026", "12");
+  mkdirSync(sub, { recursive: true });
+  const codexRefs: string[] = [];
+  const codexSizes = new Map<string, number | null>();
+  const line = JSON.stringify({ type: "event_msg", timestamp: "2026-12-01T08:00:00Z", payload: { type: "user_message", message: "hello codex" } }) + "\n";
+  for (let i = 0; i < 120; i++) {
+    const ref = `rollout-2026-12-01T08-00-00-${String(i).padStart(4, "0")}`;
+    const p = join(sub, `${ref}.jsonl`);
+    writeFileSync(p, line);
+    codexRefs.push(ref);
+    codexSizes.set(ref, Buffer.byteLength(line));
+  }
+  const codex = makeCodexSource(codexDir);
+
+  let ticks = 0;
+  let stop = false;
+  const spin = () => { if (!stop) { ticks++; setImmediate(spin); } };
+  spin();
+  read.bytes = 0;
+  const skipped = await codex.namesFor!(new Set(codexRefs), codexSizes);
+  stop = true;
+  expect(skipped.size).toBe(0);
+  expect(read.bytes).toBe(0);
+  expect(ticks).toBeGreaterThanOrEqual(2);
+
+  // Changed size IS read again.
+  const changedRef = codexRefs[0];
+  codexSizes.set(changedRef, 1);
+  read.bytes = 0;
+  const reread = await codex.namesFor!(new Set([changedRef]), codexSizes);
+  expect(reread.has(changedRef)).toBe(true);
+  expect(read.bytes).toBeGreaterThan(0);
+  rmSync(codexDir, { recursive: true, force: true });
+
+  // Claude Code: unchanged size is not read.
+  const { dir: ccDir, src: ccSrc, file: ccFile } = setup();
+  const ccRef = `cc-${randomUUID()}`;
+  const ccBody = jl(user("claude code question please"))[0] + "\n";
+  writeFileSync(ccFile(ccRef), ccBody);
+  read.bytes = 0;
+  expect((await ccSrc.namesFor!(new Set([ccRef]), new Map([[ccRef, Buffer.byteLength(ccBody)]]))).size).toBe(0);
+  expect(read.bytes).toBe(0);
+  rmSync(ccDir, { recursive: true, force: true });
+
+  // Antigravity: unchanged size is not read.
+  const agDir = mkdtempSync(join(tmpdir(), "names-ag-size-"));
+  const agRef = "brain/c1/.system_generated/logs/transcript.jsonl";
+  const agPath = join(agDir, agRef);
+  mkdirSync(join(agPath, ".."), { recursive: true });
+  const agBody = JSON.stringify({ type: "USER_INPUT", content: "hi agy" }) + "\n";
+  writeFileSync(agPath, agBody);
+  read.bytes = 0;
+  expect((await makeAntigravitySource([agDir]).namesFor!(new Set([agRef]), new Map([[agRef, Buffer.byteLength(agBody)]]))).size).toBe(0);
+  expect(read.bytes).toBe(0);
+  rmSync(agDir, { recursive: true, force: true });
 });

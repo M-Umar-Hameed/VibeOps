@@ -18,9 +18,10 @@ vi.mock("node:fs/promises", async (orig) => {
 });
 
 import { sweepLeftovers, sweepMarks } from "../src/runtime/leftovers.js";
-import { inUseTestHome, newTestHome } from "../src/runtime/test-home.js";
+import { inUseTestHome, newTestHome, homeTemp } from "../src/runtime/test-home.js";
 import { dropTestHome } from "../src/relay/invoke.js";
-import { buildFileTools } from "../src/chat/file-tools.js";
+import { commandRisk } from "../src/relay/risk.js";
+import { buildFileTools, resolveRunShell } from "../src/chat/file-tools.js";
 import { turnEnv } from "../src/chat/agent.js";
 
 const HOUR = 3_600_000;
@@ -258,6 +259,53 @@ describe("one home for one turn", () => {
     expect(turnEnv("/w", false, h).VIBEOPS_HOME).toBe(h);
     expect(turnEnv("/w", false).VIBEOPS_HOME).not.toBe(turnEnv("/w", false).VIBEOPS_HOME);
     expect(readdirSync(root)).toEqual([]);
+  });
+
+  it("a command writes to $TMPDIR and os.tmpdir(), deletes a folder there, and nothing is left after the turn", async () => {
+    for (const k of ["TMPDIR", "TEMP", "TMP"]) vi.stubEnv(k, root);
+    const copy = mkdtempSync(join(root, "copy-tmp-"));
+    const turnHome = newTestHome();
+    const expectedTmp = homeTemp(turnHome);
+    const allow = async (tool: string, input: unknown) => {
+      const cmd = String((input as { command?: string }).command ?? "");
+      const dialect = tool.trim().toLowerCase() === "powershell" ? "powershell" : "posix";
+      const hit = commandRisk(cmd, copy, [], dialect, [expectedTmp]);
+      return hit ? { kind: "refuse" as const, text: hit.reason } : { kind: "allow" as const };
+    };
+    const run = buildFileTools({ allow, copyDir: copy, home: turnHome }).find((t) => t.name === "run")!;
+    const script = `node -e "const fs=require('fs'),os=require('os'),p=require('path');const d=p.join(os.tmpdir(),'sub');fs.mkdirSync(d,{recursive:true});fs.writeFileSync(p.join(d,'a'),'x');console.log(JSON.stringify({tmp:os.tmpdir(),tmpdir:process.env.TMPDIR,temp:process.env.TEMP,t:process.env.TMP}))"`;
+    const out = String(await run.run({ command: script }));
+    const jsonLine = out.split(/\r?\n/).find((l) => l.trim().startsWith("{")) ?? "";
+    const parsed = JSON.parse(jsonLine) as { tmp: string; tmpdir: string; temp: string; t: string };
+    expect(parsed.tmp).toBe(expectedTmp);
+    expect(parsed.tmpdir).toBe(expectedTmp);
+    expect(parsed.temp).toBe(expectedTmp);
+    expect(parsed.t).toBe(expectedTmp);
+
+    const delCmd = resolveRunShell().gateTool === "powershell"
+      ? `Remove-Item -Recurse -Force "$env:TMPDIR\\sub"`
+      : `rm -rf "$TMPDIR/sub"`;
+    const delOut = String(await run.run({ command: delCmd }));
+    expect(delOut).not.toContain("outside the workspace");
+    expect(existsSync(join(expectedTmp, "sub"))).toBe(false);
+
+    dropTestHome(turnHome);
+    await vi.waitFor(() => expect(existsSync(turnHome)).toBe(false));
+  });
+
+  it("deleting in the real TEMP folder stays refused", async () => {
+    for (const k of ["TMPDIR", "TEMP", "TMP"]) vi.stubEnv(k, root);
+    const copy = mkdtempSync(join(root, "copy-realtmp-"));
+    const realSub = join(root, "keep-me");
+    mkdirSync(realSub, { recursive: true });
+    const turnHome = newTestHome();
+    const own = [homeTemp(turnHome)];
+    const hit = process.platform === "win32"
+      ? commandRisk(`Remove-Item -Recurse -Force "${realSub}"`, copy, [], "powershell", own)
+      : commandRisk(`rm -rf "${realSub}"`, copy, [], "posix", own);
+    expect(hit).not.toBeNull();
+    expect(existsSync(realSub)).toBe(true);
+    dropTestHome(turnHome);
   });
 });
 

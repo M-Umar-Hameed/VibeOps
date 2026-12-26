@@ -560,9 +560,11 @@ export function buildFileTools(opts: FileToolsOpts): LoopTool[] {
 
       let child: ChildProcess;
       try {
+        const env = turnEnv(copyDir, false, home);
+        if (env.VIBEOPS_OWN_TMP) mkdirSync(env.VIBEOPS_OWN_TMP, { recursive: true });
         child = spawn(shell.bin, shell.args(command), {
           cwd: copyDir,
-          env: turnEnv(copyDir, false, home),
+          env,
           detached: process.platform !== "win32",
           windowsHide: true,
           stdio: ["ignore", "pipe", "pipe"],

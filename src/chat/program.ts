@@ -1,5 +1,6 @@
 import { spawn, type ChildProcess } from "node:child_process";
 import { randomUUID } from "node:crypto";
+import { mkdirSync } from "node:fs";
 import { like } from "drizzle-orm";
 import { db } from "../db/client.js";
 import { settings } from "../db/schema.js";
@@ -311,9 +312,11 @@ async function startProgram(ctx: ProgramCtx, command: string, requestedName?: st
   const home = newTestHome();
   let child: ChildProcess;
   try {
+    const env = turnEnv(ctx.copyDir, false, home);
+    if (env.VIBEOPS_OWN_TMP) mkdirSync(env.VIBEOPS_OWN_TMP, { recursive: true });
     child = spawn(shell.bin, shell.args(command), {
       cwd: ctx.copyDir,
-      env: turnEnv(ctx.copyDir, false, home),
+      env,
       detached: process.platform !== "win32",
       windowsHide: true,
       stdio: ["ignore", "pipe", "pipe"],

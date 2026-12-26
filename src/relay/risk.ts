@@ -90,12 +90,12 @@ function legacyId(h: LiftHit, cmd: string): string | undefined {
   return undefined;
 }
 
-export function commandRisk(cmd: string, workdir: string, lifted: readonly string[] = [], dialect: Dialect = "posix"): RiskHit | null {
+export function commandRisk(cmd: string, workdir: string, lifted: readonly string[] = [], dialect: Dialect = "posix", own: readonly string[] = []): RiskHit | null {
   const skip = new Set(lifted);
   let last: LiftHit | undefined;
   try {
     const v = checkCommand(cmd, {
-      workspace: workdir, dialect, guard: guard(),
+      workspace: workdir, dialect, guard: guard(), own,
       lift: (h) => {
         const id = legacyId(h, cmd);
         if (id !== undefined && skip.has(id)) return true;

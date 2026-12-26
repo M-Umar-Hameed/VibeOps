@@ -2,7 +2,7 @@ import { existsSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { fileHash } from "../../services/knowledge.js";
-import { namedFrom, ASKED_MAX, type SessionSource, type SessionDoc, type SessionNameParts, type SessionNamed } from "./source.js";
+import { breathe, NAME_SLICE, namedFrom, ASKED_MAX, type SessionSource, type SessionDoc, type SessionNameParts, type SessionNamed } from "./source.js";
 
 // Name of a claude-mem entry: the title its observation row has; the table holds no request text, so asked stays null.
 export function claudeMemName(row: { title?: string | null; at?: number | null }): SessionNameParts {
@@ -25,7 +25,9 @@ export function makeClaudeMemSource(
       try {
         const cols = new Set((db.prepare("pragma table_info(observations)").all() as { name: string }[]).map((c) => c.name));
         const pick = (c: string) => (cols.has(c) ? c : `null as ${c}`);
+        let n = 0;
         for (const ref of ids) {
+          if (++n % NAME_SLICE === 0) await breathe();
           const o = db.prepare(`select ${pick("title")}, ${pick("created_at_epoch")} as at from observations where id = ?`).get(Number(ref.slice(11))) as
             { title: string | null; at: number | null } | undefined;
           if (!o) continue;

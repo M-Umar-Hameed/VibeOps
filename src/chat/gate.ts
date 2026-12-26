@@ -252,7 +252,7 @@ function chatCopyDir(sessionId: string): string | null {
   return sandboxExists(key) ? sandboxPath(key) : null;
 }
 
-export function checkPathLimits(rawPath: string, copyDir: string | null, projectDir: string | null, write: boolean): string | null {
+export function checkPathLimits(rawPath: string, copyDir: string | null, projectDir: string | null, write: boolean, own: readonly string[] = []): string | null {
   // Reading also reaches the project itself: linked dependencies of the copy lie there.
   const roots = [copyDir, write ? null : projectDir].filter((d): d is string => !!d);
   const resolved = path.resolve(roots[0] ?? ".", rawPath);
@@ -274,14 +274,16 @@ export function checkPathLimits(rawPath: string, copyDir: string | null, project
     const real = root && realpathDeepest(path.resolve(root));
     return !!real && !!realTarget && isInside(realTarget, real);
   };
+  const ownDirs = own.filter(Boolean).map((d) => path.resolve(d));
+  const inOwn = ownDirs.some((d) => isInside(resolved, d) && within(d));
   const inCopy = !!copyDir && isInside(resolved, copyDir) && within(copyDir);
-  const inRoot = roots.some((root) => isInside(resolved, root)) && roots.some(within);
+  const inRoot = inOwn || (roots.some((root) => isInside(resolved, root)) && roots.some(within));
 
   const protectedDirs = guard().dirs.map((d) => path.resolve(d));
   const protectedFiles = [path.resolve(relayConfigPath())];
   for (const dir of protectedDirs) {
     const realDir = realpathDeepest(dir);
-    if (!inCopy && candidates.some((c) => isInside(c, dir) || (realDir ? isInside(c, realDir) : false))) {
+    if (!inCopy && !inOwn && candidates.some((c) => isInside(c, dir) || (realDir ? isInside(c, realDir) : false))) {
       return `refused: ${rawPath} is inside the protected VibeOps folder`;
     }
   }
@@ -292,7 +294,7 @@ export function checkPathLimits(rawPath: string, copyDir: string | null, project
     }
   }
 
-  if (!roots.length) return "refused: this chat has no project folder";
+  if (!roots.length && !ownDirs.length) return "refused: this chat has no project folder";
   if (!realTarget) return `refused: ${rawPath} could not be resolved inside the project folder`;
   return inRoot ? null : `refused: ${rawPath} is outside the project folder`;
 }
@@ -430,6 +432,7 @@ export async function decide(req: {
   tool: string;
   input: unknown;
   lifted?: readonly string[];
+  own?: readonly string[];
   idle?: { afterMs: number; release(): void; reacquire(): Promise<void> };
   promptFile?: string;
 }): Promise<Decision> {
@@ -467,13 +470,13 @@ export async function decide(req: {
     const cmd = extractCommand(req.input).trim();
     if (!cmd) return { kind: "refuse", text: "refused: empty command" };
     const dialect = req.tool.trim().toLowerCase() === "powershell" ? "powershell" : "posix";
-    const hit = commandRisk(cmd, copyDir!, req.lifted ?? [], dialect);
+    const hit = commandRisk(cmd, copyDir!, req.lifted ?? [], dialect, req.own ?? []);
     if (hit) return { kind: "refuse", text: `refused by command firewall (${hit.id}): ${hit.reason}` };
   } else if (!foreignMcp) {
     const paths = extractPaths(req.input);
     if (kind === "edit" && !paths.length) return { kind: "refuse", text: `refused: ${req.tool} names no file` };
     for (const p of paths) {
-      const refusal = checkPathLimits(p, copyDir, projectDir, kind !== "read");
+      const refusal = checkPathLimits(p, copyDir, projectDir, kind !== "read", req.own ?? []);
       if (refusal) return { kind: "refuse", text: refusal };
     }
     if (kind === "read") return { kind: "allow" };

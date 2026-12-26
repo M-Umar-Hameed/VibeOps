@@ -417,3 +417,38 @@ test("a topic is called by the words that many of its notes have and few others"
     for (const w of words) expect(from.toLowerCase()).toContain(w);
   }
 });
+
+test("a global entry found by a project search is not never found", async () => {
+  const { headers } = await memberHeaders();
+  const P = await project("MainUse");
+  const gRef = `global-hit-${randomUUID()}.md`;
+  await upsertSourceDoc("vault", gRef, "Global shared fact", emb, undefined, null);
+  await db.insert(knowledgeQueryLogs).values({
+    caller: "agent", projectId: P.id, hitCount: 1, hitKinds: ["vault"], topScore: 850000,
+    hits: [{ kind: "vault", ref: gRef, score: 0.85 }],
+  });
+
+  const mainUse = await (await app.request("/knowledge/brain/main/use", { headers })).json() as {
+    top: { ref: string; count: number }[]; never: { ref: string }[];
+  };
+  expect(mainUse.never.some((e) => e.ref === gRef)).toBe(false);
+  expect(mainUse.top.some((e) => e.ref === gRef)).toBe(true);
+});
+
+test("top list of a project holds only its own entries", async () => {
+  const { headers } = await memberHeaders();
+  const P = await project("ProjUseOwn");
+  const gRef = `global-in-proj-${randomUUID()}.md`;
+  const pRef = `proj-own-${randomUUID()}.md`;
+  await upsertSourceDoc("vault", gRef, "Global doc", emb, undefined, null);
+  await upsertSourceDoc("vault", pRef, "Project doc", emb, undefined, P.id);
+  await db.insert(knowledgeQueryLogs).values({
+    caller: "agent", projectId: P.id, hitCount: 2, hitKinds: ["vault"], topScore: 900000,
+    hits: [{ kind: "vault", ref: gRef, score: 0.9 }, { kind: "vault", ref: pRef, score: 0.8 }],
+  });
+
+  const projUse = await (await app.request(`/knowledge/brain/${P.id}/use`, { headers })).json() as {
+    top: { ref: string }[];
+  };
+  expect(projUse.top.map((e) => e.ref)).toEqual([pRef]);
+});

@@ -5,7 +5,7 @@ import "@fontsource-variable/jetbrains-mono";
 import "material-symbols/outlined.css";
 import "./index.css";
 import { QueryClientProvider } from "@tanstack/react-query";
-import { createRootRoute, createRoute, createRouter, redirect, RouterProvider } from "@tanstack/react-router";
+import { createRootRoute, createRoute, createRouter, Link, redirect, RouterProvider } from "@tanstack/react-router";
 import { queryClient, setAuthErrorHandler } from "./lib/queryClient.js";
 import { getSettings } from "./settings.js";
 import { Root } from "./routes/root.js";
@@ -20,6 +20,7 @@ import { UsageScreen } from "./routes/usage.js";
 
 const rootRoute = createRootRoute({
   component: Root,
+  notFoundComponent: () => <p className="text-sm text-on-surface-variant">This page does not exist. <Link to="/" className="text-primary hover:underline">Open the board</Link></p>,
   beforeLoad: async ({ location }) => {
     if (location.pathname === "/settings") return;
     // getSettings picks up the sidecar's credentials file on its own; on a

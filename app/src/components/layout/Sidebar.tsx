@@ -27,6 +27,12 @@ const row = (active: boolean) =>
     active ? "bg-surface-container-highest text-on-surface" : "text-on-surface-variant hover:bg-white/5 hover:text-on-surface"
   }`;
 
+// The folder stands beside the name only when it says something new; the names need the room.
+function folderHint(p: Project): string {
+  const folder = p.repoPath?.split(/[\\/]/).pop() ?? "";
+  return p.name.toLowerCase().includes(folder.toLowerCase()) ? "" : folder;
+}
+
 export function Sidebar({ setIsOpen = (_v: boolean) => {} }) {
   const location = useLocation();
   const path = location.pathname;
@@ -137,7 +143,7 @@ export function Sidebar({ setIsOpen = (_v: boolean) => {} }) {
               >
                 <span className={ICON}>folder</span>
                 <span className="truncate">{p.name}</span>
-                {p.repoPath && <span className="ml-auto text-xs text-outline truncate max-w-[45%]">{p.repoPath.split(/[\\/]/).pop()}</span>}
+                {folderHint(p) && <span className="ml-auto text-xs text-outline truncate max-w-[45%]">{folderHint(p)}</span>}
               </button>
               <button
                 type="button"

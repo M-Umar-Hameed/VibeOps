@@ -3,7 +3,7 @@ import { mkdtempSync, writeFileSync, rmSync, mkdirSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { runDoctor, pipelineStartWarnings, pipelineStartBlockingError } from "../src/relay/doctor.js";
+import { agySignIn, runDoctor, pipelineStartWarnings, pipelineStartBlockingError } from "../src/relay/doctor.js";
 import { harvestLessons, resetLessonsEndpointStatus } from "../src/forge/lessons.js";
 import { evaluateTaskSizing, resetSizingEndpointStatus } from "../src/forge/sizing.js";
 import type { RelayConfig } from "../src/relay/config.js";
@@ -83,6 +83,12 @@ test("runDoctor: caches results; fresh=true bypasses the cache", async () => {
   const fresh = await runDoctor(renamed, { fresh: true });
   expect(fresh[0].probe.ok).toBe(false);
   expect(fresh[0].probe.spawnFailed).toBe(true);
+});
+
+test("the answer of agy about its sign-in is read; an older agy without the command stays unknown", () => {
+  expect(agySignIn("Signed in as a@example.com (Google OAuth).")).toEqual({ known: true, connected: true });
+  expect(agySignIn("Error: not signed in; run 'agy login' to sign in")).toEqual({ known: true, connected: false });
+  expect(agySignIn("Error: unknown command \"login\"")).toEqual({ known: false, connected: null });
 });
 
 test("checkAuth via runDoctor: claude basename reads the real reader, booleans only", async () => {

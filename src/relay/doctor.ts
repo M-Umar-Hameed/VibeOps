@@ -154,6 +154,19 @@ async function probeBinary(cmd0: string): Promise<ProbeStatus> {
   }
 }
 
+// agy keeps its login in the keyring of the system, so the program itself is asked. Older ones have no such command.
+export function agySignIn(output: string): AuthStatus {
+  if (/not signed in/i.test(output)) return { known: true, connected: false };
+  return /^signed in/im.test(output) ? { known: true, connected: true } : { known: false, connected: null };
+}
+
+async function askAgy(cmd0: string): Promise<AuthStatus> {
+  const { file, args, verbatim } = winCommand(cmd0, ["login", "--status"]);
+  const said = await execFileAsync(file, args, { timeout: PROBE_TIMEOUT_MS, windowsHide: true, windowsVerbatimArguments: verbatim })
+    .catch((e: { stdout?: string; stderr?: string }) => e);
+  return agySignIn(`${said.stdout ?? ""}\n${said.stderr ?? ""}`);
+}
+
 function checkAuth(cmd0: string, homeDir: string): AuthStatus {
   const reader = AUTH_READERS[binBasename(cmd0)];
   if (!reader) return { known: false, connected: null };
@@ -190,7 +203,8 @@ export async function runDoctor(
     const probe = await probeBinary(cmd0);
     const workRefused = workRoleRefusal(cmd0);
     const status: AgentDoctorStatus = {
-      name, binary: binBasename(cmd0), probe, auth: checkAuth(cmd0, homeDir),
+      name, binary: binBasename(cmd0), probe,
+      auth: probe.ok && binBasename(cmd0).toLowerCase() === "agy" ? await askAgy(cmd0) : checkAuth(cmd0, homeDir),
       ...(workRefused ? { workRefused } : {}),
       mcp: await mcpRegStatus(name, cmd0, homeDir, now, opts.fresh),
       lastChecked: new Date(now).toISOString(),

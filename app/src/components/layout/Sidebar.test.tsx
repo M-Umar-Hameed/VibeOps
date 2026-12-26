@@ -13,8 +13,9 @@ vi.mock("../../lib/native-dialog.js", () => ({
   dialogAvailable: vi.fn(async () => false), pickFolder: vi.fn() 
 }));
 
+const shown = vi.hoisted(() => ({ projects: [] as { id: string; name: string; repoPath: string | null }[] }));
 vi.mock("../../context/project.js", () => ({
-  useProject: () => ({ projects: [], activeProjectId: null, setActiveProject: vi.fn(), refreshProjects: vi.fn() }),
+  useProject: () => ({ projects: shown.projects, activeProjectId: null, setActiveProject: vi.fn(), refreshProjects: vi.fn() }),
   ProjectProvider: (p: any) => <div>{p.children}</div>
 }));
 
@@ -84,4 +85,23 @@ test("Add project offers git init when the folder is not a repository", async ()
   fireEvent.change(screen.getByPlaceholderText("Folder"), { target: { value: "/tmp/plain" } });
   fireEvent.click(screen.getByRole("button", { name: "Add" }));
   expect(await screen.findByRole("button", { name: "Initialize git" })).toBeInTheDocument();
+});
+
+test("the folder stands beside a project only when it says something new", () => {
+  shown.projects = [
+    { id: "1", name: "monorepo", repoPath: "/work/monorepo" },
+    { id: "2", name: "clip-forge: grid", repoPath: "/work/Grid" },
+    { id: "3", name: "Shop", repoPath: "C:\\work\\tickets" },
+    { id: "4", name: "No folder", repoPath: null },
+  ];
+  try {
+    render(<Sidebar />);
+    const rowOf = (name: string) => screen.getByText(name).closest("button")!.textContent;
+    expect(rowOf("monorepo")).toBe("foldermonorepo");
+    expect(rowOf("clip-forge: grid")).toBe("folderclip-forge: grid");
+    expect(rowOf("Shop")).toBe("folderShoptickets");
+    expect(rowOf("No folder")).toBe("folderNo folder");
+  } finally {
+    shown.projects = [];
+  }
 });

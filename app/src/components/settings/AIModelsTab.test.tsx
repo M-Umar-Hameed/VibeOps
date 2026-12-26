@@ -164,3 +164,32 @@ test("every AI settings control that fails to save shows the server error", asyn
     expect(await screen.findByText(`rejected /settings/${key}`)).toBeInTheDocument();
   }
 });
+
+test("chat.read.program field saves on blur and shows a server error", async () => {
+  apiFetch.mockReset().mockImplementation((path: string, opts?: any) => {
+    if (path === "/settings/chat.read.program" && opts?.method === "PATCH") return Promise.resolve({ ok: true });
+    return Promise.resolve({ value: "" });
+  });
+  const { unmount } = render(wrap(<AIModelsTab />));
+  const input = await screen.findByLabelText("Program for pages that need JavaScript (optional)");
+  fireEvent.change(input, { target: { value: "/path/to/obscura" } });
+  fireEvent.blur(input);
+  await waitFor(() =>
+    expect(apiFetch).toHaveBeenCalledWith("/settings/chat.read.program", { method: "PATCH", body: { value: "/path/to/obscura" } }),
+  );
+  unmount();
+
+  apiFetch.mockReset().mockImplementation((path: string, opts?: any) => {
+    if (path === "/settings/chat.read.program" && opts?.method === "PATCH") {
+      return Promise.reject(new Error("chat.read.program must be the full path of an existing file named obscura or obscura.exe; empty switches it off"));
+    }
+    return Promise.resolve({ value: "" });
+  });
+  render(wrap(<AIModelsTab />));
+  const errInput = await screen.findByLabelText("Program for pages that need JavaScript (optional)");
+  fireEvent.change(errInput, { target: { value: "relative/obscura" } });
+  fireEvent.blur(errInput);
+  expect(
+    await screen.findByText("chat.read.program must be the full path of an existing file named obscura or obscura.exe; empty switches it off"),
+  ).toBeInTheDocument();
+});

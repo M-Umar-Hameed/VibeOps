@@ -197,6 +197,19 @@ export function AIModelsTab() {
     onSuccess: () => queryClient.invalidateQueries({ queryKey: ["settings", "chat.search.searxngUrl"] }),
   });
 
+  const { data: readProgram } = useQuery({
+    queryKey: ["settings", "chat.read.program"],
+    queryFn: async () => {
+      const res = await api.get("/settings/chat.read.program");
+      return (res.value as string) || "";
+    },
+  });
+
+  const setReadProgram = useMutation({
+    mutationFn: (value: string) => api.patch("/settings/chat.read.program", { value }),
+    onSuccess: () => queryClient.invalidateQueries({ queryKey: ["settings", "chat.read.program"] }),
+  });
+
   return (
     <div>
       <div className="mb-8 border-b border-white/10 pb-6">
@@ -480,6 +493,21 @@ export function AIModelsTab() {
                   <SaveError error={setSearxngUrl.error} />
                 </div>
               )}
+              <div className="flex flex-col gap-1 max-w-sm">
+                <label htmlFor="chatReadProgram" className="text-sm text-on-surface">Program for pages that need JavaScript (optional)</label>
+                <DraftInput
+                  id="chatReadProgram"
+                  type="text"
+                  className={FIELD}
+                  value={readProgram ?? ""}
+                  onCommit={(v) => setReadProgram.mutate(v)}
+                  placeholder="/path/to/obscura"
+                />
+                <p className="text-xs text-on-surface-variant">
+                  Full path of an installed Obscura. Without it, such pages come back almost empty.
+                </p>
+                <SaveError error={setReadProgram.error} />
+              </div>
             </div>
           </div>
         </div>

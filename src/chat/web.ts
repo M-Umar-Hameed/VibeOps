@@ -1,9 +1,14 @@
+import { spawn } from "node:child_process";
 import { lookup as dnsLookup } from "node:dns/promises";
+import { statSync } from "node:fs";
 import { request as httpRequest } from "node:http";
 import { request as httpsRequest } from "node:https";
 import { BlockList, isIP } from "node:net";
+import { basename, isAbsolute } from "node:path";
+import { StringDecoder } from "node:string_decoder";
 import { tool } from "@anthropic-ai/claude-agent-sdk";
 import { z } from "zod";
+import { killTree } from "../relay/invoke.js";
 import { fenceUntrusted } from "../relay/prompts.js";
 import { getSetting } from "../services/settings.js";
 import type { LoopTool } from "./file-tools.js";
@@ -14,9 +19,16 @@ export const WEB_READ_CAP = 20_000;
 export const WEB_SEARCH_CAP = 8;
 const MAX_REDIRECTS = 5;
 const MAX_BODY_BYTES = 2 * 1024 * 1024;
+const READ_PROGRAM_TIMEOUT_MS = 25_000;
+const READ_PROGRAM_MIN_TEXT = 400;
+const READ_PROGRAM_ENV_KEYS = new Set([
+  "PATH", "PATHEXT", "SYSTEMROOT", "SYSTEMDRIVE", "WINDIR", "COMSPEC",
+  "TEMP", "TMP", "TMPDIR", "HOME", "USERPROFILE", "APPDATA", "LOCALAPPDATA",
+  "LANG", "LC_ALL",
+]);
 
 export type SearchProvider = "none" | "brave" | "searxng";
-export type SearchSettings = { provider: SearchProvider; braveKey?: string; searxngUrl?: string };
+export type SearchSettings = { provider: SearchProvider; braveKey?: string; searxngUrl?: string; readProgram?: string };
 
 export type LookupEntry = { address: string; family: number };
 export type LookupFn = (host: string) => Promise<LookupEntry[]>;
@@ -34,14 +46,25 @@ export type WebToolsOpts = {
   ask?: (tool: string, input: unknown) => Promise<{ kind: "allow" } | { kind: "refuse"; text: string }>;
   resolve?: LookupFn;
   send?: SendFn;
+  launch?: (program: string, args: string[]) => { file: string; args: string[] };
 };
+
+export function parseReadProgram(raw: string): string | null {
+  const trimmed = raw.trim();
+  if (!trimmed || !isAbsolute(trimmed) || !/^obscura(\.exe)?$/i.test(basename(trimmed))) return null;
+  return trimmed;
+}
 
 export async function loadSearchSettings(): Promise<SearchSettings> {
   const raw = ((await getSetting("chat.search.provider")) ?? "none").trim().toLowerCase();
   const provider: SearchProvider = raw === "brave" || raw === "searxng" ? raw : "none";
   const braveKey = ((await getSetting("chat.search.braveKey")) ?? "").trim() || undefined;
   const searxngUrl = ((await getSetting("chat.search.searxngUrl")) ?? "").trim() || undefined;
-  return { provider, braveKey, searxngUrl };
+  const parsedProgram = parseReadProgram((await getSetting("chat.read.program")) ?? "");
+  const readProgram = parsedProgram && statSync(parsedProgram, { throwIfNoEntry: false })?.isFile()
+    ? parsedProgram
+    : undefined;
+  return { provider, braveKey, searxngUrl, readProgram };
 }
 
 // An IPv4 address written as IPv6 (::ffff:10.0.0.1) is checked against the IPv4 list by BlockList itself.
@@ -251,6 +274,76 @@ function hostOf(rawUrl: string, fallback: string): string {
   }
 }
 
+function buildReadProgramEnv(source: NodeJS.ProcessEnv = process.env): NodeJS.ProcessEnv {
+  const env: NodeJS.ProcessEnv = {};
+  for (const [k, v] of Object.entries(source)) {
+    if (v !== undefined && READ_PROGRAM_ENV_KEYS.has(k.toUpperCase())) env[k] = v;
+  }
+  return env;
+}
+
+function runReadProgram(
+  program: string,
+  url: URL,
+  opts: { launch?: WebToolsOpts["launch"]; signal?: AbortSignal },
+): Promise<string | null> {
+  if (opts.signal?.aborted) return Promise.resolve(null);
+  const baseArgs = ["fetch", url.toString(), "--dump", "markdown", "--timeout", "15"];
+  const { file, args } = opts.launch ? opts.launch(program, baseArgs) : { file: program, args: baseArgs };
+  return new Promise((resolve) => {
+    let child: ReturnType<typeof spawn>;
+    try {
+      child = spawn(file, args, {
+        env: buildReadProgramEnv(),
+        windowsHide: true,
+        stdio: ["ignore", "pipe", "ignore"],
+      });
+    } catch {
+      resolve(null);
+      return;
+    }
+    const decoder = new StringDecoder("utf8");
+    let out = "";
+    let settled = false;
+    let stopped = false;
+    let capped = false;
+    const finish = (value: string | null) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      opts.signal?.removeEventListener("abort", onAbort);
+      resolve(value);
+    };
+    const abort = () => {
+      if (stopped || settled) return;
+      stopped = true;
+      void killTree(child).then(() => finish(null));
+    };
+    const onAbort = () => abort();
+    const timer = setTimeout(abort, READ_PROGRAM_TIMEOUT_MS);
+    timer.unref();
+    opts.signal?.addEventListener("abort", onAbort, { once: true });
+    child.stdout?.on("data", (chunk: Buffer) => {
+      if (capped || stopped || settled) return;
+      out += decoder.write(chunk);
+      if (out.length >= WEB_READ_CAP) {
+        out = out.slice(0, WEB_READ_CAP);
+        capped = true;
+        void killTree(child).then(() => finish(out.trim() ? out : null));
+      }
+    });
+    child.on("error", () => finish(null));
+    child.on("close", (code) => {
+      if (stopped) return finish(null);
+      if (capped) return finish(out.trim() ? out : null);
+      if (code !== 0) return finish(null);
+      out += decoder.end();
+      const trimmed = out.trim();
+      finish(trimmed ? trimmed.slice(0, WEB_READ_CAP) : null);
+    });
+  });
+}
+
 export function buildWebTools(opts: WebToolsOpts): LoopTool[] {
   const resolve = opts.resolve ?? defaultResolve;
   const send = opts.send ?? defaultSend;
@@ -353,9 +446,12 @@ export function buildWebTools(opts: WebToolsOpts): LoopTool[] {
       }
       const ct = headerStr(fetched.res.headers, "content-type").toLowerCase();
       const body = fetched.res.body;
-      const text = ct.includes("html") || /^\s*<!doctype|^\s*<html/i.test(body)
-        ? htmlToText(body, WEB_READ_CAP)
-        : body.slice(0, WEB_READ_CAP);
+      const isHtml = ct.includes("html") || /^\s*<!doctype|^\s*<html/i.test(body);
+      let text = isHtml ? htmlToText(body, WEB_READ_CAP) : body.slice(0, WEB_READ_CAP);
+      if (isHtml && text.length < READ_PROGRAM_MIN_TEXT && /<script/i.test(body) && settings.readProgram) {
+        const rendered = await runReadProgram(settings.readProgram, fetched.url, { launch: opts.launch, signal });
+        if (rendered && rendered.length > text.length) text = rendered.slice(0, WEB_READ_CAP);
+      }
       await store.markForeign(sessionId, fetched.url.hostname || "web");
       return fenceUntrusted("web", text);
     },
@@ -365,7 +461,7 @@ export function buildWebTools(opts: WebToolsOpts): LoopTool[] {
 }
 
 export function buildSdkWebRead(opts: WebToolsOpts) {
-  const read = buildWebTools({ ...opts, settings: { provider: "none" } })[0];
+  const read = buildWebTools({ ...opts, settings: { ...opts.settings, provider: "none" } })[0];
   return tool(
     "web_read",
     read.description,

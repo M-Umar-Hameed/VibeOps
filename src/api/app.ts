@@ -30,6 +30,7 @@ import { fetchDocs } from "../knowledge/docs.js";
 import { getEmbedder } from "../knowledge/embedder.js";
 import { execFileSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
+import { statSync } from "node:fs";
 import { redactSecrets } from "../forge/redact.js";
 import { loadRelayConfig } from "../relay/config.js";
 import { db } from "../db/client.js";
@@ -50,6 +51,7 @@ import { registerMcpConnectionRoutes } from "./mcp-connections-routes.js";
 import { MCP_SERVERS_SETTING } from "../chat/mcp-servers.js";
 import { registerChatFileRoutes } from "./chat-file-routes.js";
 import { registerChatPublishRoutes } from "./chat-publish-routes.js";
+import { parseReadProgram } from "../chat/web.js";
 import { armExport } from "../services/export-debounce.js";
 import { startJob } from "../services/jobs.js";
 import { registerJobRoutes, respondWithJob } from "./job-routes.js";
@@ -639,6 +641,12 @@ app.patch("/settings/:key", requireAdmin, async (c) => {
   if (value.length > SETTING_VALUE_MAX) return c.json({ error: `value exceeds ${SETTING_VALUE_MAX} characters` }, 400);
   if (c.req.param("key").startsWith("local-engine.") && value && !parseEngineLane(value)) {
     return c.json({ error: "a local-engine setting needs modelPath; program must be the full path of a file named llama-server or llama-server.exe" }, 400);
+  }
+  if (c.req.param("key") === "chat.read.program" && value) {
+    const program = parseReadProgram(value);
+    if (!program || !statSync(program, { throwIfNoEntry: false })?.isFile()) {
+      return c.json({ error: "chat.read.program must be the full path of an existing file named obscura or obscura.exe; empty switches it off" }, 400);
+    }
   }
   // The app sends back what it was shown when the person did not change it.
   if (isSecretSetting(c.req.param("key")) && value.startsWith("****")) return c.json({ ok: true });

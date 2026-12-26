@@ -616,7 +616,7 @@ export async function runTurn(
         const sdkAsk = (tool: string, input: unknown) => decide({ sessionId, turnId: state.turn, tool, input, own });
         const rawWebRead = buildSdkWebRead({
           sessionId,
-          settings: { provider: "none" },
+          settings: { provider: "none", readProgram: (await loadSearchSettings()).readProgram },
           signal: ac.signal,
           ownText,
           ask: sdkAsk,

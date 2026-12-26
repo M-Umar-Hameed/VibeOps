@@ -7,6 +7,7 @@ import { apiFetch } from "../../api/client.js";
 import { AuthError } from "../../api/errors.js";
 import { queryClient, refetchFailed } from "../../lib/queryClient.js";
 import { formatAge } from "../../routes/knowledge.js";
+import { getNotifyEnabled, setNotifyEnabled } from "../../lib/notify.js";
 import { BrowserGrantsCard } from "./BrowserGrantsCard.js";
 import { ActorsCard } from "./ActorsCard.js";
 
@@ -53,6 +54,7 @@ export function LocalNodeTab({ rejected }: { rejected: boolean }) {
   const [keyError, setKeyError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
   const [saved, setSaved] = useState(false);
+  const [notifyOn, setNotifyOn] = useState(() => getNotifyEnabled());
 
   useEffect(() => {
     getSettings().then((s) => {
@@ -184,6 +186,17 @@ export function LocalNodeTab({ rejected }: { rejected: boolean }) {
             </span>
           </div>
           <LastExport />
+          <label className="border-t border-white/10 pt-4 flex items-center justify-between gap-4 text-sm text-on-surface cursor-pointer">
+            <span>Notifications when VibeOps is in the background</span>
+            <input
+              type="checkbox"
+              checked={notifyOn}
+              onChange={(e) => {
+                setNotifyOn(e.target.checked);
+                setNotifyEnabled(e.target.checked);
+              }}
+            />
+          </label>
         </div>
 
         <div className="card p-6 rounded-xl">

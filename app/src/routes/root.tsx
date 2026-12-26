@@ -9,12 +9,14 @@ import { api } from "../lib/api";
 import { AuthError } from "../api/errors";
 import { checkForUpdate } from "../lib/updater";
 import { startEventStream } from "../lib/events";
+import { useNotifier } from "../lib/notify";
 import { ConnectionBanner } from "../components/layout/ConnectionBanner";
 import { ActiveJobs } from "../components/JobProgress";
 import { ChatQueue } from "../components/chat/ChatQueue";
 
 export function Root() {
   const [wizardDone, setWizardDone] = useState(false);
+  useNotifier();
   // Asked until the server answers: at the first start it comes up some seconds after the window. Answered once, or the
   // wizard would go when it has made the first project.
   const firstRun = useQuery({

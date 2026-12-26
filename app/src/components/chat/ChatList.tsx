@@ -21,6 +21,14 @@ const shortTime = (d: Date) =>
     ? d.toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit" })
     : d.toLocaleDateString("en-GB", { day: "numeric", month: "short" });
 
+const dayLabel = (d: Date) => {
+  const g = group(d);
+  return g === "Today" ? `Today ${shortTime(d)}` : `${g}, ${shortTime(d)}`;
+};
+
+const stampMs = (s: ListedSession) => Date.parse(stamp(s)) || 0;
+const stateRank = (s: ListedSession) => (s.state === "needs" ? 0 : s.state === "works" || s.running ? 1 : 2);
+
 export function ChatList({ openId, activeProjectId, projects, options, actions, onOpen, open, onClose }: {
   openId: string | null;
   activeProjectId: string | null;
@@ -35,6 +43,7 @@ export function ChatList({ openId, activeProjectId, projects, options, actions, 
   const [q, setQ] = useState("");
   const [editing, setEditing] = useState<Editing>(null);
   const [menu, setMenu] = useState<{ s: ListedSession; x: number; y: number } | null>(null);
+  const [folded, setFolded] = useState<Record<string, boolean>>({});
   const nav = useRef<HTMLElement>(null);
 
   useEffect(() => {
@@ -73,7 +82,74 @@ export function ChatList({ openId, activeProjectId, projects, options, actions, 
     if (next) { e.preventDefault(); next.focus(); }
   };
 
-  let lastGroup = "";
+  const projectName = (pid?: string | null) => projects.find((p) => p.id === pid)?.name ?? "No project";
+  const openProjectId = openId ? sessions.find((s) => s.id === openId)?.projectId ?? null : null;
+
+  const grouped = q
+    ? []
+    : Array.from(
+        sessions.reduce((map, s) => {
+          const pid = s.projectId ?? "";
+          const list = map.get(pid);
+          if (list) list.push(s);
+          else map.set(pid, [s]);
+          return map;
+        }, new Map<string, ListedSession[]>()),
+      )
+        .map(([pid, items]) => ({
+          pid,
+          name: projectName(pid || null),
+          newest: Math.max(...items.map(stampMs)),
+          needsAny: items.some((s) => s.state === "needs"),
+          items: [...items].sort((a, b) => stateRank(a) - stateRank(b) || stampMs(b) - stampMs(a)),
+        }))
+        .sort((a, b) => {
+          if (a.pid === "" && b.pid !== "") return 1;
+          if (b.pid === "" && a.pid !== "") return -1;
+          if (openProjectId && a.pid === openProjectId && b.pid !== openProjectId) return -1;
+          if (openProjectId && b.pid === openProjectId && a.pid !== openProjectId) return 1;
+          return b.newest - a.newest;
+        });
+
+  const renderRow = (s: ListedSession, showProject: boolean) => {
+    const date = new Date(stamp(s));
+    const model = splitEffort(s.model).model ?? s.model;
+    const agent = (options.find((o) => o.value === model || o.value.endsWith(`::${model}`))?.value ?? model).split("::")[0];
+    const meta = showProject ? `${projectName(s.projectId)}, ${agent}, ${shortTime(date)}` : `${agent}, ${dayLabel(date)}`;
+    const needs = s.state === "needs"; // a turn that waits for an answer runs, too
+    const works = !needs && (s.state === "works" || s.running);
+    const unread = s.id !== openId && !works && !needs && s.last === "assistant" && stamp(s) > (seen.get(s.id) ?? "");
+    const what = editing?.id === s.id ? editing.what : null;
+    return (
+      <div key={s.id} className={`group relative h-14 rounded-lg ${s.id === openId ? "bg-surface-container-high" : "hover:bg-surface-container"}`}
+        onContextMenu={(e) => { e.preventDefault(); setMenu({ s, x: e.clientX, y: e.clientY }); }}>
+        {what === "rename" ? (
+          <div className="h-full flex items-center px-2"><RenameInput session={s} onDone={(t) => { setEditing(null); if (t) actions.rename(s, t); }} /></div>
+        ) : what === "move" ? (
+          <div className="h-full flex items-center px-2">
+            <MoveSelect session={s} projects={projects} onDone={(p) => { setEditing(null); if (p !== undefined) actions.move(s, p); }} />
+          </div>
+        ) : (
+          <>
+            <button type="button" data-row aria-current={s.id === openId || undefined} onClick={() => onOpen(s.id)}
+              className="w-full h-full text-left pl-2 pr-9 rounded-lg">
+              <span className="block truncate text-sm font-medium">{s.title}</span>
+              <span className="block truncate text-xs text-outline">{meta}</span>
+            </button>
+            {works && <span role="status" aria-label="Answer running" className="absolute right-3 bottom-3 size-3 rounded-full border border-outline border-t-transparent animate-spin motion-reduce:animate-none" />}
+            {needs && <span role="status" aria-label="Needs you" className="absolute right-3 bottom-4 size-2 rounded-full bg-primary-fixed-dim" />}
+            {unread && <span role="status" aria-label="New answer" className="absolute right-3 bottom-4 size-2 rounded-full bg-primary-fixed-dim" />}
+            <button type="button" aria-label={`Actions for ${s.title}`}
+              onClick={(e) => { const r = e.currentTarget.getBoundingClientRect(); setMenu({ s, x: r.right, y: r.bottom }); }}
+              className="absolute top-1 right-1 h-6 w-7 flex items-center justify-center text-outline hover:text-on-surface opacity-0 group-hover:opacity-100 focus:opacity-100">
+              <span aria-hidden="true" className="material-symbols-outlined text-[18px]">more_vert</span>
+            </button>
+          </>
+        )}
+      </div>
+    );
+  };
+
   return (
     <>
       {open && <div className="absolute inset-0 z-30 bg-black/50 min-[1100px]:hidden" data-testid="chat-drawer-backdrop" onClick={onClose} />}
@@ -88,47 +164,24 @@ export function ChatList({ openId, activeProjectId, projects, options, actions, 
           {query.isPending && <p className="px-2 text-xs text-outline">Loading...</p>}
           {query.isError && !all.length && <p className="px-2 text-xs text-error">{(query.error as Error).message}</p>}
           {query.data && !sessions.length && <p className="px-2 text-xs text-outline">{q ? "No chat found" : "No chats yet"}</p>}
-          {sessions.map((s) => {
-            const date = new Date(stamp(s));
-            const heading = group(date);
-            const first = heading !== lastGroup;
-            lastGroup = heading;
-            const project = projects.find((p) => p.id === s.projectId)?.name ?? "No project";
-            const model = splitEffort(s.model).model ?? s.model;
-            const agent = (options.find((o) => o.value === model || o.value.endsWith(`::${model}`))?.value ?? model).split("::")[0];
-            const needs = s.state === "needs"; // a turn that waits for an answer runs, too
-            const works = !needs && (s.state === "works" || s.running);
-            const unread = s.id !== openId && !works && !needs && s.last === "assistant" && stamp(s) > (seen.get(s.id) ?? "");
-            const what = editing?.id === s.id ? editing.what : null;
+          {q ? sessions.map((s) => renderRow(s, true)) : grouped.map((g) => {
+            const isFolded = !!folded[g.pid];
             return (
-              <div key={s.id}>
-                {first && <h3 className="px-2 pt-3 pb-1 text-xs font-semibold text-outline">{heading}</h3>}
-                <div className={`group relative h-14 rounded-lg ${s.id === openId ? "bg-surface-container-high" : "hover:bg-surface-container"}`}
-                  onContextMenu={(e) => { e.preventDefault(); setMenu({ s, x: e.clientX, y: e.clientY }); }}>
-                  {what === "rename" ? (
-                    <div className="h-full flex items-center px-2"><RenameInput session={s} onDone={(t) => { setEditing(null); if (t) actions.rename(s, t); }} /></div>
-                  ) : what === "move" ? (
-                    <div className="h-full flex items-center px-2">
-                      <MoveSelect session={s} projects={projects} onDone={(p) => { setEditing(null); if (p !== undefined) actions.move(s, p); }} />
-                    </div>
-                  ) : (
-                    <>
-                      <button type="button" data-row aria-current={s.id === openId || undefined} onClick={() => onOpen(s.id)}
-                        className="w-full h-full text-left pl-2 pr-9 rounded-lg">
-                        <span className="block truncate text-sm font-medium">{s.title}</span>
-                        <span className="block truncate text-xs text-outline">{project}, {agent}, {shortTime(date)}</span>
-                      </button>
-                      {works && <span role="status" aria-label="Answer running" className="absolute right-3 bottom-3 size-3 rounded-full border border-outline border-t-transparent animate-spin motion-reduce:animate-none" />}
-                      {needs && <span role="status" aria-label="Needs you" className="absolute right-3 bottom-4 size-2 rounded-full bg-primary-fixed-dim" />}
-                      {unread && <span role="status" aria-label="New answer" className="absolute right-3 bottom-4 size-2 rounded-full bg-primary-fixed-dim" />}
-                      <button type="button" aria-label={`Actions for ${s.title}`}
-                        onClick={(e) => { const r = e.currentTarget.getBoundingClientRect(); setMenu({ s, x: r.right, y: r.bottom }); }}
-                        className="absolute top-1 right-1 h-6 w-7 flex items-center justify-center text-outline hover:text-on-surface opacity-0 group-hover:opacity-100 focus:opacity-100">
-                        <span aria-hidden="true" className="material-symbols-outlined text-[18px]">more_vert</span>
-                      </button>
-                    </>
-                  )}
-                </div>
+              <div key={g.pid || "__none__"}>
+                <h3>
+                  <button
+                    type="button"
+                    aria-expanded={!isFolded}
+                    onClick={() => setFolded((prev) => ({ ...prev, [g.pid]: !prev[g.pid] }))}
+                    className="w-full flex items-center justify-between gap-2 px-2 pt-3 pb-1 text-left text-xs font-semibold text-outline hover:text-on-surface"
+                  >
+                    <span className="truncate">{g.name}{isFolded ? ` (${g.items.length})` : ""}</span>
+                    {isFolded && g.needsAny && (
+                      <span role="status" aria-label="Needs you" className="size-2 shrink-0 rounded-full bg-primary-fixed-dim" />
+                    )}
+                  </button>
+                </h3>
+                {!isFolded && g.items.map((s) => renderRow(s, false))}
               </div>
             );
           })}

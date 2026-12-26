@@ -17,6 +17,7 @@ import { LocalNodeTab } from "./LocalNodeTab.js";
 import { queryClient } from "../../lib/queryClient.js";
 
 beforeEach(() => {
+  localStorage.clear();
   apiFetch.mockReset();
   queryClient.removeQueries();
 });
@@ -67,4 +68,18 @@ test("a failure newer than the last export is shown with its reason", async () =
   backup({ lastLocalExport: { at: ago(48 * HOUR), path: "D:/export.json" }, lastExportError: { at: ago(HOUR), error: "disk full" } });
   render(<LocalNodeTab rejected={false} />);
   expect(await screen.findByText("Failed 1 hour ago: disk full")).toBeInTheDocument();
+});
+
+test("background notifications switch starts on and stores its value when toggled", async () => {
+  backup({ lastLocalExport: null });
+  render(<LocalNodeTab rejected={false} />);
+  await screen.findByText("None yet");
+  const toggle = screen.getByLabelText("Notifications when VibeOps is in the background") as HTMLInputElement;
+  expect(toggle).toBeChecked();
+  fireEvent.click(toggle);
+  expect(toggle).not.toBeChecked();
+  expect(localStorage.getItem("vibeops.notify")).toBe("false");
+  fireEvent.click(toggle);
+  expect(toggle).toBeChecked();
+  expect(localStorage.getItem("vibeops.notify")).toBe("true");
 });

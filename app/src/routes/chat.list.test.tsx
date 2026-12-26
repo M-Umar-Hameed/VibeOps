@@ -11,11 +11,16 @@ vi.mock("../lib/api.js", () => ({
   },
 }));
 
+let activeProjectId: string | null = "p1";
 vi.mock("../context/project.js", () => ({
   ProjectProvider: ({ children }: any) => children,
   useProject: () => ({
-    activeProjectId: "p1",
-    projects: [{ id: "p1", name: "Project One" }, { id: "p2", name: "Project Two" }],
+    activeProjectId,
+    projects: [
+      { id: "p1", name: "Project One" },
+      { id: "p2", name: "Project Two" },
+      { id: "p3", name: "Project Three" },
+    ],
     setActiveProject: () => {},
     refreshProjects: async () => {},
   }),
@@ -32,6 +37,7 @@ const wrap = (ui: any) => (
 );
 
 beforeEach(() => {
+  activeProjectId = "p1";
   resetChatStore();
   window.history.replaceState({}, "", "/chat");
   apiFetch.mockReset();
@@ -168,4 +174,124 @@ test("an http lane marks exactly its model without tools", async () => {
 
   await waitFor(() => expect(screen.getByText("openrouter / anthropic/claude-3.5-sonnet")).toBeInTheDocument());
   expect(screen.getByText("openrouter / meta/llama-3 (no tools)")).toBeInTheDocument();
+});
+
+test("groups order the open chat's project first, then newest, with No project last", async () => {
+  activeProjectId = null;
+  window.history.replaceState({}, "", "/chat?s=s-p1");
+  apiFetch.mockImplementation(async (path: string) => {
+    if (path === "/chat/sessions") {
+      return {
+        sessions: [
+          { ...sess("s-none", "Global chat", null), updatedAt: "2026-01-10T00:00:00Z" },
+          { ...sess("s-p2", "Two newest", "p2"), updatedAt: "2026-01-09T00:00:00Z" },
+          { ...sess("s-p3", "Three older", "p3"), updatedAt: "2026-01-05T00:00:00Z" },
+          { ...sess("s-p1", "One open", "p1"), updatedAt: "2026-01-02T00:00:00Z" },
+        ],
+        more: false,
+      };
+    }
+    if (path === "/chat/sessions/s-p1") return { session: sess("s-p1", "One open", "p1"), messages: [] };
+    if (path === "/chat/models") return [];
+    return {};
+  });
+
+  render(wrap(<ChatScreen />));
+  const nav = screen.getByRole("navigation", { name: "Chats" });
+  await waitFor(() => expect(nav.querySelectorAll("h3")).toHaveLength(4));
+  const headings = Array.from(nav.querySelectorAll("h3")).map((h) => h.textContent);
+  expect(headings).toEqual(["Project One", "Project Two", "Project Three", "No project"]);
+  // Grouped mode omits the project name from row line 2.
+  const row = nav.querySelector("[data-row]")!;
+  expect(row.textContent).not.toContain("Project One");
+});
+
+test("folding a group hides its chats, shows its count, and shows a dot only when one needs an answer", async () => {
+  activeProjectId = null;
+  apiFetch.mockImplementation(async (path: string) => {
+    if (path === "/chat/sessions") {
+      return {
+        sessions: [
+          { ...sess("s1", "Needs answer", "p1"), state: "needs", updatedAt: "2026-01-05T00:00:00Z" },
+          { ...sess("s2", "Idle one", "p1"), updatedAt: "2026-01-04T00:00:00Z" },
+          { ...sess("s3", "Calm two", "p2"), updatedAt: "2026-01-03T00:00:00Z" },
+        ],
+        more: false,
+      };
+    }
+    if (path === "/chat/models") return [];
+    return {};
+  });
+
+  render(wrap(<ChatScreen />));
+  const p1Btn = await screen.findByRole("button", { name: "Project One" });
+  const p2Btn = screen.getByRole("button", { name: "Project Two" });
+  expect(p1Btn).toHaveAttribute("aria-expanded", "true");
+
+  fireEvent.click(p1Btn);
+  expect(p1Btn).toHaveAttribute("aria-expanded", "false");
+  expect(p1Btn).toHaveTextContent("Project One (2)");
+  expect(p1Btn.querySelector('[aria-label="Needs you"]')).not.toBeNull();
+  expect(screen.queryByText("Needs answer")).toBeNull();
+  expect(screen.queryByText("Idle one")).toBeNull();
+
+  fireEvent.click(p2Btn);
+  expect(p2Btn).toHaveAttribute("aria-expanded", "false");
+  expect(p2Btn).toHaveTextContent("Project Two (1)");
+  expect(p2Btn.querySelector('[aria-label="Needs you"]')).toBeNull();
+  expect(screen.queryByText("Calm two")).toBeNull();
+});
+
+test("chats inside a group order needs first, then works, then rest by time", async () => {
+  activeProjectId = null;
+  apiFetch.mockImplementation(async (path: string) => {
+    if (path === "/chat/sessions") {
+      return {
+        sessions: [
+          { ...sess("s-old", "Older idle", "p1"), updatedAt: "2026-01-01T00:00:00Z" },
+          { ...sess("s-new", "Newest idle", "p1"), updatedAt: "2026-01-10T00:00:00Z" },
+          { ...sess("s-work", "Working", "p1"), state: "works", running: true, updatedAt: "2026-01-02T00:00:00Z" },
+          { ...sess("s-need", "Waiting", "p1"), state: "needs", running: true, updatedAt: "2026-01-01T00:00:00Z" },
+        ],
+        more: false,
+      };
+    }
+    if (path === "/chat/models") return [];
+    return {};
+  });
+
+  render(wrap(<ChatScreen />));
+  const nav = screen.getByRole("navigation", { name: "Chats" });
+  await waitFor(() => expect(nav.querySelectorAll("[data-row]")).toHaveLength(4));
+  const titles = Array.from(nav.querySelectorAll("[data-row]")).map((el) => el.querySelector("span")?.textContent);
+  expect(titles).toEqual(["Waiting", "Working", "Newest idle", "Older idle"]);
+});
+
+test("searching shows a flat list with the project name in the second line", async () => {
+  activeProjectId = null;
+  apiFetch.mockImplementation(async (path: string) => {
+    if (path === "/chat/sessions?q=fix") {
+      return {
+        sessions: [
+          { ...sess("s1", "Fix A", "p2"), updatedAt: "2026-01-05T00:00:00Z" },
+          { ...sess("s2", "Fix B", "p1"), updatedAt: "2026-01-04T00:00:00Z" },
+        ],
+        more: false,
+      };
+    }
+    if (path === "/chat/sessions") return { sessions: [sess("s0", "Initial", "p1")], more: false };
+    if (path === "/chat/models") return [];
+    return {};
+  });
+
+  render(wrap(<ChatScreen />));
+  await screen.findByText("Initial");
+  fireEvent.change(screen.getByRole("searchbox", { name: "Search chats" }), { target: { value: "fix" } });
+
+  const nav = screen.getByRole("navigation", { name: "Chats" });
+  await waitFor(() => expect(screen.getByText("Fix A")).toBeInTheDocument());
+  expect(nav.querySelectorAll("h3")).toHaveLength(0);
+  const rows = Array.from(nav.querySelectorAll("[data-row]")).map((el) => el.textContent);
+  expect(rows[0]).toContain("Project Two");
+  expect(rows[1]).toContain("Project One");
 });

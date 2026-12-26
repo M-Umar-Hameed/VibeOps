@@ -235,6 +235,7 @@ test("runDoctor: appends warning rows for unreachable lessons and sizing endpoin
   resetSizingEndpointStatus();
   const prevCfg = process.env.VIBEOPS_RELAY_CONFIG;
   process.env.VIBEOPS_RELAY_CONFIG = "/nonexistent/relay-config-path.json";
+  vi.stubEnv("VIBEOPS_SIZING_ENDPOINT", "http://127.0.0.1:59999/v1/chat/completions");
   vi.spyOn(globalThis, "fetch").mockRejectedValue(new Error("ECONNREFUSED"));
   vi.spyOn(console, "warn").mockImplementation(() => {});
 
@@ -254,6 +255,7 @@ test("runDoctor: appends warning rows for unreachable lessons and sizing endpoin
     const cleanRows = await runDoctor(configWith(uniq("ok-agent"), EXIT0), { fresh: true });
     expect(cleanRows.filter((r) => !r.probe.ok)).toHaveLength(0);
   } finally {
+    vi.unstubAllEnvs();
     if (prevCfg === undefined) delete process.env.VIBEOPS_RELAY_CONFIG;
     else process.env.VIBEOPS_RELAY_CONFIG = prevCfg;
     vi.restoreAllMocks();

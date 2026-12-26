@@ -5,7 +5,6 @@ import { api } from "../../lib/api.js";
 import type { Project } from "../../api/types.js";
 import { indexSummary } from "../../lib/index-summary.js";
 import { pickFolder, dialogAvailable } from "../../lib/native-dialog.js";
-import { ImportFromFolder } from "../projects/ImportFromFolder.js";
 import { saveProjectBriefFiles, briefFilesNotice } from "../../lib/notebooklm.js";
 import { StaleVersionError } from "../../api/errors.js";
 import { useJobs, isActive, JobProgress } from "../JobProgress.js";
@@ -249,14 +248,9 @@ export function WorkspacesCard() {
 
   return (
     <div className="card rounded-xl p-6 flex flex-col gap-4">
-      <div className="flex flex-wrap items-center justify-between gap-4">
-        <div>
-          <h3 className="text-[15px] font-semibold text-on-surface">Workspaces</h3>
-          <p className="text-xs text-on-surface-variant">Local repositories for projects</p>
-        </div>
-        <div className="w-64">
-          <ImportFromFolder />
-        </div>
+      <div>
+        <h3 className="text-[15px] font-semibold text-on-surface">Workspaces</h3>
+        <p className="text-xs text-on-surface-variant">Local repositories for projects</p>
       </div>
 
       <div className="flex-1 flex flex-col gap-4">

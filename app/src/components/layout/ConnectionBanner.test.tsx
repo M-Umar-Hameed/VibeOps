@@ -55,7 +55,7 @@ test("a refused key is said as such, until a query succeeds", async () => {
   const { AuthError } = await import("../../api/errors.js");
   render(<ConnectionBanner />);
   act(() => { queryClient.getQueryCache().config.onError?.(new AuthError("no"), {} as never); });
-  expect(screen.getByRole("alert")).toHaveTextContent("VibeOps refuses the key of this window. Enter the right one under Settings, Local node");
+  expect(screen.getByRole("alert")).toHaveTextContent("VibeOps refuses the key of this window. Enter the right one under Settings, Local server");
   expect(screen.queryByText(MSG)).toBeNull();
   act(() => { queryClient.getQueryCache().config.onSuccess?.(1, {} as never); });
   expect(screen.queryByRole("alert")).toBeNull();

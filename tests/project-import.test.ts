@@ -104,6 +104,25 @@ describe("project import: scan", () => {
     });
     expect(dots.status).toBe(400);
   });
+
+  it("caps at 200 folders and sets truncated: true when more exist", async () => {
+    const h = await adminHeaders();
+    const root = tmpDir();
+    for (let i = 0; i < 201; i++) {
+      mkdirSync(join(root, `dir-${String(i).padStart(3, "0")}`), { recursive: true });
+    }
+
+    const res = await app.request("/projects/scan", {
+      method: "POST", headers: h, body: JSON.stringify({ path: root }),
+    });
+    expect(res.status).toBe(200);
+    const result = await res.json();
+    expect(result.selfIsGit).toBe(false);
+    expect(result.truncated).toBe(true);
+    expect(result.entries).toHaveLength(200);
+
+    rmSync(root, { recursive: true, force: true });
+  });
 });
 
 describe("project import: import", () => {

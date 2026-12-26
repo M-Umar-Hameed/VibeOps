@@ -15,19 +15,21 @@ function uniq(prefix: string) {
   return `${prefix}-${Date.now()}-${Math.random().toString(36).slice(2)}`;
 }
 
-test("the MCP config and install carry a member key", async () => {
+test("GET /mcp/config carries no key or client snippets", async () => {
   const { apiKey: adminKey } = await createActor({ name: uniq("mcp-admin"), kind: "human", role: "admin" });
   const { apiKey: memberKey } = await createActor({ name: uniq("mcp-lane"), kind: "agent" });
   await setSetting("mcp.laneKey", memberKey);
   const adminH = { Authorization: `Bearer ${adminKey}`, "Content-Type": "application/json" };
 
   const cfg = await (await app.request("/mcp/config", { headers: adminH })).json();
-  const configKey = cfg.cursor.snippet.mcpServers.vibeops.headers.Authorization.replace("Bearer ", "");
-  expect(configKey).not.toBe(adminKey);
-  expect(configKey).toBe(memberKey);
+  expect(Object.keys(cfg).sort()).toEqual(["claudeCode", "url"]);
+  expect(cfg.claudeCode.command).toContain("Bearer <your key>");
   expect(cfg.claudeCode.command).not.toContain(adminKey);
-  expect(cfg.claudeCode.command).toContain(memberKey);
-  expect((await resolveActor(configKey)).role).toBe("member");
+  expect(cfg.claudeCode.command).not.toContain(memberKey);
+
+  const memberCfg = await (await app.request("/mcp/config", { headers: { Authorization: `Bearer ${memberKey}` } })).json();
+  expect(Object.keys(memberCfg).sort()).toEqual(["claudeCode", "url"]);
+  expect(memberCfg.claudeCode.command).not.toContain(memberKey);
 
   install.mockClear();
   const inst = await app.request("/mcp/install", {
@@ -38,6 +40,22 @@ test("the MCP config and install carry a member key", async () => {
   expect(installKey).not.toBe(adminKey);
   expect(installKey).toBe(memberKey);
   expect((await resolveActor(installKey!)).role).toBe("member");
+});
+
+test("GET /mcp/command: admin gets the full command with the member key, member gets 403", async () => {
+  const { apiKey: adminKey } = await createActor({ name: uniq("mcp-cmd-admin"), kind: "human", role: "admin" });
+  const { apiKey: memberKey } = await createActor({ name: uniq("mcp-cmd-member"), kind: "agent" });
+  await setSetting("mcp.laneKey", memberKey);
+
+  const ok = await app.request("/mcp/command", { headers: { Authorization: `Bearer ${adminKey}` } });
+  expect(ok.status).toBe(200);
+  const body = await ok.json();
+  expect(body.command).toContain(`Bearer ${memberKey}`);
+  expect(body.command).not.toContain(adminKey);
+
+  const denied = await app.request("/mcp/command", { headers: { Authorization: `Bearer ${memberKey}` } });
+  expect(denied.status).toBe(403);
+  expect(await denied.json()).toEqual({ error: "forbidden" });
 });
 
 test("GET /mcp/extension-key: admin gets the member key, member gets 403", async () => {
@@ -52,12 +70,6 @@ test("GET /mcp/extension-key: admin gets the member key, member gets 403", async
   const denied = await app.request("/mcp/extension-key", { headers: { Authorization: `Bearer ${memberKey}` } });
   expect(denied.status).toBe(403);
   expect(await denied.json()).toEqual({ error: "forbidden" });
-});
-
-test("a member that asks for its MCP config gets its own key", async () => {
-  const { apiKey } = await createActor({ name: uniq("mcp-own"), kind: "agent" });
-  const cfg = await (await app.request("/mcp/config", { headers: { Authorization: `Bearer ${apiKey}` } })).json();
-  expect(cfg.cursor.snippet.mcpServers.vibeops.headers.Authorization).toBe(`Bearer ${apiKey}`);
 });
 
 test("a revoked shared key is replaced and not handed out again", async () => {

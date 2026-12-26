@@ -45,7 +45,7 @@ export function BrowserGrantsCard() {
 
   return (
     <div className="card p-6 rounded-xl">
-      <h4 className="text-[15px] font-semibold text-on-surface mb-1">Sites the browser agent may act on</h4>
+      <h4 className="text-[15px] font-semibold text-on-surface mb-1">Browser permissions</h4>
       <p className="text-xs text-on-surface-variant leading-relaxed mb-4">
         On these sites the agent may click, type and select. It can read every page without this.
       </p>

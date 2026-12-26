@@ -2,27 +2,26 @@ import { describe, expect, it } from "vitest";
 import { mkdtempSync, mkdirSync, readFileSync, readdirSync, statSync, writeFileSync, existsSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { buildMcpConfig, installClientConfig, clientEntryCurrent } from "../src/mcp/clients.js";
+import { buildClaudeCommand, buildMcpConfig, installClientConfig, clientEntryCurrent } from "../src/mcp/clients.js";
 import { DEFAULT_PORT, OLD_PORT } from "../src/runtime/port.js";
 
 const URL = "http://127.0.0.1:8787/mcp";
 const KEY = "test-key-123";
 
 describe("buildMcpConfig", () => {
-  it("builds the three client materials", () => {
-    const c = buildMcpConfig(URL, KEY);
-    expect(c.url).toBe(URL);
-    expect(c.claudeCode.command).toBe(
+  it("returns only the url and a placeholder Claude Code command", () => {
+    const c = buildMcpConfig(URL);
+    expect(c).toEqual({
+      url: URL,
+      claudeCode: {
+        command: `claude mcp add --transport http vibeops ${URL} --header "Authorization: Bearer <your key>"`,
+      },
+    });
+  });
+
+  it("buildClaudeCommand builds the command with the given key", () => {
+    expect(buildClaudeCommand(URL, KEY)).toBe(
       `claude mcp add --transport http vibeops ${URL} --header "Authorization: Bearer ${KEY}"`);
-    expect(c.cursor.snippet).toEqual(
-      { mcpServers: { vibeops: { url: URL, headers: { Authorization: `Bearer ${KEY}` } } } });
-    expect(c.gemini.snippet).toEqual(
-      { mcpServers: { vibeops: { httpUrl: URL, headers: { Authorization: `Bearer ${KEY}` } } } });
-    expect(c.cursor.path.replace(/\\/g, "/")).toContain(".cursor/mcp.json");
-    expect(c.gemini.path.replace(/\\/g, "/")).toContain(".gemini/settings.json");
-    expect(c.agy.snippet).toEqual(
-      { mcpServers: { vibeops: { httpUrl: URL, headers: { Authorization: `Bearer ${KEY}` } } } });
-    expect(c.agy.path.replace(/\\/g, "/")).toContain(".gemini/antigravity-cli/settings.json");
   });
 });
 

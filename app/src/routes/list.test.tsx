@@ -9,7 +9,7 @@ vi.mock("../api/client.js", () => ({ apiFetch: (...a: any[]) => apiFetch(...a) }
 
 vi.mock("../api/tickets.js", () => ({ tickets: {
   list: vi.fn(async () => [{ id: "t1", title: "First", status: "open", priority: "normal", assigneeId: null }]),
-  search: vi.fn(async () => []),
+  search: vi.fn(async () => ({ tickets: [], truncated: false })),
 } }));
 
 vi.mock("../api/projects.js", () => ({ projects: { 
@@ -201,10 +201,10 @@ test("Board: every input, select and textarea has an accessible name", async () 
 });
 
 test("search results respect the status filter", async () => {
-  (tickets.search as any).mockResolvedValue([
+  (tickets.search as any).mockResolvedValue({ tickets: [
     { id: "s1", projectId: "p1", title: "Match open", status: "open", priority: "normal", assigneeId: null },
     { id: "s2", projectId: "p1", title: "Match closed", status: "closed", priority: "normal", assigneeId: null },
-  ]);
+  ], truncated: false });
   render(<TestHarness />);
   const statusSelect = await screen.findByDisplayValue("Not closed");
   fireEvent.change(statusSelect, { target: { value: "closed" } });
@@ -236,10 +236,10 @@ test("closed tickets are not listed as active", async () => {
   expect(screen.getAllByRole("row")).toHaveLength(2);
 
   // Search with no status also leaves closed tickets out.
-  vi.mocked(tickets.search).mockResolvedValue([
+  vi.mocked(tickets.search).mockResolvedValue({ tickets: [
     { ...all[0], title: "Search open" },
     { ...all[1], title: "Search closed" },
-  ] as any);
+  ], truncated: false } as any);
   fireEvent.change(screen.getByPlaceholderText("Filter by text"), { target: { value: "search" } });
   await waitFor(() => expect(screen.getByText("Search open")).toBeInTheDocument());
   expect(screen.queryByText("Search closed")).toBeNull();

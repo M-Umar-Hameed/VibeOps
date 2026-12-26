@@ -39,7 +39,7 @@ async function probe(apiKey) {
 }
 
 const showError = (err) => setReadout("failed", err.refused ? "Key refused" : "Not reachable", "", err.refused
-  ? "VibeOps does not know this key. Copy it again in VibeOps: Settings, Local node, Copy key for the extension."
+  ? "VibeOps does not know this key. Copy it again in VibeOps: Settings, Local server, Copy key for the extension."
   : `${err instanceof TypeError ? "VibeOps does not answer" : err.message || err}. Is it running?`);
 
 // Linking is the worker's job: we save the key, ask the worker to re-register,

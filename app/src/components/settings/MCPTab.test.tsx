@@ -12,8 +12,6 @@ beforeEach(() => {
   apiFetch.mockReset().mockResolvedValue({
     url: "http://localhost:8787/mcp",
     claudeCode: { command: "claude mcp add tickets http://localhost:8787/mcp" },
-    cursor: { path: "~/.cursor/mcp.json", snippet: {} },
-    gemini: { path: "~/.gemini/mcp.json", snippet: {} },
   });
 });
 

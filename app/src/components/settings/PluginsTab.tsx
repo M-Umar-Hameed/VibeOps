@@ -240,6 +240,9 @@ export function PluginsTab() {
           {results !== null && results.length === 0 && (
             <p className="text-sm text-on-surface-variant">No skills found.</p>
           )}
+          {results !== null && results.length === 25 && (
+            <p className="text-xs text-on-surface-variant mb-2">Showing the first 25</p>
+          )}
           {results !== null && results.map((skill) => {
             const key = `registry-install:${skill.source}:${skill.name}`;
             return (

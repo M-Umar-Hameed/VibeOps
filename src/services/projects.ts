@@ -161,14 +161,16 @@ export async function boundProjects(connectorKey: string): Promise<{ projectId: 
 }
 
 export type ScanEntry = { name: string; path: string; isGit: boolean; alreadyProject: boolean };
-export type ScanRootResult = { selfIsGit: true; name: string; alreadyProject: boolean; entries: ScanEntry[] };
-export type ScanResult = ScanEntry[] | ScanRootResult;
+export type ScanRootResult = { selfIsGit: true; name: string; alreadyProject: boolean; entries: ScanEntry[]; truncated?: boolean };
+export type ScanTruncatedResult = { selfIsGit: false; entries: ScanEntry[]; truncated: true };
+export type ScanResult = ScanEntry[] | ScanRootResult | ScanTruncatedResult;
 
-// Read-only, one level deep, cap 200. Never throws on a stray unreadable dir.
-// Dot-dirs and common noise dirs (node_modules, dist, coverage, target, build,
-// out) are excluded from the listing entirely. If dirPath is itself a git
-// repo, subdirs are still returned but wrapped with selfIsGit metadata so the
-// caller can offer a one-click "import this folder as one project".
+// Read-only, one level deep, cap 200 (sets truncated: true when more exist).
+// Never throws on a stray unreadable dir. Dot-dirs and common noise dirs
+// (node_modules, dist, coverage, target, build, out) are excluded from the
+// listing entirely. If dirPath is itself a git repo, subdirs are still returned
+// but wrapped with selfIsGit metadata so the caller can offer a one-click
+// "import this folder as one project".
 export async function scanFolder(dirPath: string): Promise<ScanResult> {
   assertSafePath(dirPath);
   if (!existsSync(dirPath) || !statSync(dirPath).isDirectory()) {
@@ -180,9 +182,11 @@ export async function scanFolder(dirPath: string): Promise<ScanResult> {
     existing.map((p) => p.repoPath).filter((p): p is string => !!p).map(normalizePath)
   );
 
-  const dirEntries = readdirSync(dirPath, { withFileTypes: true })
+  const found = readdirSync(dirPath, { withFileTypes: true })
     .filter((e) => e.isDirectory() && !isNoise(e.name))
-    .slice(0, 200);
+    .slice(0, 201);
+  const truncated = found.length > 200;
+  const dirEntries = found.slice(0, 200);
 
   const entries: ScanEntry[] = dirEntries.map((e) => {
     const full = join(dirPath, e.name);
@@ -200,8 +204,10 @@ export async function scanFolder(dirPath: string): Promise<ScanResult> {
       name: basename(dirPath),
       alreadyProject: boundPaths.has(normalizePath(dirPath)),
       entries,
+      ...(truncated ? { truncated: true } : {}),
     };
   }
+  if (truncated) return { selfIsGit: false, entries, truncated: true };
   return entries;
 }
 

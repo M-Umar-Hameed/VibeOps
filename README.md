@@ -351,9 +351,9 @@ Useful scripts: `npm run ingest:sessions` (index recent agent sessions), `npm ru
 
 ## Connect an agent
 
-VibeOps serves MCP at `http://127.0.0.1:41787/mcp` (streamable HTTP, bearer-key auth with the same key as REST). From the app: Settings > MCP Servers, then the connect card writes Cursor/Gemini configs one-click and gives Claude Code users a copy-paste command. For scripting: `GET /mcp/config` returns per-client snippets; `POST /mcp/install` performs the write.
+VibeOps serves MCP at `http://127.0.0.1:41787/mcp` (streamable HTTP, bearer-key auth with the same key as REST). From the app: Settings > Connect an agent, then the connect card writes Cursor/Gemini configs one-click and gives Claude Code users a copy-paste command. For scripting: `GET /mcp/config` returns the MCP address and a placeholder Claude Code command (no key); `GET /mcp/command` (admin) returns the full command with the shared key; `POST /mcp/install` performs the write.
 
-Give each agent its own key (Settings > Local Node > Actors) so the audit trail can tell them apart. CLI lanes wired through the MCP card share one member key, `mcp-lanes`, which is stored in the settings table. Then generate that agent's MCP config by calling `GET /mcp/config` with the agent's key. An admin key never ends up in a config: an admin caller gets the shared member key. Clients that were connected with an older version can still hold the owner's admin key, so connect them again once.
+Give each agent its own key (Settings > Local server > Actors) so the audit trail can tell them apart. CLI lanes wired through the MCP card share one member key, `mcp-lanes`, which is stored in the settings table. An admin key never ends up in a config: an admin caller gets the shared member key. Clients that were connected with an older version can still hold the owner's admin key, so connect them again once.
 
 Make agents actually use the shared brain: add a few lines to your agent instructions (CLAUDE.md / AGENTS.md / GEMINI.md): search knowledge before starting, save decisions after finishing, track multi-step work as tickets. This repo's `AGENTS.md` has the canonical block.
 

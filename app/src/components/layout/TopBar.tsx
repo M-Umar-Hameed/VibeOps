@@ -109,13 +109,16 @@ export function TopBar() {
 
         {isOpen && q && (
           <div className="absolute top-full left-0 mt-2 w-[400px] bg-surface-container-high border border-white/10 rounded-xl shadow-2xl overflow-hidden z-50 flex flex-col p-1">
+            {searchQ.isSuccess && searchQ.data?.truncated && (
+              <div className="px-3 py-1.5 text-xs text-on-surface-variant">Showing the first 200</div>
+            )}
             <div className="max-h-[300px] overflow-y-auto">
               {searchQ.isLoading && <div className="p-4 text-center text-outline text-sm">Searching</div>}
               {searchQ.isError && <div className="p-4 text-center text-error text-sm">Failed to search</div>}
-              {searchQ.isSuccess && searchQ.data?.length === 0 && <div className="p-4 text-center text-outline text-sm">No tickets found</div>}
-              {searchQ.isSuccess && searchQ.data?.length > 0 && (
+              {searchQ.isSuccess && searchQ.data?.tickets.length === 0 && <div className="p-4 text-center text-outline text-sm">No tickets found</div>}
+              {searchQ.isSuccess && searchQ.data?.tickets.length > 0 && (
                 <ul className="flex flex-col gap-0.5">
-                  {searchQ.data.map(t => (
+                  {searchQ.data.tickets.map(t => (
                     <li key={t.id}>
                       <button
                         type="button"

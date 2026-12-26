@@ -48,7 +48,7 @@ export async function hasActGrant(origin: string, opts?: { sessionId?: string; c
   return false;
 }
 
-// Append one act grant to the same browserGrants array Settings > Local Node edits.
+// Append one act grant to the same browserGrants array Settings > Local server edits.
 // Lowercased + same-origin-deduped so hasActGrant's exact match sees it; other
 // origins are left untouched (granting one origin never widens another).
 export async function addActGrant(origin: string): Promise<void> {
@@ -68,6 +68,6 @@ export async function addActGrant(origin: string): Promise<void> {
 export function noActGrantReason(origin: string): string {
   // Read by humans in the chat transcript and by agents relaying it verbatim,
   // so it names both remedies: the inline prompt and the settings switch.
-  return `Browser actions on ${origin} are not allowed yet. Approve the Allow prompt in this chat, or enable it under Settings > Local Node > Browser grants (origin ${origin}, mode act).`;
+  return `Browser actions on ${origin} are not allowed yet. Approve the Allow prompt in this chat, or enable it under Settings > Local server > Browser permissions (origin ${origin}, mode act).`;
 }
 

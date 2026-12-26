@@ -5,10 +5,10 @@ import { QueryClientProvider, QueryClient } from "@tanstack/react-query";
 const nav = vi.fn();
 vi.mock("@tanstack/react-router", () => ({ useNavigate: () => nav }));
 vi.mock("../../context/project.js", () => ({ useProject: () => ({ projects: [], activeProjectId: null }) }));
-vi.mock("../../api/tickets.js", () => ({ tickets: { search: async () => [
+vi.mock("../../api/tickets.js", () => ({ tickets: { search: async () => ({ tickets: [
   { id: "aaaaaaaa-1", title: "One", status: "open" },
   { id: "bbbbbbbb-2", title: "Two", status: "open" },
-] } }));
+], truncated: false }) } }));
 
 import { TopBar } from "./TopBar.js";
 

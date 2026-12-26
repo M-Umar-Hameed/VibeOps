@@ -18,9 +18,9 @@ export function SettingsScreen() {
   const tabs: { id: TabId; label: string; icon: string }[] = [
     { id: "ai", label: "AI models", icon: "psychology" },
     { id: "integrations", label: "Integrations", icon: "hub" },
-    { id: "mcp", label: "MCP servers", icon: "lan" },
+    { id: "mcp", label: "Connect an agent", icon: "lan" },
     { id: "plugins", label: "Plugins", icon: "extension" },
-    { id: "node", label: "Local node", icon: "dns" },
+    { id: "node", label: "Local server", icon: "dns" },
   ];
 
   return (

@@ -2,7 +2,7 @@ import type { Hono } from "hono";
 import { RESPONSE_ALREADY_SENT } from "@hono/node-server/utils/response";
 import type { Actor } from "../db/schema.js";
 import { buildServer } from "../mcp/server.js";
-import { buildMcpConfig, installClientConfig, INSTALLABLE_CLIENTS, type InstallableClient } from "../mcp/clients.js";
+import { buildClaudeCommand, buildMcpConfig, installClientConfig, INSTALLABLE_CLIENTS, type InstallableClient } from "../mcp/clients.js";
 import { getLaneKey } from "../mcp/autowire.js";
 import { requireAdmin } from "./auth.js";
 import { DEFAULT_PORT } from "../runtime/port.js";
@@ -13,15 +13,16 @@ function bearer(authHeader: string | undefined): string {
   return (authHeader ?? "").replace(/^Bearer\s+/i, "");
 }
 
+function mcpUrl(): string {
+  return `http://127.0.0.1:${process.env.PORT ?? DEFAULT_PORT}/mcp`;
+}
+
 export function registerMcpRoutes(app: Hono<AppEnv>): void {
-  // Order matters: /mcp/config, /mcp/install and /mcp/extension-key BEFORE the catch-all /mcp.
-  // An admin gets the shared member lane key, never the admin key. A member gets
-  // its own key back, so an agent with its own actor stays apart in the audit trail.
-  app.get("/mcp/config", async (c) => {
-    const url = `http://127.0.0.1:${process.env.PORT ?? DEFAULT_PORT}/mcp`;
-    const key = c.get("actor").role === "admin" ? await getLaneKey() : bearer(c.req.header("authorization"));
-    return c.json(buildMcpConfig(url, key));
-  });
+  // Order matters: /mcp/config, /mcp/command, /mcp/install and /mcp/extension-key BEFORE the catch-all /mcp.
+  app.get("/mcp/config", (c) => c.json(buildMcpConfig(mcpUrl())));
+
+  app.get("/mcp/command", requireAdmin, async (c) =>
+    c.json({ command: buildClaudeCommand(mcpUrl(), await getLaneKey()) }));
 
   app.get("/mcp/extension-key", requireAdmin, async (c) => c.json({ apiKey: await getLaneKey() }));
 
@@ -29,12 +30,11 @@ export function registerMcpRoutes(app: Hono<AppEnv>): void {
     const { client } = await c.req.json().catch(() => ({}));
     if (!INSTALLABLE_CLIENTS.includes(client)) {
       return c.json({
-        error: `client '${String(client)}' is not auto-installable; supported: ${INSTALLABLE_CLIENTS.join(", ")}. For Claude Code use GET /mcp/config for a copyable snippet.`,
+        error: `client '${String(client)}' is not auto-installable; supported: ${INSTALLABLE_CLIENTS.join(", ")}. For Claude Code use GET /mcp/command (admin) for a copyable command.`,
       }, 400);
     }
-    const url = `http://127.0.0.1:${process.env.PORT ?? DEFAULT_PORT}/mcp`;
     try {
-      return c.json(installClientConfig(client as InstallableClient, url, await getLaneKey()));
+      return c.json(installClientConfig(client as InstallableClient, mcpUrl(), await getLaneKey()));
     } catch (e) {
       return c.json({ error: (e as Error).message }, 409);
     }

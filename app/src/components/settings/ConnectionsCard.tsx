@@ -148,7 +148,7 @@ export function ConnectionsCard() {
     <div className="card rounded-xl p-6 flex flex-col gap-4">
       <div className="flex flex-wrap items-start justify-between gap-4">
         <div>
-          <h3 className="text-[15px] font-semibold text-on-surface">Connections</h3>
+          <h3 className="text-[15px] font-semibold text-on-surface">External tools</h3>
           <p className="text-xs text-on-surface-variant mt-1">
             External MCP servers available to chat. Header and environment values are stored as secrets and never shown again.
           </p>

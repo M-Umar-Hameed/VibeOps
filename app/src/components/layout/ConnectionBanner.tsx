@@ -18,7 +18,7 @@ export function ConnectionBanner() {
     return () => clearTimeout(t);
   }, [streamDown]);
 
-  const refusal = rejected ? "VibeOps refuses the key of this window. Enter the right one under Settings, Local node" : databaseDown;
+  const refusal = rejected ? "VibeOps refuses the key of this window. Enter the right one under Settings, Local server" : databaseDown;
   if (!refusal && cleaning && !networkDown) {
     return (
       <div role="status" className="px-4 py-2 text-xs text-on-surface-variant bg-surface-container border-b border-white/5">

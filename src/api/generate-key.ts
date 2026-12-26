@@ -13,7 +13,7 @@ async function main() {
     console.log("=====================================");
     console.log(apiKey);
     console.log("=====================================\n");
-    console.log("Copy and paste this key into the VibeOps Local Node settings.");
+    console.log("Copy and paste this key into the VibeOps Local server settings.");
   } catch (err) {
     console.error("Failed to generate key:", err);
   }

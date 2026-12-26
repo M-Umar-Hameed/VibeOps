@@ -25,17 +25,14 @@ const CLIENTS = {
 export type InstallableClient = keyof typeof CLIENTS;
 export const INSTALLABLE_CLIENTS = Object.keys(CLIENTS) as InstallableClient[];
 
-export function buildMcpConfig(url: string, apiKey: string) {
-  const path = (c: InstallableClient) => join(homedir(), ...CLIENTS[c].rel);
+export function buildClaudeCommand(url: string, apiKey: string): string {
+  return `claude mcp add --transport http vibeops ${url} --header "Authorization: Bearer ${apiKey}"`;
+}
+
+export function buildMcpConfig(url: string) {
   return {
     url,
-    claudeCode: {
-      command: `claude mcp add --transport http vibeops ${url} --header "Authorization: Bearer ${apiKey}"`,
-    },
-    cursor: { path: path("cursor"), snippet: { mcpServers: { vibeops: CLIENTS.cursor.entry(url, apiKey) } } },
-    gemini: { path: path("gemini"), snippet: { mcpServers: { vibeops: CLIENTS.gemini.entry(url, apiKey) } } },
-    agy: { path: path("agy"), snippet: { mcpServers: { vibeops: CLIENTS.agy.entry(url, apiKey) } } },
-    claude: { path: path("claude"), snippet: { mcpServers: { vibeops: CLIENTS.claude.entry(url, apiKey) } } },
+    claudeCode: { command: buildClaudeCommand(url, "<your key>") },
   };
 }
 

@@ -6,8 +6,6 @@ import { apiFetch } from "../../api/client.js";
 type McpConfig = {
   url: string;
   claudeCode: { command: string };
-  cursor: { path: string; snippet: unknown };
-  gemini: { path: string; snippet: unknown };
 };
 
 type InstallResult = { path: string; backedUp: boolean };
@@ -51,17 +49,25 @@ function InstallRow({ label, client }: { label: string; client: InstallableClien
 export function McpConnectCard() {
   const configQ = useQuery({ queryKey: ["mcpConfig"], queryFn: getMcpConfig });
   const [copied, setCopied] = useState(false);
+  const [copyError, setCopyError] = useState<string | null>(null);
 
-  function copyCommand() {
+  async function copyCommand() {
     if (!configQ.data) return;
-    navigator.clipboard.writeText(configQ.data.claudeCode.command);
-    setCopied(true);
-    setTimeout(() => setCopied(false), 1500);
+    setCopyError(null);
+    try {
+      const { command } = await apiFetch("/mcp/command", {}) as { command: string };
+      await navigator.clipboard.writeText(command);
+      setCopied(true);
+      setTimeout(() => setCopied(false), 1500);
+    } catch (e) {
+      setCopied(false);
+      setCopyError(e instanceof Error ? e.message : "Could not copy command");
+    }
   }
 
   return (
     <div className="card rounded-xl p-6 flex flex-col gap-4">
-      <h3 className="text-[15px] font-semibold text-on-surface">Connect an agent</h3>
+      <h3 className="text-[15px] font-semibold text-on-surface">Setup</h3>
 
       <div className="flex-1 flex flex-col gap-4">
         {configQ.isLoading && <div className="text-sm text-on-surface-variant">Loading</div>}
@@ -99,6 +105,7 @@ export function McpConnectCard() {
                   {copied ? "Copied" : "Copy"}
                 </button>
               </div>
+              {copyError && <div className="text-xs text-error mt-1">{copyError}</div>}
             </div>
 
             <InstallRow label="Cursor" client="cursor" />

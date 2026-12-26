@@ -11,6 +11,7 @@ vi.mock("../lib/api.js", () => ({ api: { get: vi.fn(async () => []), post: vi.fn
 vi.mock("../api/projects.js", () => ({ projects: { list: vi.fn(async () => []) } }));
 vi.mock("../settings.js", () => ({ DEFAULT_BASE_URL: "http://localhost:41787", getSettings: vi.fn(async () => ({ baseUrl: "", apiKey: "" })), saveSettings: vi.fn(async () => {}), detectLocalNode: vi.fn(async () => null) }));
 vi.mock("../context/project.js", () => ({ useProject: () => ({ projects: [], activeProjectId: null }) }));
+vi.mock("@tanstack/react-router", () => ({ Link: (p: any) => <a href={p.to}>{p.children}</a> }));
 
 // Every input, select and textarea must have a name: aria-label or a label element with text.
 function unnamedControls(root: ParentNode) {

@@ -38,12 +38,23 @@ test("MCP over HTTP: 401 keyless, tools listed with key, config + install endpoi
     const noAuth = await fetch(`http://127.0.0.1:${port}/mcp/config`);
     expect(noAuth.status).toBe(401);
 
-    // config endpoint carries the member lane key, never the caller's (owner admin) key
+    // config endpoint holds only the placeholder command and no client snippets, never a key
     const cfgRes = await fetch(`http://127.0.0.1:${port}/mcp/config`, { headers: { Authorization: `Bearer ${key}` } });
     expect(cfgRes.status).toBe(200);
     const cfg = await cfgRes.json();
     expect(cfg.url).toBe(`http://127.0.0.1:${port}/mcp`);
+    expect(cfg.claudeCode.command).toContain("Bearer <your key>");
     expect(cfg.claudeCode.command).not.toContain(key);
+    expect(Object.keys(cfg).sort()).toEqual(["claudeCode", "url"]);
+
+    // admin command endpoint carries the member lane key, never the caller's (owner admin) key
+    const cmdRes = await fetch(`http://127.0.0.1:${port}/mcp/command`, { headers: { Authorization: `Bearer ${key}` } });
+    expect(cmdRes.status).toBe(200);
+    const cmd = await cmdRes.json();
+    expect(cmd.command).toContain(`http://127.0.0.1:${port}/mcp`);
+    expect(cmd.command).toContain("Bearer ");
+    expect(cmd.command).not.toContain("<your key>");
+    expect(cmd.command).not.toContain(key);
 
     // real MCP handshake via SDK client
     const { Client } = await import("@modelcontextprotocol/sdk/client/index.js");

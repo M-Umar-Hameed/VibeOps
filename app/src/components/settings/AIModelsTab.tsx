@@ -1,16 +1,15 @@
 import { useEffect, useState, type InputHTMLAttributes } from "react";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
+import { Link } from "@tanstack/react-router";
 import { api } from "../../lib/api.js";
 import { FIELD } from "../../lib/ui.js";
 import { ProviderCard } from "./ProviderCard.js";
-import { AIUsageTab } from "./AIUsageTab.js";
 import { AgentDoctorCard } from "./AgentDoctorCard.js";
 import { AgentsConfigCard } from "./AgentsConfigCard.js";
 import { AccountsCard } from "./AccountsCard.js";
 import { ConnectionsCard } from "./ConnectionsCard.js";
 import { LocalModelsCard } from "./LocalModelsCard.js";
 
-type SubTab = "providers" | "usage";
 type Strategy = "cost" | "max";
 type CommProfile = "off" | "auto" | "caveman" | "humanizer";
 
@@ -64,7 +63,6 @@ function VoyageModelSelect() {
 
 export function AIModelsTab() {
 
-  const [activeTab, setActiveTab] = useState<SubTab>("providers");
   const queryClient = useQueryClient();
 
   const { data: strategy } = useQuery({
@@ -213,32 +211,16 @@ export function AIModelsTab() {
   return (
     <div>
       <div className="mb-8 border-b border-white/10 pb-6">
-        <div className="flex flex-wrap items-center justify-between gap-4">
-          <div>
-            <h2 className="text-[15px] font-semibold text-on-surface mb-2">AI models</h2>
-            <p className="text-on-surface-variant text-sm max-w-2xl">
-              Which agents and models VibeOps uses, and what they may cost
-            </p>
-          </div>
-
-          <div className="flex shrink-0 gap-0.5 bg-surface-container-lowest p-1 rounded-xl border border-white/10">
-            {([["providers", "Agents and routing"], ["usage", "Token usage"]] as const).map(([id, label]) => (
-              <button
-                key={id}
-                type="button"
-                aria-pressed={activeTab === id}
-                onClick={() => setActiveTab(id)}
-                className={`h-9 px-3 shrink-0 whitespace-nowrap rounded-lg text-sm transition-colors cursor-pointer ${activeTab === id ? "bg-surface-container-highest text-on-surface" : "text-on-surface-variant hover:text-on-surface"}`}
-              >
-                {label}
-              </button>
-            ))}
-          </div>
-        </div>
+        <h2 className="text-[15px] font-semibold text-on-surface mb-2">AI models</h2>
+        <p className="text-on-surface-variant text-sm max-w-2xl">
+          Which agents and models VibeOps uses, and what they may cost
+        </p>
+        <p className="text-xs text-on-surface-variant mt-2">
+          Token usage is on the <Link to="/usage" className="text-on-surface underline">Usage page</Link>
+        </p>
       </div>
 
-      {activeTab === "providers" ? (
-        <div className="space-y-8 max-w-6xl">
+      <div className="space-y-8 max-w-6xl">
           <AgentDoctorCard />
           <AgentsConfigCard />
           <AccountsCard />
@@ -510,10 +492,7 @@ export function AIModelsTab() {
               </div>
             </div>
           </div>
-        </div>
-      ) : (
-        <AIUsageTab />
-      )}
+      </div>
     </div>
   );
 }

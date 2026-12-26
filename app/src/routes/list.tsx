@@ -53,8 +53,8 @@ export function ListScreen() {
     // /search spans every status, so narrow it to the active filter here.
     queryFn: () => debouncedQ
       ? tickets.search(debouncedQ, effectiveProjectId).then((r) => ({
-          rows: r.filter((t) => inStop(t, status)),
-          truncated: r.length === 200,
+          rows: r.tickets.filter((t) => inStop(t, status)),
+          truncated: r.truncated,
         }))
       : tickets.list({ projectId: effectiveProjectId, status }).then((rows) => ({ rows, truncated: false })),
     enabled: !local,

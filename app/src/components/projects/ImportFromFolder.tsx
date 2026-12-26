@@ -5,7 +5,10 @@ import { pickFolder, dialogAvailable } from "../../lib/native-dialog.js";
 import { useProject } from "../../context/project.js";
 
 type ScanEntry = { name: string; path: string; isGit: boolean; alreadyProject: boolean };
-type ScanResult = ScanEntry[] | { selfIsGit: true; name: string; alreadyProject: boolean; entries: ScanEntry[] };
+type ScanResult =
+  | ScanEntry[]
+  | { selfIsGit: true; name: string; alreadyProject: boolean; entries: ScanEntry[]; truncated?: boolean }
+  | { selfIsGit: false; entries: ScanEntry[]; truncated: true };
 
 export function ImportFromFolder() {
   const { refreshProjects } = useProject();
@@ -14,6 +17,7 @@ export function ImportFromFolder() {
   const [folderPath, setFolderPath] = useState("");
   const [entries, setEntries] = useState<ScanEntry[] | null>(null);
   const [selfInfo, setSelfInfo] = useState<{ name: string; alreadyProject: boolean } | null>(null);
+  const [truncated, setTruncated] = useState(false);
   const [showSubfolders, setShowSubfolders] = useState(false);
   const [checked, setChecked] = useState<Set<string>>(new Set());
   const [error, setError] = useState("");
@@ -29,18 +33,27 @@ export function ImportFromFolder() {
       if (Array.isArray(result)) {
         setSelfInfo(null);
         setShowSubfolders(false);
+        setTruncated(false);
         setEntries(result);
         setChecked(new Set(result.filter((e) => e.isGit && !e.alreadyProject).map((e) => e.path)));
-      } else {
+      } else if (result.selfIsGit) {
         setSelfInfo({ name: result.name, alreadyProject: result.alreadyProject });
         setShowSubfolders(false);
+        setTruncated(!!result.truncated);
         setEntries(result.entries);
         setChecked(result.alreadyProject ? new Set() : new Set([path]));
+      } else {
+        setSelfInfo(null);
+        setShowSubfolders(false);
+        setTruncated(!!result.truncated);
+        setEntries(result.entries);
+        setChecked(new Set(result.entries.filter((e) => e.isGit && !e.alreadyProject).map((e) => e.path)));
       }
     } catch (err: any) {
       setError(err.message || "Failed to scan folder");
       setEntries(null);
       setSelfInfo(null);
+      setTruncated(false);
     } finally {
       setBusy(false);
     }
@@ -85,6 +98,7 @@ export function ImportFromFolder() {
     setFolderPath("");
     setEntries(null);
     setSelfInfo(null);
+    setTruncated(false);
     setShowSubfolders(false);
     setChecked(new Set());
     setError("");
@@ -176,6 +190,9 @@ export function ImportFromFolder() {
             <>
               {entries.length === 0 && (
                 <div className="text-xs text-on-surface-variant">No subdirectories found.</div>
+              )}
+              {truncated && (
+                <div className="text-xs text-on-surface-variant">Showing the first 200 folders</div>
               )}
               {eligiblePaths.length > 0 && (
                 <label className="flex items-center gap-2 text-xs text-on-surface-variant">

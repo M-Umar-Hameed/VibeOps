@@ -11,8 +11,6 @@ test("shows the member-key notice once the config has loaded", async () => {
   apiFetch.mockResolvedValue({
     url: "http://127.0.0.1:8787/mcp",
     claudeCode: { command: "claude mcp add --transport http vibeops http://127.0.0.1:8787/mcp" },
-    cursor: { path: "", snippet: {} },
-    gemini: { path: "", snippet: {} },
   });
   render(
     <QueryClientProvider client={new QueryClient()}>

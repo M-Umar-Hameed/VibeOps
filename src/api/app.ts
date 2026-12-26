@@ -280,7 +280,10 @@ app.get("/tickets", async (c) => {
   });
   return c.json(enriched);
 });
-app.get("/search", async (c) => c.json(await searchTickets(c.req.query("q") ?? "", 200, c.req.query("projectId") || undefined)));
+app.get("/search", async (c) => {
+  const found = await searchTickets(c.req.query("q") ?? "", 201, c.req.query("projectId") || undefined);
+  return c.json({ tickets: found.slice(0, 200), truncated: found.length > 200 });
+});
 
 app.get("/projects", async (c) => c.json(await listProjects()));
 app.post("/projects", async (c) => {

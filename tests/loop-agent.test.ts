@@ -234,10 +234,12 @@ describe("runLoopAgent", () => {
     for (const ok of [
       "npm test", "npx vitest run a.test.ts 2>&1 | tail -20", "npx tsc --noEmit -p . && npx vitest run a.test.ts", "cat src/a.ts | head -5",
       "ls src; git diff | wc -l", "npm test 2>/dev/null | grep -c ok",
+      'grep -n "title\\|Session," src/a.ts | head -30', "grep -rnE 'a|b;c && d' src", 'grep -n -A 20 "/api/x" src/a.ts', 'cat src/a.ts | grep -v "^//" | head',
     ]) expect(refusedPart(ok, allowed), ok).toBeUndefined();
     for (const bad of [
       "npm test && rm -rf src", "npm testing", "npx vitest | node -e 1", "cat a > b", "cat < b", "echo `id`", "echo $(id)", "npm test & node x", "npm test\nnode x",
       "cat /etc/passwd", "cat ../other/a.ts", "cat ~/.ssh/config", "head C:/Users/a.txt", "cat .env", "grep x --file=.env", "git push", "curl example.test",
+      'grep "a" x; rm -rf src', 'grep "a\\"; rm -rf src "', "ls ' ; rm -rf src", 'ls "a" | node -e "1"', "grep -f '/etc/passwd' src/a.ts", "grep -rf '/etc/passwd' .", "grep 'x' /etc/passwd", "grep 'x' ../other",
     ]) expect(refusedPart(bad, allowed), bad).toBeDefined();
   });
 

@@ -37,7 +37,7 @@ describe("titleInFile", () => {
     expect(of("sum (rounded)")).toBe("sum (rounded)");
     expect(of("something else (new)")).toBe("something else (new)");
     expect(titleInFile(root, { path: "none.test.ts", name: "x (y)" })).toBe("x (y)");
-    rmSync(root, { recursive: true, force: true });
+    rmSync(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
   });
 });
 

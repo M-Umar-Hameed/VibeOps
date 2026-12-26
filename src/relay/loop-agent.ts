@@ -59,15 +59,31 @@ function formatAllowed(allowed: string[]): string {
 
 // Commands that only read, and only below the folder: every model pipes its output through one of them.
 const READING = /^(cd|ls|cat|head|tail|grep|wc|echo|pwd|git (status|diff|log|show))(\s|$)/;
+// The quoted text that grep looks for is no path ("/api/x"); -f would read it as one.
+const GREP_TEXT = /^(grep(?:\s+-(?!\S*f)[A-Za-z]+(?:\s*\d+)?)*\s+)(?:"[^"$]*"|'[^']*')(?=\s|$)/;
 const LEAVES_FOLDER = /(^|[\s="'])(~|\/|[A-Za-z]:|\.\.(\/|\\|\s|$))/;
+
+// A quoted text is one word: `grep "a\|b" file` has no pipe. With a backslash before a quote the shells
+// disagree about where the text ends, so then nothing is taken for quoted, and every separator counts.
+function commandParts(cmd: string): string[] {
+  const bare = /\\["']/.test(cmd) ? cmd : cmd.replace(/"[^"]*"|'[^']*'/g, (q) => q.replace(/[|;&]/g, " "));
+  const parts: string[] = [];
+  let from = 0;
+  for (const m of bare.matchAll(/&&|\|\||[;|]/g)) {
+    parts.push(cmd.slice(from, m.index));
+    from = m.index + m[0].length;
+  }
+  return [...parts, cmd.slice(from)].map((part) => part.trim());
+}
 
 // The first part of a command that is not allowed, or undefined. Parts are joined with &&, ||, ; or a pipe.
 export function refusedPart(command: string, allowed: string[]): string | undefined {
   const cmd = command.replace(/\s*2>&1(?=\s|$)/g, "").replace(/\s*2>\s*\/dev\/null(?=\s|$)/g, "").trim();
   if (/[<>`\r\n]|\$\(|(^|[^&])&([^&]|$)/.test(cmd)) return cmd;
-  return cmd.split(/&&|\|\||[;|]/).map((part) => part.trim()).find((part) => {
+  return commandParts(cmd).find((part) => {
     if (allowed.some((entry) => part === entry || part.startsWith(`${entry} `))) return false;
-    return !READING.test(part) || LEAVES_FOLDER.test(part) || part.split(/[\s="']+/).some(isSecretFile);
+    const paths = part.replace(GREP_TEXT, "$1text");
+    return !READING.test(part) || LEAVES_FOLDER.test(paths) || paths.split(/[\s="']+/).some(isSecretFile);
   });
 }
 

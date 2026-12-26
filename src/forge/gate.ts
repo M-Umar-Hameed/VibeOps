@@ -15,9 +15,11 @@ import {
 // --- Types ---
 
 export type GateFinding = {
-  check: "secret" | "file-set" | "mutation" | "ac-map" | "citation";
+  check: "secret" | "file-set" | "mutation" | "ac-map" | "citation" | "skipped-test" | "conflict" | "duplicate-test" | "protected";
   severity: "block" | "warn";
   detail: string;
+  file?: string;
+  line?: number;
 };
 export type GateResult = { findings: GateFinding[]; report: string; citations: string };
 
@@ -148,6 +150,40 @@ export function addedLinesByFile(patch: string): Map<string, string> {
   const out = new Map<string, string>();
   for (const [k, v] of acc) out.set(k, v.join("\n"));
   return out;
+}
+
+export type AddedLine = { file: string; line: number; text: string };
+
+// Added lines with their new-file line numbers from a unified diff.
+export function addedLineList(patch: string): AddedLine[] {
+  const out: AddedLine[] = [];
+  let file: string | null = null;
+  let lineNo = 0;
+  for (const raw of patch.split("\n")) {
+    const line = raw.replace(/\r$/, "");
+    if (line.startsWith("diff --git")) { file = null; lineNo = 0; continue; }
+    if (line.startsWith("+++ ")) {
+      const m = line.match(/^\+\+\+ b\/(.+)$/);
+      file = m ? m[1] : null;
+      lineNo = 0;
+      continue;
+    }
+    const hunk = line.match(/^@@ -\d+(?:,\d+)? \+(\d+)(?:,\d+)? @@/);
+    if (hunk) { lineNo = parseInt(hunk[1], 10); continue; }
+    if (file === null || lineNo === 0) continue;
+    if (line.startsWith("+") && !line.startsWith("+++")) {
+      out.push({ file, line: lineNo++, text: line.slice(1) });
+    } else if (line.startsWith(" ")) {
+      lineNo++;
+    }
+  }
+  return out;
+}
+
+const SKIPPED_OR_ONLY_TEST_RE = /\b(?:it|test|describe)\.skip\s*\(|\bx(?:it|describe)\s*\(|\.only\s*\(/;
+
+export function skippedTestLines(lines: AddedLine[]): AddedLine[] {
+  return lines.filter((l) => isTestPath(l.file) && SKIPPED_OR_ONLY_TEST_RE.test(l.text));
 }
 
 export type CitationRef = { raw: string; path: string; start: number; end: number };

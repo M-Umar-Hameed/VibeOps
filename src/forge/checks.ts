@@ -38,7 +38,7 @@ function isCheckEntry(c: unknown): c is CheckEntry {
 // forge.checks.<projectId>, then forge.checks (JSON arrays of shell commands or {cmd, paths}) win;
 // unset or invalid falls through to detection: package.json with a typecheck
 // script in the sandbox -> ["npm run typecheck"], else []. Detected once per run, never persisted.
-export function resolveChecks(setting: string | null, sandbox: string, fallback: string | null = null): CheckEntry[] {
+export function resolveChecks(setting: string | null, sandbox: string, fallback: string | null = null, detect = true): CheckEntry[] {
   for (const s of [setting, fallback]) {
     if (s === null) continue;
     try {
@@ -48,6 +48,7 @@ export function resolveChecks(setting: string | null, sandbox: string, fallback:
       }
     } catch { /* invalid JSON -> next */ }
   }
+  if (!detect) return [];
   try {
     const pkg = JSON.parse(readFileSync(join(sandbox, "package.json"), "utf-8"));
     if (pkg?.scripts?.typecheck) return ["npm run typecheck"];

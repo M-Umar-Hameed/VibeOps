@@ -16,7 +16,7 @@ import { aiUsageLogs } from "../db/schema.js";
 // an estimate over prompt+output, so promptChars has to reach logAgentUse.
 // Never throws.
 export async function track(
-  actorId: string, ticketId: string, role: Stage, agentName: string,
+  actorId: string, ticketId: string | undefined, role: Stage, agentName: string,
   promptChars: number,
   fn: () => Promise<AgentResult>,
 ): Promise<AgentResult> {

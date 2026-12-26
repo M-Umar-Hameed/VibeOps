@@ -14,6 +14,14 @@ A plan names one acceptance test as `ACCEPTANCE-TEST: <path>::<test name>`. If t
 ## Environment of project checks
 Forge checks and acceptance tests run without the secrets of the server. `DATABASE_URL` and every variable whose name ends in `_PASSWORD`, `_TOKEN`, `_SECRET` or `_KEY` are removed (`src/forge/checks.ts`). If a check needs such a variable, set it in the check command.
 
+## Review command in a Git hook
+Nothing is installed by VibeOps. As an example `.git/hooks/pre-push` (or `pre-commit`):
+```sh
+#!/bin/sh
+npm run review -- --no-model || exit 1
+# pass --model lane::model for the full model review
+```
+
 ## Backups and offsite copy
 **Covered:** projects, actors, tickets, notes, comments, events, settings, project settings, chats, and the links to GitHub issues.
 

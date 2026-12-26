@@ -1,9 +1,10 @@
 import { existsSync } from "node:fs";
+import type { ChildProcess } from "node:child_process";
 import { type RelayConfig, type RelayAgent } from "../relay/config.js";
 import { roleStyle } from "../relay/style.js";
 import { composeReviewPrompt, parseReason } from "../relay/prompts.js";
 import { withStageTools } from "../relay/stage-tools.js";
-import { mergeReviewVerdicts, notReviewedNote, planReviewChunks } from "./review-chunks.js";
+import { mergeReviewVerdicts, notReviewedNote, planReviewChunks, type ReviewChunk } from "./review-chunks.js";
 import { killTree, type AgentResult } from "../relay/invoke.js";
 import { runAgent } from "../relay/dispatch.js";
 import { redactSecrets } from "./redact.js";
@@ -85,6 +86,37 @@ async function previousRunTimedOut(run: Run): Promise<boolean> {
     .where(and(eq(forgeRuns.ticketId, run.ticketId), ne(forgeRuns.id, run.id)))
     .orderBy(desc(forgeRuns.startedAt)).limit(1);
   return row?.cause === "check_timeout";
+}
+
+export async function reviewChunksIn(
+  view: string,
+  o: {
+    chunks: ReviewChunk[];
+    promptFor: (payload: string) => string;
+    agent: RelayAgent;
+    agentName: string;
+    actorId: string;
+    ticketId?: string;
+    onData?: (chunk: string) => void;
+    onSpawn?: (child: ChildProcess) => void;
+    stopped?: () => boolean;
+    logPath?: string;
+    after?: (r: AgentResult) => AgentResult;
+  },
+): Promise<AgentResult[]> {
+  const results: AgentResult[] = [];
+  for (const chunk of o.chunks) {
+    if (o.stopped?.()) break;
+    const prompt = o.promptFor(chunk.payload);
+    results.push(await track(o.actorId, o.ticketId, "review", o.agentName, prompt.length, () => runAgent(
+      o.agent,
+      prompt,
+      view, o.onData,
+      o.onSpawn,
+      undefined, modelOf(o.agentName), o.logPath,
+    ).then((r) => (o.after ? o.after(r) : r))));
+  }
+  return results;
 }
 
 // Extracted for resume-to-review: runs the review stage against an existing sandbox.
@@ -252,32 +284,30 @@ export async function reviewStage(
       append(run, `\nforge: evidence images for review: ${evidence.paths.length}${evidence.skipped ? `, ${evidence.skipped} skipped (over ${EVIDENCE_MAX_FILES} files or ${EVIDENCE_MAX_BYTES / 1024 / 1024}MB)` : ""}\n`);
     }
     const opEv = operatorEvidence ? mirrorOperatorEvidence(operatorEvidence.dir, view, operatorEvidence.files) : [];
-    return withStageTools(reviewer, ticket.projectId, async (revAgent, on) => {
-      const results: AgentResult[] = [];
-      for (const chunk of chunks) {
-        if (run.stopped || run.stallReason) break;
-        const reviewPrompt = composeReviewPrompt({
-          ticket, plan, report: reportOutput, diff: chunk.payload, operatorNotes: run.operatorNotes,
-          checks: checksText, checksFailed,
-          protectedViolation: protectedFinding, amendments, gate: gate.report || undefined,
-          citations: gate.citations || undefined, skills,
-          evidence: evidence.paths.length ? evidence.paths : undefined,
-          outputs,
-          memory: memory || undefined,
-          lessons: lessons || undefined,
-          operatorEvidence: opEv.length ? opEv : undefined,
-          stageTools: on,
-        }) + roleStyle("review", styleSetting);
-        results.push(await track(actorId, ticket.id, "review", run.agents.review, reviewPrompt.length, () => runAgent(
-          revAgent,
-          reviewPrompt,
-          view, onData,
-          (child) => recordSpawn(run, child),
-          undefined, modelOf(run.agents.review), run.logPath,
-        ).then((r) => noteAccount(run, "review", r))));
-      }
-      return results;
-    });
+    return withStageTools(reviewer, ticket.projectId, (revAgent, on) => reviewChunksIn(view, {
+      chunks,
+      promptFor: (payload) => composeReviewPrompt({
+        ticket, plan, report: reportOutput, diff: payload, operatorNotes: run.operatorNotes,
+        checks: checksText, checksFailed,
+        protectedViolation: protectedFinding, amendments, gate: gate.report || undefined,
+        citations: gate.citations || undefined, skills,
+        evidence: evidence.paths.length ? evidence.paths : undefined,
+        outputs,
+        memory: memory || undefined,
+        lessons: lessons || undefined,
+        operatorEvidence: opEv.length ? opEv : undefined,
+        stageTools: on,
+      }) + roleStyle("review", styleSetting),
+      agent: revAgent,
+      agentName: run.agents.review,
+      actorId,
+      ticketId: ticket.id,
+      onData,
+      onSpawn: (child) => recordSpawn(run, child),
+      stopped: () => Boolean(run.stopped || run.stallReason),
+      logPath: run.logPath,
+      after: (r) => noteAccount(run, "review", r),
+    }));
   }, await viewDepsDirs(ticket.projectId));
   run.child = undefined;
   if (run.stopped) return settleStopped(run, actorId);

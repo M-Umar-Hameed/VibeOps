@@ -24,6 +24,7 @@ import {
 } from "../forge/sandbox.js";
 import { resolveChecks, selectChecks, runChecks, formatChecks, resolveCheckTimeoutMs } from "../forge/checks.js";
 import { redactSecrets } from "../forge/redact.js";
+import { runReview } from "../forge/review-command.js";
 import { startJob } from "../services/jobs.js";
 import { respondWithJob } from "./job-routes.js";
 import { listSkillDir } from "../forge/skills.js";
@@ -33,7 +34,7 @@ import { pickAgents, pairsForRole } from "../forge/router.js";
 import { runAgent, killTree } from "../relay/invoke.js";
 import { resolveCmd } from "../relay/config.js";
 import { createTicket, updateTicket } from "../services/tickets.js";
-import { listProjects } from "../services/projects.js";
+import { listProjects, normalizePath } from "../services/projects.js";
 import { getTicket } from "../services/history.js";
 import { parseGateOverrides, parseExportTo } from "../forge/policy.js";
 import { addComment, listComments, COMMENT_PAGE } from "../services/comments.js";
@@ -405,6 +406,54 @@ export function registerForgeRoutes(app: Hono<AppEnv>): void {
     const line = typeof body.line === "string" ? body.line : undefined;
     const result = await removeInUse(c.get("actor").id, projectId, body.index, line);
     return c.json(result);
+  });
+
+  app.post("/forge/review", requireAdmin, async (c) => {
+    const body = (await c.req.json().catch(() => ({}))) as Record<string, unknown>;
+    for (const k of ["path", "base", "task", "model"] as const) {
+      if (body[k] !== undefined && typeof body[k] !== "string") {
+        return c.json({ error: `${k} must be a string` }, 400);
+      }
+    }
+    if (body.noModel !== undefined && typeof body.noModel !== "boolean") {
+      return c.json({ error: "noModel must be a boolean" }, 400);
+    }
+    const allowed = new Set<string>();
+    let defaultWorkdir: string | undefined;
+    if (existsSync(relayConfigPath())) {
+      try {
+        defaultWorkdir = forgeConfig().workdir;
+        allowed.add(normalizePath(resolve(defaultWorkdir)));
+      } catch { /* no valid relay config */ }
+    }
+    for (const p of await listProjects()) {
+      if (p.repoPath) allowed.add(normalizePath(resolve(p.repoPath)));
+    }
+    const rawPath = (body.path as string | undefined) ?? defaultWorkdir;
+    if (!rawPath) return c.json({ error: "path required" }, 400);
+    const target = resolve(rawPath);
+    const norm = normalizePath(target);
+    if (!allowed.has(norm)) {
+      return c.json({ error: "path must match the configured workdir or a project repoPath" }, 400);
+    }
+    return respondWithJob(
+      c,
+      startJob(
+        "forge-review",
+        `forge-review:${norm}`,
+        "Review change",
+        (ctx) => runReview({
+          path: target,
+          base: body.base as string | undefined,
+          task: body.task as string | undefined,
+          model: body.model as string | undefined,
+          noModel: body.noModel as boolean | undefined,
+          signal: ctx.signal,
+          onPhase: (phase) => ctx.progress({ phase }),
+        }),
+        { cancellable: true },
+      ),
+    );
   });
 
   app.get("/forge/auto-picks", requireAdmin, async (c) => {

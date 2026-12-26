@@ -518,6 +518,18 @@ The vault watcher indexes `.md` and `.pdf` (PDF via a JVM-backed converter; it n
 
 Browse buttons next to every folder-path field use the Tauri dialog plugin, bundled by default, so no setup is needed. Picking a folder fills the field; typing the path directly still works.
 
+## Review any change
+
+Run the Forge's review (mechanical gate, project checks when `forge.checks.<projectId>` is set, and the read-only reviewer) on any git folder without creating a ticket. Your working tree, index, branches, and worktrees are never changed: checks and the reviewer run in a detached copy that is removed when the review ends.
+
+```bash
+npm run review -- --path /path/to/repo --base main --task "what this change should do"
+```
+
+Options: `--path <dir>` (default: current directory), `--base <branch|commit>` (default: `vibeopsbase`, nearest branch, else `HEAD` when uncommitted changes exist), `--task <text|file>`, `--model <lane::model>` (default: `forge.defaultModel.review`), `--no-model` (gate and checks only), `--json` (one JSON object). Exit codes: `0` for `PASS`, `1` for `FAIL`, `2` when the review could not run.
+
+Through the server (admin): `POST /forge/review` with `{ path?, base?, task?, model?, noModel? }`; `path` must match the configured workdir or a project `repoPath`, and `?async=1` runs it as a cancellable job.
+
 ## Platform support and release status
 
 Tagged releases (`v*`) build and publish everything in one run: the Windows NSIS installer, the macOS `.app.tar.gz` + `.dmg`, the Linux `.deb`, the browser-extension zip, minisign signatures for every updater payload, and the `latest.json` updater manifest. A fail-fast guard refuses to build if the tag and the app's own version disagree. (A lesson bought the hard way: one release shipped binaries that offered themselves as their own update forever.)

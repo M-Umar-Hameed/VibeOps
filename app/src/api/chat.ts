@@ -38,6 +38,9 @@ export type Proposal = { kind: "rule" | "decision" | "ticket"; text: string; tit
   runId?: string; buildError?: string;
   scope?: "global" | "project" | "ticket"; refId?: string; supersedesId?: string; project?: string };
 export type Meta = { status: "ok" | "failed" | "stopped" | "timeout" | "interrupted"; agent?: string; model?: string; ms?: number; tokens?: number; cost?: number;
+  use?: { in?: number; out?: number; cached?: number; firstMs?: number; genMs?: number; waitMs?: number; context?: number; window?: number };
+  summary?: { upTo: string; count: number };
+  lane?: "sdk" | "http" | "cli";
   error?: string; omitted?: number; memory?: number; steps?: Step[]; proposals?: Proposal[];
   changed?: { files: number; additions: number; deletions: number }; checkpoint?: string;
   build?: { ticketId: string; runId: string; status: string } };

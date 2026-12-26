@@ -2,6 +2,7 @@ import { resolveModel, type ModelOption } from "../../api/chat.js";
 import type { Project } from "../../api/types.js";
 
 export const STARTERS = ["Which tickets wait for me", "What did we decide last week", "Explain the last failed run"];
+export const PROJECT_STARTERS = ["What does this project do", "Run the tests and explain what fails", "What did we decide last week"];
 
 export function NewChat({ projects, projectId, options, model, onStart, children }: {
   projects: Project[];
@@ -34,9 +35,9 @@ export function NewChat({ projects, projectId, options, model, onStart, children
       <div className="w-full max-w-[760px] mx-auto min-h-full flex flex-col justify-center gap-4 p-4">
         <h1 className="text-xl font-semibold text-center">{project ? `Chat about ${project.name}` : "Chat"}</h1>
         {children}
-        <p className="text-xs text-on-surface-variant [overflow-wrap:anywhere]">{line}</p>
+        {!project && <p className="text-xs text-on-surface-variant [overflow-wrap:anywhere]">{line}</p>}
         <ul className="border-t border-white/10">
-          {STARTERS.map((s) => (
+          {(project ? PROJECT_STARTERS : STARTERS).map((s) => (
             <li key={s} className="border-b border-white/10">
               <button type="button" onClick={() => onStart(s)} className="w-full h-11 text-left px-1 text-on-surface-variant hover:text-on-surface">{s}</button>
             </li>

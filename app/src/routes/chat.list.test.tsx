@@ -141,7 +141,7 @@ test("pending indicator appears while a turn is in flight and clears on settle",
   fireEvent.click(screen.getByText("Chat", { selector: "nav span" }));
   await screen.findByRole("heading", { name: "Chat" });
 
-  const box = screen.getByPlaceholderText("Type a message...");
+  const box = screen.getByPlaceholderText("Ask, or say what should be done");
   fireEvent.change(box, { target: { value: "hi" } });
   fireEvent.click(screen.getByRole("button", { name: "Send" }));
 

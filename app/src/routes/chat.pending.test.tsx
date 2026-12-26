@@ -65,7 +65,7 @@ function serve(detail: () => object, output: () => unknown, post?: () => unknown
 }
 
 const polls = () => apiFetch.mock.calls.filter((c) => String(c[0]).includes("/output")).length;
-const type = (value: string) => fireEvent.change(screen.getByPlaceholderText(/Type a message/i), { target: { value } });
+const type = (value: string) => fireEvent.change(screen.getByPlaceholderText(/Ask, or say what should be done/i), { target: { value } });
 const user = { id: "m1", role: "user", body: "retry", createdAt: "2026-01-01T00:00:01Z" };
 
 // The regression this pins: a turn started before a remount (app restart,

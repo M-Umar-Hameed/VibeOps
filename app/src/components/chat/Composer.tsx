@@ -1,8 +1,8 @@
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { api } from "../../lib/api.js";
 import { FREEDOM, type Freedom } from "../../api/chat.js";
+import { QUIET_SELECT } from "../EffortSelect.js";
 import { patchDraft, getDraft, useDraft, endEdit, settleFile, type Attached } from "./useTurn.js";
-import { button } from "./ProposalCard.js";
 
 const NO_PROJECT_REASON = "Pick a project to let the agent change files";
 
@@ -22,7 +22,7 @@ export function FreedomSelect({ value, hasProject, onChange, error }: {
         disabled={!hasProject || !onChange}
         title={currentTitle}
         onChange={(e) => onChange?.(e.target.value as Freedom)}
-        className="h-9 min-w-0 px-3 rounded-lg bg-surface-container-high border border-white/10 text-sm text-on-surface disabled:opacity-50 disabled:cursor-not-allowed"
+        className={QUIET_SELECT}
       >
         {FREEDOM.map(([v, label, title]) => (
           <option key={v} value={v} title={title}>{label}</option>
@@ -161,40 +161,65 @@ export function Composer({ chat, later, pending, onSend, onStop, onEditLast, pla
           ))}
         </div>
       )}
-      <textarea
-        ref={box}
-        aria-label="Message"
-        placeholder={placeholder ?? "Type a message..."}
-        rows={1}
-        value={draft.text}
-        onChange={(e) => patchDraft(chat, { text: e.target.value })}
-        onKeyDown={(e) => {
-          if (e.nativeEvent.isComposing) return;
-          if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); send(); }
-          else if (e.key === "Escape" && pending) { e.preventDefault(); onStop?.(); }
-          else if (e.key === "ArrowUp" && !getDraft(chat).text && onEditLast) { e.preventDefault(); onEditLast(); }
-        }}
-        onPaste={(e) => {
-          const files = Array.from(e.clipboardData.files);
-          if (files.length) { e.preventDefault(); void attach(chat, files); }
-        }}
-        className="block w-full resize-none overflow-y-auto rounded-lg border border-white/10 bg-surface-container-high px-3 py-2 text-sm leading-5 max-h-[218px]"
-      />
-      {row && <div className="flex flex-wrap items-center gap-2">{row}</div>}
-      <div className="flex items-center gap-3">
-        <button type="button" className={`${button} flex items-center gap-2`} onClick={() => picker.current?.click()}>
-          <span aria-hidden="true" className="material-symbols-outlined text-[18px] text-outline">attach_file</span>Attach
-        </button>
-        <span className="flex-1 text-xs text-outline truncate">{held ? "Sends when the upload is done" : "Enter sends, Shift+Enter new line"}</span>
-        {pending && onStop && (
-          <button type="button" className={button} disabled={draft.stopping} onClick={onStop}
-            title={draft.stopping ? "Stopping the reply" : "Stop the reply"}>Stop</button>
-        )}
-        <button type="button" disabled={empty} onClick={send}
-          className="h-9 px-4 rounded-lg bg-primary-fixed-dim text-on-primary-fixed font-medium text-sm disabled:opacity-50">Send</button>
-        <input ref={picker} type="file" multiple aria-label="Attach files" className="hidden"
-          accept="image/png,image/jpeg,image/gif,image/webp,text/*,.log,.txt,.md,.csv,.json"
-          onChange={(e) => { void attach(chat, Array.from(e.target.files ?? [])); e.target.value = ""; }} />
+      <div className="rounded-xl border border-white/10 bg-surface-container-high focus-within:ring-2 focus-within:ring-primary-fixed-dim/70">
+        <textarea
+          ref={box}
+          aria-label="Message"
+          placeholder={placeholder ?? "Ask, or say what should be done"}
+          rows={1}
+          value={draft.text}
+          onChange={(e) => patchDraft(chat, { text: e.target.value })}
+          onKeyDown={(e) => {
+            if (e.nativeEvent.isComposing) return;
+            if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); send(); }
+            else if (e.key === "Escape" && pending) { e.preventDefault(); onStop?.(); }
+            else if (e.key === "ArrowUp" && !getDraft(chat).text && onEditLast) { e.preventDefault(); onEditLast(); }
+          }}
+          onPaste={(e) => {
+            const files = Array.from(e.clipboardData.files);
+            if (files.length) { e.preventDefault(); void attach(chat, files); }
+          }}
+          className="block w-full resize-none overflow-y-auto bg-transparent px-3 pt-3 pb-1 text-sm leading-5 max-h-[218px] focus:outline-none focus-visible:outline-none"
+        />
+        <div className="flex flex-wrap items-center gap-1 px-2 pb-2">
+          <button
+            type="button"
+            aria-label="Attach a file"
+            title="Attach a file"
+            onClick={() => picker.current?.click()}
+            className="h-7 w-7 shrink-0 flex items-center justify-center rounded-md text-outline hover:text-on-surface hover:bg-surface-container-highest transition-colors duration-150"
+          >
+            <span aria-hidden="true" className="material-symbols-outlined text-[18px]">attach_file</span>
+          </button>
+          {row}
+          <div className="flex-1 min-w-0" />
+          {pending && onStop ? (
+            <button
+              key="stop"
+              type="button"
+              disabled={draft.stopping}
+              onClick={onStop}
+              title={draft.stopping ? "Stopping the reply" : "Stop the reply"}
+              className="h-7 px-3 shrink-0 rounded-lg bg-surface-container-highest text-on-surface text-xs font-medium hover:brightness-110 disabled:opacity-50 disabled:cursor-not-allowed"
+            >
+              Stop
+            </button>
+          ) : (
+            <button
+              key="send"
+              type="button"
+              disabled={empty}
+              onClick={send}
+              title={held ? "Sends when the upload is done" : "Enter sends, Shift+Enter new line"}
+              className="h-7 px-3 shrink-0 rounded-lg bg-primary-fixed-dim text-on-primary-fixed font-medium text-xs disabled:opacity-50 disabled:cursor-not-allowed"
+            >
+              Send
+            </button>
+          )}
+          <input ref={picker} type="file" multiple aria-label="Attach files" className="hidden"
+            accept="image/png,image/jpeg,image/gif,image/webp,text/*,.log,.txt,.md,.csv,.json"
+            onChange={(e) => { void attach(chat, Array.from(e.target.files ?? [])); e.target.value = ""; }} />
+        </div>
       </div>
     </div>
   );

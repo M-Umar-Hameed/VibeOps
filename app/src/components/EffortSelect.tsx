@@ -10,12 +10,15 @@ export function isEffortError(message?: string): boolean {
   return !!message && /effort level/i.test(message);
 }
 
-export function EffortSelect({ model, levels, onChange, error, label = "Effort" }: {
+export const QUIET_SELECT = "h-7 min-w-0 max-w-48 px-1.5 rounded-md border-0 bg-transparent text-xs text-on-surface-variant hover:text-on-surface hover:bg-surface-container-highest focus:bg-surface-container-highest focus:text-on-surface focus-visible:outline-none [field-sizing:content] disabled:opacity-50 disabled:cursor-not-allowed";
+
+export function EffortSelect({ model, levels, onChange, error, label = "Effort", quiet = false }: {
   model: string;
   levels: string[] | undefined;
   onChange: (model: string) => void;
   error?: string;
   label?: string;
+  quiet?: boolean;
 }) {
   const list = levels ?? [];
   const { effort } = splitEffort(model);
@@ -27,7 +30,7 @@ export function EffortSelect({ model, levels, onChange, error, label = "Effort" 
         aria-label={label}
         value={value}
         onChange={(e) => onChange(withEffort(model, e.target.value || undefined))}
-        className={FIELD}
+        className={quiet ? QUIET_SELECT : FIELD}
       >
         <option value="">Default</option>
         {list.map((lvl) => (

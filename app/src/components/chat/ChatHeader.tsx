@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { api } from "../../lib/api.js";
 import { ContextMenu, type MenuItemSpec } from "../ContextMenu.js";
-import { keepEffort } from "../EffortSelect.js";
+import { keepEffort, QUIET_SELECT } from "../EffortSelect.js";
 import { splitEffort, type ChatSession, type ModelOption } from "../../api/chat.js";
 import type { Project } from "../../api/types.js";
 
@@ -15,7 +15,7 @@ export function ModelSelect({ options, value, onChange, id }: { options: ModelOp
       const next = e.target.value;
       const nextOpt = options.find((o) => o.value === next);
       onChange(keepEffort(value, next, nextOpt?.efforts));
-    }} className={`${selectClass} max-w-64`}>
+    }} className={QUIET_SELECT}>
       {options.map((o) => <option key={o.value} value={o.value}>{o.label}{o.tools ? "" : " (no tools)"}</option>)}
     </select>
   );

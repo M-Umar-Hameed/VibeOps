@@ -90,7 +90,8 @@ test("the card names another target and what would be replaced", async () => {
 test("cost is stored in millionths of a dollar", async () => {
   detail = { ...detail, messages: [user, reply({ status: "ok", cost: 24600 })] };
   openS1();
-  expect(await screen.findByText("$0.02")).toBeInTheDocument();
+  fireEvent.click(await screen.findByRole("button", { name: "Details" }));
+  expect(screen.getByText("$0.02")).toBeInTheDocument();
 });
 
 test("the list asks for the chats of the selected project", async () => {
@@ -198,14 +199,17 @@ test("loading older messages keeps the place", async () => {
 
 test.each([
   [{ agent: "agy", toolCapable: false, files: "write", models: [{ name: "f1" }] }, "agy / f1 runs in the agent work folder and can change files there. It does not see the files of a project."],
-  [{ agent: "openrouter", toolCapable: true, files: "none", models: [{ name: "tooly" }] }, "openrouter / tooly sees tickets and knowledge. It cannot read files."],
-  [{ agent: "claude-cli", toolCapable: false, files: "read", models: [{ name: "opus" }] }, "claude-cli / opus reads G:\\Github\\shop. It cannot change files."],
+  [{ agent: "openrouter", toolCapable: true, files: "none", models: [{ name: "tooly" }] }, "No project: openrouter / tooly sees tickets and knowledge, no files of a project."],
+  [{ agent: "claude-cli", toolCapable: false, files: "read", models: [{ name: "opus" }] }, "claude-cli / opus has no tools."],
   [{ agent: "h", toolCapable: false, files: "none", models: [{ name: "m" }] }, "h / m has no tools."],
-  [{ agent: "codex", toolCapable: true, files: "read", secrets: true, models: [{ name: "c1" }] }, "codex / c1 reads G:\\Github\\shop, also files with secrets such as .env. It cannot change files."],
-])("the New chat page says what the agent can do with files: %s", async (entry, line) => {
+  [{ agent: "codex", toolCapable: true, files: "read", secrets: true, models: [{ name: "c1" }] }, "No project: codex / c1 sees tickets and knowledge, no files of a project."],
+])("the New chat page hides the line with a project and shows it without one: %s", async (entry, line) => {
   const base = apiFetch.getMockImplementation()!;
   apiFetch.mockImplementation(async (path: string, o: any) => (path === "/chat/models" ? [entry] : base(path, o)));
   show();
+  await screen.findByLabelText("Agent");
+  expect(screen.queryByText(line)).toBeNull();
+  fireEvent.change(screen.getByLabelText("Project"), { target: { value: "" } });
   expect(await screen.findByText(line)).toBeInTheDocument();
 });
 
@@ -224,9 +228,9 @@ test("an agent without tools and no project says it has no tools", async () => {
   const entry = { agent: "openrouter", toolCapable: false, files: "none", models: [{ name: "plain" }] };
   apiFetch.mockImplementation(async (path: string, o: any) => (path === "/chat/models" ? [entry] : base(path, o)));
   show();
-  await screen.findByText("openrouter / plain has no tools.");
+  await screen.findByLabelText("Agent");
   fireEvent.change(screen.getByLabelText("Project"), { target: { value: "" } });
-  expect(screen.getByText("openrouter / plain has no tools.")).toBeInTheDocument();
+  expect(await screen.findByText("openrouter / plain has no tools.")).toBeInTheDocument();
 });
 
 test("a chat stored with a model its agent no longer offers stays with that agent", () => {

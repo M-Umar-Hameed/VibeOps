@@ -58,7 +58,7 @@ test("pasting an image uploads it and the sent body ends with its markdown", asy
   fireEvent.click(screen.getByText("Mine"));
   await screen.findByRole("heading", { name: "Mine" });
 
-  const textarea = screen.getByPlaceholderText(/Type a message/i);
+  const textarea = screen.getByPlaceholderText(/Ask, or say what should be done/i);
   const file = new File(["dummy"], "shot.png", { type: "image/png" });
   fireEvent.paste(textarea, { clipboardData: { files: [file] } });
   await screen.findByRole("img");
@@ -91,7 +91,7 @@ test("Send is enabled with only an attachment and no typed text", async () => {
   const sendButton = screen.getByRole("button", { name: /^send$/i });
   expect(sendButton).toBeDisabled();
 
-  const textarea = screen.getByPlaceholderText(/Type a message/i);
+  const textarea = screen.getByPlaceholderText(/Ask, or say what should be done/i);
   const file = new File(["dummy"], "shot.png", { type: "image/png" });
   fireEvent.paste(textarea, { clipboardData: { files: [file] } });
   await screen.findByRole("img");
@@ -116,13 +116,13 @@ async function uploading() {
   await waitFor(() => expect(screen.getByText("Mine")).toBeInTheDocument());
   fireEvent.click(screen.getByText("Mine"));
   await screen.findByRole("heading", { name: "Mine" });
-  const textarea = screen.getByPlaceholderText(/Type a message/i);
+  const textarea = screen.getByPlaceholderText(/Ask, or say what should be done/i);
   fireEvent.paste(textarea, { clipboardData: { files: [new File(["x"], "shot.png", { type: "image/png" })] } });
   expect(screen.getByText("Uploading shot.png")).toBeInTheDocument();
   expect(sessionStorage.getItem("vibeops.chatDrafts")).not.toContain("shot.png");
   fireEvent.change(textarea, { target: { value: "look" } });
   fireEvent.keyDown(textarea, { key: "Enter" });
-  expect(screen.getByText("Sends when the upload is done")).toBeInTheDocument();
+  expect(screen.getByRole("button", { name: /^send$/i })).toHaveAttribute("title", "Sends when the upload is done");
   expect(sent()).toHaveLength(0);
   return { settle, textarea };
 }
@@ -140,7 +140,7 @@ test("a failed upload sends nothing and shows the error", async () => {
   settle.fail(new Error("upload refused"));
   expect(await screen.findByText("upload refused")).toBeInTheDocument();
   await waitFor(() => expect(screen.queryByText("Uploading shot.png")).toBeNull());
-  expect(screen.queryByText("Sends when the upload is done")).toBeNull();
+  expect(screen.getByRole("button", { name: /^send$/i })).not.toHaveAttribute("title", "Sends when the upload is done");
   expect(sent()).toHaveLength(0);
   expect(textarea).toHaveValue("look");
 });

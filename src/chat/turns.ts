@@ -39,6 +39,7 @@ import { errorReason } from "../services/errors.js";
 import { emitEvent } from "../api/events.js";
 import { closeOpenQuestions, decide } from "./gate.js";
 import { projectInstructions } from "./instructions.js";
+import { autoCompact } from "./compact.js";
 import { beginWork, finishWork, formatStepSummary, turnLabel, workLimitMs, WORK_CAPABILITIES, type ChatWork } from "./work.js";
 
 // Composed onto the chat voice clause for the tool-capable SDK lane only. States
@@ -83,6 +84,9 @@ type AgentFn = (p: Parameters<typeof runChatTurn>[0]) => Promise<ChatTurnResult>
 let agentImpl: AgentFn = runChatTurn;
 export function setChatAgent(fn: AgentFn) {
   agentImpl = fn;
+}
+export function callChatAgent(p: Parameters<typeof runChatTurn>[0]): Promise<ChatTurnResult> {
+  return agentImpl(p);
 }
 
 export class ChatBusyError extends Error {
@@ -216,7 +220,7 @@ async function indexChat(sessionId: string) {
     const session = await store.getSession(sessionId);
     if (!session) return;
     const transcript = (await store.getMessages(sessionId))
-      .filter((m) => !m.meta || m.meta.status === "ok")
+      .filter((m) => (!m.meta || m.meta.status === "ok") && !m.meta?.summary)
       .map((m) => `${m.role}: ${stripNotes(m.body)}`)
       .join("\n\n");
     const ref = store.chatRef(session.projectId, sessionId);
@@ -292,11 +296,27 @@ async function projectFolder(projectId: string | null): Promise<string | undefin
 
 const withoutRelayLines = (s: string) => s.split("\n").filter((l) => !l.startsWith("[forge:")).join("\n");
 
-export function chatHistoryMessages(prior: { role: string; body: string; meta?: Meta | null }[], userBody: string) {
-  return [
-    ...prior.map((m) => ({ role: m.role, body: m.meta?.build ? fenceUntrusted("build", m.body) : m.body })),
-    { role: "user", body: userBody },
-  ];
+export function chatHistoryMessages(prior: { id?: string; role: string; body: string; meta?: Meta | null }[], userBody: string) {
+  const summaryIdx = prior.reduce((found, m, i) => (m.meta?.summary ? i : found), -1);
+  const items: { role: string; body: string }[] = [];
+  if (summaryIdx >= 0) {
+    const summary = prior[summaryIdx];
+    const upToIdx = prior.findIndex((m) => m.id === summary.meta!.summary!.upTo);
+    const start = upToIdx >= 0 ? upToIdx + 1 : summaryIdx + 1;
+    items.push({ role: "user", body: `Summary of the earlier part:\n${summary.body}` });
+    for (let i = start; i < prior.length; i++) {
+      const m = prior[i];
+      if (m.meta?.summary) continue;
+      items.push({ role: m.role, body: m.meta?.build ? fenceUntrusted("build", m.body) : m.body });
+    }
+  } else {
+    for (const m of prior) {
+      if (m.meta?.summary) continue;
+      items.push({ role: m.role, body: m.meta?.build ? fenceUntrusted("build", m.body) : m.body });
+    }
+  }
+  items.push({ role: "user", body: userBody });
+  return items;
 }
 
 const capInput = (input: unknown) => {
@@ -414,8 +434,12 @@ export async function runTurn(
       session = { ...session, sdkSessionId: null };
     }
 
-    const prior = await store.getMessages(sessionId);
-    turnNumber = prior.filter((m) => m.role === "user").length + 1;
+    let prior = await store.getMessages(sessionId);
+    if (!HANDOFF_RE.test(userBody) && (await autoCompact(sessionId, prior, userBody))) {
+      prior = await store.getMessages(sessionId);
+      session = (await store.getSession(sessionId)) ?? session;
+    }
+    turnNumber = prior.filter((m) => m.role === "user" && !m.meta?.summary).length + 1;
     if (!prior.length && session.title === "New chat") {
       await store.updateSessionRuntime(sessionId, { title: titleFrom(userBody) });
     }
@@ -437,7 +461,7 @@ export async function runTurn(
         meta.error = "*handoff needs a project: this session has none. Pick a project for the chat and retry.";
       } else {
         const given = userBody.replace(HANDOFF_RE, "").trim();
-        const before = prior.filter((m) => m.role === "assistant" && m.body).at(-1)?.body ?? "";
+        const before = prior.filter((m) => m.role === "assistant" && !m.meta?.summary && m.body).at(-1)?.body ?? "";
         const body = `${session.title ?? "Chat"}: ${given || before || "(nothing to hand off)"}`;
         const saved = await saveHandoff(actor.id, session.projectId, body);
         onData(`Handoff saved (${saved.id.slice(0, 8)}):\n${body}`);
@@ -524,7 +548,7 @@ export async function runTurn(
       if (acct?.allExhaustedUntil) {
         res = { ok: false, text: "", error: allExhaustedResult(acct.allExhaustedUntil).output.trim() };
       } else {
-        const before = prior.filter((m) => m.role === "assistant").at(-1)?.meta;
+        const before = prior.filter((m) => m.role === "assistant" && !m.meta?.summary).at(-1)?.meta;
         const resume = before?.status === "ok" && before.lane === "sdk" && before.agent === meta.agent && (before.project ?? null) === session.projectId ? session.sdkSessionId ?? undefined : undefined;
         const withHistory = () => {
           omit();

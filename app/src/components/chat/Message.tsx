@@ -1,9 +1,10 @@
 import { useState, type ReactNode } from "react";
 import { attachmentFile, Markdown } from "../Markdown.js";
 import { AttachmentImage } from "../AttachmentImage.js";
-import { Steps, duration } from "./Steps.js";
+import { Steps } from "./Steps.js";
+import { InfoLine } from "./InfoLine.js";
 import { button } from "./ProposalCard.js";
-import { shownModel, type ChatMessage, type ModelOption, type Step } from "../../api/chat.js";
+import type { ChatMessage, ModelOption, Step } from "../../api/chat.js";
 
 const IMAGE_RE = /!\[([^[\]\n]{0,500})\]\(([^()\n]{1,2000})\)/g;
 
@@ -66,16 +67,11 @@ export function AgentMessage({ message: m, onRetry, onTicket, onOtherAgent, opti
   const [choosing, setChoosing] = useState(false);
   const meta = m.meta;
   const agent = meta?.agent ?? "The agent";
-  const info = [
-    meta?.agent && (meta.model ? `${meta.agent} / ${shownModel(meta.model)}` : meta.agent),
-    meta?.ms ? duration(meta.ms) : "",
-    meta?.tokens ? `${meta.tokens.toLocaleString("en-US")} tokens` : "",
-    meta?.cost ? `$${(meta.cost / 1e6).toFixed(meta.cost < 10_000 ? 4 : 2)}` : "",
-  ].filter(Boolean).join(", ");
+  const stepList = stepsOf(m);
   const retry = onRetry && <button type="button" className={button} onClick={onRetry}>Try again</button>;
   return (
     <div data-message-id={m.id} className="space-y-2">
-      <Steps steps={stepsOf(m)} openId={openId} />
+      <Steps steps={stepList} openId={openId} />
       {m.body && <Markdown text={m.body} />}
       {children}
       {meta?.status === "failed" && (
@@ -110,7 +106,7 @@ export function AgentMessage({ message: m, onRetry, onTicket, onOtherAgent, opti
         </div>
       )}
       <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
-        {info && <span className="text-xs text-outline">{info}</span>}
+        <InfoLine meta={meta} stepCount={stepList.length} />
         <CopyButton text={m.body} />
         {onRetry && (!meta || meta.status === "ok") && <button type="button" className={action} onClick={onRetry}>Try again</button>}
         <button type="button" className={action} onClick={onTicket}>Make a ticket</button>

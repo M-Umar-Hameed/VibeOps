@@ -12,6 +12,22 @@ import { needsSummary } from "./roster.js";
 export const DEFAULT_CONTEXT_TOKENS = 32_768;
 export const DEFAULT_MAX_ROUNDS = 100;
 const KEEP_RECENT_MESSAGES = 6;
+export const SUMMARY_SYSTEM = "Write a concise factual handoff summary.";
+
+export function summaryPrompt(body: string): string {
+  return [
+    "Summarise the earlier conversation concisely so work can continue without losing context.",
+    "Include these sections:",
+    "- Goal",
+    "- Done",
+    "- Files touched",
+    "- Decisions of the owner",
+    "- Open",
+    "- Last test result",
+    "",
+    body,
+  ].join("\n");
+}
 const REPEAT_STOP_TEXT = "Stopped: the same call repeated four times with the same result.";
 const REPEAT_HINT = "\n[Hint: you ran this exact call with the same result three times. Try a different approach or stop and report what blocks you.]";
 const CHECK_REMINDER = "Check your work against the request: run the tests or the program, look for missed points. Report only corrections or gaps.";
@@ -457,22 +473,12 @@ export async function runAgentLoop(p: AgentLoopParams): Promise<AgentLoopResult>
     if (!needsSummary(lastPromptTokens, p.contextTokens)) return;
     const split = splitForSummary(messages);
     if (!split) return;
-    const prompt = [
-      "Summarise the earlier conversation concisely so work can continue without losing context.",
-      "Include these sections:",
-      "- Goal",
-      "- Done",
-      "- Files touched",
-      "- Open",
-      "- Last test result",
-      "",
-      formatForSummary(split.middle),
-    ].join("\n");
+    const prompt = summaryPrompt(formatForSummary(split.middle));
     const res = await post({
       model: p.model,
       stream: false,
       messages: [
-        { role: "system", content: "Write a concise factual handoff summary." },
+        { role: "system", content: SUMMARY_SYSTEM },
         { role: "user", content: prompt },
       ],
     });

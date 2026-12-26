@@ -63,7 +63,8 @@ const deferred = () => { let resolve!: (v: any) => void; const promise = new Pro
 test("a new chat is created with the first message, never before, and its id goes into the address", async () => {
   show();
   expect(await screen.findByRole("heading", { name: "Chat about Shop" })).toBeInTheDocument();
-  expect(await screen.findByText("claude / sonnet reads G:\\Github\\shop. It cannot change files.")).toBeInTheDocument();
+  expect(await screen.findByRole("button", { name: "What does this project do" })).toBeInTheDocument();
+  expect(screen.queryByText(/reads G:\\Github\\shop/)).toBeNull();
   expect(calls("/chat/sessions")).toHaveLength(0);
   type("hello");
   enter();
@@ -74,22 +75,22 @@ test("a new chat is created with the first message, never before, and its id goe
 
 test("a starter sends its text", async () => {
   show();
-  await screen.findByText(/reads G:/);
-  fireEvent.click(screen.getByRole("button", { name: "Which tickets wait for me" }));
-  await waitFor(() => expect(calls("/chat/sessions/s2/messages")[0]?.[1].body.body).toBe("Which tickets wait for me"));
+  fireEvent.click(await screen.findByRole("button", { name: "What does this project do" }));
+  await waitFor(() => expect(calls("/chat/sessions/s2/messages")[0]?.[1].body.body).toBe("What does this project do"));
 });
 
 test("the agent last used is chosen for a new chat only while it exists", async () => {
   localStorage.setItem("vibeops.chat.model", "claude::gone");
   show();
-  expect(await screen.findByText(/^claude \/ sonnet reads/)).toBeInTheDocument();
+  expect(((await screen.findByLabelText("Agent")) as HTMLSelectElement).value).toBe("claude::sonnet");
 });
 
 test("without a project the line says there are no files", async () => {
   show();
-  await screen.findByText(/reads G:/);
+  await screen.findByRole("button", { name: "What does this project do" });
   fireEvent.change(screen.getByLabelText("Project"), { target: { value: "" } });
   expect(screen.getByText("No project: claude / sonnet sees tickets and knowledge, no files of a project.")).toBeInTheDocument();
+  expect(screen.getByRole("button", { name: "Which tickets wait for me" })).toBeInTheDocument();
 });
 
 test("running turn: steps in words, live text, one poll at a time, stopped on leave", async () => {
@@ -204,7 +205,7 @@ test("meta line, steps summary, omitted count", async () => {
   detail = { ...detail, messages: [user, reply({ status: "ok", agent: "claude", model: "opus", ms: 12000, tokens: 1500, omitted: 3,
     steps: [{ id: 1, name: "Read", input: { file_path: "a.ts" }, state: "ok", summary: "", result: "R", ms: 5000 }, { id: 2, name: "Grep", input: { pattern: "x" }, state: "ok", summary: "", ms: 7000 }] })] };
   openS1();
-  expect(await screen.findByText("claude / opus, 12 s, 1,500 tokens")).toBeInTheDocument();
+  expect(await screen.findByText("12 s, opus")).toBeInTheDocument();
   expect(screen.getByText("3 older messages are not sent")).toBeInTheDocument();
   expect(screen.queryByText("Read a.ts")).toBeNull();
   fireEvent.click(screen.getByRole("button", { name: "2 steps, 12 s" }));
@@ -364,7 +365,7 @@ test("answer info shows effort without hash and chat list shows no hash", async 
     return {};
   });
   openS1();
-  expect(await screen.findByText("agent-a / model-a, high")).toBeInTheDocument();
+  expect(await screen.findByText("model-a high")).toBeInTheDocument();
   expect(screen.queryByText(/#high/)).toBeNull();
   const nav = screen.getByRole("navigation", { name: "Chats" });
   expect(nav.textContent).not.toContain("#high");

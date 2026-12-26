@@ -365,6 +365,7 @@ describe("chat Claude Code CLI lane on SDK path", () => {
     expect((await store.getMessages(s2.id)).find((m) => m.role === "assistant")?.meta?.status).toBe("failed");
   });
 
+
   it("fails with a clear message when the program is not found", async () => {
     const missing = path.join(relayWorkdir, "missing", process.platform === "win32" ? "claude.exe" : "claude");
     writeRelay({

@@ -3,6 +3,7 @@ import type { Actor } from "../db/schema.js";
 import { requireAdmin } from "./auth.js";
 import * as store from "../chat/store.js";
 import { isRunning, isWriting, runTurn, getChatOutput, stopTurn, liveTurn } from "../chat/turns.js";
+import { compactChat, CompactError } from "../chat/compact.js";
 import { chatCopyState, chatCopyDiff, chatCopyHasUnmergedCommits, takeOver, updateFromBase, undoLast, discardChatCopy } from "../chat/workspace.js";
 import { answerQuestion } from "../chat/gate.js";
 import { randomUUID } from "node:crypto";
@@ -166,6 +167,20 @@ export function registerChatRoutes(app: Hono<AppEnv>): void {
       emitEvent("chat.changed", { id: (await store.getMessage(c.req.param("id")))?.sessionId });
       return c.json(proposal);
     } catch (e) {
+      const known = clientError(e);
+      if (!known) throw e;
+      return c.json({ error: known.message }, known.status);
+    }
+  });
+
+  app.post("/chat/sessions/:id/compact", requireAdmin, async (c) => {
+    const id = c.req.param("id");
+    try {
+      const result = await compactChat(id);
+      emitEvent("chat.changed", { id });
+      return c.json({ ok: true, count: result.count, upTo: result.upTo });
+    } catch (e) {
+      if (e instanceof CompactError) return c.json({ error: e.message }, 502);
       const known = clientError(e);
       if (!known) throw e;
       return c.json({ error: known.message }, known.status);

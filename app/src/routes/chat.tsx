@@ -14,7 +14,10 @@ import { AgentMessage, UserMessage, splitImages, stepsOf } from "../components/c
 import { Steps } from "../components/chat/Steps.js";
 import { Composer, FreedomSelect } from "../components/chat/Composer.js";
 import { NewChat } from "../components/chat/NewChat.js";
-import { EffortSelect, isEffortError } from "../components/EffortSelect.js";
+import { EffortSelect, isEffortError, QUIET_SELECT } from "../components/EffortSelect.js";
+import { ContextRing } from "../components/chat/ContextRing.js";
+import { SummaryLine } from "../components/chat/SummaryLine.js";
+import { RunningInfoLine } from "../components/chat/InfoLine.js";
 import { button, Card, done, ProposalCard } from "../components/chat/ProposalCard.js";
 import { BuildResult } from "../components/chat/BuildLine.js";
 import { QuestionList } from "../components/chat/QuestionCard.js";
@@ -410,12 +413,17 @@ export function ChatScreen() {
 
   const chosenOpt = options.find((o) => o.value === (splitEffort(model).model ?? model));
   const onModel = (v: string) => { setEffortError(""); patchDraft(key, { model: v }); };
+  const newestUse = [...server]
+    .reverse()
+    .find((m) => m.role === "assistant" && !m.meta?.summary && m.meta?.use?.context !== undefined && m.meta?.use?.window !== undefined)
+    ?.meta?.use;
+  const messageCount = messages.filter((m) => !m.meta?.summary).length;
   const row = (
     <>
       {options.length > 0 && (
         <>
           <ModelSelect options={options} value={model} onChange={onModel} />
-          <EffortSelect model={model} levels={chosenOpt?.efforts} onChange={onModel} error={effortError || undefined} />
+          <EffortSelect quiet model={model} levels={chosenOpt?.efforts} onChange={onModel} error={effortError || undefined} />
         </>
       )}
       {sid ? (
@@ -433,11 +441,20 @@ export function ChatScreen() {
             onChange={(f) => patchDraft("new", { freedom: f })}
           />
           <select aria-label="Project" value={newProject} onChange={(e) => patchDraft("new", { project: e.target.value })}
-            className="h-9 px-3 rounded-lg bg-surface-container-high border border-white/10 text-sm">
+            className={QUIET_SELECT}>
             <option value="">No project</option>
             {projects.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}
           </select>
         </>
+      )}
+      {sid && (
+        <ContextRing
+          sessionId={sid}
+          context={newestUse?.context}
+          windowSize={newestUse?.window}
+          messageCount={messageCount}
+          pending={pending}
+        />
       )}
     </>
   );
@@ -446,12 +463,11 @@ export function ChatScreen() {
   const composer = (
     <Composer chat={key} later={edited >= 0 && draft.replaceFrom !== lastUser?.id ? messages.length - edited - 1 : 0} pending={pending} onSend={submit} onStop={sid ? () => void stop() : undefined}
       onEditLast={lastUser && !pending ? () => edit(lastUser) : undefined}
-      placeholder={sid ? undefined : "Ask a question..."}
       row={row} />
   );
   const project = projects.find((p) => p.id === session?.projectId)?.name;
   const scope = session?.projectId ? project ?? "this project" : undefined;
-  const omitted = [...server].reverse().find((m) => m.role === "assistant")?.meta?.omitted;
+  const omitted = [...server].reverse().find((m) => m.role === "assistant" && !m.meta?.summary)?.meta?.omitted;
   const changedAnswersCount = messages.filter((m) => m.role === "assistant" && m.meta?.changed).length;
   const newestBuild = new Map<string, string>();
   for (const m of messages) {
@@ -552,6 +568,9 @@ export function ChatScreen() {
                     if (m.role !== "assistant") {
                       return <UserMessage key={m.id} body={m.body} onEdit={m.createdAt && !pending ? () => edit(m) : undefined} />;
                     }
+                    if (m.meta?.summary) {
+                      return <SummaryLine key={m.id} count={m.meta.summary.count} body={m.body} />;
+                    }
                     if (m.meta?.build) {
                       return <BuildResult key={m.id} message={m} newest={newestBuild.get(m.meta.build.ticketId) === m.id} />;
                     }
@@ -585,7 +604,8 @@ export function ChatScreen() {
                       {live?.proposals.map((p, n) => <ProposalCard key={n} proposal={p} project={scope} />)}
                       <p data-testid="chat-pending" className="flex items-center gap-2 text-xs text-on-surface-variant">
                         <span className="size-3 rounded-full border border-outline border-t-transparent animate-spin motion-reduce:animate-none" />
-                        {lost ? "Connection lost, trying again" : draft.stopping ? "Stopping..." : "Working..."}
+                        <span>{lost ? "Connection lost, trying again" : draft.stopping ? "Stopping..." : "Working..."}</span>
+                        <RunningInfoLine />
                       </p>
                     </div>
                   )}

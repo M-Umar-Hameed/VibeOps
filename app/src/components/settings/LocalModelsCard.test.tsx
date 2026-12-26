@@ -366,12 +366,12 @@ test("shows the crash reason when off", async () => {
   expect(await screen.findByText("Off: crashed (CUDA error)")).toBeInTheDocument();
 });
 
-test("shows Off: stopped by you after a user stop", async () => {
+test("says after a stop by hand that Start is needed", async () => {
   mockEngine({
     engine: { lane: "q4", status: "off", since: 0, reason: "stopped by the user", inFlight: 0, blocked: "q4", gpuMiB: null },
   });
   render(wrap(<LocalModelsCard />));
-  expect(await screen.findByText("Off: stopped by you")).toBeInTheDocument();
+  expect(await screen.findByText("Off: stopped by hand. Press Start to use it again")).toBeInTheDocument();
 });
 
 test("shows Ready with GPU memory and idle unload text", async () => {

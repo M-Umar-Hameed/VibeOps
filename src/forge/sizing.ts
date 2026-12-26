@@ -68,7 +68,9 @@ export async function evaluateTaskSizing(
     return { isTooBig: false, reason: "Frontier model worker can handle multi-concern tasks" };
   }
 
-  const endpoint = process.env.VIBEOPS_SIZING_ENDPOINT || "http://127.0.0.1:8086/v1/chat/completions";
+  // A small model that judges the size is an extra; without one the rule above decides.
+  const endpoint = process.env.VIBEOPS_SIZING_ENDPOINT;
+  if (!endpoint) return heuristicSizing(ticket, plan);
   const prompt = [
     `Ticket Title: ${ticket.title}`,
     ticket.body ? `Ticket Body:\n${ticket.body.slice(0, 1500)}` : "",

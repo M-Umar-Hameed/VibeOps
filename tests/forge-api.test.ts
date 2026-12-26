@@ -1644,8 +1644,8 @@ it("GET /relay/agents/:name/catalog returns catalog ids for an http lane; 400s a
       const res = await app.request("/relay/agents/openrouter/catalog", { headers: h });
       expect(res.status).toBe(200);
       expect((await res.json()).models).toEqual([
-        { id: "a/b", tools: false, vision: false },
-        { id: "c/d", tools: false, vision: false },
+        { id: "a/b", tools: true, vision: false }, // says nothing about tools
+        { id: "c/d", tools: true, vision: false },
       ]);
     });
 

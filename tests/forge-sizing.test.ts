@@ -113,6 +113,10 @@ describe("evaluateTaskSizing", () => {
     const fetchSpy = vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(
       new Response(JSON.stringify({ choices: [{ message: { content: '{"isTooBig":false,"reason":"ok"}' } }] }), { status: 200 }),
     );
+    vi.stubEnv("VIBEOPS_SIZING_ENDPOINT", "");
+    expect((await evaluateTaskSizing({ title: "Fix a.ts" }, null, "mine:my-model", "my-model", agents)).isTooBig).toBe(false);
+    expect(fetchSpy).not.toHaveBeenCalled(); // no helper set up: no call, no warning
+    vi.stubEnv("VIBEOPS_SIZING_ENDPOINT", "http://127.0.0.1:59999/v1/chat/completions");
     const localRes = await evaluateTaskSizing({ title: "Fix a.ts" }, null, "mine:my-model", "my-model", agents);
     expect(localRes.isTooBig).toBe(false);
     expect(fetchSpy).toHaveBeenCalledTimes(1);
@@ -121,6 +125,7 @@ describe("evaluateTaskSizing", () => {
     expect(hostedRes.isTooBig).toBe(false);
     expect(fetchSpy).toHaveBeenCalledTimes(1);
     fetchSpy.mockRestore();
+    vi.unstubAllEnvs();
   });
 });
 
@@ -170,6 +175,7 @@ describe("evaluateTaskSizing endpoint status", () => {
   });
 
   it("returns model decision and sets outcome ok on success", async () => {
+    process.env.VIBEOPS_SIZING_ENDPOINT = "http://127.0.0.1:59998/x";
     vi.spyOn(globalThis, "fetch").mockResolvedValue({
       ok: true,
       json: async () => ({ choices: [{ message: { content: '{"isTooBig":true,"reason":"multi-concern"}' } }] }),

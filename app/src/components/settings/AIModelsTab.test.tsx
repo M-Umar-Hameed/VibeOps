@@ -62,7 +62,7 @@ test("Voyage texts say what is sent and what stays on this computer", async () =
 test("providers section explains passthrough keys and distinguishes Voyage", async () => {
   render(wrap(<AIModelsTab />));
   await waitFor(() => expect(screen.getByText("Optional provider API keys")).toBeInTheDocument());
-  expect(screen.getByText(/optional fallback, passed through/i)).toBeInTheDocument();
+  expect(screen.getByText(/No other program gets the key, and this page never shows it again/i)).toBeInTheDocument();
   expect(screen.getByText("Embeddings (used by VibeOps)")).toBeInTheDocument();
   expect(screen.getByText(/VibeOps itself uses this key/i)).toBeInTheDocument();
 });

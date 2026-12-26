@@ -53,7 +53,7 @@ function formatEngineStatus(engine: EngineState | undefined, laneName: string, n
   if (!engine || engine.lane !== laneName || engine.status === "off") {
     const reason = engine && engine.lane === laneName ? engine.reason : null;
     if (!reason) return "Off";
-    if (reason === "stopped by the user") return "Off: stopped by you";
+    if (reason === "stopped by the user") return "Off: stopped by hand. Press Start to use it again";
     return `Off: ${reason.replace(/^(crashed[^:]*): ([\s\S]*)$/, "$1 ($2)")}`;
   }
   if (engine.status === "loading") {
@@ -668,6 +668,7 @@ function LaneRow({
       {checkResult ? (
         <div className="space-y-1">
           <div className="flex items-center gap-2 text-xs text-on-surface-variant">
+            <span>Last check</span>
             <StatusPill ok={checkResult.ok} />
             <span className="font-code-sm">{new Date(checkResult.at).toLocaleString()}</span>
           </div>

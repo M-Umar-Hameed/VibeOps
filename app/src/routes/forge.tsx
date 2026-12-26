@@ -19,12 +19,14 @@ import { RunStatusPane } from "./forge/RunStatusPane.js";
 import { SandboxPane } from "./forge/SandboxPane.js";
 import { DiscussionPane } from "./forge/DiscussionPane.js";
 import { RunHistoryPane } from "./forge/RunHistoryPane.js";
+import { LessonsPane, type ProjectLessons } from "./forge/LessonsPane.js";
 
 export function ForgeScreen() {
   const { activeProjectId } = useProject();
   const queryClient = useQueryClient();
   const streamConnected = useStreamConnected();
   const [selectedTicket, setSelectedTicket] = useState<Ticket | null>(null);
+  const [showLessons, setShowLessons] = useState(false);
   const [planAgent, setPlanAgent] = useState("auto::");
   const [workAgent, setWorkAgent] = useState("auto::");
   const [reviewAgent, setReviewAgent] = useState("auto::");
@@ -51,6 +53,15 @@ export function ForgeScreen() {
     staleTime: 30000,
   });
   const closedTickets = Array.isArray(closedQ.data) ? closedQ.data : [];
+
+  const lessonsQ = useQuery({
+    queryKey: ["forge", "lessons", activeProjectId],
+    queryFn: () =>
+      api.get(activeProjectId ? `/forge/lessons/overview?projectId=${encodeURIComponent(activeProjectId)}` : "/forge/lessons/overview") as Promise<ProjectLessons[]>,
+  });
+  const lessonGroups = Array.isArray(lessonsQ.data) ? lessonsQ.data : [];
+  const lessonProposalsCount = lessonGroups.reduce((sum, g) => sum + (Array.isArray(g.proposals) ? g.proposals.length : 0), 0);
+  const lessonInUseCount = lessonGroups.reduce((sum, g) => sum + (Array.isArray(g.inUse) ? g.inUse.length : 0), 0);
 
   const agentsQ = useQuery({ queryKey: ["forge", "agents"], queryFn: () => api.get("/forge/agents") as Promise<Agent[]>, staleTime: Infinity });
   const workDefaultQ = useQuery({
@@ -174,8 +185,9 @@ export function ForgeScreen() {
       });
   }, [ticketsQ.data, ticketsQ.isSuccess, closedQ.data, closedQ.isSuccess, selectedTicket]);
 
-  const handleSelectTicket = useCallback((t: Ticket) => setSelectedTicket(t), []);
-  const handleTicketCreated = useCallback((t: Ticket) => setSelectedTicket(t), []);
+  const handleSelectTicket = useCallback((t: Ticket) => { setShowLessons(false); setSelectedTicket(t); }, []);
+  const handleTicketCreated = useCallback((t: Ticket) => { setShowLessons(false); setSelectedTicket(t); }, []);
+  const handleOpenLessons = useCallback(() => { setSelectedTicket(null); setShowLessons(true); }, []);
   const handleOpenActivityFile = useCallback((path: string) => setSelectedActivityFile(path), []);
   const handleActivityFileConsumed = useCallback(() => setSelectedActivityFile(null), []);
   const handleResumeRun = useCallback((runId: string) => run.setActiveRunId(runId), [run.setActiveRunId]);
@@ -189,6 +201,10 @@ export function ForgeScreen() {
         onSelectTicket={handleSelectTicket} onTicketCreated={handleTicketCreated} ticketsError={ticketsError}
         closedTickets={closedTickets}
         quietComposer={!!selectedTicket}
+        lessonProposalsCount={lessonProposalsCount}
+        lessonInUseCount={lessonInUseCount}
+        lessonsSelected={showLessons}
+        onOpenLessons={handleOpenLessons}
       />
 
       <div className="flex-1 min-w-0 flex flex-col overflow-y-auto">
@@ -248,6 +264,13 @@ export function ForgeScreen() {
               selectedTicketId={selectedTicket?.id ?? null} onResumeRun={handleResumeRun}
             />
           </div>
+        ) : showLessons ? (
+          <LessonsPane
+            groups={lessonGroups}
+            grouped={!activeProjectId}
+            isLoading={lessonsQ.isLoading}
+            error={lessonsQ.error ? ((lessonsQ.error as any).message || "Failed to load lessons") : ""}
+          />
         ) : (
           <div className="flex-1 flex items-center justify-center p-8 text-center text-sm text-outline">Choose a ticket on the left, or describe new work above.</div>
         )}

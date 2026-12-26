@@ -19,6 +19,13 @@ vi.mock("../src/relay/dispatch.js", async (importOriginal) => {
     runAgent: (...args: any[]) => (runAgentStub.fn ? runAgentStub.fn(...args) : (orig.runAgent as any)(...args)),
   };
 });
+vi.mock("../src/knowledge/embedder.js", async (importOriginal) => {
+  const orig = await importOriginal<typeof import("../src/knowledge/embedder.js")>();
+  return {
+    ...orig,
+    getEmbedder: () => new orig.FakeEmbedder(16),
+  };
+});
 
 const uniq = (p: string) => `${p}-${Date.now()}-${randomUUID().slice(0, 8)}`;
 
@@ -74,7 +81,11 @@ describe("forge lessons API", () => {
     // GET lists candidates
     const listRes = await app.request(`/forge/lessons/candidates?projectId=${project.id}`, { headers: adminH });
     expect(listRes.status).toBe(200);
-    expect(await listRes.json()).toEqual({ candidates: ["- Rule A", "- Rule B"], live: "" });
+    const listBody = await listRes.json() as any;
+    expect(listBody.candidates).toEqual(["- Rule A", "- Rule B"]);
+    expect(listBody.live).toBe("");
+    expect(listBody.proposals).toHaveLength(2);
+    expect(listBody.inUse).toEqual([]);
 
     // Bad UUID / index -> 400
     expect((await app.request("/forge/lessons/candidates?projectId=not-a-uuid", { headers: adminH })).status).toBe(400);

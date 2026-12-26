@@ -76,6 +76,8 @@ test("claude: edit rights only when write is true", () => {
   expect(wallCmd(["claude", "-p"], ["npm test"])).not.toContain("acceptEdits");
   // the worker gets no VibeOps tools (ticket c083e072)
   expect(denyOf(wallCmd(["claude", "-p"], ["npm test"], true)).allow).not.toContain("mcp__vibeops");
+  expect(wallCmd(["claude", "-p"], ["npm test"], true)).toContain("--strict-mcp-config");
+  expect(wallCmd(["claude", "-p"], ["npm test"], false)).not.toContain("--strict-mcp-config");
   expect(denyOf(wallCmd(["claude", "-p"], ["npm test"], false)).allow).toContain("mcp__vibeops");
 });
 

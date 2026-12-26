@@ -77,7 +77,7 @@ export function wallCmd(cmd: string[], allowed: string[], write = false, addDirs
     const kept = cmd.filter((p) => p !== "{prompt}" && p !== "{promptFile}");
     const print = kept.includes("-p") || kept.includes("--print") ? [] : ["-p"];
     return [...kept, ...print, "--restricted",
-      ...(write ? ["--permission-mode", "acceptEdits"] : []),
+      ...(write ? ["--permission-mode", "acceptEdits", "--strict-mcp-config"] : []),
       "--permission-prompts", "none",
       "--tools", "Read,Edit,Write,Glob,Grep,Bash,PowerShell",
       "--settings", JSON.stringify({ permissions: { allow: [...allowRules(allowed), ...(write ? [] : ["mcp__vibeops"])], deny: [...DENY_RULES, ...denyPatterns(lifted)] }, hooks: firewallHooks() }),

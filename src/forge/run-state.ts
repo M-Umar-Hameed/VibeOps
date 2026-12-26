@@ -13,7 +13,8 @@ import { getTicket } from "../services/history.js";
 import { ConflictError, StaleVersionError, errorReason } from "../services/errors.js";
 import { listActors } from "../services/actors.js";
 import { db } from "../db/client.js";
-import { forgeRuns, type Ticket } from "../db/schema.js";
+import { forgeRuns, syncLinks, type Ticket } from "../db/schema.js";
+import { eq } from "drizzle-orm";
 import { emitEvent } from "../api/events.js";
 
 export const OUTPUT_CAP = 400_000;
@@ -208,8 +209,12 @@ async function harvestRunLessons(run: Run, status: Status): Promise<void> {
     changedFiles = [];
   }
 
+  const [link] = await db.select({ id: syncLinks.id }).from(syncLinks).where(eq(syncLinks.ticketId, run.ticketId)).limit(1);
+
   await harvestLessons(actorId, {
     projectId: ticket.projectId,
+    ticketId: run.ticketId,
+    external: !!link,
     ticketTitle: ticket.title,
     status,
     reviewFindings: reviewBody,

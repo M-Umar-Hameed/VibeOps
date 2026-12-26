@@ -22,6 +22,10 @@ type TicketListPaneProps = {
   ticketsError: string;
   closedTickets?: Ticket[];
   quietComposer?: boolean;
+  lessonProposalsCount?: number;
+  lessonInUseCount?: number;
+  lessonsSelected?: boolean;
+  onOpenLessons?: () => void;
 };
 
 const rowClass = (selected: boolean) =>
@@ -46,6 +50,10 @@ export const TicketListPane = memo(function TicketListPane({
   ticketsError,
   closedTickets = [],
   quietComposer,
+  lessonProposalsCount = 0,
+  lessonInUseCount = 0,
+  lessonsSelected = false,
+  onOpenLessons,
 }: TicketListPaneProps) {
   const queryClient = useQueryClient();
   const [cleaningSandboxes, setCleaningSandboxes] = useState(false);
@@ -192,6 +200,19 @@ export const TicketListPane = memo(function TicketListPane({
             </div>
           )}
         </div>
+        {(lessonProposalsCount > 0 || lessonInUseCount > 0) && (
+          <div className="pt-2 border-t border-white/5">
+            <button
+              type="button"
+              onClick={onOpenLessons}
+              className={`w-full text-left px-3 py-2 rounded-lg text-xs transition-colors duration-150 cursor-pointer tabular-nums ${lessonsSelected ? "bg-surface-container-highest text-on-surface" : "text-on-surface-variant hover:bg-white/5 hover:text-on-surface"}`}
+            >
+              {lessonProposalsCount > 0
+                ? `${lessonProposalsCount} proposed ${lessonProposalsCount === 1 ? "lesson" : "lessons"}`
+                : `${lessonInUseCount} ${lessonInUseCount === 1 ? "lesson" : "lessons"} in use`}
+            </button>
+          </div>
+        )}
       </div>
     </div>
   );

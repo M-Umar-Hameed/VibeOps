@@ -128,7 +128,7 @@ MCP Wiring: Run once to reach VibeOps tools:
 `claude mcp add --transport http vibeops http://127.0.0.1:41787/mcp --header "Authorization: Bearer <key>"`
 VibeOps does this for you: `ensureMcpWiring` (src/mcp/autowire.ts) registers the server at startup and records it as `"mcp": true` in `relay.json`. The command above is the manual fallback. Set `"mcp": false` to opt a lane out -- auto-wiring skips it and chat never nags about it.
 
-In a Forge run, `--restricted` ignores Claude's own MCP config, so the plan and review stages pass `--mcp-config` and `--strict-mcp-config` with an in-memory per-stage token (`VIBEOPS_STAGE_KEY` in env, never in argv or logs) that only `/mcp` accepts and that exposes seven read tools (`search_knowledge`, `read_source`, `get_ticket`, `get_ticket_history`, `search_tickets`, `list_notes`, `list_projects`). The work stage receives no MCP config and no `mcp__vibeops` allow rule.
+In a Forge run no MCP server of Claude's own config starts: the plan and review stages pass `--mcp-config` and `--strict-mcp-config` with an in-memory per-stage token (`VIBEOPS_STAGE_KEY` in env, never in argv or logs) that only `/mcp` accepts and that exposes seven read tools (`search_knowledge`, `read_source`, `get_ticket`, `get_ticket_history`, `search_tickets`, `list_notes`, `list_projects`). The work stage gets `--strict-mcp-config` alone, so no MCP server at all, and no `mcp__vibeops` allow rule.
 
 ```json
 "claude": {

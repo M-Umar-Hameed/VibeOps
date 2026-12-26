@@ -19,6 +19,7 @@ import { runGate, resolveMutationCmd } from "./gate.js";
 import { type Run, append, enterStage, recordSpawn, recordChecksSpawn, setCause, settle, settleStopped, bounce, setStatus } from "./run-state.js";
 import { track, noteAccount, modelOf, applyVerification } from "./run-agents.js";
 import { getMemorySafe } from "./run-knowledge.js";
+import { getLessons } from "./lessons.js";
 
 // One at a time unless the setting says more: a check suite uses all cores, and several at once ran into the time limit.
 export function resolveMaxConcurrentChecks(setting: string | null): number {
@@ -244,6 +245,7 @@ export async function reviewStage(
     ...(existsSync(attachmentsDir()) ? { addDirs: [attachmentsDir()] } : {}),
   };
   const memory = await getMemorySafe(ticket.title, ticket.projectId, run.id);
+  const lessons = await getLessons(ticket.projectId);
   const { result: reviewResults, strayPaths: reviewStray } = await withReadOnlyView(workdir, ticket.id, "review", branchName(ticket.id), async (view) => {
     const evidence = copyEvidence(sandbox, view);
     if (evidence.paths.length || evidence.skipped) {
@@ -262,6 +264,7 @@ export async function reviewStage(
           evidence: evidence.paths.length ? evidence.paths : undefined,
           outputs,
           memory: memory || undefined,
+          lessons: lessons || undefined,
           operatorEvidence: opEv.length ? opEv : undefined,
           stageTools: on,
         }) + roleStyle("review", styleSetting);

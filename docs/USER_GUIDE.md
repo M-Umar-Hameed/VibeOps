@@ -32,6 +32,8 @@ After an update from an older version, old parts of the search index are convert
 
 The pipeline runs plan, work and review. When the run settles, open the Forge screen, select the ticket and click **View diff** to review the proposed changes. **Promote** merges it, and it unlocks after a passing review. If the base branch moved since the review, promote first merges it into the sandbox and runs the project checks there. Failed checks leave your branch untouched, and the ticket stays in review with the check output as a comment. If the review rejected the run, click **Continue** to rework the same sandbox against the review findings. To send feedback without a rework, type it in the comment box and click **Request changes**. That posts your text as a `CHANGE REQUEST:` comment and moves a review ticket back to planned.
 
+Proposed lessons from refused work appear under the ticket list on the Forge screen, where you can **Use**, **Edit**, **Discard**, or **Remove** them. A proposal seen in the refusals of two different tickets is used by itself unless **Use a lesson by itself after two tickets** is switched off in **Settings > AI models**.
+
 For a full walkthrough, see [docs/QUICKSTART.md](QUICKSTART.md). For API details such as run events and listing parameters, see [docs/DEVELOPER.md](DEVELOPER.md).
 
 ## Chat

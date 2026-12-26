@@ -104,6 +104,19 @@ export function AIModelsTab() {
     onSuccess: () => queryClient.invalidateQueries({ queryKey: ["settings", "prompts.selfImprove"] }),
   });
 
+  const { data: autoLessons } = useQuery({
+    queryKey: ["settings", "forge.lessons.auto"],
+    queryFn: async () => {
+      const res = await api.get("/settings/forge.lessons.auto");
+      return (res.value as string) || "";
+    },
+  });
+
+  const setAutoLessons = useMutation({
+    mutationFn: (value: string) => api.patch("/settings/forge.lessons.auto", { value }),
+    onSuccess: () => queryClient.invalidateQueries({ queryKey: ["settings", "forge.lessons.auto"] }),
+  });
+
   const { data: perTicketTokens } = useQuery({
     queryKey: ["settings", "ai.budget.perTicketTokens"],
     queryFn: async () => {
@@ -360,11 +373,25 @@ export function AIModelsTab() {
               <label htmlFor="self-improve" className="text-sm text-on-surface cursor-pointer">
                 Self-improving prompts
                 <span className="block text-xs text-on-surface-variant">
-                  After each forge run, a cheap model proposes lessons in the prompt-lessons-proposals note for you to review and copy into prompt-lessons. Editable in Notes.
+                  After refused work a model proposes one lesson. You decide on the Forge page which ones the planner gets.
                 </span>
               </label>
             </div>
             <SaveError error={setSelfImprove.error} />
+
+            <div className="flex items-start gap-3">
+              <input
+                id="lessons-auto"
+                type="checkbox"
+                className="mt-1"
+                checked={autoLessons !== "false"}
+                onChange={(e) => setAutoLessons.mutate(e.target.checked ? "true" : "false")}
+              />
+              <label htmlFor="lessons-auto" className="text-sm text-on-surface cursor-pointer">
+                Use a lesson by itself after two tickets
+              </label>
+            </div>
+            <SaveError error={setAutoLessons.error} />
           </div>
           <div className="space-y-4">
             <div className="pt-2">

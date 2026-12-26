@@ -32,6 +32,7 @@ import { pickAgents, pairsForRole } from "../forge/router.js";
 import { runAgent, killTree } from "../relay/invoke.js";
 import { resolveCmd } from "../relay/config.js";
 import { createTicket, updateTicket } from "../services/tickets.js";
+import { listProjects } from "../services/projects.js";
 import { getTicket } from "../services/history.js";
 import { parseGateOverrides, parseExportTo } from "../forge/policy.js";
 import { addComment, listComments, COMMENT_PAGE } from "../services/comments.js";
@@ -41,7 +42,7 @@ import { deleteSetting, getSetting, setSetting } from "../services/settings.js";
 import { fetchCatalog } from "../chat/catalog.js";
 import { getKnownModelsForAgent } from "../relay/known-models.js";
 import { requireAdmin } from "./auth.js";
-import { getCandidates, getLessons, promoteCandidate, rejectCandidate } from "../forge/lessons.js";
+import { getCandidates, getInUse, getLessons, getProposals, promoteCandidate, rejectCandidate, removeInUse, type LessonEntry } from "../forge/lessons.js";
 
 export { attachmentsDir };
 
@@ -315,17 +316,55 @@ export function registerForgeRoutes(app: Hono<AppEnv>): void {
     return c.json({ filed, skipped });
   });
 
+  const proposalView = (e: LessonEntry, index: number) => ({
+    index,
+    text: e.text,
+    seen: e.n,
+    auto: e.u !== undefined ? e.u : null,
+    remark: e.x === "nohelp" ? "did not help" : e.x ?? null,
+  });
+  const inUseView = (e: LessonEntry, index: number) => ({
+    index,
+    text: e.text,
+    seenAgain: e.a,
+    auto: e.u !== undefined ? e.u : null,
+  });
+
   app.get("/forge/lessons/candidates", requireAdmin, async (c) => {
     const projectId = c.req.query("projectId") ?? "";
     if (!UUID.test(projectId)) {
       return c.json({ error: "projectId must be a uuid" }, 400);
     }
-    const [candidates, live] = await Promise.all([getCandidates(projectId), getLessons(projectId)]);
-    return c.json({ candidates, live });
+    const [proposals, inUse, live] = await Promise.all([getProposals(projectId), getInUse(projectId), getLessons(projectId)]);
+    return c.json({
+      candidates: proposals.map((e) => e.text),
+      live,
+      proposals: proposals.map(proposalView),
+      inUse: inUse.map(inUseView),
+    });
+  });
+
+  app.get("/forge/lessons/overview", requireAdmin, async (c) => {
+    const projectId = c.req.query("projectId") || undefined;
+    if (projectId && !UUID.test(projectId)) {
+      return c.json({ error: "projectId must be a uuid" }, 400);
+    }
+    const allProjects = await listProjects();
+    const targetProjects = projectId ? allProjects.filter((p) => p.id === projectId) : allProjects;
+    const rows = await Promise.all(targetProjects.map(async (p) => {
+      const [proposals, inUse] = await Promise.all([getProposals(p.id), getInUse(p.id)]);
+      return {
+        projectId: p.id,
+        projectName: p.name,
+        proposals: proposals.map(proposalView),
+        inUse: inUse.map(inUseView),
+      };
+    }));
+    return c.json(rows);
   });
 
   app.post("/forge/lessons/promote", requireAdmin, async (c) => {
-    const body = await c.req.json().catch(() => null) as { projectId?: string; index?: unknown; line?: string } | null;
+    const body = await c.req.json().catch(() => null) as { projectId?: string; index?: unknown; line?: string; text?: string } | null;
     const projectId = body?.projectId ?? "";
     if (!UUID.test(projectId)) {
       return c.json({ error: "projectId must be a uuid" }, 400);
@@ -334,7 +373,8 @@ export function registerForgeRoutes(app: Hono<AppEnv>): void {
       return c.json({ error: "index must be a non-negative integer" }, 400);
     }
     const line = typeof body.line === "string" ? body.line : undefined;
-    const result = await promoteCandidate(c.get("actor").id, projectId, body.index, line);
+    const text = typeof body.text === "string" ? body.text : undefined;
+    const result = await promoteCandidate(c.get("actor").id, projectId, body.index, line, text);
     return c.json(result);
   });
 
@@ -349,6 +389,20 @@ export function registerForgeRoutes(app: Hono<AppEnv>): void {
     }
     const line = typeof body.line === "string" ? body.line : undefined;
     const result = await rejectCandidate(c.get("actor").id, projectId, body.index, line);
+    return c.json(result);
+  });
+
+  app.post("/forge/lessons/remove", requireAdmin, async (c) => {
+    const body = await c.req.json().catch(() => null) as { projectId?: string; index?: unknown; line?: string } | null;
+    const projectId = body?.projectId ?? "";
+    if (!UUID.test(projectId)) {
+      return c.json({ error: "projectId must be a uuid" }, 400);
+    }
+    if (typeof body?.index !== "number" || !Number.isInteger(body.index) || body.index < 0) {
+      return c.json({ error: "index must be a non-negative integer" }, 400);
+    }
+    const line = typeof body.line === "string" ? body.line : undefined;
+    const result = await removeInUse(c.get("actor").id, projectId, body.index, line);
     return c.json(result);
   });
 

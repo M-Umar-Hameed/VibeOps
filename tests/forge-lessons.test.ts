@@ -28,6 +28,13 @@ vi.mock("../src/relay/dispatch.js", async (importOriginal) => {
     runAgent: (...args: any[]) => (runAgentStub.fn ? runAgentStub.fn(...args) : (orig.runAgent as any)(...args)),
   };
 });
+vi.mock("../src/knowledge/embedder.js", async (importOriginal) => {
+  const orig = await importOriginal<typeof import("../src/knowledge/embedder.js")>();
+  return {
+    ...orig,
+    getEmbedder: () => new orig.FakeEmbedder(16),
+  };
+});
 
 const uniq = (p: string) => `${p}-${Date.now()}-${randomUUID().slice(0, 8)}`;
 const mkProject = () => createProject({ key: uniq("lessons-proj"), name: "L" });

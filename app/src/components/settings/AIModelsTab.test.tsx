@@ -157,13 +157,26 @@ test("every AI settings control that fails to save shows the server error", asyn
   fireEvent.change(selects.find((el) => el.querySelector('option[value="auto"]'))!, { target: { value: "off" } });
   fireEvent.change(selects.find((el) => el.querySelector('option[value="voyage-4"]'))!, { target: { value: "voyage-4" } });
   fireEvent.click(screen.getByLabelText(/Self-improving prompts/));
+  fireEvent.click(screen.getByLabelText(/Use a lesson by itself after two tickets/));
   for (const input of [screen.getByPlaceholderText("e.g. 500000"), screen.getByPlaceholderText("e.g. 2000000"), screen.getByTestId("maxActiveRuns"), screen.getByTestId("councilContextTokenBudget")]) {
     fireEvent.change(input, { target: { value: "7" } });
     fireEvent.blur(input);
   }
-  for (const key of ["ai.routing_strategy", "agents.commProfile", "voyage.model", "prompts.selfImprove", "ai.budget.perTicketTokens", "ai.budget.perDayTokens", "forge.maxActiveRuns", "council.contextTokenBudget"]) {
+  for (const key of ["ai.routing_strategy", "agents.commProfile", "voyage.model", "prompts.selfImprove", "forge.lessons.auto", "ai.budget.perTicketTokens", "ai.budget.perDayTokens", "forge.maxActiveRuns", "council.contextTokenBudget"]) {
     expect(await screen.findByText(`rejected /settings/${key}`)).toBeInTheDocument();
   }
+});
+
+test("self-improving prompts shows updated copy and auto-lesson switch defaults on", async () => {
+  render(wrap(<AIModelsTab />));
+  expect(await screen.findByText("After refused work a model proposes one lesson. You decide on the Forge page which ones the planner gets.")).toBeInTheDocument();
+  expect(screen.queryByText(/prompt-lessons-proposals/)).toBeNull();
+  const box = screen.getByLabelText("Use a lesson by itself after two tickets") as HTMLInputElement;
+  expect(box.checked).toBe(true);
+  fireEvent.click(box);
+  await waitFor(() =>
+    expect(apiFetch).toHaveBeenCalledWith("/settings/forge.lessons.auto", { method: "PATCH", body: { value: "false" } }),
+  );
 });
 
 test("chat.read.program field saves on blur and shows a server error", async () => {

@@ -168,10 +168,15 @@ export async function getEntry(kindParam: string, ref: string): Promise<Entry> {
       where source_kind = 'session' and source_ref = ${ref} and chunk_index <= 2 order by chunk_index`));
     const last = await one(dsql`select left(content, 2000) as c from embeddings
       where source_kind = 'session' and source_ref = ${ref} and btrim(content) <> '' order by chunk_index desc limit 1`);
-    const asked = sessionTitle(first.map((r) => r.c).join("\n"));
-    title = asked;
+    const n = await one(dsql`select title, asked, program, started_at, ended_at from session_names where source_ref = ${ref}`);
+    // A row without a title and asked only records that the file is gone; it counts like no row.
+    const named = n && n.title !== null && n.asked !== null ? n : null;
+    const asked = named?.asked ?? sessionTitle(first.map((r) => r.c).join("\n"));
+    title = named?.title ?? asked;
+    if (named?.started_at) head.date = iso(named.started_at);
+    if (named?.ended_at) head.until = iso(named.ended_at);
     head.origin = "session";
-    about = { program: programOf(ref), first: asked, last: last?.c ?? null };
+    about = { program: named?.program ?? programOf(ref), first: asked, last: last?.c ?? null };
   } else if (kind === "chat") {
     const id = ref.slice(-36);
     const c = UUID.test(id) ? await one(dsql`select title, model, project_id, created_at, updated_at from chat_sessions where id = ${id}`) : null;

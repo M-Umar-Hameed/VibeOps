@@ -1,8 +1,8 @@
 import { existsSync, readdirSync, statSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
-import { readJsonlDelta, readHead, TAIL_BYTES, MAX_TAIL_BYTES } from "./tail.js";
-import { breathe, type SessionSource, type SessionDoc } from "./source.js";
+import { readJsonlDelta, readHead, readEnds, TAIL_BYTES, MAX_TAIL_BYTES } from "./tail.js";
+import { breathe, scanLines, namedFrom, ASKED_MAX, type SessionSource, type SessionDoc, type SessionNameParts, type SessionNamed } from "./source.js";
 import { pathSessionKey, keepNewest } from "./session-key.js";
 import { sandboxRoot, inside } from "../../forge/sandbox.js";
 import {
@@ -48,6 +48,33 @@ function extractText(raw: string): string {
   return out.join("\n\n");
 }
 
+// What the person wrote in one line: not a tool result, not meta, not a command, a reminder or the carry-over of an earlier session.
+const NOT_SAID = /^(<(command-|local-command)|\[Request interrupted|This session is being continued)/;
+function saidBy(d: any): string[] {
+  if (d?.type !== "user" || d.isMeta) return [];
+  const c = d.message?.content;
+  const blocks: any[] = typeof c === "string" ? [c] : Array.isArray(c) ? c : [];
+  if (blocks.some((b) => b?.type === "tool_result")) return [];
+  return blocks.map((b) => stripReminders(typeof b === "string" ? b : b?.type === "text" && typeof b.text === "string" ? b.text : ""))
+    .filter((t) => t && !NOT_SAID.test(t));
+}
+
+// Name of a session from the lines read of its transcript: newest custom title, else ai title, else summary, else the first question.
+export function claudeCodeName(lines: string[]): SessionNameParts {
+  const titles: Record<string, string | null> = { "custom-title": null, "ai-title": null, summary: null };
+  // Field names seen in real transcripts of 2026-12-26; custom-title is the old shape and keeps customTitle.
+  const field: Record<string, string> = { "custom-title": "customTitle", "ai-title": "aiTitle", summary: "summary" };
+  let asked: string | null = null, messageCount = 0;
+  const { startedAt, endedAt } = scanLines(lines, (d) => d?.timestamp, (d) => {
+    const v = d?.[field[d?.type]];
+    if (d?.type in titles && typeof v === "string" && v.trim()) titles[d.type] = v.trim();
+    const said = saidBy(d);
+    if (d?.type === "assistant" || said.length) messageCount++;
+    asked ??= said.find((t) => t.split(/\s+/).length >= 3)?.slice(0, ASKED_MAX) ?? null;
+  });
+  return { title: titles["custom-title"] ?? titles["ai-title"] ?? titles.summary ?? asked, asked, startedAt, endedAt, messageCount };
+}
+
 // A session Claude Code ran against a local model through a proxy (e.g. qwen via Ollama)
 // records that model's id; its guesses and dead ends must not become retrievable knowledge.
 export function isLocalModelTranscript(raw: string): boolean {
@@ -80,6 +107,19 @@ export function makeClaudeCodeSource(
 ): SessionSource {
   return {
     source: "claude-code",
+    async namesFor(refs) {
+      const out = new Map<string, SessionNamed>();
+      if (!existsSync(projectsDir)) return out;
+      for (const proj of readdirSync(projectsDir)) {
+        await breathe();
+        for (const ref of refs) {
+          if (/[\\/#]/.test(ref)) continue; // a Claude Code ref is a bare session id
+          const ends = readEnds(join(projectsDir, proj, `${ref}.jsonl`));
+          if (ends && !out.has(ref)) out.set(ref, namedFrom("Claude Code", claudeCodeName(ends.lines), ends.whole, ends.size));
+        }
+      }
+      return out;
+    },
     async listSessionDocs(sinceDays: number, cursors?: ReadonlyMap<string, number>): Promise<SessionDoc[]> {
       const tailBytes = opts.tailBytes ?? TAIL_BYTES;
       const windowBytes = opts.windowBytes ?? MAX_TAIL_BYTES;

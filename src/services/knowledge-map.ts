@@ -1,8 +1,8 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { desc, eq, sql as dsql } from "drizzle-orm";
+import { desc, eq, inArray, sql as dsql } from "drizzle-orm";
 import { db } from "../db/client.js";
-import { tickets } from "../db/schema.js";
+import { sessionNames, tickets } from "../db/schema.js";
 import { rowsOf } from "./knowledge.js";
 import { normalizePath } from "./projects.js";
 
@@ -262,7 +262,16 @@ export async function getPoints(param: string): Promise<Points> {
       where source_kind = 'session' and source_ref in (${refs}) and chunk_index <= 2 order by source_ref, chunk_index`))) {
       text.set(r.source_ref, [...(text.get(r.source_ref) ?? []), r.content]);
     }
-    for (const p of sessions) p[2] = sessionTitle((text.get(p[1]) ?? []).join("\n"));
+    const named = new Map((await db.select().from(sessionNames).where(inArray(sessionNames.sourceRef, sessions.map((p) => p[1]))))
+      .map((n) => [n.sourceRef, n]));
+    for (const p of sessions) {
+      const n = named.get(p[1]);
+      // A row without a title and asked only records that the file is gone; it counts like no row.
+      const real = n && n.title !== null && n.asked !== null;
+      p[2] = real && n.title ? n.title.slice(0, TITLE) : sessionTitle((text.get(p[1]) ?? []).join("\n"));
+      if (real && n.startedAt) p[3] = iso(n.startedAt);
+    }
+    points.sort((a, b) => (a[3] < b[3] ? 1 : a[3] > b[3] ? -1 : 0));
   }
   return { total, points };
 }

@@ -12,7 +12,8 @@ import { createTicket } from "../src/services/tickets.js";
 import { app } from "../src/api/app.js";
 import { db } from "../src/db/client.js";
 import { FakeEmbedder } from "../src/knowledge/embedder.js";
-import { getKnowledgeMap, getSharedPairs, resetKnowledgeMapCache } from "../src/services/knowledge-map.js";
+import { sessionNames } from "../src/db/schema.js";
+import { getKnowledgeMap, getPoints, getSharedPairs, resetKnowledgeMapCache } from "../src/services/knowledge-map.js";
 
 const emb = new FakeEmbedder(1024);
 
@@ -138,6 +139,23 @@ test("answer is cached and a second request waits for the same work", async () =
   await db.execute(dsql`select 1`);
   resetKnowledgeMapCache();
   expect(await getKnowledgeMap()).not.toBe(first);
+});
+
+test("a session point carries its name and start from session_names", async () => {
+  const k = randomUUID();
+  const P = await project(`Names ${k}`);
+  const named = `map-named-${k}`;
+  const bare = `map-bare-${k}`;
+  await upsertSourceDoc("session", named, "assistant text without a question", emb, undefined, P.id);
+  await upsertSourceDoc("session", bare, "plain text of a session", emb, undefined, P.id);
+  await db.insert(sessionNames).values({ sourceRef: named, title: "Fix the login redirect", asked: "Why does login redirect twice?", program: "claude-code", startedAt: new Date("2026-03-01T10:00:00Z") });
+
+  const { points } = await getPoints(P.id);
+  const a = points.find((p) => p[1] === named)!;
+  expect(a[2]).toBe("Fix the login redirect");
+  expect(a[3]).toBe("2026-03-01T10:00:00.000Z");
+  const b = points.find((p) => p[1] === bare)!;
+  expect(b[2]).not.toBe("Fix the login redirect");
 });
 
 test("user without rights gets forbidden", async () => {

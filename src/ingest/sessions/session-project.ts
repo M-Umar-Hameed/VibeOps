@@ -3,7 +3,7 @@ import { homedir } from "node:os";
 import { join, basename, dirname } from "node:path";
 import { and, eq, isNotNull, inArray, isNull } from "drizzle-orm";
 import { db } from "../../db/client.js";
-import { embeddings, projects, tickets } from "../../db/schema.js";
+import { embeddings, projects, sessionNames, tickets } from "../../db/schema.js";
 import { sandboxRoot } from "../../forge/sandbox.js";
 import { getSetting, setSetting } from "../../services/settings.js";
 import { readIndexTail, readHead } from "./tail.js";
@@ -245,6 +245,7 @@ export async function backfillSessionKnowledge(opts: {
       and(eq(embeddings.sourceKind, "session"), inArray(embeddings.sourceRef, slice))
     ).returning({ ref: embeddings.sourceRef });
     deleted += new Set(delRows.map((r) => r.ref)).size;
+    await db.delete(sessionNames).where(inArray(sessionNames.sourceRef, slice));
   }
 
   // Assign in slices of 500 per project

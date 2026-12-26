@@ -121,6 +121,26 @@ export function readJsonlDelta(path: string, cursor: number | undefined, tailByt
   return { texts: d.texts, hash: d.hash, offset: d.end, size, append: true };
 }
 
+// Lines from the front (at most `front` bytes) and the end (at most `back` bytes) of a file, never the whole of a big one.
+// Both cuts fall on a line end; whole = the file fitted in `front`, so nothing was left out.
+export function readEnds(path: string, front = 262_144, back = 65_536): { lines: string[]; whole: boolean; size: number } | null {
+  let fd: number;
+  try { fd = openSync(path, "r"); } catch { return null; }
+  try {
+    const size = statSync(path).size;
+    const read = (pos: number, len: number) => {
+      const buf = Buffer.alloc(len);
+      return buf.subarray(0, readSync(fd, buf, 0, len, pos)).toString("utf8");
+    };
+    if (size <= front) return { lines: read(0, size).split("\n"), whole: true, size };
+    const head = read(0, front);
+    const lines = head.slice(0, head.lastIndexOf("\n") + 1).split("\n");
+    const start = Math.max(size - back, front);
+    const tail = read(start, size - start);
+    return { lines: lines.concat(tail.slice(tail.indexOf("\n") + 1).split("\n")), whole: false, size };
+  } catch { return null; } finally { closeSync(fd); }
+}
+
 // First maxBytes of the file, cut back to the last complete line (whole file if smaller).
 export function readHead(path: string, maxBytes = 1_048_576): string {
   let size: number;

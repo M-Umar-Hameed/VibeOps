@@ -5,7 +5,7 @@ import { isAbsolute, join, relative, sep } from "node:path";
 import { resolveProjectVaultPath } from "../ingest/vault-path.js";
 import { and, eq, gt, isNull, inArray, like, ne, notInArray, or, sql as dsql } from "drizzle-orm";
 import { db } from "../db/client.js";
-import { embeddings, embeddingTerms, notes, projects, tickets } from "../db/schema.js";
+import { embeddings, embeddingTerms, notes, projects, sessionNames, tickets } from "../db/schema.js";
 import { ConflictError, NotFoundError, errorReason } from "./errors.js";
 
 type Executor = typeof db | Parameters<Parameters<typeof db.transaction>[0]>[0];
@@ -380,7 +380,9 @@ export async function deleteVaultFile(path: string): Promise<void> {
 }
 
 export async function deleteSessionDocs(refs: string[]): Promise<void> {
-  if (refs.length) await db.delete(embeddings).where(and(eq(embeddings.sourceKind, "session"), inArray(embeddings.sourceRef, refs)));
+  if (!refs.length) return;
+  await db.delete(embeddings).where(and(eq(embeddings.sourceKind, "session"), inArray(embeddings.sourceRef, refs)));
+  await db.delete(sessionNames).where(inArray(sessionNames.sourceRef, refs));
 }
 
 export async function deleteChatDoc(ref: string, executor: Executor = db): Promise<void> {
@@ -752,8 +754,9 @@ export async function searchKnowledge(
                 else 1.0::float8 end)`;
   const score = dsql`(1 - c.cosine_distance) * ${weight}`;
   const titleJoins = dsql`left join notes n on c.source_kind = 'note' and n.id::text = c.source_ref
-    left join chat_sessions s on c.source_kind = 'chat' and s.id::text = right(c.source_ref, 36)`;
-  const hitTitle = dsql`coalesce(nullif(n.title, ''), nullif(s.title, ''))`;
+    left join chat_sessions s on c.source_kind = 'chat' and s.id::text = right(c.source_ref, 36)
+    left join session_names sn on c.source_kind = 'session' and sn.source_ref = c.source_ref`;
+  const hitTitle = dsql`coalesce(nullif(n.title, ''), nullif(s.title, ''), nullif(sn.title, ''))`;
   // Cosine distance; filter to active dim so mixed-dim rows never compare.
   // SET LOCAL needs the same connection as the query, hence the transaction.
   // ef_search 200 (default 40): the dim and scope filters run AFTER the ANN scan, so
@@ -885,10 +888,12 @@ export async function clearProjectKnowledge(projectId: string, executor: Executo
   const rows = await executor.delete(embeddings)
     .where(projectScopeWhere(projectId))
     .returning({ id: embeddings.id });
+  await executor.execute(dsql`delete from session_names sn where not exists
+    (select 1 from embeddings e where e.source_kind = 'session' and e.source_ref = sn.source_ref)`);
   return rows.length;
 }
 
-export async function listSessionDocs(limit = 50, projectId?: string): Promise<{ ref: string; chunkCount: number; created_at: string; excerpt: string }[]> {
+export async function listSessionDocs(limit = 50, projectId?: string): Promise<{ ref: string; title: string | null; chunkCount: number; created_at: string; excerpt: string }[]> {
   const rows: unknown = await db.execute(dsql`
     SELECT source_ref, count(id) as chunk_count, max(created_at) as created_at
     FROM embeddings
@@ -907,9 +912,12 @@ export async function listSessionDocs(limit = 50, projectId?: string): Promise<{
     .where(and(eq(embeddings.sourceKind, "session"), eq(embeddings.chunkIndex, 0), inArray(embeddings.sourceRef, refs)));
     
   const chunkMap = new Map(chunkRows.map(c => [c.sourceRef, c.content]));
-  
+  const titles = new Map((await db.select({ ref: sessionNames.sourceRef, title: sessionNames.title })
+    .from(sessionNames).where(inArray(sessionNames.sourceRef, refs))).map((t) => [t.ref, t.title]));
+
   return aggRows.map(r => ({
     ref: r.source_ref,
+    title: titles.get(r.source_ref) ?? null,
     chunkCount: Number(r.chunk_count),
     created_at: new Date(r.created_at).toISOString(),
     excerpt: (chunkMap.get(r.source_ref) || "").slice(0, 200)
@@ -988,9 +996,10 @@ export async function getKnowledgeSource(kind: string, ref: string): Promise<str
 // Joined after the caller has grouped, so grouping and ordering stay on embeddings alone.
 function withTitles(sources: ReturnType<typeof dsql>, order: ReturnType<typeof dsql>) {
   return dsql`
-    select s.*, coalesce(nullif(n.title, ''), left(n.body, 200), c.title) as title
+    select s.*, coalesce(nullif(n.title, ''), left(n.body, 200), c.title, nullif(sn.title, '')) as title
     from (${sources}) s
     left join notes n on s.source_kind = 'note' and n.id::text = s.source_ref
+    left join session_names sn on s.source_kind = 'session' and sn.source_ref = s.source_ref
     left join chat_sessions c on s.source_kind = 'chat' and c.id::text = right(s.source_ref, 36)
     order by ${order}`;
 }

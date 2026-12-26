@@ -84,6 +84,10 @@ export type SearchRow = { id: string; createdAt: string; caller: string; project
 
 export const sourceName = (kind: string, ref: string, title: string | null, createdAt: string) => {
   if (kind === "chat" && title) return title;
+  if (kind === "session" && title) {
+    const d = parseDate(createdAt);
+    return d ? `${title}, ${d.toLocaleDateString()}` : title;
+  }
   const name = hitTitle({ sourceKind: kind, sourceRef: ref, content: title ?? "", createdAt });
   // Sessions and chats of one day share a title; the first 8 characters behind the fixed start of the ref differ.
   const id = ref.replace(/^([0-9a-f-]{36}:|rollout-[\dT-]{19}-|claude-mem#|(brain|conversations)\/)/, "").slice(0, 8);
@@ -208,7 +212,7 @@ export function KnowledgeScreen() {
 
   const sq = useQuery({ queryKey: ["knowledge", "search", submitted, activeProjectId], queryFn: () => knowledge.search(submitted, undefined, activeProjectId), enabled: !!submitted, structuralSharing: false });
   const statusQ = useQuery({ queryKey: ["systemStatus"], queryFn: system.getStatus, enabled: sq.data?.length === 0 });
-  const sessionsQuery = useQuery({ queryKey: ["sessions", activeProjectId], queryFn: () => apiFetch("/knowledge/sessions", activeProjectId ? { query: { project: activeProjectId } } : undefined) as Promise<{ref: string, chunkCount: number, created_at: string, excerpt: string}[]>, enabled: tab === "Sessions" });
+  const sessionsQuery = useQuery({ queryKey: ["sessions", activeProjectId], queryFn: () => apiFetch("/knowledge/sessions", activeProjectId ? { query: { project: activeProjectId } } : undefined) as Promise<{ref: string, title?: string | null, chunkCount: number, created_at: string, excerpt: string}[]>, enabled: tab === "Sessions" });
   const sourcesQuery = useQuery({ queryKey: ["knowledge", "sources", activeProjectId], queryFn: () => apiFetch("/knowledge/sources", activeProjectId ? { query: { project: activeProjectId } } : undefined) as Promise<SourceRow[]>, enabled: tab === "Index" });
   const mapQuery = useQuery({ queryKey: ["knowledge", "map"], queryFn: knowledge.map, enabled: tab === "Map" });
   const usageQuery = useQuery({ queryKey: ["knowledge", "usage"], queryFn: () => apiFetch("/system/knowledge-usage") as Promise<KnowledgeUsage>, enabled: tab === "Index" });
@@ -242,7 +246,7 @@ export function KnowledgeScreen() {
   const [syncResult, setSyncResult] = useState<string | null>(null);
   const [syncError, setSyncError] = useState<string | null>(null);
 
-  const filteredSessions = (sessionsQuery.data ?? []).filter((s) => s.ref.includes(sessionFilter));
+  const filteredSessions = (sessionsQuery.data ?? []).filter((s) => s.ref.includes(sessionFilter) || (s.title ?? "").toLowerCase().includes(sessionFilter.toLowerCase()));
   const pagedSessions = usePaged(filteredSessions, sessionFilter);
 
   const needle = sourceFilter.toLowerCase();
@@ -561,11 +565,11 @@ export function KnowledgeScreen() {
                       key={i}
                       type="button"
                       className="w-full text-left px-3 py-2 rounded-lg hover:bg-white/5 transition-colors duration-150 cursor-pointer flex flex-col gap-1"
-                      onClick={() => openSource("session", s.ref, sourceName("session", s.ref, null, s.created_at))}
+                      onClick={() => openSource("session", s.ref, sourceName("session", s.ref, s.title ?? null, s.created_at))}
                     >
                       <span className="flex justify-between items-center">
-                        <span className="font-code-sm text-primary max-w-[60%] truncate" title={s.ref}>
-                          {s.ref.length > 40 ? s.ref.slice(0, 20) + "..." + s.ref.slice(-20) : s.ref}
+                        <span className="font-code-sm text-primary max-w-[60%] truncate" title={s.title ?? s.ref}>
+                          {s.title ?? (s.ref.length > 40 ? s.ref.slice(0, 20) + "..." + s.ref.slice(-20) : s.ref)}
                         </span>
                         <span className="flex items-center gap-3">
                           <span className="text-xs font-code-sm text-on-surface-variant/70">{new Date(s.created_at).toLocaleString()}</span>

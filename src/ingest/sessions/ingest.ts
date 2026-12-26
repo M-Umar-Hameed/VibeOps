@@ -6,6 +6,7 @@ import { upsertSourceDocsBatched, appendSourceDoc, EMBED_BATCH } from "../../ser
 import { getEmbedder, type Embedder } from "../../knowledge/embedder.js";
 import type { SessionSource } from "./source.js";
 import { compressSessionText } from "./compress.js";
+import { sweepNames } from "./names.js";
 import { startJob, type JobCtx } from "../../services/jobs.js";
 import { errorReason } from "../../services/errors.js";
 
@@ -134,6 +135,11 @@ export async function ingestSessions(
         ctx?.progress({ done: ++done });
       }
     }
+  }
+  if (!ctx?.cancelled) {
+    ctx?.progress({ phase: "naming sessions" });
+    // A failure here is only a missing name; it never counts as a failed sync.
+    try { await sweepNames(sources); } catch (e) { console.warn(`session names failed: ${errorReason(e)}`); }
   }
   return result;
 }

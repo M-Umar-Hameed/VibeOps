@@ -1,8 +1,8 @@
 import { existsSync, readdirSync, statSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
-import { readJsonlDelta, TAIL_BYTES, MAX_TAIL_BYTES } from "./tail.js";
-import type { SessionSource, SessionDoc } from "./source.js";
+import { readJsonlDelta, readEnds, TAIL_BYTES, MAX_TAIL_BYTES } from "./tail.js";
+import { scanLines, namedFrom, ASKED_MAX, type SessionSource, type SessionDoc, type SessionNameParts, type SessionNamed } from "./source.js";
 import { pathSessionKey, keepNewest } from "./session-key.js";
 
 // Rollout jsonl: clean conversation text lives in event_msg lines with payload.type user_message/agent_message, since
@@ -24,6 +24,24 @@ function extractText(raw: string): string {
   return out.join("\n\n");
 }
 
+const WRAPPED = /<(environment_context|user_instructions|INSTRUCTIONS)>[\s\S]*?(?:<\/\1>|$)/g;
+
+// Name of a rollout from the lines read: the first thing the person said, without the blocks codex adds around it.
+export function codexName(lines: string[]): SessionNameParts {
+  let asked: string | null = null, messageCount = 0;
+  const { startedAt, endedAt } = scanLines(lines, (d) => d?.timestamp, (d) => {
+    const p = d?.type === "event_msg" ? d.payload : null;
+    let user: string | null = null;
+    if (p?.type === "user_message" && typeof p.message === "string") user = p.message;
+    else if (p?.type === "item_completed" && p.item?.type === "UserMessage" && Array.isArray(p.item.content)) {
+      user = p.item.content.map((c: any) => c?.text).filter((t: unknown) => typeof t === "string").join("\n");
+    }
+    if (user !== null || p?.type === "agent_message" || (p?.type === "item_completed" && p.item?.type === "AgentMessage")) messageCount++;
+    if (user !== null) asked ??= user.replace(WRAPPED, "").trim().slice(0, ASKED_MAX) || null;
+  });
+  return { title: asked, asked, startedAt, endedAt, messageCount };
+}
+
 function* walkJsonl(dir: string): Generator<string> {
   let entries: string[];
   try { entries = readdirSync(dir); } catch { return; }
@@ -42,6 +60,16 @@ export function makeCodexSource(
 ): SessionSource {
   return {
     source: "codex",
+    async namesFor(refs) {
+      const out = new Map<string, SessionNamed>();
+      for (const path of walkJsonl(sessionsDir)) {
+        const ref = pathSessionKey(path);
+        if (!refs.has(ref) || out.has(ref)) continue;
+        const ends = readEnds(path);
+        if (ends) out.set(ref, namedFrom("Codex", codexName(ends.lines), ends.whole, ends.size));
+      }
+      return out;
+    },
     async listSessionDocs(sinceDays: number, cursors?: ReadonlyMap<string, number>): Promise<SessionDoc[]> {
       if (!existsSync(sessionsDir)) return [];
       const cutoff = Date.now() - sinceDays * 24 * 3600 * 1000;

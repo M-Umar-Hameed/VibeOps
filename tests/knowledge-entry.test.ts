@@ -13,7 +13,7 @@ import { sessionTitle } from "../src/services/knowledge-map.js";
 import * as store from "../src/chat/store.js";
 import { app } from "../src/api/app.js";
 import { db } from "../src/db/client.js";
-import { comments, forgeRuns } from "../src/db/schema.js";
+import { comments, forgeRuns, sessionNames } from "../src/db/schema.js";
 import { FakeEmbedder } from "../src/knowledge/embedder.js";
 
 const emb = new FakeEmbedder(1024);
@@ -279,4 +279,31 @@ test("a vault or repo ref that is not in the index gives no file from the disk",
     expect(res.status).toBe(404);
     expect(await res.text()).not.toContain("TOP-SECRET-TEXT");
   }
+});
+
+test("entry, points, sources and sessions: a session with a name shows it; one without keeps the old title", async () => {
+  const h = await headers();
+  const P = await project("Named sessions");
+  const k = randomUUID();
+  const named = `named-${k}`, plain = `plain-${k}`;
+  for (const ref of [named, plain]) await upsertSourceDoc("session", ref, "user: please explain the build\n\nassistant: it compiles", emb, undefined, P.id);
+  await db.insert(sessionNames).values({
+    sourceRef: named, title: "Speed up the build", asked: "make the build faster", program: "Codex",
+    startedAt: new Date("2020-03-04T10:00:00Z"), endedAt: new Date("2020-03-05T11:00:00Z"), messages: 4, size: 10,
+  });
+
+  const e = (await entry(h, "session", named)).body;
+  expect(e).toMatchObject({ title: "Speed up the build", date: "2020-03-04T10:00:00.000Z", until: "2020-03-05T11:00:00.000Z", about: { program: "Codex", first: "make the build faster" } });
+  const p = (await entry(h, "session", plain)).body;
+  expect(p).toMatchObject({ title: "please explain the build", about: { program: "Claude Code", first: "please explain the build" } });
+
+  const points = (await get(`/knowledge/map/${P.id}/points`, h)).body.points as [string, string, string | null, string][];
+  expect(points.find((x) => x[1] === named)!.slice(2)).toEqual(["Speed up the build", "2020-03-04T10:00:00.000Z"]);
+  expect(points.find((x) => x[1] === plain)![2]).toBe("please explain the build");
+
+  const sources = (await get(`/knowledge/sources?project=${P.id}`, h)).body as { ref: string; title: string | null }[];
+  expect(sources.find((s) => s.ref === named)!.title).toBe("Speed up the build");
+  const sessions = (await get(`/knowledge/sessions?project=${P.id}`, h)).body as { ref: string; title: string | null }[];
+  expect(sessions.find((s) => s.ref === named)!.title).toBe("Speed up the build");
+  expect(sessions.find((s) => s.ref === plain)!.title).toBeNull();
 });

@@ -1,8 +1,8 @@
 import { existsSync, readdirSync, statSync, type Dirent } from "node:fs";
 import { homedir } from "node:os";
-import { join } from "node:path";
-import { readIndexTail } from "./tail.js";
-import { breathe, type SessionSource, type SessionDoc } from "./source.js";
+import { basename, join } from "node:path";
+import { readIndexTail, readEnds } from "./tail.js";
+import { breathe, scanLines, namedFrom, ASKED_MAX, type SessionSource, type SessionDoc, type SessionNameParts, type SessionNamed } from "./source.js";
 import { antigravityKey, keepNewest } from "./session-key.js";
 
 // ponytail: not append-cursored — .md/.txt artifacts are rewritten in place, not plain append-only JSONL; keeps tail+hash replace.
@@ -54,6 +54,18 @@ function parseTranscript(raw: string): string {
   return out.trim();
 }
 
+// A conversation is named by its first user text, a file of its work folder by its file name.
+export function antigravityName(lines: string[], ref: string): SessionNameParts {
+  if (!ref.endsWith("transcript.jsonl")) return { title: basename(ref), asked: null, startedAt: null, endedAt: null, messageCount: 0 };
+  let asked: string | null = null, messageCount = 0;
+  const { startedAt, endedAt } = scanLines(lines, (d) => d?.timestamp, (d) => {
+    if (typeof d?.content !== "string" || !d.content.trim()) return;
+    if (d.type === "USER_INPUT") { messageCount++; asked ??= d.content.trim().slice(0, ASKED_MAX); }
+    else if (d.type === "PLANNER_RESPONSE") messageCount++;
+  });
+  return { title: asked, asked, startedAt, endedAt, messageCount };
+}
+
 // The conversation is the first path segment under the last "brain" segment that has a file below it.
 export function conversationDirOf(ref: string): string | null {
   return /^(.*[\\/]brain[\\/][^\\/]+)[\\/]/i.exec(ref)?.[1] ?? null;
@@ -69,6 +81,21 @@ export function makeAntigravitySource(
 ): SessionSource {
   return {
     source: "antigravity",
+    async namesFor(refs) {
+      const out = new Map<string, SessionNamed>();
+      for (const rootDir of rootDirs) {
+        for (const ref of refs) {
+          if (out.has(ref) || !/^(brain|conversations)\//.test(ref) || ref.includes("..")) continue;
+          const path = join(rootDir, ref);
+          if (!existsSync(path)) continue;
+          const named = (lines: string[], whole: boolean, size: number) => namedFrom("Antigravity", antigravityName(lines, ref), whole, size);
+          if (!ref.endsWith("transcript.jsonl")) { out.set(ref, named([], false, statSync(path).size)); continue; }
+          const ends = readEnds(path);
+          if (ends) out.set(ref, named(ends.lines, ends.whole, ends.size));
+        }
+      }
+      return out;
+    },
     async listSessionDocs(sinceDays: number): Promise<SessionDoc[]> {
       const cutoff = Date.now() - sinceDays * 24 * 3600 * 1000;
       const byRef = new Map<string, { doc: SessionDoc; mtimeMs: number }>();

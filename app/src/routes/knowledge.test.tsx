@@ -923,6 +923,14 @@ test.each([
   expect(sourceName("session", ref, null, "2026-12-01T10:00:00Z").endsWith(`, ${id}`)).toBe(true);
 });
 
+test("a session with a name shows it with the date in place of its id; without one the old name stays", () => {
+  const ref = "aaaaaaaa-1111-4222-8333-444455556666";
+  const day = new Date("2026-12-01T10:00:00Z").toLocaleDateString();
+  expect(sourceName("session", ref, "Speed up the build", "2026-12-01T10:00:00Z")).toBe(`Speed up the build, ${day}`);
+  expect(sourceName("session", ref, "Speed up the build", "")).toBe("Speed up the build");
+  expect(sourceName("session", ref, null, "2026-12-01T10:00:00Z")).toBe(`Session, ${day}, aaaaaaaa`);
+});
+
 test("Write a note takes the focus, closes on Esc and gives it back", async () => {
   render(wrap(<KnowledgeScreen />));
   const opener = screen.getByRole("button", { name: "Write a note" });

@@ -330,3 +330,16 @@ export const sessionCursors = pgTable("session_cursors", {
   updatedAt: timestamp("updated_at", { withTimezone: true }).defaultNow(),
 });
 
+// What a session is about: named by the session sync from the head and tail of its file.
+export const sessionNames = pgTable("session_names", {
+  sourceRef: text("source_ref").primaryKey(),
+  title: text("title"),
+  asked: text("asked"),
+  program: text("program"),
+  startedAt: timestamp("started_at", { withTimezone: true }),
+  endedAt: timestamp("ended_at", { withTimezone: true }),
+  messages: integer("messages"),
+  size: bigint("size", { mode: "number" }),
+});
+export type SessionNameRow = typeof sessionNames.$inferSelect;
+

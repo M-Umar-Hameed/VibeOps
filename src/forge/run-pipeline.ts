@@ -13,7 +13,7 @@ import { worktreeFingerprintReader } from "./stall-sweep.js";
 import { runAgent } from "../relay/dispatch.js";
 import { abortLoopAgent } from "../relay/loop-agent.js";
 import { redactSecrets } from "./redact.js";
-import { git as sandboxGit, sandboxDiffNameStatus, sandboxBaseCommit, ensureSandbox, forgeCommit, forgeIdentity, sandboxDiff, sandboxDiffNamesNoRenames, sandboxExists, snapshotDeps, emptyDepsDirs, detectDepsLeak, withReadOnlyView, resolveDepsDirs, resolveFrontendDeps, listExportOutputs, attachmentsDir, EVIDENCE_MAX_BYTES, stageOperatorEvidence, mirrorOperatorEvidence, OPERATOR_EVIDENCE_MAX_FILES, OPERATOR_EVIDENCE_MAX_TOTAL, sandboxHeadHash, sandboxHeadCommitTime, hasCommitsToPromote, syncSandboxWithBase, conflictMarkerFiles, sandboxDiffNames, sandboxHeadFiles, git, sandboxBaseBranch, branchName } from "./sandbox.js";
+import { sandboxDiffNameStatus, sandboxBaseCommit, ensureSandbox, forgeCommit, forgeIdentity, sandboxDiff, sandboxDiffNamesNoRenames, sandboxExists, snapshotDeps, emptyDepsDirs, detectDepsLeak, withReadOnlyView, resolveDepsDirs, resolveFrontendDeps, listExportOutputs, attachmentsDir, EVIDENCE_MAX_BYTES, stageOperatorEvidence, mirrorOperatorEvidence, OPERATOR_EVIDENCE_MAX_FILES, OPERATOR_EVIDENCE_MAX_TOTAL, sandboxHeadHash, sandboxHeadCommitTime, hasCommitsToPromote, syncSandboxWithBase, conflictMarkerFiles, sandboxDiffNames, sandboxHeadFiles, git, sandboxBaseBranch, branchName } from "./sandbox.js";
 import { resolveSensitivePaths, snapshotSensitive, detectAndRestore, snapshotGitControl, detectGitControlChange, rememberHooksUse, hooksDisabledArgs, type GitControl, type Snapshot } from "./sentinel.js";
 import { stripGateDirectives, parseExportTo, parseEvidence, parseAllowCommand, resolveProtectedPaths, parseAllowProtected, evaluateProtectedPaths } from "./policy.js";
 import { RISK_IDS } from "../relay/risk.js";
@@ -32,7 +32,7 @@ import { eq } from "drizzle-orm";
 import { resolveChecks, runChecks, formatChecks, selectChecks, filterCheckOutputToChanged, environmentFailure, resolveRequiredTools, missingRequiredTools, resolveCheckTimeoutMs, type CheckResult } from "./checks.js";
 import { declaredFullPaths, overlappingDeclared, plannedFiles, missingPlannedFiles, filesOutsidePlan } from "./gate.js";
 import { isImpactOn, buildImpactBlock } from "./impact-list.js";
-import { parseAcceptanceTest, withTicketAcceptance, checkAcceptance, runAcceptanceTest, resolveAcceptanceRunner, titleInFile, acceptanceTarget, extraTestPaths, countsAgainstTicket, failingTests, type FailingTest,withBaseSource, healBaseSource, type AcceptanceSpec, type AcceptanceOutcome } from "./acceptance.js";
+import { parseAcceptanceTest, withTicketAcceptance, checkAcceptance, runAcceptanceTest, resolveAcceptanceRunner, titleInFile, acceptanceTarget, extraTestPaths, countsAgainstTicket, failingTests, type FailingTest, withBaseSource, healBaseSource, type AcceptanceSpec, type AcceptanceOutcome } from "./acceptance.js";
 import { type Run, type Stage, append, enterStage, recordSpawn, recordChecksSpawn, setCause, settle, bounce, setStatus, activeRuns } from "./run-state.js";
 import { track, noteAccount, modelOf, applyVerification, plannerFailure, withFailureLine } from "./run-agents.js";
 import { knowledgeQuery, getKnowledgeSafe, getMemorySafe } from "./run-knowledge.js";
@@ -1059,7 +1059,7 @@ async function wholeFile(
   const prefix = dir ? `${dir}/` : "";
   const sources = new Map<string, string | undefined>();
   for (const p of new Set(res.failed.map((f) => f.path))) {
-    const shown = await sandboxGit(workdir, "show", `${base}:${prefix}${p}`);
+    const shown = await git(workdir, "show", `${base}:${prefix}${p}`);
     sources.set(p, shown.code === 0 ? shown.out : undefined);
   }
   const inBase = res.failed.filter((f) => sources.get(f.path)?.includes(f.title));

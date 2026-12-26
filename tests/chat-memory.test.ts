@@ -39,17 +39,20 @@ describe("chat memory injection", () => {
     const sess = await store.createSession("mem", "sonnet", project.id);
 
     let seenSystem = "";
-    setChatAgent(async (params) => { seenSystem = params.systemPrompt ?? ""; return { ok: true, text: "ok" }; });
+    let seenUser = "";
+    setChatAgent(async (params) => { seenSystem = params.systemPrompt ?? ""; seenUser = params.userBody; return { ok: true, text: "ok" }; });
     await runTurn(actor, sess.id, "hello");
 
-    expect(seenSystem).toContain(rule);
+    // Memory now rides in the user message front so it reaches every turn, not only the first.
+    expect(seenSystem).not.toContain(rule);
+    expect(seenUser).toContain(rule);
     // ponytail: brief's literal assertion was toContain("<memory>"), but the brief's
     // own Step 3 code fences via fenceUntrusted("memory", memory), which emits
     // <UNTRUSTED label="memory"> (the format already load-bearing across
     // council-personas/forge-runs/prompt-injection/relay-unit tests). Asserting the
     // actual, correct fence here rather than changing fenceUntrusted's format.
-    expect(seenSystem).toContain('<UNTRUSTED label="memory">');
-    expect(seenSystem).toContain(UNTRUSTED_CLAUSE);
+    expect(seenUser).toContain('<UNTRUSTED label="memory">');
+    expect(seenUser).toContain(UNTRUSTED_CLAUSE);
   });
 
 });

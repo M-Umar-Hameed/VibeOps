@@ -47,7 +47,7 @@ import { toolsForTurn, toLoopTools, toSdkServers } from "./mcp-client.js";
 import { isRunning, limitControls, live, liveTurn, running, stops, type ChatEvent, type Live } from "./live.js";
 import { projectInstructions } from "./instructions.js";
 import { autoCompact } from "./compact.js";
-import { chatSkillBlock, chatSkillIndex, chatSkills, inlineSkills, skillReadTool } from "./skills.js";
+import { chatSkillIndex, chatSkills, inlineSkills, skillReadTool, withFront } from "./skills.js";
 import { buildSdkWebRead, buildWebTools, loadSearchSettings, noteFound } from "./web.js";
 import { helperTool } from "./helper.js";
 import { beginWork, finishWork, formatStepSummary, turnLabel, workLimitMs, WORK_CAPABILITIES, type ChatWork } from "./work.js";
@@ -508,7 +508,7 @@ export async function runTurn(
       console.warn(`chat: recall failed for ${sessionId}: ${errorReason(e)}`);
     }
     if (memory) meta.memory = memory.split("\n").filter((l) => l.startsWith("- [")).length;
-    const sysBase = memory ? `${voice}\n${fenceUntrusted("memory", memory)}\n${UNTRUSTED_CLAUSE}` : voice;
+    const memBlock = memory ? `${fenceUntrusted("memory", memory)}\n${UNTRUSTED_CLAUSE}` : "";
 
     const config = agentName ? loadRelayConfig(process.env.VIBEOPS_RELAY_CONFIG) : undefined;
     const agentDef = agentName ? config!.agents[agentName] : undefined;
@@ -596,17 +596,18 @@ export async function runTurn(
       } else {
         const before = prior.filter((m) => m.role === "assistant" && !m.meta?.summary).at(-1)?.meta;
         const resume = ["ok", "stopped", "timeout", "failed"].includes(before?.status ?? "") && before!.lane === "sdk" && before!.agent === meta.agent && (before!.project ?? null) === session.projectId ? session.sdkSessionId ?? undefined : undefined;
-        const withHistory = () => {
-          omit();
-          return earlier.length
-            ? `Earlier messages of this chat:\n${historyText({ messages: earlier, omitted: all.omitted })}\n\nuser: ${userBody}`
-            : userBody;
-        };
         if (writes) work = await openWork();
         if (copyNote) onData(copyNote);
         const folder = work ? work.copy : await projectFolder(session.projectId);
         const skills = chatSkills(folder, agentDef?.skillAllowlist);
-        const skillBlock = chatSkillBlock(skills, userBody);
+        const skillIndex = chatSkillIndex(skills, "");
+        const front = [memBlock, inlineSkills(userBody, skills)].filter(Boolean).join("\n\n");
+        const withHistory = () => {
+          omit();
+          return earlier.length
+            ? `Earlier messages of this chat:\n${historyText({ messages: earlier, omitted: all.omitted })}\n\n${withFront(front, `user: ${userBody}`)}`
+            : withFront(front, userBody);
+        };
         const instr = folder ? projectInstructions(folder) : "";
         const caps = (work
           ? CHAT_CAPABILITIES.replace(BUILD_GUIDANCE, CLAUDE_WORK_CAPABILITIES)
@@ -646,7 +647,7 @@ export async function runTurn(
           ...(Object.keys(mcpServers).length ? { mcpServers } : {}),
           ...(agentDef ? { agent: agentDef } : {}),
           ...(acct ? { accountEnv: acct.env } : {}),
-          systemPrompt: sysBase + caps + (skillBlock ? `\n\n${skillBlock}` : ""), images, folder,
+          systemPrompt: voice + caps + (skillIndex ? `\n\n${skillIndex}` : ""), images, folder,
           level: work ? session.freedom : "read" as const,
           maxRounds,
           decide: sdkAsk,
@@ -670,7 +671,7 @@ export async function runTurn(
         // A turn that is stopped before its session begins is not in the session: only a session that answers counts again.
         if (session.sdkSessionId) await store.updateSessionRuntime(sessionId, { sdkSessionId: null });
         try {
-          out = await callChatAgent({ ...base, userBody: resume ? userBody : withHistory(), resume });
+          out = await callChatAgent({ ...base, userBody: resume ? withFront(front, userBody) : withHistory(), resume });
         } catch (e) {
           if (ac.signal.aborted || !resume) throw e;
         }
@@ -762,10 +763,10 @@ export async function runTurn(
               ? (agentDef.maxTurnTokens ?? Math.min(16_384, Math.floor(contextTokens / 3)))
               : undefined;
             const maxRounds = await chatMaxRounds();
-            const memBlock = memory ? `${fenceUntrusted("memory", memory)}\n${UNTRUSTED_CLAUSE}` : "";
             const projInstr = workDir ? projectInstructions(workDir) : "";
             const skills = chatSkills(workDir, agentDef?.skillAllowlist);
-            const skillBlock = chatSkillBlock(skills, userBody, contextTokens);
+            const skillIndex = chatSkillIndex(skills, "", contextTokens);
+            const skillBlock = inlineSkills(userBody, skills);
             const searchSettings = await loadSearchSettings();
             const webTools = modelHasTools ? buildWebTools({
               sessionId, settings: searchSettings, signal: ac.signal,
@@ -783,7 +784,7 @@ export async function runTurn(
                   r.done({ ...d, summary: formatStepSummary(name, input, d) }),
               };
             };
-            const helperSystem = [LOOP_INSTRUCTIONS, memBlock, projInstr, chatSkillIndex(skills, userBody, contextTokens)].filter(Boolean).join("\n\n");
+            const helperSystem = [LOOP_INSTRUCTIONS, projInstr, skillIndex].filter(Boolean).join("\n\n");
             const helperExtra = modelHasTools
               ? [
                   helperTool({
@@ -813,8 +814,8 @@ export async function runTurn(
                 ]
               : [];
             const system = fileTools.length
-              ? [LOOP_INSTRUCTIONS, memBlock, projInstr, skillBlock].filter(Boolean).join("\n\n")
-              : sysBase + (modelHasTools ? CHAT_CAPABILITIES : NO_TOOLS_CLAUSE) + (skillBlock ? `\n\n${skillBlock}` : "");
+              ? [LOOP_INSTRUCTIONS, projInstr, skillIndex].filter(Boolean).join("\n\n")
+              : [voice + (modelHasTools ? CHAT_CAPABILITIES : NO_TOOLS_CLAUSE), projInstr, skillIndex].filter(Boolean).join("\n\n");
             if (copyNote) onData(copyNote);
             // Go on from the kept list only when nothing came between; the system text stays as it was sent.
             const group = writes ? "work" : "read";
@@ -826,14 +827,17 @@ export async function runTurn(
             let loopMessages: ChatMessage[];
             if (goOn) {
               sentSystem = mem.system;
-              const front = [memBlock !== mem.memBlock ? memBlock : "", skillBlock !== mem.skillBlock ? skillBlock : "", projInstr !== mem.projInstr ? projInstr : ""].filter(Boolean).join("\n\n");
+              const sameMem = memBlock === mem.memBlock;
+              if (sameMem) delete meta.memory;
+              const front = [sameMem ? "" : memBlock, skillBlock !== mem.skillBlock ? skillBlock : ""].filter(Boolean).join("\n\n");
               // Older chats stand in the memory block: the owner's own words must not blend with them.
-              loopMessages = [...mem.messages, { role: "user", content: front ? `${front}\n\nThe owner's message:\n${userBody}` : userBody }];
+              loopMessages = [...mem.messages, { role: "user", content: withFront(front, userBody) }];
             } else {
               omit();
-              loopMessages = all.messages.map((m) => ({
+              const front = [memBlock, skillBlock].filter(Boolean).join("\n\n");
+              loopMessages = all.messages.map((m, i) => ({
                 role: m.role === "assistant" ? "assistant" : "user",
-                content: m.body,
+                content: i === all.messages.length - 1 ? withFront(front, m.body) : m.body,
               }));
             }
             const loopRes = await runAgentLoop({
@@ -930,14 +934,21 @@ export async function runTurn(
         gateEnv.VIBEOPS_CHAT_GATE_TIMEOUT_SEC = String(gateTimeoutSec);
       }
       omit();
-      const cliSkillBodies = inlineSkills(userBody, chatSkills(folder, agentDef?.skillAllowlist));
-      const transcript = historyText(all);
+      const cliSkills = chatSkills(folder, agentDef?.skillAllowlist);
+      const cliSkillIndex = chatSkillIndex(cliSkills, "");
+      const front = [memBlock, inlineSkills(userBody, cliSkills)].filter(Boolean).join("\n\n");
       const instrDir = work?.copy ?? folder;
       const projInstr = instrDir ? projectInstructions(instrDir) : "";
       const baseCaps = wired ? CLI_CAPABILITIES : NO_TOOLS_CLAUSE;
       const sys = (work
-        ? `${sysBase}${wired ? CLI_CAPABILITIES.replace(BUILD_GUIDANCE, WORK_CAPABILITIES) : `\n${WORK_CAPABILITIES}`}`
-        : `${sysBase}${baseCaps}`) + (projInstr ? `\n\n${projInstr}` : "") + (cliSkillBodies ? `\n\n${cliSkillBodies}` : "");
+        ? `${voice}${wired ? CLI_CAPABILITIES.replace(BUILD_GUIDANCE, WORK_CAPABILITIES) : `\n${WORK_CAPABILITIES}`}`
+        : `${voice}${baseCaps}`) + (projInstr ? `\n\n${projInstr}` : "") + (cliSkillIndex ? `\n\n${cliSkillIndex}` : "");
+      const newest = all.messages.at(-1);
+      const transcript = newest
+        ? (all.messages.length > 1
+            ? `${historyText({ messages: all.messages.slice(0, -1), omitted: all.omitted })}\n\n${withFront(front, `${newest.role}: ${newest.body}`)}`
+            : withFront(front, `${newest.role}: ${newest.body}`))
+        : historyText(all);
       const fullPrompt = sys ? `${sys}\n\n${transcript}` : transcript;
       if (unregistered) {
         hooks.step("mcp", {})({ state: "failed", summary: `lane "${agentName}" has no vibeops MCP server registered for its CLI, so this model has no tools. Register it with the command below.`, result: reg!.addCommand });
@@ -974,7 +985,7 @@ export async function runTurn(
           let noted: Promise<unknown> = Promise.resolve();
 
           const runProgramAttempt = async (useResume: string | undefined, unelevated: boolean) => {
-            const prompt = useResume ? userBody : fullPrompt;
+            const prompt = useResume ? withFront(front, userBody) : fullPrompt;
             const turnId = randomUUID();
             let attemptCmd: string[];
             let entry: Awaited<ReturnType<typeof chatEntry>>;

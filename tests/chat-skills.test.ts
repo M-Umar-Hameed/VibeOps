@@ -173,9 +173,12 @@ describe("chat skills", () => {
     await runTurn(actor, sess.id, "Use /deploy-guide here");
 
     const sys = bodies[0].messages[0].content as string;
+    const userMsg = bodies[0].messages.at(-1).content as string;
     expect(sys).toContain("- deploy-guide: Steps to deploy safely.");
     expect(sys).toContain("- notes-guide: How to write notes.");
-    expect(sys).toContain("DEPLOY_BODY_MARKER");
+    // Inlined /name skill bodies now ride in the user message front so system text stays static across chats.
+    expect(sys).not.toContain("DEPLOY_BODY_MARKER");
+    expect(userMsg).toContain("DEPLOY_BODY_MARKER");
     const toolNames = (bodies[0].tools ?? []).map((t: any) => t.function.name);
     expect(toolNames).toContain("skill_read");
     expect(readBack).toContain("NOTES_BODY_MARKER");
@@ -194,10 +197,12 @@ describe("chat skills", () => {
     const sess = await store.createSession("skills sdk", "sonnet", proj.id, "read");
 
     let seenPrompt = "";
+    let seenUser = "";
     let seenTools: string[] = [];
     let readResult = "";
     setChatAgent(async (params) => {
       seenPrompt = params.systemPrompt ?? "";
+      seenUser = params.userBody;
       seenTools = params.tools.map((t) => t.name);
       const sr = params.tools.find((t) => t.name === "skill_read")!;
       const res = await sr.handler({ name: "audit-check" }, {});
@@ -208,7 +213,9 @@ describe("chat skills", () => {
     await runTurn(actor, sess.id, "Please run /audit-check");
 
     expect(seenPrompt).toContain("- audit-check: Runs audit checklist.");
-    expect(seenPrompt).toContain("AUDIT_BODY_MARKER");
+    // Inlined /name skill bodies now ride in the user message front so system text stays static across turns.
+    expect(seenPrompt).not.toContain("AUDIT_BODY_MARKER");
+    expect(seenUser).toContain("AUDIT_BODY_MARKER");
     expect(seenTools).toContain("skill_read");
     expect(readResult).toContain("AUDIT_BODY_MARKER");
     // Ensure settingSources stays empty in agent.ts

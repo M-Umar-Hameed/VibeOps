@@ -687,18 +687,30 @@ function readableWhere(projectId?: string) {
 // text in the first place about 0.55.
 export const MIN_SCORE = 0.3;
 
-const STOP_WORDS = new Set(("a an and are as at be by can did do does for from has have how i if in into is it its of on or our " +
+export const STOP_WORDS = new Set(("a an and are as at be by can did do does for from has have how i if in into is it its of on or our " +
   "out so than that the their them then there this to was we what when where which while who why will with you your my me not no yes " +
   "e.g i.e etc vs").split(" "));
 // An identifier (or the whole word list) with more matching chunks than this picks nothing out.
 const TEXT_MATCH_CAP = 200;
 
+function queryWords(query: string): string[] {
+  return [...new Set(query.match(/[\p{L}\p{M}\p{N}_][\p{L}\p{M}\p{N}_./:-]*[\p{L}\p{M}\p{N}_]|[\p{L}\p{N}]+/gu) ?? [])]
+    .filter((w) => /[\p{L}\p{N}]/u.test(w) && !STOP_WORDS.has(w.toLowerCase()));
+}
+
+function isIdentifier(w: string): boolean {
+  return /[a-z0-9][A-Z]/.test(w)
+    || (/\p{L}/u.test(w) && (/[^._/]{2}[._/][^._/]{2}/.test(w) || (w.length >= 6 && /\d/.test(w))));
+}
+
+export function identifiers(query: string): string[] {
+  return queryWords(query).filter(isIdentifier);
+}
+
 // tsquery text for exact-word search: identifiers (joined with |) if the query has any, else all its words.
 export function termQuery(query: string): string | null {
-  const words = [...new Set(query.match(/[\p{L}\p{M}\p{N}_][\p{L}\p{M}\p{N}_./:-]*[\p{L}\p{M}\p{N}_]|[\p{L}\p{N}]+/gu) ?? [])]
-    .filter((w) => /[\p{L}\p{N}]/u.test(w) && !STOP_WORDS.has(w.toLowerCase()));
-  const ids = words.filter((w) => /[a-z0-9][A-Z]/.test(w)
-    || (/\p{L}/u.test(w) && (/[^._/]{2}[._/][^._/]{2}/.test(w) || (w.length >= 6 && /\d/.test(w)))));
+  const words = queryWords(query);
+  const ids = words.filter(isIdentifier);
   // Two spellings of one name are one term; twice, it would reach the cap at half the matches.
   const terms = [...new Set((ids.length ? ids : words).map((w) => {
     // Only ASCII is lowercased here; to_tsquery folds the rest the same way the index does.

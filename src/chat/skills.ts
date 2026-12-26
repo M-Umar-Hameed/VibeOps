@@ -31,6 +31,10 @@ export function inlineSkills(body: string, skills: SkillMeta[]): string {
   return formatSkillBodies(picked).trimStart();
 }
 
+export function withFront(front: string, userBody: string): string {
+  return front ? `${front}\n\nThe owner's message:\n${userBody}` : userBody;
+}
+
 export function chatSkillBlock(skills: SkillMeta[], userBody = "", contextTokens?: number): string {
   return [chatSkillIndex(skills, userBody, contextTokens), inlineSkills(userBody, skills)].filter(Boolean).join("\n\n");
 }

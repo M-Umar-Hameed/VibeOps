@@ -105,8 +105,10 @@ test("superseded or rejected notes and decisions are excluded from recall", asyn
   const ruleBodies = r.rules.map((n) => n.body);
   const knowledgeContents = r.knowledge.map((k) => k.content);
 
+  // Recall now enforces MIN_SCORE (0.3) on decisions; FakeEmbedder gives unrelated strings ~0 similarity, so query newText directly.
+  const rNew = await recall(newText, { projectId: project.id, limit: 500, domains: ["payments"] }, emb);
   expect(decisionBodies).not.toContain(oldText);
-  expect(decisionBodies).toContain(newText);
+  expect(rNew.decisions.map((n) => n.body)).toContain(newText);
   expect(ruleBodies).not.toContain(rejectedText);
   expect(knowledgeContents.some((c) => c.includes(oldText))).toBe(false);
 });

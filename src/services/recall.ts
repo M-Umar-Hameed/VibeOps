@@ -1,7 +1,7 @@
 import { and, desc, eq, inArray, isNull, ne, or, gte, sql } from "drizzle-orm";
 import { db } from "../db/client.js";
 import { notes, projects, type Note } from "../db/schema.js";
-import { searchKnowledge, titled } from "./knowledge.js";
+import { identifiers, MIN_SCORE, searchKnowledge, STOP_WORDS, titled } from "./knowledge.js";
 import { getEmbedder, type Embedder } from "../knowledge/embedder.js";
 import { fenceUntrusted, UNTRUSTED_CLAUSE } from "../relay/prompts.js";
 
@@ -18,6 +18,14 @@ const MAX_RULES = 10;
 const MAX_DECISIONS = 5;
 const MAX_KNOWLEDGE = 5;
 export const RECALL_MAX_CHARS = 2400;
+export const RECALL_MIN_SCORE = 0.44;
+const SMALL_TALK = new Set(["ok", "okay", "thanks", "please", "go", "continue", "yes", "sure", "done", "next", "now", "say", "only"]);
+
+export function meaningWords(q: string): string[] {
+  return (q.match(/[\p{L}\p{N}]+/gu) ?? [])
+    .map((w) => w.toLowerCase())
+    .filter((w) => w.length >= 3 && !STOP_WORDS.has(w) && !SMALL_TALK.has(w));
+}
 
 // Twin of projects.ts's kebab() — not imported to avoid dragging the db
 // into recall.ts for one string helper.
@@ -87,9 +95,12 @@ export async function recall(
   embedder: Embedder = getEmbedder(),
 ): Promise<Recall> {
   const { rules, rulesLeftOut, domains } = await rulesFor(query, opts);
+  if (meaningWords(query).length < 3) {
+    return { rules, rulesLeftOut, decisions: [], knowledge: [], domains };
+  }
 
-  // Recall opts out of the relevance floor on purpose: it bounds output by limit and character budget.
-  const found = await searchKnowledge(query, { limit: opts.limit ?? 10, projectId: opts.projectId ?? undefined, caller: "recall", waitMs: opts.waitMs, minScore: -1, runId: opts.runId }, embedder);
+  const found = await searchKnowledge(query, { limit: opts.limit ?? 10, projectId: opts.projectId ?? undefined, caller: "recall", waitMs: opts.waitMs, minScore: MIN_SCORE, runId: opts.runId }, embedder);
+  const named = identifiers(query).length > 0;
   const hits = opts.excludeChat
     ? found.filter((h) => h.sourceKind !== "chat" || !h.sourceRef.endsWith(opts.excludeChat!))
     : found;
@@ -100,7 +111,13 @@ export async function recall(
     ? await db.select().from(notes).where(and(inArray(notes.id, noteIds), isNull(notes.deletedAt)))
     : [];
   const byId = new Map(typed.map((n) => [n.id, n]));
-  const { decisions, knowledge } = partitionHits(hits, byId);
+  const eligible = hits.filter((h) => {
+    const n = h.sourceKind === "note" ? byId.get(h.sourceRef) : undefined;
+    if (n?.kind === "decision") return h.score >= MIN_SCORE;
+    if (n?.kind === "rule") return false;
+    return h.score >= RECALL_MIN_SCORE || (!!h.exact && named);
+  });
+  const { decisions, knowledge } = partitionHits(eligible, byId);
   return { rules, rulesLeftOut, decisions, knowledge, domains };
 }
 

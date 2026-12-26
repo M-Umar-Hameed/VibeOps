@@ -68,7 +68,7 @@ Click **Knowledge** in the sidebar. Each project has a brain: everything VibeOps
 
 To index a project's repo docs, right-click the project in the sidebar and choose **Index docs**. After that the server reads its changed documents again by itself, 10 minutes after each start and then daily, and not while a Forge run is active.
 
-Agents get your memory unasked: at each prompt, and at the start of a session, when the hooks are installed (see [README.md#auto-priming](../README.md#auto-priming)). All your rules are included; of the rules that agents saved, the 10 newest.
+Agents get your memory unasked: at each prompt (including every follow-up message in chat), and at the start of a session, when the hooks are installed (see [README.md#auto-priming](../README.md#auto-priming)). Short messages without enough meaning (such as "ok" or "thanks") get rules only and run no search. All your rules are included; of the rules that agents saved, the 10 newest.
 
 ## Projects & workspaces
 VibeOps organizes work into projects. Click **Add project** in the sidebar to create a new one (the project key is optional), or **Import from folder...** to batch-import existing directories. The sidebar shows the folder name next to a project that has a folder. When you add a project whose folder is not a git repository, **Initialize git** creates one.

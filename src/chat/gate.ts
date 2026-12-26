@@ -64,10 +64,21 @@ function globToRegExp(glob: string): RegExp {
 
 // Reuse wall.ts entries ("Read(**/<glob>)") so there is one secret-file list.
 const SECRET_RES = SECRET_FILE_RULES.map((r) => globToRegExp(r.slice("Read(**/".length, -1)));
+const NON_SECRET_ENV_RE = /^\.env\.(?:example|sample|template)$/i;
+const SECRET_DIR_RE = /(?:^|[\\/])(?:\.ssh|\.aws|\.gnupg|\.config[\\/]gh)(?:[\\/]|$)/i;
 
 export function isSecretFile(filePath: string): boolean {
   const name = path.basename(filePath);
-  return !!name && SECRET_RES.some((re) => re.test(name));
+  return !!name && !NON_SECRET_ENV_RE.test(name) && SECRET_RES.some((re) => re.test(name));
+}
+
+export function commandNamesSecret(cmd: string): boolean {
+  for (const w of cmd.split(/[\s"'=<>;&|()]+/)) {
+    if (!w) continue;
+    if (SECRET_DIR_RE.test(w)) return true;
+    if (!w.startsWith("-") && isSecretFile(w)) return true;
+  }
+  return false;
 }
 
 export const OWN_MCP_SERVERS = new Set(["chat", "chat_find"]);
@@ -177,7 +188,15 @@ const ALWAYS_PREFIXES = [
   "ls",
 ] as const;
 
+const GIT_READ_UNSAFE = /^(--output(=|$)|-o|-O|--ext-diff|--textconv|--no-index|-c$)/;
+
+function gitReadUnsafe(cmd: string): boolean {
+  const words = cmd.trim().split(/\s+/).filter(Boolean);
+  return words[0] === "git" && words.slice(1).some((w) => GIT_READ_UNSAFE.test(w));
+}
+
 export function commandPrefix(cmd: string): string | undefined {
+  if (gitReadUnsafe(cmd)) return undefined;
   const words = cmd.trim().split(/\s+/).filter(Boolean);
   if (!words.length) return undefined;
   if (RUN_SCRIPT_BINS.has(words[0]) && words[1] === "run" && words[2]) {
@@ -188,6 +207,7 @@ export function commandPrefix(cmd: string): string | undefined {
 }
 
 function cmdMatchesAlways(cmd: string, entries: string[]): boolean {
+  if (gitReadUnsafe(cmd)) return false;
   const trimmed = cmd.trim();
   const norm = trimmed.split(/\s+/).filter(Boolean).join(" ");
   if (!norm) return false;
@@ -482,18 +502,20 @@ export async function decide(req: {
     if (kind === "read") return { kind: "allow" };
   }
 
+  const cmd = kind === "command" ? extractCommand(req.input).trim() : "";
+  const secret = kind === "command" && commandNamesSecret(cmd);
+  const gitUnsafe = kind === "command" && gitReadUnsafe(cmd);
   const marked = !!session.foreignRead;
   const effective: ChatFreedom = marked && (freedom === "edit" || freedom === "free") ? "ask" : freedom;
 
   // A tool that nobody here knows is always asked for; connected MCP tools follow "free" when unmarked.
-  if (effective === "free" && (kind !== "other" || foreignMcp)) return { kind: "allow" };
+  if (effective === "free" && !secret && (kind !== "other" || foreignMcp)) return { kind: "allow" };
   if (effective === "edit" && kind === "edit") return { kind: "allow" };
 
-  const cmd = kind === "command" ? extractCommand(req.input).trim() : "";
-  const prefix = kind === "command" ? commandPrefix(cmd) : undefined;
+  const prefix = kind === "command" && !secret && !gitUnsafe ? commandPrefix(cmd) : undefined;
   const chain = kind === "command" && SHELL_CHAIN.test(cmd);
-  const stored = kind === "command" && cmd && !chain ? (prefix ?? `=${cmd}`) : undefined;
-  if (!marked) {
+  const stored = kind === "command" && cmd && !chain && !secret && !gitUnsafe ? (prefix ?? `=${cmd}`) : undefined;
+  if (!marked && !secret && !gitUnsafe) {
     const always = session.always ?? { edit: false, commands: [] };
     if (kind === "edit" && always.edit) return { kind: "allow" };
     if (kind === "command" && !chain && cmdMatchesAlways(cmd, always.commands)) {
@@ -503,14 +525,15 @@ export async function decide(req: {
   }
 
   const paths = extractPaths(req.input);
-  const summary = kind === "command" ? cmd
+  const summary = kind === "command"
+    ? (secret ? `Names a secret file or folder: ${cmd}` : cmd)
     : kind === "other" ? `${req.tool} ${JSON.stringify(req.input ?? {}).slice(0, 300)}`
     : `${req.tool}${paths[0] ? ` ${paths[0]}` : ""}`;
   const origins = session.foreignRead?.origins ?? [];
   const lastSentence = lastAgentSentence(req.sessionId);
 
   const detail = questionDetail(kind, req.input, copyDir!);
-  const always = marked ? undefined
+  const always = marked || secret || gitUnsafe ? undefined
     : kind === "edit" ? "all file changes"
     : kind === "command" && stored ? (prefix ? `commands that begin with ${prefix}` : cmd)
     : foreignMcp ? `this tool of ${mcpServerOf(req.tool) ?? req.tool}`

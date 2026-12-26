@@ -8,7 +8,7 @@ import { findExecutable } from "../relay/win-bin.js";
 import type { RelayAgent } from "../relay/config.js";
 import type { EffortLevel } from "../relay/effort.js";
 import type { ChatFreedom, Meta } from "../db/schema.js";
-import { isOwnMcp } from "./gate.js";
+import { isOwnMcp, isSecretFile } from "./gate.js";
 
 const OUTPUT_CAP = 300_000;
 const DEFAULT_CHAT_MAX_ROUNDS = 200;
@@ -58,6 +58,9 @@ export function fileToolRefusal(folder: string, tool: string, input: unknown): s
   const target = realPath(path.resolve(folder, given));
   if (!within(target, root)) return "only paths inside the project folder are allowed";
   const { dirs, allow } = guard();
+  if (isSecretFile(given) || isSecretFile(target) || (tool === "Glob" && !!args.pattern && isSecretFile(args.pattern))) {
+    return "secret files are not readable in chat";
+  }
   if (allow.some((a) => within(target, realPath(path.resolve(a))))) return null;
   for (const hidden of dirs.map((d) => realPath(path.resolve(d)))) {
     if (within(root, hidden)) continue; // the project folder is a sandbox inside it

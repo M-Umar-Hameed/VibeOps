@@ -1,6 +1,6 @@
 import type { Hono } from "hono";
 import type { Actor } from "../db/schema.js";
-import { register, list, exists, nextBatch, submitResult, submitBatch, type BatchResult } from "../browser/channel.js";
+import { register, listFor, ownerOf, exists, nextBatch, submitResult, submitBatch, type BatchResult } from "../browser/channel.js";
 import { validateSteps } from "../browser/validate.js";
 import { hasActGrant, noActGrantReason, addActGrant, allowOnce } from "../browser/grants.js";
 import { addAlways } from "../chat/store.js";
@@ -56,14 +56,17 @@ export function registerBrowserRoutes(app: Hono<AppEnv>): void {
     if (typeof browserChannel !== "string" || typeof profileId !== "string" || typeof profileLabel !== "string") {
       return c.json({ error: "browserChannel, profileId, profileLabel required" }, 400);
     }
-    return c.json({ instanceId: register({ browserChannel, profileId, profileLabel, ...(typeof version === "string" && { version }) }) }, 201);
+    const instanceId = register({ browserChannel, profileId, profileLabel, ...(typeof version === "string" && { version }) }, c.get("actor").id);
+    if (!instanceId) return c.json({ error: "profile is connected by another key" }, 409);
+    return c.json({ instanceId }, 201);
   });
 
-  app.get("/browser/instances", (c) => c.json(list()));
+  app.get("/browser/instances", (c) => c.json(listFor(c.get("actor"))));
 
   app.get("/browser/poll", async (c) => {
     const instanceId = c.req.query("instanceId") ?? "";
     if (!exists(instanceId)) return c.json({ error: "unknown instance" }, 404);
+    if (ownerOf(instanceId) !== c.get("actor").id) return c.json({ error: "this browser instance belongs to another key" }, 403);
     const batch = await nextBatch(instanceId);
     if (!batch) return c.body(null, 204);
     return c.json(batch);
@@ -76,7 +79,9 @@ export function registerBrowserRoutes(app: Hono<AppEnv>): void {
     if (typeof result !== "object" || result === null) return c.json({ error: "result required" }, 400);
     // result is untrusted page-derived data: matched to its waiter and returned
     // verbatim to the /browser/batches caller, never interpolated server-side.
-    return submitResult(batchId, result as BatchResult)
+    const status = submitResult(batchId, result as BatchResult, c.get("actor").id);
+    if (status === "forbidden") return c.json({ error: "this browser instance belongs to another key" }, 403);
+    return status === "ok"
       ? c.json({ ok: true })
       : c.json({ error: "unknown or expired batch" }, 404);
   });
@@ -85,6 +90,10 @@ export function registerBrowserRoutes(app: Hono<AppEnv>): void {
     const body = await c.req.json().catch(() => null);
     const { instanceId, tenant, steps, targetOrigin, timings } = (body ?? {}) as { instanceId?: unknown; tenant?: unknown; steps?: unknown; targetOrigin?: unknown; timings?: unknown };
     if (typeof instanceId !== "string" || !exists(instanceId)) return c.json({ error: "unknown instance" }, 404);
+    const actor = c.get("actor");
+    if (actor.role !== "admin" && ownerOf(instanceId) !== actor.id) {
+      return c.json({ error: "this browser instance belongs to another key" }, 403);
+    }
     if (typeof tenant !== "string" || !tenant.trim()) return c.json({ error: "tenant required" }, 400);
     const v = validateSteps(steps);
     if (!v.ok) return c.json({ error: v.error }, 400);

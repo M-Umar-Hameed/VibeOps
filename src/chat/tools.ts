@@ -14,8 +14,8 @@ import { listRunsWithHistory, getRunOutput, getSettledRunOutput } from "../forge
 import { fenceUntrusted } from "../relay/prompts.js";
 import { errorReason } from "../services/errors.js";
 import { db } from "../db/client.js";
-import { tickets, type Actor, type Step } from "../db/schema.js";
-import { sql } from "drizzle-orm";
+import { syncLinks, tickets, type Actor, type Step } from "../db/schema.js";
+import { inArray, sql } from "drizzle-orm";
 import { AsyncLocalStorage } from "node:async_hooks";
 import type { SkillMeta } from "../forge/skills.js";
 import type { NewProposal } from "./proposals.js";
@@ -46,6 +46,14 @@ async function findTicket(id: string) {
   if (key.length === 36) return getTicket(key).catch(() => undefined);
   const [t] = await db.select().from(tickets).where(sql`${tickets.id}::text like ${`${key}%`}`).limit(1);
   return t;
+}
+
+async function markExternalTickets(sessionId: string | undefined, ticketIds: string[]): Promise<void> {
+  if (!sessionId || !ticketIds.length) return;
+  const links = await db.select({ source: syncLinks.source }).from(syncLinks).where(inArray(syncLinks.ticketId, ticketIds));
+  if (!links.length) return;
+  const origins = [...new Set(links.map((l) => (l.source === "github" ? "GitHub issue" : l.source)))];
+  await store.markForeign(sessionId, origins);
 }
 
 async function logTail(runId: string): Promise<string> {
@@ -161,6 +169,7 @@ export function buildChatTools(
       { status: z.string().optional() },
       async ({ status }) => {
         const rows = await listTickets({ status, limit: 200 });
+        await markExternalTickets(sessionId, rows.map((t) => t.id));
         const body = rows.length
           ? rows.map((t) => `- ${t.id.slice(0, 8)} [${t.status}] ${t.title}`).join("\n")
           : "no tickets";
@@ -178,6 +187,7 @@ export function buildChatTools(
           rec("ticket_read", { id }, "failed: not found");
           return text("no such ticket");
         }
+        await markExternalTickets(sessionId, [t.id]);
         const last = (await listComments(t.id)).slice(-5).map((c) => `- ${c.body.slice(0, 1500)}`).join("\n");
         rec("ticket_read", { id }, `read ${t.title.slice(0, 120)}`);
         return text(fenceUntrusted("ticket", `${t.id.slice(0, 8)} [${t.status}] ${t.title}\n\n${(t.body ?? "").slice(0, 6000)}${last ? `\n\nComments:\n${last}` : ""}`));

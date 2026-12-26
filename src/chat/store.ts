@@ -11,6 +11,12 @@ import { forgetLoop } from "./loop-memory.js";
 
 export const FREEDOM_LEVELS: readonly ChatFreedom[] = ["read", "ask", "edit", "free"];
 export const isFreedom = (v: unknown): v is ChatFreedom => typeof v === "string" && (FREEDOM_LEVELS as readonly string[]).includes(v);
+export const lowerFreedom = (a: ChatFreedom, b: ChatFreedom): ChatFreedom =>
+  FREEDOM_LEVELS.indexOf(a) <= FREEDOM_LEVELS.indexOf(b) ? a : b;
+
+const turnCaps = new Map<string, ChatFreedom>();
+export const setCap = (sessionId: string, level: ChatFreedom): void => { turnCaps.set(sessionId, level); };
+export const clearCap = (sessionId: string): void => { turnCaps.delete(sessionId); };
 
 const FREEDOM_KEY = "chat.freedom.";
 
@@ -80,7 +86,9 @@ export const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f
 export async function getSession(id: string): Promise<ChatSession | undefined> {
   if (!UUID_RE.test(id)) return undefined;
   const [row] = await db.select().from(chatSessions).where(eq(chatSessions.id, id)).limit(1);
-  return row;
+  if (!row) return undefined;
+  const cap = turnCaps.get(id);
+  return cap ? { ...row, freedom: lowerFreedom(row.freedom, cap) } : row;
 }
 
 export async function chatExists(id: string): Promise<boolean> {
@@ -203,7 +211,7 @@ export async function updateSessionRuntime(
   const targetProject = patch.projectId !== undefined ? patch.projectId : existing?.projectId ?? null;
   let freedom = patch.freedom;
   if (freedom === undefined && existing && patch.projectId !== undefined && patch.projectId !== existing.projectId) {
-    freedom = await rememberedFreedom(patch.projectId);
+    freedom = lowerFreedom(existing.freedom, await rememberedFreedom(patch.projectId));
   }
   const updates = Object.fromEntries(Object.entries({ ...patch, freedom }).filter(([, v]) => v !== undefined));
   if (Object.keys(updates).length === 0) return getSession(id);

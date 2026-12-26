@@ -15,7 +15,7 @@ import { actAllowed, decideBrowser } from "../chat/gate.js";
 import { humanizeBrowserError } from "../browser/refusal.js";
 import { recordBrowserCall } from "../browser/pending-grants.js";
 import { proposeInChat, chatSink, cliSinks } from "../chat/proposals.js";
-import { markForeign, markForeignFromKnowledge } from "../chat/store.js";
+import { getSession, markForeign, markForeignFromKnowledge } from "../chat/store.js";
 import { fenceUntrusted } from "../relay/prompts.js";
 import { runMarks, marksAsText } from "../browser/marks-run.js";
 import { snapshotText, formatActSnapshot, refusalText, withAsked } from "../browser/snapshot-text.js";
@@ -71,6 +71,15 @@ export async function buildServer(apiKey: string, turn?: string, browserWaitMs =
     throw new ConflictError(why);
   };
 
+  const chatWriteRefusal = async (name: string, input: unknown) => {
+    const sink = inChat();
+    if (!sink) return;
+    const session = await getSession(sink.sessionId);
+    if (!session) return;
+    if (session.freedom === "read") refuseInChat(name, input, "this chat is read-only");
+    if (session.foreignRead) refuseInChat(name, input, "this chat has read foreign text; the owner has to trust it again first");
+  };
+
   server.registerTool("create_ticket",
     { inputSchema: { projectId: z.string(), title, body: z.string().max(1_000_000).optional() } },
     async (a) => {
@@ -86,6 +95,7 @@ export async function buildServer(apiKey: string, turn?: string, browserWaitMs =
   server.registerTool("update_ticket",
     { inputSchema: { id: z.string(), expectedVersion: z.number(), status: z.enum(["open", "in_progress", "closed", "planned", "review"]).optional(), title: title.optional(), body: z.string().max(1_000_000).optional() } },
     async ({ id, expectedVersion, ...patch }) => {
+      await chatWriteRefusal("update_ticket", { id });
       // A Forge pipeline owns its ticket's status while a run is live (incident:
       // agy closed its own ticket mid-run, failing a passing work stage). Humans
       // change status through the REST/UI path, which still stops the run.
@@ -104,6 +114,7 @@ export async function buildServer(apiKey: string, turn?: string, browserWaitMs =
   server.registerTool("comment",
     { inputSchema: { ticketId: z.string(), body: text, kind: z.enum(["comment", "plan", "report", "review"]).optional() } },
     async ({ ticketId, body, kind }) => {
+      await chatWriteRefusal("comment", { ticketId, kind });
       const added = await addComment(actor.id, ticketId, body, kind);
       stepInChat("comment", { ticketId, kind }, "comment added");
       return { content: [{ type: "text", text: JSON.stringify(added) }] };
@@ -135,6 +146,7 @@ export async function buildServer(apiKey: string, turn?: string, browserWaitMs =
   server.registerTool("save_note",
     { inputSchema: { body: text, scope: z.enum(["global", "project", "ticket"]), refId: z.string().optional(), title: z.string().optional() } },
     async ({ body, scope, refId, title }) => {
+      await chatWriteRefusal("save_note", { title, scope });
       const saved = await saveNote(actor.id, { body, scope, refId, title });
       stepInChat("save_note", { title, scope }, "note saved");
       return { content: [{ type: "text", text: JSON.stringify(saved) }] };
@@ -168,6 +180,7 @@ export async function buildServer(apiKey: string, turn?: string, browserWaitMs =
       status: z.enum(["active", "superseded"]).optional(),
     } },
     async ({ id, expectedVersion, ...patch }) => {
+      await chatWriteRefusal("update_note", { id });
       if (inChat() && (binding(patch.kind) || binding((await getNote(id)).kind))) {
         refuseInChat("update_note", { id }, "rules and decisions are only proposed in chat (save_rule, save_decision)");
       }
@@ -179,6 +192,7 @@ export async function buildServer(apiKey: string, turn?: string, browserWaitMs =
   server.registerTool("delete_note",
     { inputSchema: { id: z.string(), expectedVersion: z.number() } },
     async ({ id, expectedVersion }) => {
+      await chatWriteRefusal("delete_note", { id });
       if (inChat() && binding((await getNote(id)).kind)) refuseInChat("delete_note", { id }, "rules and decisions are only proposed in chat; the owner deletes them");
       await deleteNote(actor.id, id, expectedVersion);
       stepInChat("delete_note", { id }, "note deleted");

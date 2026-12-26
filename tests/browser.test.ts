@@ -23,11 +23,11 @@ async function adminHeaders() {
   return { Authorization: `Bearer ${apiKey}`, "Content-Type": "application/json" };
 }
 
-async function registerInstance(h: Record<string, string>) {
+async function registerInstance(h: Record<string, string>, profileId = uniq("p1")) {
   const res = await app.request("/browser/instances/register", {
     method: "POST",
     headers: h,
-    body: JSON.stringify({ browserChannel: "stable", profileId: "p1", profileLabel: "Work" }),
+    body: JSON.stringify({ browserChannel: "stable", profileId, profileLabel: "Work" }),
   });
   expect(res.status).toBe(201);
   return (await res.json()).instanceId as string;
@@ -48,7 +48,7 @@ async function fakeClientCycle(h: Record<string, string>, instanceId: string, ca
 
 test("register then list shows the instance", async () => {
   const h = await memberHeaders();
-  const id = await registerInstance(h);
+  const id = await registerInstance(h, "p1");
   const listed = await (await app.request("/browser/instances", { headers: h })).json();
   const found = listed.find((i: any) => i.instanceId === id);
   expect(found).toMatchObject({ instanceId: id, browserChannel: "stable", profileId: "p1", profileLabel: "Work" });

@@ -654,6 +654,117 @@ function patterns(words: Word[]): Word[] {
   return out;
 }
 
+function expandBraces(s: string): string[] {
+  const out: string[] = [];
+  const queue = [s];
+  while (queue.length && out.length < 64) {
+    const cur = queue.shift()!;
+    let expanded = false;
+    for (let i = 0; i < cur.length; i++) {
+      if (cur[i] !== "{" || cur[i - 1] === "$") continue;
+      let depth = 1;
+      let j = i + 1;
+      let comma = false;
+      for (; j < cur.length && depth > 0; j++) {
+        if (cur[j] === "{") depth++;
+        else if (cur[j] === "}") depth--;
+        else if (cur[j] === "," && depth === 1) comma = true;
+      }
+      if (depth !== 0 || !comma) continue;
+      expanded = true;
+      const body = cur.slice(i + 1, j - 1);
+      const parts: string[] = [];
+      let pStart = 0;
+      let pd = 0;
+      for (let k = 0; k < body.length; k++) {
+        if (body[k] === "{") pd++;
+        else if (body[k] === "}") pd--;
+        else if (body[k] === "," && pd === 0) { parts.push(body.slice(pStart, k)); pStart = k + 1; }
+      }
+      parts.push(body.slice(pStart));
+      const pre = cur.slice(0, i);
+      const post = cur.slice(j);
+      for (const p of parts) {
+        if (queue.length + out.length >= 64) break;
+        queue.push(pre + p + post);
+      }
+      break;
+    }
+    if (!expanded) out.push(cur);
+  }
+  return out;
+}
+
+function globSegMatch(pat: string, lit: string, win: boolean): boolean {
+  let re = "";
+  for (let i = 0; i < pat.length; i++) {
+    const ch = pat[i];
+    if (ch === "*") re += "[^/]*";
+    else if (ch === "?") re += "[^/]";
+    else if (ch === "[") {
+      let j = i + 1;
+      if (j < pat.length && (pat[j] === "!" || pat[j] === "^")) j++;
+      if (j < pat.length && pat[j] === "]") j++;
+      while (j < pat.length && pat[j] !== "]") j++;
+      if (j >= pat.length) re += "\\[";
+      else {
+        const inner = pat.slice(i + 1, j);
+        re += `[${inner.startsWith("!") ? "^" + inner.slice(1) : inner}]`;
+        i = j;
+      }
+    } else if (".+^${}()|\\".includes(ch)) re += "\\" + ch;
+    else re += ch;
+  }
+  return new RegExp(`^${re}$`, win ? "i" : "").test(lit);
+}
+
+function globStandsFor(w: Word, rawPart: string, c: Ctx): boolean {
+  let t = rawPart;
+  let m = HOME.exec(t);
+  if (!m && !w.quoted) {
+    m = /^~(?=$|[/\\])/.exec(t);
+    if (!m && /^~[^/\\]/.test(t)) return false;
+  }
+  if (m) t = c.home + t.slice(m[0].length);
+  else if (c.ownVar) {
+    const tm = t.match(OWN_TMP[c.dialect]);
+    if (tm) t = c.own[0] + t.slice(tm[0].length);
+  }
+  if (/[$`]|%[A-Za-z_]\w*%/.test(t)) return false;
+  if (c.win || c.dialect === "powershell") t = t.replace(/\\/g, "/");
+  const alts = !w.quoted && c.dialect === "posix" && t.includes("{") ? expandBraces(t) : [t];
+  for (const alt of alts) {
+    let abs: string;
+    if (/^[A-Za-z]:/.test(alt)) abs = alt.length === 2 ? alt + "/" : alt;
+    else if (c.win && /^\/[A-Za-z](\/|$)/.test(alt)) abs = alt[1] + ":" + alt.slice(2);
+    else if (alt[0] === "/") abs = alt;
+    else {
+      if (c.cwd === null) continue;
+      abs = c.cwd + "/" + alt;
+    }
+    abs = norm(abs);
+    if (c.win) abs = abs.toLowerCase();
+    if (!/[*?[]/.test(abs)) {
+      if (guarded(abs, c)) return true;
+      continue;
+    }
+    const patDrive = /^[a-z]:/i.exec(abs)?.[0] ?? "";
+    const patSegs = abs.slice(patDrive.length).split("/").filter(Boolean);
+    for (const dir of c.guard!.dirs) {
+      const dirDrive = /^[a-z]:/i.exec(dir)?.[0] ?? "";
+      if (dirDrive.toLowerCase() !== patDrive.toLowerCase()) continue;
+      const dirSegs = dir.slice(dirDrive.length).split("/").filter(Boolean);
+      if (patSegs.length < dirSegs.length) continue;
+      if (dirSegs.every((ds, idx) => globSegMatch(patSegs[idx], ds, c.win))) {
+        const rest = patSegs.slice(dirSegs.length);
+        const concrete = norm(rest.length ? `${dir}/${rest.join("/")}` : dir);
+        if (guarded(concrete, c)) return true;
+      }
+    }
+  }
+  return false;
+}
+
 function guardedWord(s: Simple, c: Ctx): Word | undefined {
   const skip = patterns(s.words);
   return [...s.words, ...s.redirs, ...s.inputs].find((w) => {
@@ -665,6 +776,7 @@ function guardedWord(s: Simple, c: Ctx): Word | undefined {
       .some((part) => {
         let text = part.replace(/^@/, "").replace(/^\$(PWD|\{PWD\})(?=$|[/\\])/i, ".");
         if (c.dialect === "powershell") text = text.replace(/^-\w+:/, "");
+        if (text && w.dynamic && globStandsFor(w, text, c)) return true;
         if (!w.quoted) text = text.replace(/(?<!\$)\{.*$/, "");
         const p = text ? resolvePath({ ...w, text }, c, false, true) : null;
         return p !== null && guarded(p, c);
@@ -842,27 +954,99 @@ function findRule(k: K): Verdict | undefined {
 function gitRule(k: K): Verdict | undefined {
   if (k.name !== "git") return;
   const a = k.args;
+  const out = (label: string, w: Word | undefined) => {
+    if (!w) return undefined;
+    const bad = wcheck(w, k.c);
+    return bad ? d(k, "write-outside", `git ${label}: ${bad}`) : undefined;
+  };
+  const optVal = (args: Word[], long: string[], short: string[]): Word[] => {
+    const res: Word[] = [];
+    for (let j = 0; j < args.length; j++) {
+      const t = args[j].text;
+      if (t === "--") break;
+      if (long.includes(t) || short.includes(t)) {
+        if (args[j + 1]) res.push(args[++j]);
+      } else {
+        const eq = long.find((l) => t.startsWith(l + "="));
+        if (eq) {
+          const val = t.slice(eq.length + 1);
+          res.push({ ...args[j], text: val, raw: val });
+        } else {
+          const sh = short.find((s) => t.length > s.length && t.startsWith(s));
+          if (sh) {
+            const val = t.slice(sh.length);
+            res.push({ ...args[j], text: val, raw: val });
+          }
+        }
+      }
+    }
+    return res;
+  };
+  const posArgs = (args: Word[], valOpts: string[]): Word[] => {
+    const res: Word[] = [];
+    let dd = false;
+    for (let j = 0; j < args.length; j++) {
+      const t = args[j].text;
+      if (!dd && t === "--") { dd = true; continue; }
+      if (!dd && t.length > 1 && t[0] === "-") {
+        if (valOpts.includes(t)) j++;
+        continue;
+      }
+      res.push(args[j]);
+    }
+    return res;
+  };
   let i = 0;
   for (; i < a.length && a[i].text[0] === "-"; i++) {
-    if (a[i].text === "-C") i++;
-    else if (a[i].text === "-c") {
+    const t = a[i].text;
+    if (t === "-C") {
+      const v = out("-C", a[++i]);
+      if (v) return v;
+    } else if (/^--(git-dir|work-tree)(=|$)/.test(t)) {
+      const eq = t.indexOf("=");
+      const w = eq >= 0 ? { ...a[i], text: t.slice(eq + 1), raw: t.slice(eq + 1) } : a[++i];
+      const v = out(eq >= 0 ? t.slice(0, eq) : t, w);
+      if (v) return v;
+    } else if (t === "-c") {
       const v = a[++i]?.text ?? "";
       if (execSetting(v)) return d(k, "git-config-exec", `git -c ${v} can run commands`);
-    } else if (/^--config-env(=|$)/.test(a[i].text)) {
-      const v = a[i].text.includes("=") ? a[i].text.slice("--config-env=".length) : (a[++i]?.text ?? "");
+    } else if (/^--config-env(=|$)/.test(t)) {
+      const v = t.includes("=") ? t.slice("--config-env=".length) : (a[++i]?.text ?? "");
       const key = v.slice(0, v.lastIndexOf("="));
       if (EXEC_KEY.test(key) || /^alias\./i.test(key)) return d(k, "git-config-exec", `git --config-env ${key} can run commands`);
     }
   }
   const sub = a[i]?.text;
-  const r = a.slice(i + 1).map((x) => x.text);
+  const rw = a.slice(i + 1);
+  const r = rw.map((x) => x.text);
   const has = (...f: string[]) => r.some((x) => f.includes(x));
   const short = (ch: string) => r.some((x) => /^-[A-Za-z]+$/.test(x) && x.includes(ch));
   const all = (x: string) => x === "." || x === ":/" || x === "*";
   const bad = (m: string) => d(k, "git-destructive", `git ${sub}: ${m}`);
+  const checkTargets = (targets: Word[]) => {
+    for (const w of targets) {
+      const v = out(sub ?? "git", w);
+      if (v) return v;
+    }
+  };
   switch (sub) {
     case "push": return bad("publishes work");
-    case "config": if (configWrite(r)) return d(k, "git-config-exec", "git config sets a key that can run commands"); break;
+    case "archive": return checkTargets(optVal(rw, ["--output"], ["-o"]));
+    case "bundle": if (rw[0]?.text === "create") return checkTargets(posArgs(rw.slice(1), []).slice(0, 1)); break;
+    case "config": {
+      const v = checkTargets(optVal(rw, ["--file"], ["-f"]));
+      if (v) return v;
+      if (configWrite(r)) return d(k, "git-config-exec", "git config sets a key that can run commands");
+      break;
+    }
+    case "init": {
+      const v = checkTargets([...optVal(rw, ["--separate-git-dir"], []), ...posArgs(rw, ["-b", "--initial-branch", "--template", "--separate-git-dir", "--object-format", "--ref-format", "--shared"]).slice(0, 1)]);
+      if (v) return v;
+      break;
+    }
+    case "format-patch": return checkTargets(optVal(rw, ["--output-directory", "--output"], ["-o"]));
+    case "worktree": if (rw[0]?.text === "add") return checkTargets(posArgs(rw.slice(1), ["-b", "-B", "--reason"]).slice(0, 1)); break;
+    case "diff": case "log": case "show": return checkTargets(optVal(rw, ["--output"], []));
     case "reset": if (has("--hard", "--merge", "--keep")) return bad("discards changes"); break;
     case "clean": if (short("f") || has("--force")) return bad("deletes untracked files"); break;
     case "checkout": if (has("-f", "--force") || r.some(all)) return bad("overwrites working tree"); break;
@@ -877,7 +1061,14 @@ function gitRule(k: K): Verdict | undefined {
     case "remote": if (r[0] === "add" || r[0] === "set-url") return d(k, "git-remote", "changes where code is sent"); break;
     case "clone": case "fetch": case "pull": {
       const set = (x: string, j: number) => (x === "-c" || x === "--config" ? (r[j + 1] ?? "") : (/^(?:-c|--config=)(.+)$/.exec(x)?.[1] ?? ""));
-      if (sub === "clone" && r.some((x, j) => execSetting(set(x, j)))) return d(k, "git-config-exec", "git clone sets a key that can run commands");
+      if (sub === "clone") {
+        if (r.some((x, j) => execSetting(set(x, j)))) return d(k, "git-config-exec", "git clone sets a key that can run commands");
+        const pos = posArgs(rw, ["-b", "--branch", "-o", "--origin", "-c", "--config", "-u", "--upload-pack", "--depth", "--reference", "--reference-if-able", "--template", "--separate-git-dir", "-j", "--jobs", "--filter", "--server-option"]);
+        if (pos.length >= 2) {
+          const v = out("clone", pos[pos.length - 1]);
+          if (v) return v;
+        }
+      }
       const hs = [...urlHosts(r), ...r.flatMap((x) => { const m = /^[^@/\s:]+@([^/\s:]+):/.exec(x); return m ? [m[1].toLowerCase()] : []; })];
       const h = hs.find((x) => !okHost(x, k.c));
       if (h) return d(k, "egress", `git ${sub} from non-allowed host ${h}`);
@@ -1488,15 +1679,108 @@ function run(command: string, c: Ctx): Verdict {
     });
     return has ? [...g.flatMap((s) => s.words.map((x) => x.text)), ...lx.bodies].join(" ") : undefined;
   };
+const CMD_VAR_RE = /(?<!\$)\$(?:env:)?(?:(\{([A-Za-z_]\w*)\})|([A-Za-z_]\w*))/g;
+
+function subVars(w: Word, vars: Map<string, string | null>, c: Ctx): { word: Word; bad: boolean } {
+  if (!w.dynamic || !vars.size || !w.text.includes("$")) return { word: w, bad: false };
+  const ps = c.dialect === "powershell";
+  let bad = false;
+  let changed = false;
+  const text = w.text.replace(CMD_VAR_RE, (full, _braced, bName: string | undefined, pName: string | undefined) => {
+    if (full.toLowerCase().startsWith("$env:")) return full;
+    const rawName = bName ?? pName ?? "";
+    const key = ps ? rawName.toLowerCase() : rawName;
+    if (!vars.has(key)) return full;
+    const val = vars.get(key);
+    if (val === null) { bad = true; return full; }
+    changed = true;
+    return val!;
+  });
+  if (bad) return { word: w, bad: true };
+  if (!changed) return { word: w, bad: false };
+  return { word: { ...w, text, dynamic: /[$*?[{]|%[A-Za-z_]\w*%/.test(text), glob: /[*?[]/.test(text) }, bad: false };
+}
+
+function recordVar(name: string, valText: string, valQuoted: boolean, vars: Map<string, string | null>, c: Ctx): void {
+  const key = c.dialect === "powershell" ? name.toLowerCase() : name;
+  let v = valText;
+  let m = HOME.exec(v);
+  if (!m && !valQuoted) m = /^~(?=$|[/\\])/.exec(v);
+  if (m) v = c.home + v.slice(m[0].length);
+  if (vars.size && v.includes("$")) {
+    const ps = c.dialect === "powershell";
+    let bad = false;
+    v = v.replace(CMD_VAR_RE, (full, _braced, bName: string | undefined, pName: string | undefined) => {
+      if (full.toLowerCase().startsWith("$env:")) return full;
+      const k = ps ? (bName ?? pName ?? "").toLowerCase() : (bName ?? pName ?? "");
+      if (!vars.has(k)) return full;
+      const rep = vars.get(k);
+      if (rep === null) { bad = true; return full; }
+      return rep!;
+    });
+    if (bad) { vars.set(key, null); return; }
+  }
+  vars.set(key, /[$*?[{`]|%[A-Za-z_]\w*%/.test(v) ? null : v);
+}
+
+function collectVars(words: Word[], vars: Map<string, string | null>, c: Ctx): void {
+  if (!words.length) return;
+  if (c.dialect === "powershell") {
+    const w0 = words[0];
+    const mSp = /^\$([A-Za-z_]\w*)$/.exec(w0.raw);
+    if (mSp && words[1]?.text === "=") {
+      if (words.length === 3) recordVar(mSp[1], words[2].text, words[2].quoted, vars, c);
+      else vars.set(mSp[1].toLowerCase(), null);
+      return;
+    }
+    const mGl = /^\$([A-Za-z_]\w*)=(.*)$/s.exec(w0.raw);
+    if (mGl && words.length === 1) {
+      const rhs = mGl[2];
+      const quoted = /^["']/.test(rhs);
+      const eq = w0.text.indexOf("=");
+      recordVar(mGl[1], w0.text.slice(eq + 1), quoted, vars, c);
+    }
+    return;
+  }
+  let idx = 0;
+  if (words[0].text === "export") idx = 1;
+  for (; idx < words.length; idx++) {
+    const m = /^([A-Za-z_]\w*)=(.*)$/s.exec(words[idx].text);
+    if (!m) break;
+    const eq = words[idx].raw.indexOf("=");
+    const quoted = eq >= 0 && /^["']/.test(words[idx].raw.slice(eq + 1));
+    recordVar(m[1], m[2], quoted, vars, c);
+  }
+}
+
+  const vars = new Map<string, string | null>();
   for (const s of list) {
-    const hidden = c.guard && guardedWord(s, c);
+    let eff: Simple = s;
+    if (c.guard && vars.size) {
+      const mapWord = (w: Word): Word | null => {
+        const r = subVars(w, vars, c);
+        return r.bad ? null : r.word;
+      };
+      // Leave s.words[0] untouched so command names stay judged as dynamic-command (and PowerShell method calls like $w.Method() are not treated as paths).
+      const all = [...s.words.slice(1), ...s.redirs, ...s.inputs];
+      const bad = all.find((w) => mapWord(w) === null);
+      if (bad) return deny("vibeops-home", `cannot resolve ${bad.raw}`, seg(s.words));
+      eff = {
+        ...s,
+        words: s.words.map((w, idx) => (idx === 0 ? w : subVars(w, vars, c).word)),
+        redirs: s.redirs.map((w) => subVars(w, vars, c).word),
+        inputs: s.inputs.map((w) => subVars(w, vars, c).word),
+      };
+    }
+    const hidden = c.guard && guardedWord(eff, c);
     if (hidden) return deny("vibeops-home", `names a path in the VibeOps folder: ${hidden.raw}`, seg(s.words));
-    for (const r of s.redirs) {
+    for (const r of eff.redirs) {
       const bad = wcheck(r, c);
       if (bad) return deny("write-outside", `redirect: ${bad}`, seg(s.words) + " > " + r.raw);
     }
-    const v = cmd(s.words, s.pipe, c, false, sqlOf(s.pid), s.call, s.docs.map((x) => x.text));
+    const v = cmd(eff.words, eff.pipe, c, false, sqlOf(eff.pid), eff.call, eff.docs.map((x) => x.text));
     if (!v.allow) return v;
+    if (c.guard) collectVars(s.words, vars, c);
   }
   return ALLOW;
 }

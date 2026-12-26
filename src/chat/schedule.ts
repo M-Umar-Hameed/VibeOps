@@ -537,11 +537,12 @@ export async function tickSchedules(opts: {
         if (!actor) return;
 
         if (fresh.kind !== "once") {
+          const baseFreedom: ChatFreedom = row.projectId ? row.freedom : "read";
           const child = await store.createSession(
             childTitle(row.body, dueDate),
             row.model,
             row.projectId,
-            row.projectId ? row.freedom : "read",
+            store.lowerFreedom(baseFreedom, freshSession.freedom),
           );
           targetId = child.id;
           runEntry = {
@@ -566,7 +567,9 @@ export async function tickSchedules(opts: {
         if (targetId !== row.sessionId) emitEvent("chat.changed", { id: targetId });
 
         const wait = waitsForAnswer(targetId);
+        const onceCapped = fresh.kind === "once";
         const done = (async () => {
+          if (onceCapped) store.setCap(targetId, fresh.freedom);
           try {
             await run(actor, targetId, msgBody, row.model);
             const status = await latestAssistantStatus(targetId);
@@ -575,6 +578,7 @@ export async function tickSchedules(opts: {
             console.warn(`chat schedule ${row.id} failed: ${errorReason(e)}`);
             if (recorded) await patchRunStatus(row.id, { at: runAt, sessionId: runEntry.sessionId }, "failed").catch(() => {});
           } finally {
+            if (onceCapped) store.clearCap(targetId);
             wait.stop();
             claimed.delete(row.id);
             emitEvent("chat.changed", { id: row.sessionId });

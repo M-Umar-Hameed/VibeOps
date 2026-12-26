@@ -74,6 +74,7 @@ type Pending = {
 };
 
 type Instance = {
+  actorId: string;
   meta: ConnectedInstance;
   lastSeen: number;
   queue: Pending[];
@@ -98,12 +99,18 @@ function live(inst: Instance | undefined, now: number): Instance | undefined {
   return now - inst.lastSeen > BROWSER_TUNING.ttlMs ? undefined : inst;
 }
 
-export function register(input: { browserChannel: string; profileId: string; profileLabel: string; version?: string }): string {
-  const instanceId = randomUUID();
+export function register(input: { browserChannel: string; profileId: string; profileLabel: string; version?: string }, actorId: string): string | null {
   const now = Date.now();
   // The same browser after a reload of the extension: its old entry would stand beside the new one for 90 seconds.
-  for (const [id, { meta }] of instances) if (meta.profileId === input.profileId && meta.browserChannel === input.browserChannel) instances.delete(id);
+  for (const [id, inst] of instances) {
+    if (inst.meta.profileId === input.profileId && inst.meta.browserChannel === input.browserChannel) {
+      if (live(inst, now) && inst.actorId !== actorId) return null;
+      instances.delete(id);
+    }
+  }
+  const instanceId = randomUUID();
   instances.set(instanceId, {
+    actorId,
     meta: {
       instanceId,
       browserChannel: input.browserChannel,
@@ -120,6 +127,10 @@ export function register(input: { browserChannel: string; profileId: string; pro
   return instanceId;
 }
 
+export function ownerOf(instanceId: string): string | undefined {
+  return live(instances.get(instanceId), Date.now())?.actorId;
+}
+
 export function exists(instanceId: string): boolean {
   return !!live(instances.get(instanceId), Date.now());
 }
@@ -128,6 +139,15 @@ export function list(): ConnectedInstance[] {
   const now = Date.now();
   const out: ConnectedInstance[] = [];
   for (const inst of instances.values()) if (live(inst, now)) out.push(inst.meta);
+  return out;
+}
+
+export function listFor(actor: { id: string; role: string }): ConnectedInstance[] {
+  const now = Date.now();
+  const out: ConnectedInstance[] = [];
+  for (const inst of instances.values()) {
+    if (live(inst, now) && (actor.role === "admin" || inst.actorId === actor.id)) out.push(inst.meta);
+  }
   return out;
 }
 
@@ -244,20 +264,20 @@ function enqueueBatch(
 }
 
 // POST /browser/results: match an extension result to its in-flight batch.
-// Returns false for unknown/already-timed-out batches (route 404s); queue stays consistent.
-export function submitResult(batchId: string, result: BatchResult): boolean {
+export function submitResult(batchId: string, result: BatchResult, actorId?: string): "ok" | "unknown" | "forbidden" {
   const now = Date.now();
   for (const inst of instances.values()) {
     const b = inst.inFlight;
     if (b && b.batchId === batchId && !b.settled) {
+      if (actorId !== undefined && inst.actorId !== actorId) return "forbidden";
       b.settled = true;
       clearTimeout(b.timer);
       inst.inFlight = null;
       inst.lastSeen = now;
       b.resolve(result);
       pump(inst);
-      return true;
+      return "ok";
     }
   }
-  return false;
+  return "unknown";
 }

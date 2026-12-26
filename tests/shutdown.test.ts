@@ -59,7 +59,7 @@ test("a held keep-alive connection does not block shutdown", async () => {
 
 test("shutdown releases a pending /browser/poll waiter", async () => {
   const exit = vi.spyOn(process, "exit").mockImplementation((() => undefined) as never);
-  const id = register({ browserChannel: "chrome", profileId: "p", profileLabel: "L" });
+  const id = register({ browserChannel: "chrome", profileId: "p", profileLabel: "L" }, "shutdown-test")!;
   const p = nextBatch(id);
 
   const serverClose = vi.fn((cb: () => void) => cb());

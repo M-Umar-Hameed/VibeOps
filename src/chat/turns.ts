@@ -16,9 +16,8 @@ import { getSetting } from "../services/settings.js";
 import { upsertSourceDoc, deleteChatDoc, moveChatDoc } from "../services/knowledge.js";
 import { getEmbedder } from "../knowledge/embedder.js";
 import { runAgent, killTree } from "../relay/invoke.js";
-import { runAgentLoop, LOOP_INSTRUCTIONS, loadProjectInstructions, resolveContextTokens, DEFAULT_MAX_ROUNDS } from "./loop.js";
+import { runAgentLoop, LOOP_INSTRUCTIONS, resolveContextTokens, DEFAULT_MAX_ROUNDS } from "./loop.js";
 import { buildFileTools, type TodoItem } from "./file-tools.js";
-import { ensureChatCopy } from "./workspace.js";
 import { toHttpTools } from "./openai-tools.js";
 import { fetchCatalog } from "./catalog.js";
 import { engine, EngineUnavailable } from "../local-llm/engine.js";
@@ -453,7 +452,7 @@ export async function runTurn(
     const lane = !agentName || agentDef?.type === "sdk" ? "sdk" as const : agentDef?.type === "http" || (agentDef?.local && agentDef?.baseUrl) ? "http" as const : agentDef ? "cli" as const : undefined;
     meta.lane = lane;
 
-    const writes = lane === "sdk" && session.freedom !== "read" && !!session.projectId;
+    const writes = (lane === "sdk" || lane === "http") && session.freedom !== "read" && !!session.projectId;
     const limitMs = agentDef?.timeoutMs ?? (writes ? await workLimitMs() : TURN_LIMIT_MS);
     let remainingMs = limitMs;
     let limitStartedAt = Date.now();
@@ -581,27 +580,20 @@ export async function runTurn(
           } else if (ac.signal.aborted) {
             res = { ok: false, text: "" };
           } else {
-            let workDir: string | undefined;
             let copyError: string | undefined;
             let todoItems: TodoItem[] = [];
-            const canEdit = !!(session.projectId && session.freedom !== "read");
-            if (canEdit) {
+            if (writes && modelHasTools) {
               try {
-                workDir = await ensureChatCopy(sessionId);
+                work = await beginWork(sessionId, session.projectId!);
               } catch (e) {
                 copyError = errorReason(e);
               }
             }
-            if (!workDir && session.projectId) {
-              workDir = await projectFolder(session.projectId);
-            }
-            const readOnly = session.freedom === "read" || !canEdit || !!copyError;
+            const workDir = modelHasTools ? work?.copy ?? (await projectFolder(session.projectId)) : undefined;
             const allFileTools = workDir
               ? buildFileTools({ sessionId, turnId: state.turn, copyDir: workDir, signal: ac.signal, onTodo: (items) => { todoItems = items; } })
               : [];
-            const fileTools = readOnly
-              ? allFileTools.filter((t) => !t.gated && t.name !== "todo")
-              : allFileTools;
+            const fileTools = work ? allFileTools : allFileTools.filter((t) => !t.gated && t.name !== "todo");
             const contextTokens = await resolveContextTokens(agentDef, agentDef.baseUrl!, apiKey, useModelName);
             const maxTokens = agentDef.local
               ? (agentDef.maxTurnTokens ?? Math.min(16_384, Math.floor(contextTokens / 3)))
@@ -609,13 +601,14 @@ export async function runTurn(
             const maxRoundsRaw = Number(await getSetting("chat.maxRounds"));
             const maxRounds = Number.isInteger(maxRoundsRaw) && maxRoundsRaw > 0 ? maxRoundsRaw : DEFAULT_MAX_ROUNDS;
             const memBlock = memory ? `${fenceUntrusted("memory", memory)}\n${UNTRUSTED_CLAUSE}` : "";
-            const projInstr = workDir ? loadProjectInstructions(workDir, contextTokens) : "";
+            const projInstr = workDir ? projectInstructions(workDir) : "";
             const system = fileTools.length
               ? [LOOP_INSTRUCTIONS, memBlock, projInstr].filter(Boolean).join("\n\n")
               : sysBase + (modelHasTools ? CHAT_CAPABILITIES : NO_TOOLS_CLAUSE);
             const copyNote = copyError ? `[read-only: could not prepare a copy of the project (${copyError})]\n\n` : "";
             if (copyNote) onData(copyNote);
-            const loopMessages = chatHistoryMessages(prior, userBody).map((m) => ({
+            omit();
+            const loopMessages = all.messages.map((m) => ({
               role: m.role === "assistant" ? "assistant" : "user",
               content: m.body,
             }));
@@ -627,7 +620,10 @@ export async function runTurn(
               extraTools: modelHasTools ? toHttpTools(tools()) : [],
               contextTokens, maxRounds, signal: ac.signal, onData,
               onThinking: (s) => hooks.step("thinking", {})({ state: "ok", summary: "Thinking", result: s }),
-              onStep: (name, input) => hooks.step(name, input),
+              onStep: (name, input) => {
+                const done = hooks.step(name, input);
+                return (d) => done({ ...d, summary: formatStepSummary(name, input, d) });
+              },
               onSummary: () => hooks.step("summary", {})({ state: "ok", summary: "Earlier part summarised" }),
               getTodo: () => todoItems,
             });

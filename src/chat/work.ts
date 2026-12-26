@@ -97,15 +97,20 @@ export function formatStepSummary(
   done: { state: "ok" | "failed"; summary: string; result?: string },
 ): string {
   const o = (input && typeof input === "object" ? input : {}) as Record<string, unknown>;
-  if (name === "Write") {
+  if (done.state === "failed" && !/^(bash|powershell|run)$/i.test(name)) return done.summary;
+  if (name === "Write" || name === "write_file") {
     const file = typeof o.file_path === "string" ? o.file_path : typeof o.path === "string" ? o.path : "";
     if (file) return `${file} +${countLines(o.content)} -0`;
+  }
+  if (name === "edit_file" && typeof o.path === "string" && Array.isArray(o.edits)) {
+    const sum = (key: "old" | "new") => (o.edits as Record<string, unknown>[]).reduce((n, e) => n + countLines(e?.[key]), 0);
+    return `${o.path} +${sum("new")} -${sum("old")}`;
   }
   if (name === "Edit") {
     const file = typeof o.file_path === "string" ? o.file_path : typeof o.path === "string" ? o.path : "";
     if (file) return `${file} +${countLines(o.new_string)} -${countLines(o.old_string)}`;
   }
-  if (name === "Bash" || name === "PowerShell") {
+  if (name === "Bash" || name === "PowerShell" || name === "run") {
     const cmd = (typeof o.command === "string" ? o.command : "").replace(/\s+/g, " ").trim().slice(0, 120);
     const m = (done.result ?? "").match(/\bexit(?:ed with)?(?: code| status)?[:\s]+(\d+)\b/i);
     const code = m ? m[1] : done.state === "ok" ? "0" : "1";

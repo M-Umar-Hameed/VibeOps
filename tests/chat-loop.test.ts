@@ -14,8 +14,9 @@ import * as store from "../src/chat/store.js";
 import { runTurn, stopTurn } from "../src/chat/turns.js";
 import { ensureChatCopy } from "../src/chat/workspace.js";
 import { answerQuestion, isSecretFile } from "../src/chat/gate.js";
-import { buildFileTools, cleanRunEnv, resolveRunShell } from "../src/chat/file-tools.js";
-import { LOOP_INSTRUCTIONS, loadProjectInstructions, cutResult, runAgentLoop } from "../src/chat/loop.js";
+import { turnEnv } from "../src/chat/agent.js";
+import { buildFileTools, resolveRunShell } from "../src/chat/file-tools.js";
+import { LOOP_INSTRUCTIONS, cutResult, runAgentLoop } from "../src/chat/loop.js";
 import { CATALOG_CACHE } from "../src/chat/catalog.js";
 import { engine, EngineUnavailable } from "../src/local-llm/engine.js";
 import * as engineCfgMod from "../src/local-llm/engine-config.js";
@@ -285,6 +286,8 @@ describe("chat agent loop", () => {
     expect(assistant.meta?.steps?.some((s) => s.name === "thinking" && s.result?.includes("secret-thought-round-1"))).toBe(true);
     expect(readFileSync(path.join(copy, "src", "math.mjs"), "utf8")).toContain("return a + b;");
     expect(existsSync(path.join(copy, "src", "note.txt"))).toBe(true);
+    expect(assistant.meta?.changed).toEqual({ files: 2, additions: 2, deletions: 1 });
+    expect(execFileSync("git", ["rev-parse", "HEAD"], { cwd: copy, encoding: "utf8" }).trim()).toBe(assistant.meta?.checkpoint);
     // Original repo untouched.
     expect(readFileSync(path.join(dir, "src", "math.mjs"), "utf8")).toContain("return a - b;");
   });
@@ -311,6 +314,7 @@ describe("chat agent loop", () => {
     const p1 = runTurn(actor, sessAsk.id, "write a.txt");
     const q1 = await waitForQuestion(sessAsk.id);
     expect(q1.tool).toBe("write_file");
+    expect(q1.detail).toMatchObject({ kind: "write", path: "a.txt", exists: false, head: "ok" });
     await answerQuestion(q1.id, { answer: "once" });
     await p1;
 
@@ -468,7 +472,7 @@ describe("chat agent loop", () => {
     expect(assistant.meta?.steps?.some((s) => s.name === "summary" && s.summary === "Earlier part summarised")).toBe(true);
   });
 
-  it("enforces instruction and tool description token budgets and cuts project instructions for small windows", () => {
+  it("enforces instruction and tool description token budgets", () => {
     expect(LOOP_INSTRUCTIONS.length / 4).toBeLessThan(900);
 
     const tools = buildFileTools({
@@ -480,14 +484,6 @@ describe("chat agent loop", () => {
       tools.map((t) => ({ name: t.name, description: t.description, parameters: t.parameters })),
     );
     expect(schemaJson.length / 4).toBeLessThan(1200);
-
-    const dir = track(mkdtempSync(path.join(tmpdir(), "chat-loop-instr-")));
-    writeFileSync(path.join(dir, "CLAUDE.md"), "A".repeat(12000));
-    const small = loadProjectInstructions(dir, 8000);
-    expect(small.length).toBeLessThanOrEqual(6000);
-    expect(small).toContain("cut to 1,500 tokens");
-    const large = loadProjectInstructions(dir, 32000);
-    expect(large.length).toBeGreaterThan(10000);
   });
 
   it("reads maxRounds from chat.maxRounds and handles unknown tools and broken JSON arguments", async () => {
@@ -762,18 +758,18 @@ describe("chat agent loop", () => {
   });
 
   it("run strips VibeOps and secret env vars and ends background processes left running", async () => {
-    const cleaned = cleanRunEnv({
-      PATH: "/bin",
-      VIBEOPS_HOME: "/secret",
-      MY_API_KEY: "1",
-      AUTH_TOKEN_EXTRA: "2",
-      APP_SECRET_VAL: "3",
-      DB_PASSWORD_X: "4",
-      DATABASE_URL: "postgres://x",
-      TEST_DATABASE_URL: "postgres://y",
-      SAFE_VAR: "keep",
-    });
-    expect(cleaned).toEqual({ PATH: "/bin", SAFE_VAR: "keep" });
+    for (const [k, v] of Object.entries({
+      VIBEOPS_HOME: "LIVE-HOME-X", MY_API_KEY: "1", AUTH_TOKEN_EXTRA: "2", APP_SECRET_VAL: "3", DB_PASSWORD_X: "4",
+      TEST_DATABASE_URL: "postgres://y", PORT: "8787", CLAUDE_CODE_OAUTH_TOKEN: "login", SAFE_VAR: "keep",
+    })) vi.stubEnv(k, v);
+    const cleaned = turnEnv("/w", false);
+    expect(turnEnv("/w").CLAUDE_CODE_OAUTH_TOKEN).toBe("login");
+    vi.unstubAllEnvs();
+    for (const k of ["MY_API_KEY", "AUTH_TOKEN_EXTRA", "APP_SECRET_VAL", "DB_PASSWORD_X", "TEST_DATABASE_URL", "PORT", "CLAUDE_CODE_OAUTH_TOKEN"]) {
+      expect(cleaned[k], k).toBeUndefined();
+    }
+    expect(cleaned.SAFE_VAR).toBe("keep");
+    expect(cleaned.VIBEOPS_HOME).toContain("vibeops-worker-home-");
 
     const dir = track(makeTempProjectDir());
     const proj = await makeProject(dir);

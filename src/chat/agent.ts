@@ -5,7 +5,6 @@ import { query, createSdkMcpServer, type SdkMcpToolDefinition, type SDKUserMessa
 import { guard } from "../relay/risk.js";
 import { DENY_RULES, SECRET_FILE_RULES } from "../relay/wall.js";
 import { denyBackground, sdkEnv } from "../relay/invoke-sdk.js";
-import { SECRET_ENV_NAME } from "../forge/redact.js";
 import type { EffortLevel } from "../relay/effort.js";
 import type { ChatFreedom } from "../db/schema.js";
 
@@ -72,11 +71,14 @@ export function fileToolRefusal(folder: string, tool: string, input: unknown): s
 }
 
 const CLAUDE_LOGIN = new Set(["CLAUDE_CODE_OAUTH_TOKEN", "ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN"]);
+const TEST_HOME = new Set(["VIBEOPS_HOME", "VIBEOPS_TEST_EMBEDDED"]);
 
-// The commands of a turn inherit this: no other key of the server, never its live home or database.
-export function turnEnv(folder: string): Record<string, string> {
+// The commands of a turn inherit this: no key or setting of the server, never its live home, database or port.
+// Claude itself needs its login; a local or API model never does.
+export function turnEnv(folder: string, login = true): Record<string, string> {
   const env = sdkEnv({ type: "sdk", roles: [], cmd: [] }, folder, {});
-  return Object.fromEntries(Object.entries(env).filter(([k]) => CLAUDE_LOGIN.has(k) || !SECRET_ENV_NAME.test(k)));
+  return Object.fromEntries(Object.entries(env).filter(([k]) =>
+    TEST_HOME.has(k) || (login && CLAUDE_LOGIN.has(k)) || !/^VIBEOPS_|KEY|TOKEN|SECRET|PASSWORD|DATABASE_URL/i.test(k)));
 }
 
 export type ChatTurnResult = {

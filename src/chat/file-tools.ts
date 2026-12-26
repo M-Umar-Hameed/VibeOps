@@ -1,8 +1,8 @@
 import { execFileSync, spawn, type ChildProcess } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import path from "node:path";
-import { SECRET_ENV_NAME } from "../forge/redact.js";
 import { killTree } from "../relay/invoke.js";
+import { turnEnv } from "./agent.js";
 import { decide, isSecretFile } from "./gate.js";
 import type { ToolDef } from "./http-lane.js";
 
@@ -27,7 +27,6 @@ const MAX_LIST_ENTRIES = 500;
 const MAX_SEARCH_HITS = 200;
 const EXIT_DRAIN_MS = 500;
 const BG_ENDED_MARKER = "__VIBEOPS_BG_ENDED_7c4f2a__";
-const BLOCKED_ENV_RE = /^VIBEOPS_|KEY|TOKEN|SECRET|PASSWORD|DATABASE_URL/i;
 // Trap kills direct background jobs of Git Bash (via Windows PID tree when available) on shell exit.
 const WIN_BASH_BG_WRAP = [
   "_vbg_end(){ _rc=$?; _p=$(jobs -p 2>/dev/null); if [ -n \"$_p\" ]; then for _j in $_p; do",
@@ -84,16 +83,6 @@ export function resolveRunShell(): ShellInfo {
   }
   cachedShell = { bin: "sh", args: (c) => ["-c", c], gateTool: "bash", label: "sh" };
   return cachedShell;
-}
-
-export function cleanRunEnv(base: NodeJS.ProcessEnv = process.env): Record<string, string> {
-  const out: Record<string, string> = {};
-  for (const [k, v] of Object.entries(base)) {
-    if (v === undefined) continue;
-    if (k === "DATABASE_URL" || SECRET_ENV_NAME.test(k) || BLOCKED_ENV_RE.test(k)) continue;
-    out[k] = v;
-  }
-  return out;
 }
 
 const isObj = (v: unknown): v is Record<string, unknown> => !!v && typeof v === "object" && !Array.isArray(v);
@@ -455,7 +444,7 @@ export function buildFileTools(opts: FileToolsOpts): LoopTool[] {
         edits.push({ old: e.old, new: e.new, all: e.all === true });
       }
       const abs = path.resolve(copyDir, args.path);
-      const d = await allow("edit_file", { path: abs });
+      const d = await allow("edit_file", { path: abs, edits });
       if (d.kind === "refuse") return d.text;
       if (!existsSync(abs) || !statSync(abs).isFile()) {
         return `edit_file: file not found: ${args.path}; use write_file to create it`;
@@ -502,7 +491,7 @@ export function buildFileTools(opts: FileToolsOpts): LoopTool[] {
         return "write_file needs {path, content}";
       }
       const abs = path.resolve(copyDir, args.path);
-      const d = await allow("write_file", { path: abs });
+      const d = await allow("write_file", { path: abs, content: args.content });
       if (d.kind === "refuse") return d.text;
       mkdirSync(path.dirname(abs), { recursive: true });
       writeFileSync(abs, args.content, "utf8");
@@ -540,7 +529,7 @@ export function buildFileTools(opts: FileToolsOpts): LoopTool[] {
       try {
         child = spawn(shell.bin, shell.args(command), {
           cwd: copyDir,
-          env: cleanRunEnv(),
+          env: turnEnv(copyDir, false),
           detached: process.platform !== "win32",
           windowsHide: true,
           stdio: ["ignore", "pipe", "pipe"],

@@ -39,6 +39,7 @@ export const LOOP_INSTRUCTIONS = [
   "Answer in the language of the owner.",
   "Look before you change: read the relevant files and search first.",
   "Work in small steps. Use todo for multi-step tasks and keep it updated.",
+  "Change files with edit_file and write_file, never through the shell: they keep line ends and show the owner the change.",
   "Use skill_read for listed skills, web_read or web_search when offered, and helper to delegate a focused sub-task.",
   "Run what you changed: test or execute the affected code before concluding.",
   "Report honestly: state only what you verified in this turn; say clearly what failed or remains open.",

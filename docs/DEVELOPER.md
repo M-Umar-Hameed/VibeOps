@@ -14,7 +14,7 @@ Forge checks and acceptance tests run without the secrets of the server. `DATABA
 ## Backups and offsite copy
 **Covered:** projects, actors, tickets, notes, comments, events, settings, project settings, chats, and the links to GitHub issues.
 
-**Not covered:** the search index. It is rebuilt: after a restore notes and chats come back into the search by themselves within minutes, sessions from the transcripts of the last 30 days that are still on the disk, and repository documents with "Index docs" or the first Forge run. Indexed text of sessions whose transcripts are gone exists only in the database and in snapshots.
+**Not covered:** saved keys and tokens and the MCP connections of the chat, because a copy may leave the computer; enter them again after a restore. A database snapshot does hold them, also the offsite one: put it only where you would put the keys themselves. And the search index. It is rebuilt: after a restore notes and chats come back into the search by themselves within minutes, sessions from the transcripts of the last 30 days that are still on the disk, and repository documents with "Index docs" or the first Forge run. Indexed text of sessions whose transcripts are gone exists only in the database and in snapshots.
 
 With `VIBEOPS_HOME` set, the vault folders and `relay.json` stay in `~/.vibeops` of the user folder, so back up both folders.
 

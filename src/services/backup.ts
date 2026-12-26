@@ -6,6 +6,7 @@ import { db } from "../db/client.js";
 import { PAGE, pageAll, rowsPerPage } from "../db/page-all.js";
 import { vibeopsHome } from "../runtime/home.js";
 import * as schema from "../db/schema.js";
+import { isSecretSetting } from "./settings.js";
 import { projects, actors, tickets, notes, comments, events, settings, chatSessions, chatMessages, chatSchedules, syncLinks, syncCommentLinks, projectSettings } from "../db/schema.js";
 
 // Cross-driver handle: app db is PostgresJs, embedded/tests are PGlite; both
@@ -15,6 +16,8 @@ export type Db = PgDatabase<any, typeof schema, any>;
 // Durable tables only. Embeddings are EXCLUDED on purpose: derived, rebuildable
 // by re-indexing, and ~99% of the bytes. The other non-listed tables (forge_runs,
 // ai_usage_logs, agent_sessions) are out of scope for this backup by ticket definition.
+const MCP_SERVERS = "chat.mcp_servers"; // its connections can carry tokens
+
 export const DURABLE = ["projects", "actors", "tickets", "notes", "comments", "events", "settings", "chatSessions", "chatMessages", "chatSchedules", "syncLinks", "syncCommentLinks", "projectSettings"] as const;
 export type Counts = Record<(typeof DURABLE)[number], number>;
 
@@ -59,7 +62,8 @@ export async function dumpDurable(source: Db = db): Promise<Dump> {
     notes: await readAll(source, notes, "id", await rowsPerPage(source, notes, notes.body)),
     comments: await readAll(source, comments, "id", await rowsPerPage(source, comments, comments.body)),
     events: await readAll(source, events, "id", await rowsPerPage(source, events, events.changes)),
-    settings: await readAll(source, settings, "key"),
+    // A copy of an export may lie on another drive or in a cloud folder: no key goes along.
+    settings: (await readAll<typeof settings.$inferSelect>(source, settings, "key")).filter((s) => !isSecretSetting(s.key) && s.key !== MCP_SERVERS),
     chatSessions: await readAll(source, chatSessions, "id"),
     // one reply can be 300,000 characters: see page-all.ts
     // tool results would let the file grow until no export can be written at all

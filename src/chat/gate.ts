@@ -304,6 +304,7 @@ type Waiter = {
   tool: string;
   stored?: string;
   origin?: string;
+  cross?: boolean; // the chat's own list will not cover this call: it leads to another origin after foreign text
   timer: NodeJS.Timeout;
   cleanupAbort: () => void;
   finish: (d: Decision) => void;
@@ -361,9 +362,9 @@ export async function answerQuestion(id: string, input: { answer: QuestionAnswer
   if (!updated) throw new ConflictError("this question is no longer open");
   // The permission is written before the call goes on, so its next check sees it.
   if (browser) {
-    if (answer === "once") allowOnce(q.sessionId, waiter.origin!);
-    else if (answer === "always") await store.addAlways(q.sessionId, { origin: waiter.origin });
-    else if (answer === "everywhere") await addActGrant(waiter.origin!);
+    if (answer === "once" || (answer === "always" && waiter.cross)) allowOnce(q.sessionId, waiter.origin!);
+    if (answer === "always") await store.addAlways(q.sessionId, { origin: waiter.origin });
+    if (answer === "everywhere") await addActGrant(waiter.origin!);
   } else if (answer === "always") {
     if (waiter.kind === "edit") await store.addAlways(q.sessionId, { edit: true });
     else if (waiter.kind === "other" && isForeignMcp(waiter.tool)) await store.addAlways(q.sessionId, { command: `tool:${waiter.tool}` });
@@ -476,7 +477,7 @@ async function askAndWait(req: {
   summary: string;
   detail: QuestionDetail;
   origins: string[];
-  waiter: { kind: Waiter["kind"]; stored?: string; origin?: string };
+  waiter: Pick<Waiter, "kind" | "stored" | "origin" | "cross">;
   idle?: Idle;
   waitMs: number;
   capped?: boolean;
@@ -572,17 +573,18 @@ export async function decideBrowser(req: {
     summary: `Act on ${req.origin}`,
     detail: { kind: "browser", origin: req.origin, steps: stepWords(req.steps).map(redactSecrets) },
     origins: session.foreignRead?.origins ?? [],
-    waiter: { kind: "browser", origin: req.origin },
+    waiter: { kind: "browser", origin: req.origin, cross: !!session.foreignRead && crosses(req.origin, req.steps) },
     idle: req.idle,
     waitMs: cap ? req.waitCapMs! : waitMs,
     capped: cap,
   });
 }
 
+const crosses = (origin: string, steps: readonly ActionStep[]) => destinationOrigins(steps).some((o) => o !== origin.toLowerCase());
+
 /** The only check before submitBatch. After foreign text, the chat's own list does not cover a step to another origin. */
 export async function actAllowed(sessionId: string | undefined, origin: string, steps: readonly ActionStep[]): Promise<boolean> {
   const session = sessionId ? await store.getSession(sessionId) : undefined;
-  const cross = destinationOrigins(steps).some((o) => o !== origin.toLowerCase());
-  const chatOrigins = session?.foreignRead && cross ? [] : session?.always?.origins ?? [];
+  const chatOrigins = session?.foreignRead && crosses(origin, steps) ? [] : session?.always?.origins ?? [];
   return hasActGrant(origin, chatOrigins.length ? { sessionId, chatOrigins } : { sessionId });
 }

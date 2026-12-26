@@ -184,6 +184,14 @@ describe("browser question", () => {
       return row;
     })();
     expect(q.tool).toBe("browser_act");
+
+    // "In this chat" lets the asked call through although it leads elsewhere; the next one asks again.
+    const away = [{ verb: "newTab", url: "https://elsewhere.test/x" }] as any;
+    const p = decideBrowser({ sessionId: sess.id, turnId: randomUUID(), origin, steps: away });
+    await answerQuestion((await waitForQuestion(sess.id)).id, { answer: "always" });
+    expect(await p).toEqual({ kind: "allow" });
+    expect(await actAllowed(sess.id, origin, away)).toBe(true);
+    expect(await actAllowed(sess.id, origin, away)).toBe(false);
   });
 
   it("stop ends the wait and the turn limit rests meanwhile", async () => {
@@ -228,7 +236,7 @@ describe("browser question", () => {
     const origin = newOrigin();
     const p = run(origin, [{ verb: "type", ref: "ref15", text: secret }, { verb: "insert", text: secret }]);
     const q = await waitForQuestion(sess.id);
-    expect(q.detail).toMatchObject({ steps: ["Type 14 characters into ref15", "Type 14 characters"] });
+    expect(q.detail).toMatchObject({ steps: [`Type ${secret.length} characters into ref15`, `Type ${secret.length} characters`] });
     await answerQuestion(q.id, { answer: "no" });
     await p;
     const row = await store.getQuestion(q.id);

@@ -236,6 +236,45 @@ describe("forge sandbox", () => {
     expect(duplicateAddedTestTitles(diff)).toEqual(['tests/a.test.ts: "y"', 'tests/a.test.ts: "z"']);
   });
 
+  const hdr = "--- a/tests/a.test.ts\n+++ b/tests/a.test.ts\n@@ -0,0 +1,9 @@\n";
+  const added = (...ls: string[]) => hdr + ls.map((l) => `+${l}\n`).join("");
+
+  it("duplicateAddedTestTitles ignores titles inside single- and double-quoted sample text", () => {
+    const diff = added(
+      `writeFileSync(f, 'test("old one", () => {})');`,
+      `writeFileSync(g, 'test("old one", () => {})');`,
+      `writeFileSync(h, "it('old two', () => {})");`,
+      `writeFileSync(k, "it('old two', () => {})");`,
+    );
+    expect(duplicateAddedTestTitles(diff)).toEqual([]);
+  });
+
+  it("duplicateAddedTestTitles ignores titles inside a template literal over several lines", () => {
+    const diff = added(
+      "writeFileSync(f, `",
+      "test(\"old one\", () => {});",
+      "test(\"old one\", () => {});",
+      "`);",
+      "writeFileSync(g, `it('old one', () => {})`);",
+    );
+    expect(duplicateAddedTestTitles(diff)).toEqual([]);
+  });
+
+  it("duplicateAddedTestTitles still reports a real duplicate beside sample text", () => {
+    const diff = added(
+      `writeFileSync(f, 'test("old one", () => {})');`,
+      `writeFileSync(g, 'test("old one", () => {})');`,
+      "it(\"real\", () => {});",
+      "it(\"real\", () => {});",
+    );
+    expect(duplicateAddedTestTitles(diff)).toEqual(['tests/a.test.ts: "real"']);
+  });
+
+  it("duplicateAddedTestTitles uses a template opened on a context line", () => {
+    const diff = hdr + "+x\n const s = `\n+it(\"in tpl\", () => {});\n+it(\"in tpl\", () => {});\n `;\n";
+    expect(duplicateAddedTestTitles(diff)).toEqual([]);
+  });
+
   it("promote refuses a branch that adds conflict markers, sandbox kept", async () => {
     const sp = await ensureSandbox(workdir, TID);
     writeFileSync(join(sp, "a.txt"), "<<<<<<< HEAD\nx\n=======\ny\n>>>>>>> b\n");

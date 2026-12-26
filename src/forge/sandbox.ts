@@ -729,17 +729,46 @@ export function conflictMarkerFiles(diff: string): string[] {
 }
 
 // Test titles the diff adds more than once in the same file (a worker re-inserting the same block).
-// ponytail: added lines only; a title re-added next to an untouched existing copy is not caught. Read the whole file if that shows up.
+// Only calls in code count: text inside string literals, template literals and comments (e.g. a sample test file written by a test) is skipped.
+// ponytail: added lines are counted, context lines only feed the string/template state; a title re-added next to an untouched existing copy is not caught.
+// Regex literals and ${} inside templates are not understood; a quote inside a regex can hide the rest of its line.
 export function duplicateAddedTestTitles(diff: string): string[] {
-  const TITLE = /\b(?:it|test)(?:\.(?:only|skip|todo|concurrent))?\(\s*(["'`])(.+?)\1/;
+  const CALL = /(?:it|test)(?:\.(?:only|skip|todo|concurrent))?\(\s*(["'`])(.+?)\1/y;
   const seen = new Map<string, number>();
   let file = "";
+  let tpl = false, block = false;
   for (const raw of diff.split("\n")) {
     const line = raw.replace(/\r$/, "");
-    if (line.startsWith("+++ ")) { file = line.slice(4).replace(/^b\//, ""); continue; }
-    if (!line.startsWith("+")) continue;
-    const m = line.match(TITLE);
-    if (m) { const key = `${file}: "${m[2]}"`; seen.set(key, (seen.get(key) ?? 0) + 1); }
+    if (line.startsWith("+++ ")) { file = line.slice(4).replace(/^b\//, ""); tpl = block = false; continue; }
+    if (line.startsWith("@@")) { tpl = block = false; continue; }
+    if (!line.startsWith("+") && !line.startsWith(" ")) continue;
+    const added = line.startsWith("+");
+    const text = line.slice(1);
+    let i = 0;
+    while (i < text.length) {
+      const c = text[i];
+      if (block) { if (text.startsWith("*/", i)) { block = false; i += 2; } else i++; continue; }
+      if (tpl) { if (c === "\\") i += 2; else { if (c === "`") tpl = false; i++; } continue; }
+      if (c === "/" && text[i + 1] === "/") break;
+      if (c === "/" && text[i + 1] === "*") { block = true; i += 2; continue; }
+      if (c === "'" || c === '"') {
+        i++;
+        while (i < text.length && text[i] !== c) i += text[i] === "\\" ? 2 : 1;
+        i++;
+        continue;
+      }
+      if (c === "`") { tpl = true; i++; continue; }
+      if ((c === "i" || c === "t") && !/[\w$]/.test(text[i - 1] ?? "")) {
+        CALL.lastIndex = i;
+        const m = CALL.exec(text);
+        if (m) {
+          if (added) { const key = `${file}: "${m[2]}"`; seen.set(key, (seen.get(key) ?? 0) + 1); }
+          i = CALL.lastIndex;
+          continue;
+        }
+      }
+      i++;
+    }
   }
   return [...seen].filter(([, n]) => n > 1).map(([key]) => key);
 }

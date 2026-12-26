@@ -35,7 +35,7 @@ export function registerMcpRoutes(app: Hono<AppEnv>): void {
       }, 400);
     }
     try {
-      return c.json(installClientConfig(client as InstallableClient, mcpUrl(), await getLaneKey()));
+      return c.json(installClientConfig(client as InstallableClient, mcpUrl(), await getLaneKey(client as InstallableClient)));
     } catch (e) {
       return c.json({ error: (e as Error).message }, 409);
     }

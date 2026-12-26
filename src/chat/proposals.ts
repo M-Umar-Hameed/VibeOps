@@ -17,7 +17,8 @@ export type ChatSink = { sessionId: string; actorId?: string; projectId?: string
 // A CLI lane stores through MCP, outside the chat tools: while its turn runs, the turn takes the proposal. Keyed by the turn's id.
 export const cliSinks = new Map<string, ChatSink>();
 
-// ponytail: a program that cannot send the turn's id is known by the actor of its key only, so others with that key count as the chat while it runs.
+// ponytail: a program that cannot send the turn's id is known by the actor of its key only. Each program has its own key,
+// so calls of another program no longer count as the chat; a hand-connected client sharing the Claude key still would.
 export function chatSink(turn: string | undefined, actorId: string, projectId?: string): ChatSink | undefined {
   if (turn) return cliSinks.get(turn);
   const all = [...cliSinks.values()].filter((s) => s.actorId === actorId);

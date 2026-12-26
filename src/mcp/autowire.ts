@@ -36,17 +36,16 @@ async function isOldOwnEntry(url: string, current: string, key: string | undefin
     && !!key && resolveActor(key).then(() => true, () => false);
 }
 
-// ponytail: one shared bearer key for every CLI lane, stored in plaintext in
-// the settings table. The actors table only keeps a hash, and the key ends up
-// written in plaintext into each CLI's own config file anyway, so a shared
-// setting costs nothing extra. Per-lane actors (individually revocable) are
-// the upgrade path if that's ever wanted.
-export async function getLaneKey(): Promise<string> {
-  const saved = await getSetting("mcp.laneKey");
+// One key per program: a chat knows a program that cannot send the turn's id by its key, so a key that two programs share
+// lets the calls of one count as the chat of the other. Claude Code and what a person connects by hand keep the first key.
+export async function getLaneKey(client?: string): Promise<string> {
+  const own = !!client && client !== "claude";
+  const setting = own ? `mcp.${client}.laneKey` : "mcp.laneKey";
+  const saved = await getSetting(setting);
   // A revoked key is replaced, else every new connection would get a dead one.
   if (saved && !(await resolveActor(saved).then((a) => a.revoked, () => false))) return saved;
-  const { apiKey } = await createActor({ name: "mcp-lanes", kind: "agent", role: "member" });
-  await setSetting("mcp.laneKey", apiKey);
+  const { apiKey } = await createActor({ name: own ? `mcp-${client}` : "mcp-lanes", kind: "agent", role: "member" });
+  await setSetting(setting, apiKey);
   return apiKey;
 }
 
@@ -79,8 +78,12 @@ export async function ensureMcpWiring(opts: { homeDir?: string } = {}): Promise<
   const failed: { name: string; error: string }[] = [];
   const needsFlag = new Set<string>();
 
-  let key: Promise<string> | undefined;
-  const laneKey = (): Promise<string> => (key ??= getLaneKey());
+  const keys = new Map<string, Promise<string>>();
+  const laneKey = (bin: string): Promise<string> => {
+    let p = keys.get(bin);
+    if (!p) { p = getLaneKey(bin); keys.set(bin, p); }
+    return p;
+  };
 
   // The origin of another server that an entry points at and that still answers.
   const foreignServer = async (bin: InstallableClient, homeDir?: string): Promise<string | undefined> => {
@@ -104,7 +107,7 @@ export async function ensureMcpWiring(opts: { homeDir?: string } = {}): Promise<
       // rewrote the user's settings file at every start of a busy computer. No stored
       // key means the lane was hand-registered (by the user or a different install).
       if ((bin === "agy" || bin === "gemini" || bin === "claude") && await getSetting("mcp.laneKey")) {
-        needsInstall = !clientEntryCurrent(bin, url, await laneKey(), opts.homeDir);
+        needsInstall = !clientEntryCurrent(bin, url, await laneKey(bin), opts.homeDir);
       }
 
       // The registration check can read false for a live entry (the claude
@@ -121,8 +124,8 @@ export async function ensureMcpWiring(opts: { homeDir?: string } = {}): Promise<
       // An account folder is a home of its own to agy.
       if (bin === "agy") {
         for (const { configDir } of agent.accounts ?? []) {
-          if (clientEntryCurrent(bin, url, await laneKey(), configDir) || await foreignServer(bin, configDir)) continue;
-          installClientConfig(bin, url, await laneKey(), configDir);
+          if (clientEntryCurrent(bin, url, await laneKey(bin), configDir) || await foreignServer(bin, configDir)) continue;
+          installClientConfig(bin, url, await laneKey(bin), configDir);
         }
       }
 
@@ -132,13 +135,13 @@ export async function ensureMcpWiring(opts: { homeDir?: string } = {}): Promise<
       }
 
       if (bin === "agy" || bin === "gemini" || bin === "claude") {
-        installClientConfig(bin, url, await laneKey(), opts.homeDir);
+        installClientConfig(bin, url, await laneKey(bin), opts.homeDir);
       } else if (bin === "kimi") {
         // User-scoped: `kimi mcp add` defaults to a cwd-keyed "local" scope,
         // which `kimi mcp list` from a different cwd then reports missing.
         const args = [
           "mcp", "add", "-s", "user", "--transport", "http", "vibeops", url,
-          "--header", `Authorization: Bearer ${await laneKey()}`,
+          "--header", `Authorization: Bearer ${await laneKey(bin)}`,
         ];
         const { file, args: winArgs, verbatim } = winCommand(agent.cmd[0], args);
         try {
@@ -158,8 +161,9 @@ export async function ensureMcpWiring(opts: { homeDir?: string } = {}): Promise<
       wired.push(name);
       needsFlag.add(name);
     } catch (e) {
-      const resolvedKey = key ? await key.catch(() => undefined) : undefined;
-      failed.push({ name, error: redact((e as Error).message, resolvedKey) });
+      let msg = redact((e as Error).message);
+      for (const p of keys.values()) msg = redact(msg, await p.catch(() => undefined));
+      failed.push({ name, error: msg });
     }
   }
 

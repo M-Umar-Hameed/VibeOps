@@ -114,7 +114,7 @@ export function registerRelayAccountsRoutes(app: Hono<AppEnv>): void {
     const err = save(r.cfg);
     if (err) return c.json({ error: err }, 400);
     if (kind === "agy" && lane.mcp !== false) {
-      try { installClientConfig("agy", `${localServerUrl()}/mcp`, await getLaneKey(), account.configDir); } catch { /* a folder with settings nobody can read keeps them */ }
+      try { installClientConfig("agy", `${localServerUrl()}/mcp`, await getLaneKey("agy"), account.configDir); } catch { /* a folder with settings nobody can read keeps them */ }
     }
     return c.json({ account, copied, login: loginCommand(kind, account.configDir) }, 201);
   });

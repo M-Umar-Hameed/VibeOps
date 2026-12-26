@@ -66,6 +66,8 @@ afterAll(async () => {
   for (const d of tmpDirs) rmSync(d, { recursive: true, force: true });
   // Leave the shared settings table as we found it.
   await deleteSetting("mcp.laneKey");
+  await deleteSetting("mcp.agy.laneKey");
+  await deleteSetting("mcp.gemini.laneKey");
 });
 
 test("installs vibeops into an uninstalled agy lane and flags mcp:true", async () => {
@@ -146,7 +148,9 @@ test("an already-registered agy lane without the mcp flag gets flagged, not rein
   // Seeded with the currently-stored lane key, so the new drift check (ceiling 2)
   // reads this entry as current, not stale, and the "registered, don't touch it"
   // path below is what's actually under test here.
+  // agy now uses its own lane key; mcp.laneKey stays as the "wired before" guard.
   await setSetting("mcp.laneKey", "pre-existing");
+  await setSetting("mcp.agy.laneKey", "pre-existing");
   const preSeeded = { mcpServers: { vibeops: { httpUrl: `http://127.0.0.1:${DEFAULT_PORT}/mcp`, headers: { Authorization: "Bearer pre-existing" } } } };
   writeFileSync(settingsPath, JSON.stringify(preSeeded));
   const relayPath = writeRelay({ workdir: tmpdir(), agents: { [name]: { cmd: ["agy"], roles: ["work"] } } });
@@ -163,7 +167,7 @@ test("an already-registered agy lane without the mcp flag gets flagged, not rein
   expect(settingsAfter).toEqual(preSeeded);
 });
 
-test("wiring two lanes in one pass mints a single shared lane key", async () => {
+test("wiring two lanes in one pass mints a separate lane key per program", async () => {
   const home = mkTmp("autowire-home-");
   const agyName = uniq("agy");
   const geminiName = uniq("gemini");
@@ -180,14 +184,19 @@ test("wiring two lanes in one pass mints a single shared lane key", async () => 
   expect(failed).toEqual([]);
   expect(wired.sort()).toEqual([agyName, geminiName].sort());
 
-  const key = await getSetting("mcp.laneKey");
-  expect(typeof key).toBe("string");
-  expect(key!.length).toBeGreaterThan(0);
+  // Each program now gets its own key instead of sharing mcp.laneKey.
+  const agyKey = await getSetting("mcp.agy.laneKey");
+  const geminiKey = await getSetting("mcp.gemini.laneKey");
+  expect(typeof agyKey).toBe("string");
+  expect(typeof geminiKey).toBe("string");
+  expect(agyKey!.length).toBeGreaterThan(0);
+  expect(geminiKey!.length).toBeGreaterThan(0);
+  expect(agyKey).not.toBe(geminiKey);
 
   const agySettings = JSON.parse(readFileSync(join(home, ".gemini", "antigravity-cli", "settings.json"), "utf-8"));
   const geminiSettings = JSON.parse(readFileSync(join(home, ".gemini", "settings.json"), "utf-8"));
-  expect(agySettings.mcpServers.vibeops.headers.Authorization).toBe(`Bearer ${key}`);
-  expect(geminiSettings.mcpServers.vibeops.headers.Authorization).toBe(`Bearer ${key}`);
+  expect(agySettings.mcpServers.vibeops.headers.Authorization).toBe(`Bearer ${agyKey}`);
+  expect(geminiSettings.mcpServers.vibeops.headers.Authorization).toBe(`Bearer ${geminiKey}`);
 });
 
 test("a failed install never gets flagged mcp:true", async () => {
@@ -217,7 +226,9 @@ test("a rotated lane key self-heals a drifted agy entry", async () => {
   }));
   const relayPath = writeRelay({ workdir: tmpdir(), agents: { [name]: { cmd: ["agy"], roles: ["work"] } } });
   process.env.VIBEOPS_RELAY_CONFIG = relayPath;
+  // agy now uses its own lane key; mcp.laneKey stays as the "wired before" guard.
   await setSetting("mcp.laneKey", "current-key");
+  await setSetting("mcp.agy.laneKey", "current-key");
 
   const { wired, failed } = await ensureMcpWiring({ homeDir: home });
   expect(failed).toEqual([]);
@@ -255,7 +266,9 @@ test("a correct, current entry is left alone and not reinstalled", async () => {
   const before = readFileSync(settingsPath, "utf-8");
   const relayPath = writeRelay({ workdir: tmpdir(), agents: { [name]: { cmd: ["agy"], roles: ["work"] } } });
   process.env.VIBEOPS_RELAY_CONFIG = relayPath;
+  // agy now uses its own lane key; mcp.laneKey stays as the "wired before" guard.
   await setSetting("mcp.laneKey", "current-key");
+  await setSetting("mcp.agy.laneKey", "current-key");
 
   const { wired, failed } = await ensureMcpWiring({ homeDir: home });
   expect(failed).toEqual([]);
@@ -363,7 +376,9 @@ test("an entry pointing at a dead server is rewritten to this server", async () 
 test("an entry with this server's url and a stale key is reinstalled", async () => {
   const { home, settingsPath } = agyHome(`http://127.0.0.1:${process.env.PORT ?? DEFAULT_PORT}/mcp`, "stale-key");
   const name = useAgyRelay();
+  // agy now uses its own lane key; mcp.laneKey stays as the "wired before" guard.
   await setSetting("mcp.laneKey", "current-key");
+  await setSetting("mcp.agy.laneKey", "current-key");
 
   const { wired, failed } = await ensureMcpWiring({ homeDir: home });
   expect(failed).toEqual([]);

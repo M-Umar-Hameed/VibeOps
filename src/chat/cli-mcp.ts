@@ -45,8 +45,9 @@ export function stageEntry(cmd: string[], token: string): { cmd: string[]; env: 
   return undefined;
 }
 
-// The actor of the key in the program's own config, else of the key the lanes share.
+// The actor of the key in the program's own config, else of the program's lane key.
 export async function laneActor(cmd0: string): Promise<string | undefined> {
-  const key = ownKey(binBasename(cmd0).toLowerCase()) ?? await getLaneKey();
+  const bin = binBasename(cmd0).toLowerCase();
+  const key = ownKey(bin) ?? await getLaneKey(bin);
   return resolveActor(key).then((a) => a.id, () => undefined);
 }

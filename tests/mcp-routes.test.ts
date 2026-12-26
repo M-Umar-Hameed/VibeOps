@@ -38,7 +38,9 @@ test("GET /mcp/config carries no key or client snippets", async () => {
   expect(inst.status).toBe(200);
   const installKey = install.mock.calls.at(-1)?.[2];
   expect(installKey).not.toBe(adminKey);
-  expect(installKey).toBe(memberKey);
+  // Install now mints a per-program key (mcp.cursor.laneKey) instead of sharing mcp.laneKey.
+  expect(installKey).not.toBe(memberKey);
+  expect(installKey).toBe(await getSetting("mcp.cursor.laneKey"));
   expect((await resolveActor(installKey!)).role).toBe("member");
 });
 

@@ -42,9 +42,15 @@ export function registerEnvSecrets(env: Record<string, string | undefined> | und
   }
 }
 
+// Values of secret settings: never dropped, unlike the run tokens above.
+const savedValues = new Set<string>();
+export function registerSavedSecret(value: string): void {
+  if (value.length >= 8) savedValues.add(value);
+}
+
 export function redactSecrets(chunk: string): string {
   let out = chunk;
-  for (const v of [...envValues].sort((a, b) => b.length - a.length)) out = out.split(v).join("[redacted]");
+  for (const v of [...savedValues, ...envValues].sort((a, b) => b.length - a.length)) out = out.split(v).join("[redacted]");
   for (const p of PATTERNS) out = out.replace(p, "[redacted]");
   return out.replace(KEY_FIELD, "$1[redacted]$2");
 }

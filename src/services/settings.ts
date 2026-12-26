@@ -2,6 +2,8 @@ import { eq } from "drizzle-orm";
 import { db } from "../db/client.js";
 import { settings } from "../db/schema.js";
 import { invalidateCorsOrigins } from "./settings-cache.js";
+import { registerSavedSecret } from "../forge/redact.js";
+import { keepProviderKey } from "../relay/provider-keys.js";
 
 // Test-only override overlay. Populated ONLY by the test helper
 // (tests/helpers/settings.ts) so parallel test files, which share one database,
@@ -33,32 +35,29 @@ export async function setSetting(key: string, value: string): Promise<void> {
     .onConflictDoUpdate({ target: settings.key, set: { value } });
 
   if (key === "cors.origins") invalidateCorsOrigins();
-  if (key === "openai.api_key") process.env.OPENAI_API_KEY = value;
-  if (key === "anthropic.api_key") process.env.ANTHROPIC_API_KEY = value;
-  if (key === "voyage.api_key") process.env.VOYAGE_API_KEY = value;
+  useSetting(key, value);
+}
+
+const SECRET_SETTING = /(?:^|[._-])(?:api_?key|token|secret|password)$|Key$/;
+export const isSecretSetting = (key: string): boolean => SECRET_SETTING.test(key);
+
+// What the app may see of a saved secret: that there is one, and its end.
+export const maskSecret = (value: string): string => (value.length < 12 ? "****" : `****${value.slice(-4)}`);
+
+function useSetting(key: string, value: string): void {
+  if (isSecretSetting(key)) registerSavedSecret(value);
+  keepProviderKey(key, value);
   if (key === "voyage.model") process.env.VOYAGE_MODEL = value;
-  if (key === "google.api_key") process.env.GEMINI_API_KEY = value;
-  if (key === "kimi.api_key" || key === "moonshot.api_key") process.env.MOONSHOT_API_KEY = value;
   if (key === "memory.extractor_url") process.env.MEMORY_EXTRACTOR_URL = value;
   if (key === "memory.extractor_model") process.env.MEMORY_EXTRACTOR_MODEL = value;
-  if (key === "memory.extractor_api_key") process.env.MEMORY_EXTRACTOR_API_KEY = value;
 }
 
 export async function applyEnvSettings(): Promise<void> {
   const rows = await db.select({ key: settings.key, value: settings.value }).from(settings);
-  for (const { key, value } of rows) {
-    if (key === "openai.api_key") process.env.OPENAI_API_KEY = value;
-    if (key === "anthropic.api_key") process.env.ANTHROPIC_API_KEY = value;
-    if (key === "voyage.api_key") process.env.VOYAGE_API_KEY = value;
-    if (key === "voyage.model") process.env.VOYAGE_MODEL = value;
-    if (key === "google.api_key") process.env.GEMINI_API_KEY = value;
-    if (key === "kimi.api_key" || key === "moonshot.api_key") process.env.MOONSHOT_API_KEY = value;
-    if (key === "memory.extractor_url") process.env.MEMORY_EXTRACTOR_URL = value;
-    if (key === "memory.extractor_model") process.env.MEMORY_EXTRACTOR_MODEL = value;
-    if (key === "memory.extractor_api_key") process.env.MEMORY_EXTRACTOR_API_KEY = value;
-  }
+  for (const { key, value } of rows) useSetting(key, value);
 }
 
 export async function deleteSetting(key: string): Promise<void> {
   await db.delete(settings).where(eq(settings.key, key));
+  keepProviderKey(key, undefined);
 }

@@ -1,5 +1,6 @@
 import { createHash } from "node:crypto";
 import { embedNano } from "./nano.js";
+import { providerKey } from "../relay/provider-keys.js";
 
 export interface Embedder {
   // as "query": a question. Without it the texts are documents. waitMs: how long a question waits for the local model.
@@ -144,7 +145,7 @@ export class HybridEmbedder implements Embedder {
     if (as) return this.local.embed(texts, as, waitMs);
     const vectors: number[][] = [];
     for (let i = 0; i < texts.length; i += VOYAGE_SLICE) {
-      const key = process.env.VOYAGE_API_KEY;
+      const key = providerKey("VOYAGE_API_KEY");
       if (!key || Date.now() < voyagePausedUntil) return this.local.embed(texts);
       try {
         vectors.push(...await embedVoyage(texts.slice(i, i + VOYAGE_SLICE), this.voyageModel, key));
@@ -163,7 +164,7 @@ export class HybridEmbedder implements Embedder {
 }
 
 export function getEmbedder(): Embedder {
-  const key = process.env.VOYAGE_API_KEY;
+  const key = providerKey("VOYAGE_API_KEY");
   const provider = process.env.EMBED_PROVIDER ?? (key ? "voyage" : "local");
   if (provider === "fake") return new FakeEmbedder(1024);
   if (provider === "model2vec" || provider === "http") {

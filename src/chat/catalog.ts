@@ -27,7 +27,8 @@ export async function fetchCatalog(baseUrl: string, apiKey: string): Promise<Cat
         const ctx = Number(m.context_length);
         return {
           id: m.id,
-          tools: Array.isArray(m.supported_parameters) && m.supported_parameters.includes("tools"),
+          // A provider that says nothing about it (Gemini, Kimi, OpenAI) can do tools.
+          tools: !Array.isArray(m.supported_parameters) || m.supported_parameters.includes("tools"),
           vision: Array.isArray(m.architecture?.input_modalities) && m.architecture!.input_modalities!.includes("image"),
           ...(Number.isFinite(ctx) && ctx > 0 ? { context: Math.floor(ctx) } : {}),
         };

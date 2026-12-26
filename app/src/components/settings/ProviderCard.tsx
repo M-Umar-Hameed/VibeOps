@@ -38,6 +38,7 @@ export function ProviderCard({ settingKey, name, subtitle, placeholder, note, ex
     },
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ["settings", settingKey] });
+      queryClient.invalidateQueries({ queryKey: ["chat", "models"] });
       setIsEditing(false);
       setShowSaved(true);
       setTimeout(() => setShowSaved(false), 2000);
@@ -66,7 +67,7 @@ export function ProviderCard({ settingKey, name, subtitle, placeholder, note, ex
                 <span className="whitespace-nowrap truncate">Connected, key ends in {setting?.slice(-4) || ""}</span>
               </span>
               <button 
-                onClick={() => setIsEditing(true)}
+                onClick={() => { setValue(""); setIsEditing(true); }}
                 className="text-xs text-on-surface underline shrink-0 ml-2 whitespace-nowrap cursor-pointer"
               >
                 Change

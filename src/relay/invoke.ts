@@ -13,6 +13,7 @@ import { loadWall, wallCmd, denyOnlyCmd, agyDenyCmd, agyFirewallHookCommand, ALL
 import { withAgyHook, needsAgyHook, type AgyHookOptions } from "../forge/agy-hook.js";
 import { registerEnvSecrets } from "../forge/redact.js";
 import { chooseAccount, allExhaustedResult, settleAccountResult, laneKind } from "./accounts.js";
+import { agentBaseEnv, preferLogin } from "./provider-keys.js";
 import { parseUsageJson } from "./usage-json.js";
 import { guard } from "./risk.js";
 import { localServerUrl } from "../runtime/port.js";
@@ -299,7 +300,7 @@ async function runAgentInner(
   // in env unsupported here — model isn't in scope; thread it via resolveCmd if a
   // provider ever needs model-dependent env tokens.
   const isLocal = agent.local === true;
-  const baseEnv = chat ? chat.env : isLocal ? buildLocalBaseEnv(process.env) : process.env;
+  const baseEnv = chat ? chat.env : isLocal ? buildLocalBaseEnv(agentBaseEnv()) : agentBaseEnv(laneKind(agent));
   let childEnv: NodeJS.ProcessEnv | undefined = chat || isLocal ? { ...baseEnv } : undefined;
   if (agent.env) {
     const keys = Object.keys(agent.env);
@@ -319,8 +320,10 @@ async function runAgentInner(
   // forge stages routinely idle >5 min between plan and work, so the 1h cache
   // window is the one that matters. Only meaningful under API-key auth; a no-op
   // noise var under subscription auth, so set it only when ANTHROPIC_API_KEY is set.
-  if (!chat && !isLocal && process.env.ANTHROPIC_API_KEY) {
-    childEnv = { ...(childEnv ?? baseEnv), ENABLE_PROMPT_CACHING_1H: "1" };
+  if (!chat && !isLocal && (childEnv ?? baseEnv).ANTHROPIC_API_KEY) {
+    childEnv = { ...(childEnv ?? baseEnv) };
+    if (laneKind(agent) === "claude") preferLogin(agent, childEnv, !!acct.account);
+    if (childEnv.ANTHROPIC_API_KEY) childEnv.ENABLE_PROMPT_CACHING_1H = "1";
   }
   const workerTestHome = newTestHome();
   if (chat) {

@@ -217,7 +217,11 @@ async function bootNormally() {
             : `relay: no agent CLIs detected; configure ${relayConfigPath()} by hand`,
         ))
         .catch((e) => console.warn(`relay auto-detect failed: ${(e as Error).message}`));
+  const { ensureApiLanes } = await import("../relay/api-lanes.js");
   void bootstrapped
+    .then(() => ensureApiLanes())
+    .then((added) => { if (added.length) console.log(`relay: added ${added.join(", ")} for the saved keys`); })
+    .catch((e) => console.warn(`relay: no lane for a saved key: ${(e as Error).message}`))
     .then(() => ensureMcpWiring())
     .then(({ wired, failed }) => {
       if (wired.length) console.log(`mcp: wired vibeops into ${wired.join(", ")}`);

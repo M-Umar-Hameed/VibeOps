@@ -6,6 +6,7 @@ import { getSetting } from "./settings.js";
 import { runChatTurn } from "../chat/agent.js";
 import { fenceUntrusted, UNTRUSTED_CLAUSE } from "../relay/prompts.js";
 import { errorReason } from "./errors.js";
+import { providerKey } from "../relay/provider-keys.js";
 
 // Automatic memory capture (spec 2026-08-22-memory-design). Runs after a chat
 // turn or a forge work stage, never awaited by them. Everything here is
@@ -60,7 +61,7 @@ export async function httpExtractor(text: string): Promise<Extracted | null> {
     : `${rawUrl.replace(/\/+$/, "")}/chat/completions`;
   const { userBody, systemPrompt } = buildExtractorRequest(text);
   const model = process.env.MEMORY_EXTRACTOR_MODEL || process.env.EXTRACTOR_MODEL || "default";
-  const apiKey = process.env.MEMORY_EXTRACTOR_API_KEY || process.env.EXTRACTOR_API_KEY || process.env.OPENAI_API_KEY;
+  const apiKey = providerKey("MEMORY_EXTRACTOR_API_KEY") || process.env.EXTRACTOR_API_KEY || providerKey("OPENAI_API_KEY");
 
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), EXTRACT_TIMEOUT_MS);

@@ -23,7 +23,7 @@ import { requireAdmin } from "./auth.js";
 import { bump, snapshot } from "../services/metrics.js";
 import { getBackupStatus } from "../services/offsite.js";
 import { getSystemMetrics, getSystemLogs, getAiUsage, getSystemStatus, getKnowledgeUsage, recordError } from "../services/system.js";
-import { getSetting, setSetting } from "../services/settings.js";
+import { getSetting, isSecretSetting, maskSecret, setSetting } from "../services/settings.js";
 import { getCorsOrigins } from "../services/settings-cache.js";
 import { applyVaultProjectMap, getVaultStatus, startWatcher, stopWatcher, rescanProjectVaults, getProjectVaultStatus } from "../ingest/watch.js";
 import { fetchDocs } from "../knowledge/docs.js";
@@ -624,7 +624,9 @@ app.get("/recall", async (c) => {
 
 app.get("/settings/:key", requireAdmin, async (c) => {
   if (c.req.param("key") === MCP_SERVERS_SETTING) return c.json({ value: null });
-  return c.json({ value: await getSetting(c.req.param("key")) });
+  const key = c.req.param("key");
+  const value = await getSetting(key);
+  return c.json({ value: value && isSecretSetting(key) ? maskSecret(value) : value });
 });
 app.patch("/settings/:key", requireAdmin, async (c) => {
   if (c.req.param("key") === MCP_SERVERS_SETTING) {
@@ -638,7 +640,12 @@ app.patch("/settings/:key", requireAdmin, async (c) => {
   if (c.req.param("key").startsWith("local-engine.") && value && !parseEngineLane(value)) {
     return c.json({ error: "a local-engine setting needs modelPath; program must be the full path of a file named llama-server or llama-server.exe" }, 400);
   }
+  // The app sends back what it was shown when the person did not change it.
+  if (isSecretSetting(c.req.param("key")) && value.startsWith("****")) return c.json({ ok: true });
   await setSetting(c.req.param("key"), value);
+  if (value && isSecretSetting(c.req.param("key"))) {
+    await (await import("../relay/api-lanes.js")).ensureApiLanes().catch((e) => console.warn(`relay: no lane for a saved key yet: ${(e as Error).message}`));
+  }
   if (c.req.param("key") === "obsidian.vault_projects") return c.json({ ok: true, moved: await applyVaultProjectMap() });
   return c.json({ ok: true });
 });

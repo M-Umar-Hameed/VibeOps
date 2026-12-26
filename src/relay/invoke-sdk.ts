@@ -12,6 +12,8 @@ import { commandRisk, guard } from "./risk.js";
 import { endsCollector } from "./output.js";
 import { chooseAccount, allExhaustedResult, settleAccountResult } from "./accounts.js";
 import type { EffortLevel } from "./effort.js";
+import { agentBaseEnv, hasCredentials, preferLogin } from "./provider-keys.js";
+export { hasCredentials };
 
 const OUTPUT_CAP = 100_000;
 const DEFAULT_TIMEOUT_MS = 30 * 60_000;
@@ -93,13 +95,6 @@ export function checkToolPermission(
   return { behavior: "deny", message: `tool ${toolName} is not permitted in the forge sandbox` };
 }
 
-// ponytail: env token OR the CLI login file. macOS Keychain-only logins aren't
-// file-checkable here and fall through to the SDK auth error at run time.
-export function hasCredentials(configDir = path.join(homedir(), ".claude")): boolean {
-  if (process.env.CLAUDE_CODE_OAUTH_TOKEN) return true;
-  return existsSync(path.join(configDir, ".credentials.json"));
-}
-
 // Merge order matches invoke.ts: process.env < agent.env ({workdir} substituted) < account env.
 export function sdkEnv(
   agent: RelayAgent, workdir: string, acctEnv: Record<string, string>,
@@ -113,9 +108,10 @@ export function sdkEnv(
     registerEnvSecrets(laneEnv);
   }
   // Only the lane or account may point a worker at a real home, database or port; the server's must never leak in.
-  const { VIBEOPS_HOME: _home, VIBEOPS_OWN_TMP: _ownTmp, DATABASE_URL: _db, PORT: _port, ...serverEnv } = process.env;
+  const { VIBEOPS_HOME: _home, VIBEOPS_OWN_TMP: _ownTmp, DATABASE_URL: _db, PORT: _port, ...serverEnv } = agentBaseEnv("claude-sdk");
   const env = Object.fromEntries(Object.entries({ ...serverEnv, ...laneEnv, ...acctEnv })
     .filter((e): e is [string, string] => e[1] !== undefined));
+  preferLogin(agent, env, !!acctEnv.CLAUDE_CONFIG_DIR);
   env.BASH_DEFAULT_TIMEOUT_MS ??= BASH_TIMEOUT_MS;
   env.BASH_MAX_TIMEOUT_MS ??= BASH_TIMEOUT_MS;
   env.VIBEOPS_TEST_EMBEDDED ??= "1";

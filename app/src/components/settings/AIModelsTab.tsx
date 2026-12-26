@@ -375,7 +375,7 @@ export function AIModelsTab() {
             <div className="pt-2">
               <h3 className="text-[15px] font-semibold text-on-surface">Optional provider API keys</h3>
               <p className="text-xs text-on-surface-variant mt-1 max-w-3xl">
-                These are not how VibeOps talks to AI. The normal path is signing in to each agent under Agent logins above. Keys here are an optional fallback, passed through as environment variables to any agent CLI that is not signed in through its own subscription. Leave them empty unless a CLI needs one.
+                The normal way is signing in to each agent under Agent logins above. A key here is for the program of that provider when it is not signed in, and for the chat: Google, Moonshot and OpenAI models then stand in its list of models. No other program gets the key, and this page never shows it again.
               </p>
             </div>
             <ProviderCard 
@@ -421,7 +421,7 @@ export function AIModelsTab() {
             <div className="pt-2">
               <h3 className="text-[15px] font-semibold text-on-surface">Chat (used by VibeOps)</h3>
               <p className="text-xs text-on-surface-variant mt-1 max-w-3xl">
-                VibeOps chat calls OpenRouter directly with this key. Pick the openrouter lane in the chat model picker and its model catalog loads automatically. Chat, tools on tool-capable models, and the plan/review pipeline stages. The work stage still needs an agent CLI.
+                The chat calls OpenRouter with this key. Its models then stand in the list of models under openrouter; the ones that end in :free cost nothing.
               </p>
             </div>
             <ProviderCard

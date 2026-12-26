@@ -121,17 +121,17 @@ function wordsOf(text: string): string[] {
 // Plan-prompt skill index. Under SKILL_INDEX_CAP: one line per skill. Over it: skills
 // sharing a 4+ letter word with the ticket keep full lines; the rest are names only,
 // comma-separated; names past the budget are counted in a trailing "... and N more" line.
-export function formatSkillIndex(skills: SkillMeta[], ticketText = ""): string {
+export function formatSkillIndex(skills: SkillMeta[], ticketText = "", cap = SKILL_INDEX_CAP): string {
   if (!skills.length) return "";
   const line = (s: SkillMeta) => `- ${s.name}: ${firstSentence(s.description)}`;
   const full = SKILL_INDEX_HEAD + skills.map(line).join("\n");
-  if (full.length <= SKILL_INDEX_CAP) return full;
+  if (full.length <= cap) return full;
 
   const ticketWords = new Set(wordsOf(ticketText).filter((w) => w.length >= 4));
   const matched = (s: SkillMeta) =>
     wordsOf(`${s.name} ${firstSentence(s.description)}`).some((w) => ticketWords.has(w));
   const matchedSkills = skills.filter(matched);
-  const budget = SKILL_INDEX_CAP - INDEX_TAIL_RESERVE;
+  const budget = Math.max(SKILL_INDEX_HEAD.length, cap - INDEX_TAIL_RESERVE);
 
   const lines: string[] = [];
   let used = SKILL_INDEX_HEAD.length;

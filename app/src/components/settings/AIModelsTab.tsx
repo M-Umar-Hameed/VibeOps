@@ -157,6 +157,45 @@ export function AIModelsTab() {
     onSuccess: () => queryClient.invalidateQueries({ queryKey: ["settings", "council.contextTokenBudget"] }),
   });
 
+  const { data: searchProvider } = useQuery({
+    queryKey: ["settings", "chat.search.provider"],
+    queryFn: async () => {
+      const res = await api.get("/settings/chat.search.provider");
+      return (res.value as "none" | "brave" | "searxng") || "none";
+    },
+  });
+
+  const setSearchProvider = useMutation({
+    mutationFn: (value: string) => api.patch("/settings/chat.search.provider", { value }),
+    onSuccess: () => queryClient.invalidateQueries({ queryKey: ["settings", "chat.search.provider"] }),
+  });
+
+  const { data: braveKey } = useQuery({
+    queryKey: ["settings", "chat.search.braveKey"],
+    queryFn: async () => {
+      const res = await api.get("/settings/chat.search.braveKey");
+      return (res.value as string) || "";
+    },
+  });
+
+  const setBraveKey = useMutation({
+    mutationFn: (value: string) => api.patch("/settings/chat.search.braveKey", { value }),
+    onSuccess: () => queryClient.invalidateQueries({ queryKey: ["settings", "chat.search.braveKey"] }),
+  });
+
+  const { data: searxngUrl } = useQuery({
+    queryKey: ["settings", "chat.search.searxngUrl"],
+    queryFn: async () => {
+      const res = await api.get("/settings/chat.search.searxngUrl");
+      return (res.value as string) || "";
+    },
+  });
+
+  const setSearxngUrl = useMutation({
+    mutationFn: (value: string) => api.patch("/settings/chat.search.searxngUrl", { value }),
+    onSuccess: () => queryClient.invalidateQueries({ queryKey: ["settings", "chat.search.searxngUrl"] }),
+  });
+
   return (
     <div>
       <div className="mb-8 border-b border-white/10 pb-6">
@@ -389,6 +428,57 @@ export function AIModelsTab() {
               subtitle="Any model, your key"
               placeholder="sk-or-..."
             />
+
+            <div className="card rounded-xl p-6 flex flex-col gap-4">
+              <div>
+                <h3 className="text-[15px] font-semibold text-on-surface">Web search</h3>
+                <p className="text-xs text-on-surface-variant mt-1">
+                  Provider for the chat web search tool. When set to none, the tool is not offered to the model.
+                </p>
+              </div>
+              <div className="flex flex-col gap-1 max-w-sm">
+                <label htmlFor="chatSearchProvider" className="text-sm text-on-surface">Provider</label>
+                <select
+                  id="chatSearchProvider"
+                  value={searchProvider ?? "none"}
+                  onChange={(e) => setSearchProvider.mutate(e.target.value)}
+                  className={FIELD}
+                >
+                  <option value="none">None</option>
+                  <option value="brave">Brave Search</option>
+                  <option value="searxng">SearXNG</option>
+                </select>
+                <SaveError error={setSearchProvider.error} />
+              </div>
+              {searchProvider === "brave" && (
+                <div className="flex flex-col gap-1 max-w-sm">
+                  <label htmlFor="chatSearchBraveKey" className="text-sm text-on-surface">Brave Search API key</label>
+                  <DraftInput
+                    id="chatSearchBraveKey"
+                    type="password"
+                    className={FIELD}
+                    value={braveKey ?? ""}
+                    onCommit={(v) => setBraveKey.mutate(v)}
+                    placeholder="BSA..."
+                  />
+                  <SaveError error={setBraveKey.error} />
+                </div>
+              )}
+              {searchProvider === "searxng" && (
+                <div className="flex flex-col gap-1 max-w-sm">
+                  <label htmlFor="chatSearchSearxngUrl" className="text-sm text-on-surface">SearXNG server address</label>
+                  <DraftInput
+                    id="chatSearchSearxngUrl"
+                    type="url"
+                    className={FIELD}
+                    value={searxngUrl ?? ""}
+                    onCommit={(v) => setSearxngUrl.mutate(v)}
+                    placeholder="https://search.example"
+                  />
+                  <SaveError error={setSearxngUrl.error} />
+                </div>
+              )}
+            </div>
           </div>
         </div>
       ) : (

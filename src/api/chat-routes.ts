@@ -7,6 +7,11 @@ import { compactChat, CompactError } from "../chat/compact.js";
 import { chatCopyState, chatCopyDiff, chatCopyHasUnmergedCommits, takeOver, updateFromBase, undoLast, discardChatCopy } from "../chat/workspace.js";
 import { answerQuestion } from "../chat/gate.js";
 import { randomUUID } from "node:crypto";
+import { statSync } from "node:fs";
+import { eq } from "drizzle-orm";
+import { db } from "../db/client.js";
+import { projects } from "../db/schema.js";
+import { chatSkills } from "../chat/skills.js";
 import { answerProposal } from "../chat/proposals.js";
 import { linkedUploads, removeUnlinkedUploads } from "../chat/attachments.js";
 import { clientError } from "../services/errors.js";
@@ -41,6 +46,21 @@ function checkChatModelEffort(ref: string): void {
 }
 
 export function registerChatRoutes(app: Hono<AppEnv>): void {
+  app.get("/chat/skills", requireAdmin, async (c) => {
+    const sessionId = c.req.query("session");
+    let folder: string | undefined;
+    if (sessionId) {
+      const s = await store.getSession(sessionId);
+      if (s?.projectId) {
+        const [p] = await db.select({ repoPath: projects.repoPath }).from(projects).where(eq(projects.id, s.projectId)).limit(1);
+        try {
+          if (p?.repoPath && statSync(p.repoPath).isDirectory()) folder = p.repoPath;
+        } catch {}
+      }
+    }
+    return c.json(chatSkills(folder).map(({ name, description }) => ({ name, description })));
+  });
+
   app.get("/chat/models", requireAdmin, async (c) => {
     try {
       const config = loadRelayConfig(process.env.VIBEOPS_RELAY_CONFIG);

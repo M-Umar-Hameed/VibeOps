@@ -8,6 +8,7 @@ export type ToolDef = {
   name: string;
   description: string;
   parameters: object;
+  parallel?: boolean;
   run: (args: unknown) => Promise<string>;
 };
 

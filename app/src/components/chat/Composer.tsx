@@ -1,8 +1,10 @@
-import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { useQuery } from "@tanstack/react-query";
 import { api } from "../../lib/api.js";
 import { FREEDOM, type Freedom } from "../../api/chat.js";
 import { QUIET_SELECT } from "../EffortSelect.js";
 import { patchDraft, getDraft, useDraft, endEdit, settleFile, type Attached } from "./useTurn.js";
+import { SkillMenu, filterSkills, slashMatch, type SkillItem } from "./SkillMenu.js";
 
 const NO_PROJECT_REASON = "Pick a project to let the agent change files";
 
@@ -92,6 +94,40 @@ export function Composer({ chat, later, pending, onSend, onStop, onEditLast, pla
   // The chat whose message waits for its uploads.
   const [heldFor, setHeldFor] = useState<string>();
   const held = heldFor === chat;
+  const [caret, setCaret] = useState<number>(draft.text.length);
+  const [activeIdx, setActiveIdx] = useState(0);
+  const [dismissed, setDismissed] = useState<string>();
+
+  const skillsQuery = useQuery<SkillItem[]>({
+    queryKey: ["chat", "skills", chat],
+    queryFn: () => api.get(chat === "new" ? "/chat/skills" : `/chat/skills?session=${encodeURIComponent(chat)}`) as Promise<SkillItem[]>,
+    staleTime: 60_000,
+  });
+  const skills = Array.isArray(skillsQuery.data) ? skillsQuery.data : [];
+  const match = useMemo(() => slashMatch(draft.text, caret), [draft.text, caret]);
+  const filteredSkills = useMemo(() => (match ? filterSkills(skills, match.query) : []), [match, skills]);
+  const matchKey = match ? `${match.start}:${match.query}` : undefined;
+  const menuOpen = !!match && filteredSkills.length > 0 && dismissed !== matchKey;
+  const safeActive = filteredSkills.length ? Math.min(activeIdx, filteredSkills.length - 1) : 0;
+
+  useEffect(() => { setActiveIdx(0); }, [matchKey]);
+  useEffect(() => { setDismissed(undefined); setCaret(getDraft(chat).text.length); }, [chat]);
+
+  const pickSkill = (skill: SkillItem) => {
+    if (!match) return;
+    const text = getDraft(chat).text;
+    const insert = `/${skill.name} `;
+    const next = text.slice(0, match.start) + insert + text.slice(match.end);
+    const nextCaret = match.start + insert.length;
+    patchDraft(chat, { text: next });
+    setCaret(nextCaret);
+    setActiveIdx(0);
+    setDismissed(undefined);
+    requestAnimationFrame(() => {
+      box.current?.focus();
+      box.current?.setSelectionRange(nextCaret, nextCaret);
+    });
+  };
 
   useEffect(() => { box.current?.focus(); }, [chat, draft.replaceFrom]);
   // An answer that starts or ends must not pull the owner out of another field or dialog.
@@ -161,6 +197,14 @@ export function Composer({ chat, later, pending, onSend, onStop, onEditLast, pla
           ))}
         </div>
       )}
+      {menuOpen && (
+        <SkillMenu
+          items={filteredSkills}
+          active={safeActive}
+          onPick={pickSkill}
+          onHover={setActiveIdx}
+        />
+      )}
       <div className="rounded-xl border border-white/10 bg-surface-container-high focus-within:ring-2 focus-within:ring-primary-fixed-dim/70">
         <textarea
           ref={box}
@@ -168,9 +212,43 @@ export function Composer({ chat, later, pending, onSend, onStop, onEditLast, pla
           placeholder={placeholder ?? "Ask, or say what should be done"}
           rows={1}
           value={draft.text}
-          onChange={(e) => patchDraft(chat, { text: e.target.value })}
+          onChange={(e) => {
+            const val = e.target.value;
+            const pos = e.target.selectionStart ?? val.length;
+            setCaret(pos);
+            setDismissed(undefined);
+            patchDraft(chat, { text: val });
+          }}
+          onClick={(e) => setCaret(e.currentTarget.selectionStart ?? e.currentTarget.value.length)}
+          onKeyUp={(e) => {
+            if (e.key === "ArrowLeft" || e.key === "ArrowRight" || e.key === "Home" || e.key === "End") {
+              setCaret(e.currentTarget.selectionStart ?? e.currentTarget.value.length);
+            }
+          }}
           onKeyDown={(e) => {
             if (e.nativeEvent.isComposing) return;
+            if (menuOpen) {
+              if (e.key === "ArrowDown") {
+                e.preventDefault();
+                setActiveIdx((safeActive + 1) % filteredSkills.length);
+                return;
+              }
+              if (e.key === "ArrowUp") {
+                e.preventDefault();
+                setActiveIdx((safeActive - 1 + filteredSkills.length) % filteredSkills.length);
+                return;
+              }
+              if ((e.key === "Enter" && !e.shiftKey) || e.key === "Tab") {
+                e.preventDefault();
+                pickSkill(filteredSkills[safeActive]);
+                return;
+              }
+              if (e.key === "Escape") {
+                e.preventDefault();
+                setDismissed(matchKey);
+                return;
+              }
+            }
             if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); send(); }
             else if (e.key === "Escape" && pending) { e.preventDefault(); onStop?.(); }
             else if (e.key === "ArrowUp" && !getDraft(chat).text && onEditLast) { e.preventDefault(); onEditLast(); }

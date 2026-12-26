@@ -39,6 +39,7 @@ export const LOOP_INSTRUCTIONS = [
   "Answer in the language of the owner.",
   "Look before you change: read the relevant files and search first.",
   "Work in small steps. Use todo for multi-step tasks and keep it updated.",
+  "Use skill_read for listed skills, web_read or web_search when offered, and helper to delegate a focused sub-task.",
   "Run what you changed: test or execute the affected code before concluding.",
   "Report honestly: state only what you verified in this turn; say clearly what failed or remains open.",
   "Work that needs a plan, a separate worker and a reviewer is proposed as a ticket; nothing is called done or in the project before the owner has taken it over.",
@@ -549,6 +550,24 @@ export async function runAgentLoop(p: AgentLoopParams): Promise<AgentLoopResult>
       tool_calls: turn.toolCalls,
     });
 
+    const pendingParallel = new Map<string, Promise<string>>();
+    if (!p.signal?.aborted) {
+      for (const call of turn.toolCalls) {
+        const tool = allTools.find((t) => t.name === call.function.name);
+        if (!tool?.parallel) continue;
+        let args: unknown;
+        try {
+          args = call.function.arguments ? JSON.parse(call.function.arguments) : {};
+        } catch {
+          continue;
+        }
+        pendingParallel.set(
+          call.id,
+          Promise.resolve().then(() => tool.run(args)).catch((e) => `tool error: ${errorReason(e)}`),
+        );
+      }
+    }
+
     for (const call of turn.toolCalls) {
       if (p.signal?.aborted) return finish(false, "stopped");
       const name = call.function.name;
@@ -574,10 +593,15 @@ export async function runAgentLoop(p: AgentLoopParams): Promise<AgentLoopResult>
           continue;
         }
         stepDone = emitStep?.(name, args);
-        try {
-          rawResult = await tool.run(args);
-        } catch (e) {
-          rawResult = `tool error: ${errorReason(e)}`;
+        const started = pendingParallel.get(call.id);
+        if (started) {
+          rawResult = await started;
+        } else {
+          try {
+            rawResult = await tool.run(args);
+          } catch (e) {
+            rawResult = `tool error: ${errorReason(e)}`;
+          }
         }
         stepDone?.({
           state: isRefusalOrError(rawResult) ? "failed" : "ok",

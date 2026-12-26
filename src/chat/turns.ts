@@ -40,6 +40,9 @@ import { emitEvent } from "../api/events.js";
 import { closeOpenQuestions, decide } from "./gate.js";
 import { projectInstructions } from "./instructions.js";
 import { autoCompact } from "./compact.js";
+import { chatSkillBlock, chatSkillIndex, chatSkills, inlineSkills, skillReadTool } from "./skills.js";
+import { buildWebTools, loadSearchSettings } from "./web.js";
+import { helperTool } from "./helper.js";
 import { beginWork, finishWork, formatStepSummary, turnLabel, workLimitMs, WORK_CAPABILITIES, type ChatWork } from "./work.js";
 
 // Composed onto the chat voice clause for the tool-capable SDK lane only. States
@@ -537,7 +540,7 @@ export async function runTurn(
     const all = history(chatHistoryMessages(prior, userBody));
     const earlier = all.messages.slice(0, -1);
     const omit = () => { if (all.omitted) meta.omitted = all.omitted; };
-    const tools = () => buildChatTools(actor, calls, projectId, sessionId, hooks);
+    const tools = (skills?: ReturnType<typeof chatSkills>) => buildChatTools(actor, calls, projectId, sessionId, hooks, skills);
 
     let res: LaneResult;
 
@@ -558,6 +561,8 @@ export async function runTurn(
         };
         if (writes) work = await beginWork(sessionId, session.projectId!);
         const folder = work ? work.copy : await projectFolder(session.projectId);
+        const skills = chatSkills(folder, agentDef?.skillAllowlist);
+        const skillBlock = chatSkillBlock(skills, userBody);
         const instr = work ? projectInstructions(work.copy) : "";
         const caps = work
           ? CHAT_CAPABILITIES.replace(BUILD_GUIDANCE, WORK_CAPABILITIES) + (instr ? `\n\n${instr}` : "")
@@ -566,10 +571,10 @@ export async function runTurn(
         const sdkApplied = applyEffort(agentDef ?? { cmd: [], roles: ["work"], type: "sdk" }, agentName ?? "sdk", modelName, agentDef?.cmd ?? []);
         const effort = sdkApplied.effort ?? (agentDef && agentDef.type !== "sdk" ? cmdEffort(agentDef.cmd) : undefined);
         const base = {
-          tools: tools(), model: cleanModel, ...(effort ? { effort } : {}),
+          tools: tools(skills), model: cleanModel, ...(effort ? { effort } : {}),
           ...(agentDef ? { agent: agentDef } : {}),
           ...(acct ? { accountEnv: acct.env } : {}),
-          systemPrompt: sysBase + caps, images, folder,
+          systemPrompt: sysBase + caps + (skillBlock ? `\n\n${skillBlock}` : ""), images, folder,
           level: session.freedom,
           decide: (tool: string, input: unknown) => decide({ sessionId, turnId: state.turn, tool, input }),
           onData, onAbort: onStop, turnStart: started,
@@ -672,9 +677,55 @@ export async function runTurn(
             const maxRounds = Number.isInteger(maxRoundsRaw) && maxRoundsRaw > 0 ? maxRoundsRaw : DEFAULT_MAX_ROUNDS;
             const memBlock = memory ? `${fenceUntrusted("memory", memory)}\n${UNTRUSTED_CLAUSE}` : "";
             const projInstr = workDir ? projectInstructions(workDir) : "";
+            const skills = chatSkills(workDir, agentDef?.skillAllowlist);
+            const skillBlock = chatSkillBlock(skills, userBody, contextTokens);
+            const searchSettings = await loadSearchSettings();
+            const webTools = modelHasTools ? buildWebTools({
+              sessionId, settings: searchSettings, signal: ac.signal,
+              ownText: [...prior.filter((m) => m.role === "user").map((m) => m.body), userBody].join("\n"),
+              ask: (tool, input) => decide({ sessionId, turnId: state.turn, tool, input }),
+            }) : [];
+            const baseExtra = modelHasTools ? toHttpTools(tools(skills)) : [];
+            const recordWithSummary = (name: string, input: unknown, parent?: number) => {
+              const r = recordStep(name, input, parent);
+              return {
+                id: r.id,
+                done: (d: { state: "ok" | "failed"; summary: string; result?: string; grantOrigin?: string }) =>
+                  r.done({ ...d, summary: formatStepSummary(name, input, d) }),
+              };
+            };
+            const helperSystem = [LOOP_INSTRUCTIONS, memBlock, projInstr, chatSkillIndex(skills, userBody, contextTokens)].filter(Boolean).join("\n\n");
+            const helperExtra = modelHasTools
+              ? [
+                  helperTool({
+                    baseUrl: agentDef.baseUrl!,
+                    apiKey,
+                    model: useModelName,
+                    effort: httpApplied.effort,
+                    local: !!agentDef.local,
+                    maxTokens,
+                    system: helperSystem,
+                    contextTokens,
+                    signal: ac.signal,
+                    fileTools: (readingOnly) => {
+                      const raw = workDir
+                        ? buildFileTools({ sessionId, turnId: state.turn, copyDir: workDir, signal: ac.signal })
+                        : [];
+                      const files = work && !readingOnly ? raw : raw.filter((t) => !t.gated && t.name !== "todo");
+                      return [
+                        ...files,
+                        ...webTools,
+                        ...(skills.length ? [{ ...skillReadTool(skills), gated: false }] : []),
+                      ];
+                    },
+                    extraTools: baseExtra.filter((t) => t.name !== "skill_read" && t.name !== "helper"),
+                    record: recordWithSummary,
+                  }),
+                ]
+              : [];
             const system = fileTools.length
-              ? [LOOP_INSTRUCTIONS, memBlock, projInstr].filter(Boolean).join("\n\n")
-              : sysBase + (modelHasTools ? CHAT_CAPABILITIES : NO_TOOLS_CLAUSE);
+              ? [LOOP_INSTRUCTIONS, memBlock, projInstr, skillBlock].filter(Boolean).join("\n\n")
+              : sysBase + (modelHasTools ? CHAT_CAPABILITIES : NO_TOOLS_CLAUSE) + (skillBlock ? `\n\n${skillBlock}` : "");
             const copyNote = copyError ? `[read-only: could not prepare a copy of the project (${copyError})]\n\n` : "";
             if (copyNote) onData(copyNote);
             omit();
@@ -686,14 +737,11 @@ export async function runTurn(
               baseUrl: agentDef.baseUrl!, apiKey, model: useModelName, effort: httpApplied.effort,
               local: !!agentDef.local, maxTokens, images,
               system, messages: loopMessages,
-              tools: fileTools,
-              extraTools: modelHasTools ? toHttpTools(tools()) : [],
+              tools: [...fileTools, ...webTools],
+              extraTools: [...baseExtra, ...helperExtra],
               contextTokens, maxRounds, signal: ac.signal, onData, turnStart: started,
               onThinking: (s) => hooks.step("thinking", {})({ state: "ok", summary: "Thinking", result: s }),
-              onStep: (name, input) => {
-                const done = hooks.step(name, input);
-                return (d) => done({ ...d, summary: formatStepSummary(name, input, d) });
-              },
+              onStep: (name, input) => recordWithSummary(name, input).done,
               onSummary: () => hooks.step("summary", {})({ state: "ok", summary: "Earlier part summarised" }),
               getTodo: () => todoItems,
             });
@@ -735,8 +783,9 @@ export async function runTurn(
       const cliAgent = { ...agentDef, cmd: entry?.cmd ?? cmd, ...(mergedEnv ? { env: mergedEnv } : {}), write: false, projectId, timeoutMs: limitMs + 5_000 };
       const actorId = !entry && (wired || reg?.registered) ? await laneActor(cmd[0]) : undefined;
       omit();
+      const cliSkillBodies = inlineSkills(userBody, chatSkills(folder, agentDef?.skillAllowlist));
       const transcript = historyText(all);
-      const sys = wired ? `${sysBase}${CLI_CAPABILITIES}` : `${sysBase}${NO_TOOLS_CLAUSE}`;
+      const sys = (wired ? `${sysBase}${CLI_CAPABILITIES}` : `${sysBase}${NO_TOOLS_CLAUSE}`) + (cliSkillBodies ? `\n\n${cliSkillBodies}` : "");
       const prompt = sys ? `${sys}\n\n${transcript}` : transcript;
       if (unregistered) {
         hooks.step("mcp", {})({ state: "failed", summary: `lane "${agentName}" has no vibeops MCP server registered for its CLI, so this model has no tools. Register it with the command below.`, result: reg!.addCommand });

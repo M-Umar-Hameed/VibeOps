@@ -16,7 +16,9 @@ import { db } from "../db/client.js";
 import { tickets, type Actor, type Step } from "../db/schema.js";
 import { sql } from "drizzle-orm";
 import { AsyncLocalStorage } from "node:async_hooks";
+import type { SkillMeta } from "../forge/skills.js";
 import type { NewProposal } from "./proposals.js";
+import { readChatSkill } from "./skills.js";
 import * as store from "./store.js";
 
 export type ToolCall = { name: string; input: unknown; summary: string; grantOrigin?: string };
@@ -114,7 +116,14 @@ async function browserStep(
   return text(fenceUntrusted("web", withAsked(result, val)));
 }
 
-export function buildChatTools(actor: Actor, calls: ToolCall[], projectId?: string, sessionId?: string, hooks?: ToolHooks) {
+export function buildChatTools(
+  actor: Actor,
+  calls: ToolCall[],
+  projectId?: string,
+  sessionId?: string,
+  hooks?: ToolHooks,
+  skills?: SkillMeta[],
+) {
   const current = new AsyncLocalStorage<{ summary?: string; grantOrigin?: string }>();
   const rec = (name: string, input: unknown, summary: string, grantOrigin?: string) => {
     calls.push({ name, input, summary, ...(grantOrigin ? { grantOrigin } : {}) });
@@ -297,6 +306,20 @@ export function buildChatTools(actor: Actor, calls: ToolCall[], projectId?: stri
         return text(fenceUntrusted("web", formatActSnapshot(result, v.steps)));
       },
     ),
+    ...(skills?.length
+      ? [
+          tool(
+            "skill_read",
+            "Read the body of one skill from the available skills list.",
+            { name: z.string() },
+            async ({ name }) => {
+              const r = readChatSkill(skills, name);
+              rec("skill_read", { name }, r.ok ? `read ${name}` : `failed: unknown skill`);
+              return text(r.text);
+            },
+          ),
+        ]
+      : []),
   ];
 
   if (!hooks) return list;

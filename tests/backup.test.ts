@@ -169,7 +169,7 @@ test("a failed restore leaves the target database empty", async () => {
   const tgt = await freshDb();
   await expect(restoreDurable(tgt.d, dump)).rejects.toThrow();
   expect(await countTables(tgt.d)).toEqual({
-    projects: 0, actors: 0, tickets: 0, notes: 0, comments: 0, events: 0, settings: 0, chatSessions: 0, chatMessages: 0, syncLinks: 0, syncCommentLinks: 0, projectSettings: 0,
+    projects: 0, actors: 0, tickets: 0, notes: 0, comments: 0, events: 0, settings: 0, chatSessions: 0, chatMessages: 0, chatSchedules: 0, syncLinks: 0, syncCommentLinks: 0, projectSettings: 0,
   });
 
   await src.client.close(); await tgt.client.close();

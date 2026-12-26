@@ -2,7 +2,7 @@ import { afterEach, expect, test, vi } from "vitest";
 import { randomUUID } from "node:crypto";
 import { and, eq, like } from "drizzle-orm";
 import { db } from "../src/db/client.js";
-import { actors, chatMessages, chatSessions, comments, embeddings, notes, projects, projectSettings, settings, syncCommentLinks, syncLinks, tickets } from "../src/db/schema.js";
+import { actors, chatMessages, chatSchedules, chatSessions, comments, embeddings, notes, projects, projectSettings, settings, syncCommentLinks, syncLinks, tickets } from "../src/db/schema.js";
 import { dumpDurable, restoreDurable } from "../src/services/backup.js";
 import { sweepUnindexedNotes } from "../src/services/notes.js";
 import { recallBlock } from "../src/services/recall.js";
@@ -153,4 +153,16 @@ test("an export without links still restores and says that a sync would create t
   expect(counts.tickets).toBe(2);
   expect(warn.mock.calls.join()).toContain("this export holds no links to GitHub issues");
   await tgt.client.close();
+});
+
+test("a planned message comes back with its chat, switched off", async () => {
+  const { d, client, proj } = await source();
+  const [chat] = await d.insert(chatSessions).values({ title: "t", projectId: proj.id }).returning();
+  const [plan] = await d.insert(chatSchedules).values({
+    sessionId: chat.id, projectId: proj.id, model: "sonnet", freedom: "free", body: "look at the failed checks", kind: "daily", timeOfDay: "08:00", timezone: "UTC", nextAt: new Date(),
+  }).returning();
+  await restoreDurable(db as any, await exported(d));
+  await client.close();
+  const [back] = await db.select().from(chatSchedules).where(eq(chatSchedules.id, plan.id));
+  expect(back).toMatchObject({ sessionId: chat.id, projectId: proj.id, body: "look at the failed checks", enabled: false, nextAt: null });
 });

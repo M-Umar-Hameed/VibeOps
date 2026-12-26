@@ -6,7 +6,7 @@ import { db } from "../db/client.js";
 import { PAGE, pageAll, rowsPerPage } from "../db/page-all.js";
 import { vibeopsHome } from "../runtime/home.js";
 import * as schema from "../db/schema.js";
-import { projects, actors, tickets, notes, comments, events, settings, chatSessions, chatMessages, syncLinks, syncCommentLinks, projectSettings } from "../db/schema.js";
+import { projects, actors, tickets, notes, comments, events, settings, chatSessions, chatMessages, chatSchedules, syncLinks, syncCommentLinks, projectSettings } from "../db/schema.js";
 
 // Cross-driver handle: app db is PostgresJs, embedded/tests are PGlite; both
 // extend PgDatabase. Any-typed so either assigns without `as never` at callsites.
@@ -15,7 +15,7 @@ export type Db = PgDatabase<any, typeof schema, any>;
 // Durable tables only. Embeddings are EXCLUDED on purpose: derived, rebuildable
 // by re-indexing, and ~99% of the bytes. The other non-listed tables (forge_runs,
 // ai_usage_logs, agent_sessions) are out of scope for this backup by ticket definition.
-export const DURABLE = ["projects", "actors", "tickets", "notes", "comments", "events", "settings", "chatSessions", "chatMessages", "syncLinks", "syncCommentLinks", "projectSettings"] as const;
+export const DURABLE = ["projects", "actors", "tickets", "notes", "comments", "events", "settings", "chatSessions", "chatMessages", "chatSchedules", "syncLinks", "syncCommentLinks", "projectSettings"] as const;
 export type Counts = Record<(typeof DURABLE)[number], number>;
 
 export type Dump = {
@@ -29,6 +29,7 @@ export type Dump = {
   // absent in exports written before chats were included
   chatSessions?: (typeof chatSessions.$inferSelect)[];
   chatMessages?: (typeof chatMessages.$inferSelect)[];
+  chatSchedules?: (typeof chatSchedules.$inferSelect)[];
   // absent in exports written before the links to GitHub were included
   syncLinks?: (typeof syncLinks.$inferSelect)[];
   syncCommentLinks?: (typeof syncCommentLinks.$inferSelect)[];
@@ -67,6 +68,7 @@ export async function dumpDurable(source: Db = db): Promise<Dump> {
       toolCalls: null,
       meta: m.meta?.steps ? { ...m.meta, steps: m.meta.steps.map(({ result: _result, ...step }) => step) } : m.meta,
     })),
+    chatSchedules: await readAll(source, chatSchedules, "id"),
     syncLinks: await readAll(source, syncLinks, "id"),
     syncCommentLinks: await readAll(source, syncCommentLinks, "id"),
     projectSettings: await pageAll(source, (tx, limit, offset) => tx.select().from(projectSettings)
@@ -79,7 +81,7 @@ export function countDump(d: Dump): Counts {
     projects: d.projects.length, actors: d.actors.length, tickets: d.tickets.length,
     notes: d.notes.length, comments: d.comments.length, events: d.events.length,
     settings: d.settings.length,
-    chatSessions: d.chatSessions?.length ?? 0, chatMessages: d.chatMessages?.length ?? 0,
+    chatSessions: d.chatSessions?.length ?? 0, chatMessages: d.chatMessages?.length ?? 0, chatSchedules: d.chatSchedules?.length ?? 0,
     syncLinks: d.syncLinks?.length ?? 0, syncCommentLinks: d.syncCommentLinks?.length ?? 0,
     projectSettings: d.projectSettings?.length ?? 0,
   };
@@ -94,7 +96,7 @@ export async function countTables(d: Db = db): Promise<Counts> {
     projects: await one(projects), actors: await one(actors), tickets: await one(tickets),
     notes: await one(notes), comments: await one(comments), events: await one(events),
     settings: await one(settings),
-    chatSessions: await one(chatSessions), chatMessages: await one(chatMessages),
+    chatSessions: await one(chatSessions), chatMessages: await one(chatMessages), chatSchedules: await one(chatSchedules),
     syncLinks: await one(syncLinks), syncCommentLinks: await one(syncCommentLinks),
     projectSettings: await one(projectSettings),
   };
@@ -211,6 +213,12 @@ export async function restoreDurable(target: Db, dump: Dump): Promise<Counts> {
     const sessionIds = await idsOf(chatSessions);
     const messageRows = (dump.chatMessages ?? []).map((m) => ({ ...m, createdAt: new Date(m.createdAt) }));
     await insertBatched(tx as unknown as Db, chatMessages, withParents("chat messages", messageRows, (m) => sessionIds.has(m.sessionId)), 10);
+    // Restored plans are off: a computer that gets a backup must not begin to work by itself.
+    const planRows = (dump.chatSchedules ?? []).map((p) => ({
+      ...p, enabled: false, nextAt: null, projectId: p.projectId && projectIds.has(mapProject(p.projectId)) ? mapProject(p.projectId) : null,
+      lastRunAt: p.lastRunAt ? new Date(p.lastRunAt) : null, createdAt: new Date(p.createdAt), updatedAt: new Date(p.updatedAt),
+    }));
+    await insertBatched(tx as unknown as Db, chatSchedules, withParents("planned messages", planRows, (p) => sessionIds.has(p.sessionId)));
 
     const own = (dump.projectSettings ?? []).map((s) => ({ ...s, projectId: mapProject(s.projectId) }));
     await insertBatched(tx as unknown as Db, projectSettings, withParents("project settings", own, (s) => projectIds.has(s.projectId)), BATCH, true);

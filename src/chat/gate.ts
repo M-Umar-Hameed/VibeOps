@@ -646,9 +646,10 @@ export async function decideBrowser(req: {
 
 const crosses = (origin: string, steps: readonly ActionStep[]) => destinationOrigins(steps).some((o) => o !== origin.toLowerCase());
 
-/** The only check before submitBatch. After foreign text, the chat's own list does not cover a step to another origin. */
+/** The only check before submitBatch. "Read only" holds for every site, also for one that is always allowed. After foreign text, the chat's own list does not cover a step to another origin. */
 export async function actAllowed(sessionId: string | undefined, origin: string, steps: readonly ActionStep[]): Promise<boolean> {
   const session = sessionId ? await store.getSession(sessionId) : undefined;
+  if (session?.freedom === "read") return false;
   const chatOrigins = session?.foreignRead && crosses(origin, steps) ? [] : session?.always?.origins ?? [];
   return hasActGrant(origin, chatOrigins.length ? { sessionId, chatOrigins } : { sessionId });
 }

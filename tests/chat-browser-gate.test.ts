@@ -19,6 +19,7 @@ import { createActor } from "../src/services/actors.js";
 import { getSetting, setSetting, deleteSetting } from "../src/services/settings.js";
 import * as store from "../src/chat/store.js";
 import { actAllowed, answerQuestion, decideBrowser, TIMEOUT_REFUSAL } from "../src/chat/gate.js";
+import { addActGrant } from "../src/browser/grants.js";
 import { buildChatTools, type ToolCall } from "../src/chat/tools.js";
 import { limitControls, stops } from "../src/chat/live.js";
 import { ownProgramOrigin, runProgram, stopSessionPrograms } from "../src/chat/program.js";
@@ -157,6 +158,20 @@ describe("browser question", () => {
     await answerQuestion((await waitForQuestion(sess.id)).id, { answer: "no", text: "not that site" });
     expect((await p).content[0].text).toBe("browser refused: not that site");
     expect(submitBatch).not.toHaveBeenCalled();
+  });
+
+  it("a read only chat does not act on a site that is always allowed, or was allowed in this chat before", async () => {
+    const [everywhere, here] = [newOrigin(), newOrigin()];
+    await addActGrant(everywhere);
+    const sess = await session();
+    await store.addAlways(sess.id, { origin: here });
+    await store.updateSessionRuntime(sess.id, { freedom: "read" });
+    const act = actTool(sess.id, randomUUID());
+    for (const origin of [everywhere, here]) expect((await act(origin)).content[0].text).toContain("this chat is read-only");
+    expect(submitBatch).not.toHaveBeenCalled();
+    await store.updateSessionRuntime(sess.id, { freedom: "ask" });
+    await act(everywhere);
+    expect(submitBatch).toHaveBeenCalledTimes(1);
   });
 
   it("a read only chat is refused without a question", async () => {

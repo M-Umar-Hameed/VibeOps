@@ -34,6 +34,7 @@ test("CORS allowlisted origin: preflight + GET + POST all echo the origin", { ti
     expect(pre.status).toBe(204);
     expect(pre.headers.get("access-control-allow-origin")).toBe(ORIGIN);
     expect((pre.headers.get("access-control-allow-headers") ?? "").toLowerCase()).toContain("authorization");
+    expect((pre.headers.get("access-control-allow-headers") ?? "").toLowerCase()).toContain("x-vibeops-client"); // the app sends it with every request
 
     const { apiKey } = await createActor({ name: uniq("cors-on"), kind: "agent" });
 

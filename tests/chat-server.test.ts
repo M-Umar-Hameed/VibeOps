@@ -197,6 +197,22 @@ describe("turn", () => {
     expect(calls[2].body).toContain("http-reply");
   });
 
+  it("goes on with its own history when the session belongs to another sign-in", async () => {
+    const calls: { body: string; resume?: string }[] = [];
+    setChatAgent(async (x) => {
+      calls.push({ body: x.userBody, resume: x.resume });
+      if (!x.resume) return { ok: true, text: "answer", sessionId: `S${calls.length}` };
+      x.onData?.("Nothing was sent: this session can't continue on your current sign-in.");
+      return { ok: true, text: "Nothing was sent: this session can't continue on your current sign-in. To continue it here, sign in again with the account it belongs to." };
+    });
+    const s = await store.createSession(undefined, "sonnet");
+    await runTurn(actor, s.id, "the code word is heron");
+    await runTurn(actor, s.id, "go on");
+    expect(calls.map((c) => c.resume)).toEqual([undefined, "S1", undefined]);
+    expect(calls[2].body).toContain("the code word is heron");
+    expect((await store.getMessages(s.id)).at(-1)?.body).toBe("answer");
+  });
+
   it("retries once without resume when the resumed turn gives nothing", async () => {
     let n = 0;
     setChatAgent(async (x) => {

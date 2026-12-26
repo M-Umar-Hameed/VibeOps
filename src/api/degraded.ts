@@ -53,7 +53,7 @@ export function degradedApp(err: EmbeddedDbOpenError, deps: { full?: (dir: strin
   const app = new Hono();
   app.use("*", cors({
     origin: (origin) => (WINDOW_ORIGINS.includes(origin) ? origin : null),
-    allowHeaders: ["Authorization", "Content-Type"],
+    allowHeaders: ["Authorization", "Content-Type", "X-VibeOps-Client"],
     allowMethods: ["GET", "POST", "PATCH", "PUT", "DELETE"],
   }));
   app.post("/system/shutdown", async (c, next) => {

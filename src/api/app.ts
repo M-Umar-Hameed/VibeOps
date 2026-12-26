@@ -118,7 +118,7 @@ app.use("*", cors({
     const allowed = raw.split(",").map((o) => o.trim()).filter(Boolean);
     return allowed.includes(origin) ? origin : null;
   },
-  allowHeaders: ["Authorization", "Content-Type"],
+  allowHeaders: ["Authorization", "Content-Type", "X-VibeOps-Client"],
   allowMethods: ["GET", "POST", "PATCH", "PUT", "DELETE"],
   exposeHeaders: ["X-Brief-Parts", "Content-Disposition", "X-Words-Only"],
 }));

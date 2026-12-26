@@ -674,8 +674,11 @@ export async function runTurn(
         } catch (e) {
           if (ac.signal.aborted || !resume) throw e;
         }
-        // C3: a stale resume gives nothing -> one fresh retry
-        if (!out || (resume && !out.ok && !out.text && !text && !ac.signal.aborted)) {
+        // C3: a stale resume gives nothing -> one fresh retry. After a login with another account the program refuses the
+        // old session in words; the chat holds the whole conversation itself and goes on with that.
+        const otherSignIn = resume && !steps.length && /Nothing was sent:[^.]{0,80}sign-in/i.test(`${out?.text ?? ""}\n${out?.error ?? ""}`.slice(0, 400));
+        if (!out || (resume && !ac.signal.aborted && (otherSignIn || (!out.ok && !out.text && !text)))) {
+          text = "";
           out = await callChatAgent({ ...base, userBody: withHistory() });
         }
         // The limit of one account: remember it, and go on with the next one when nothing was done yet.

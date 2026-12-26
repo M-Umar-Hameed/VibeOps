@@ -374,6 +374,12 @@ export function viewsRoot(): string {
   return join(sandboxRoot(), "views");
 }
 
+export async function viewDepsDirs(projectId: string): Promise<string[]> {
+  const dirs = resolveDepsDirs(await getSetting(`forge.depsDirs.${projectId}`));
+  const copy = resolveFrontendDeps(await getSetting(`forge.frontendDeps.${projectId}`), await getSetting("forge.frontendDeps"));
+  return [...new Set([...dirs, ...copy])];
+}
+
 // Throwaway detached checkout for stages that must only READ code. Removing it
 // is what discards any edits. The agent may create links inside it; the
 // fallback delete relies on rmSync removing a link without following it
@@ -381,19 +387,44 @@ export function viewsRoot(): string {
 export async function withReadOnlyView<T>(
   workdir: string, ticketId: string, stage: ViewStage, ref: string,
   fn: (viewPath: string) => Promise<T>,
+  deps: string[] = [],
 ): Promise<{ result: T; strayPaths: string[] }> {
   assertTicketId(ticketId);
   mkdirSync(viewsRoot(), { recursive: true });
   const path = join(viewsRoot(), `${ticketId}-${stage}-${randomBytes(4).toString("hex")}`);
   await must(workdir, "worktree", "add", "--detach", path, ref);
+  const linked: string[] = [];
+  const linkedPrefixes = new Set<string>();
   try {
+    for (const rel of deps) {
+      const src = resolve(join(workdir, rel));
+      const dest = join(path, rel);
+      if (!existsSync(src) || existsSync(dest)) continue;
+      try {
+        mkdirSync(dirname(dest), { recursive: true });
+        symlinkSync(src, dest, process.platform === "win32" ? "junction" : "dir");
+        linked.push(rel);
+        linkedPrefixes.add(rel.replace(/\\/g, "/").replace(/\/+$/, ""));
+      } catch (e) {
+        console.warn(`withReadOnlyView: failed to link ${rel}: ${String(e)}`);
+      }
+    }
     const result = await fn(path);
     const { code, out } = await git(path, "status", "--porcelain");
+    const isLinked = (p: string) => {
+      const norm = p.replace(/\\/g, "/").replace(/\/+$/, "");
+      for (const r of linkedPrefixes) if (norm === r || norm.startsWith(`${r}/`)) return true;
+      return false;
+    };
     const strayPaths = code !== 0
       ? ["(git status failed in the read-only copy)"]
-      : out.split("\n").map((l) => l.slice(3).trim()).filter(Boolean);
+      : out.split("\n").map((l) => l.slice(3).trim()).filter((p) => p && !isLinked(p));
     return { result, strayPaths };
   } finally {
+    for (const rel of linked) {
+      const dest = join(path, rel);
+      try { readlinkSync(dest); dropLink(dest); } catch { /* already gone or not a link */ }
+    }
     await git(workdir, "worktree", "remove", "--force", path);
     try { rmSync(path, { recursive: true, force: true }); } catch {}
     await git(workdir, "worktree", "prune");

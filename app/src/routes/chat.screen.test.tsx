@@ -102,7 +102,7 @@ test("running turn: steps in words, live text, one poll at a time, stopped on le
     { t: "text", s: "Looking" },
   ] }) : second.promise);
   const view = openS1();
-  expect(await screen.findByText("Searched knowledge: deploy")).toBeInTheDocument();
+  expect(await screen.findByText("Searching knowledge: deploy, 1 step")).toBeInTheDocument();
   expect(screen.getByText("Looking")).toBeInTheDocument();
   expect(screen.queryByText(/interrupted/i)).toBeNull();
   await waitFor(() => expect(n).toBe(2));

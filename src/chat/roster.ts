@@ -17,9 +17,13 @@ export function isSdkLane(agent: RelayAgent): boolean {
   );
 }
 
+export const runsOwnLoop = (agent: RelayAgent): boolean =>
+  agent.type === "http" || (!!agent.local && !!agent.baseUrl);
+
 // Every relay agent that holds any role, with its models. toolCapable is true for
-// the sdk lane (and non-local claude CLI lanes) and for any CLI lane flagged mcp:true
-// (reaches the shared MCP tools via its own MCP client config; see docs/AGENT_CLIS.md).
+// the sdk lane (and non-local claude CLI lanes), own-loop lanes (http or local with
+// baseUrl), and any CLI lane flagged mcp:true (reaches the shared MCP tools via its
+// own MCP client config; see docs/AGENT_CLIS.md).
 // A CLI lane without a verified tool mechanism stays false so the picker never over-promises.
 export function buildRoster(config: RelayConfig): RosterEntry[] {
   const roster: RosterEntry[] = [];
@@ -32,7 +36,7 @@ export function buildRoster(config: RelayConfig): RosterEntry[] {
     const fixed = agent.type !== "sdk" && agent.type !== "http" && !agent.cmd.some((p) => p.includes("{model}"));
     roster.push({
       agent: name,
-      toolCapable: isSdkLane(agent) || agent.mcp === true || (agent.mcp !== false && takesEntry(agent)),
+      toolCapable: isSdkLane(agent) || runsOwnLoop(agent) || agent.mcp === true || (agent.mcp !== false && takesEntry(agent)),
       models: fixed
         ? [{ name: "", efforts: effortLevels(agent, undefined, name) }]
         : (agent.models ?? []).map((m) => ({ name: m.name, efforts: effortLevels(agent, m.name, name) })),
@@ -56,7 +60,7 @@ export function laneWorks(agent: RelayAgent): boolean {
 }
 
 export function laneLevels(agent: RelayAgent): ChatFreedom[] {
-  if (agent.type === "http" || (agent.local && agent.baseUrl) || isSdkLane(agent) || isAgyLane(agent)) {
+  if (runsOwnLoop(agent) || isSdkLane(agent) || isAgyLane(agent)) {
     return [...ALL_LEVELS];
   }
   if (isCodexLane(agent) && chatCodexCmd(agent.cmd ?? [])) {
@@ -79,8 +83,8 @@ export function laneLevelReasons(agent: RelayAgent): Partial<Record<ChatFreedom,
 // What a chat turn of this lane can do with files (see the CLI lane in turns.ts). "write": it runs in
 // the relay work folder, not the project's, and nothing holds it to reading.
 export function laneFiles(agent: RelayAgent): "read" | "write" | "none" {
-  if (agent.type === "http") return "none";
-  return isSdkLane(agent) || readOnlyCmd(agent.cmd) || isAgyLane(agent) ? "read" : "write";
+  if (isSdkLane(agent) || runsOwnLoop(agent)) return "read";
+  return readOnlyCmd(agent.cmd) || isAgyLane(agent) ? "read" : "write";
 }
 
 // codex gets the VibeOps entry from the chat turn itself (cli-mcp.ts), whatever its own config holds.

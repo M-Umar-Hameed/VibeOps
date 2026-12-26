@@ -589,6 +589,7 @@ export function ChatScreen() {
                     return (
                       <AgentMessage key={m.id} message={m} options={options} onRetry={retry} onTicket={() => makeTicket(m)}
                         openId={openStep?.messageId === m.id ? openStep.stepId : undefined}
+                        copy={sid}
                         onOtherAgent={asked ? (v) => { patchDraft(key, { model: v }); send(asked.body, asked.id, v); } : undefined}>
                         {sid && m.meta?.changed && (
                           <AnswerChangedLine
@@ -608,7 +609,7 @@ export function ChatScreen() {
                   })}
                   {pending && (
                     <div data-message-id="live" className="space-y-2">
-                      {live && <Steps steps={live.steps} live openId={openStep?.messageId === "live" ? openStep.stepId : undefined} />}
+                      {live && <Steps steps={live.steps} live openId={openStep?.messageId === "live" ? openStep.stepId : undefined} copy={sid} />}
                       {live?.text && <Markdown text={live.text} />}
                       {live?.proposals.map((p, n) => <ProposalCard key={n} proposal={p} project={scope} />)}
                       <p data-testid="chat-pending" className="flex items-center gap-2 text-xs text-on-surface-variant">
@@ -620,7 +621,7 @@ export function ChatScreen() {
                   )}
                   {sid && <WorkLine sessionId={sid} pending={pending} changedAnswersCount={changedAnswersCount} />}
                   {notSent}
-                  {sid && <QuestionList sessionId={sid} projectName={project} />}
+                  {sid && <QuestionList sessionId={sid} projectName={project} pending={pending} />}
                 </div>
               </div>
               </FilePaths.Provider>

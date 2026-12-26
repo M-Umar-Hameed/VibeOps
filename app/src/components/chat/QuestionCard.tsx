@@ -199,7 +199,7 @@ function AnsweredItem({ question: q, projectName }: { question: Question; projec
   );
 }
 
-export function QuestionList({ sessionId, projectName }: { sessionId: string; projectName?: string }) {
+export function QuestionList({ sessionId, projectName, pending }: { sessionId: string; projectName?: string; pending: boolean }) {
   const queryClient = useQueryClient();
   const [answered, setAnswered] = useState<Question[]>([]);
 
@@ -211,7 +211,7 @@ export function QuestionList({ sessionId, projectName }: { sessionId: string; pr
   });
 
   const openQuestions = (query.data?.questions ?? []).filter((q) => !answered.some((a) => a.id === q.id));
-  if (!openQuestions.length && !answered.length) return null;
+  if (!openQuestions.length && !(pending && answered.length)) return null;
 
   const handleAnswered = (updated: Question) => {
     setAnswered((prev) => (prev.some((x) => x.id === updated.id) ? prev : [...prev, updated]));
@@ -221,7 +221,7 @@ export function QuestionList({ sessionId, projectName }: { sessionId: string; pr
 
   return (
     <div className="space-y-2">
-      {answered.map((q) => <AnsweredItem key={q.id} question={q} projectName={projectName} />)}
+      {pending && answered.map((q) => <AnsweredItem key={q.id} question={q} projectName={projectName} />)}
       {openQuestions.map((q) => <QuestionItem key={q.id} question={q} projectName={projectName} onAnswered={handleAnswered} />)}
     </div>
   );

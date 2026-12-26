@@ -6,7 +6,7 @@ import { mergeReviewVerdicts, notReviewedNote, planReviewChunks } from "./review
 import { killTree, type AgentResult } from "../relay/invoke.js";
 import { runAgent } from "../relay/dispatch.js";
 import { redactSecrets } from "./redact.js";
-import { sandboxDiff, sandboxDiffSummary, sandboxDiffNames, sandboxDiffNamesNoRenames, sandboxRangePatch, withReadOnlyView, branchName, copyEvidence, listExportOutputs, attachmentsDir, EVIDENCE_MAX_FILES, EVIDENCE_MAX_BYTES, mirrorOperatorEvidence, syncSandboxWithBase, type BaseSync, conflictMarkerFiles, duplicateAddedTestTitles } from "./sandbox.js";
+import { sandboxDiff, sandboxDiffSummary, sandboxDiffNames, sandboxDiffNamesNoRenames, sandboxRangePatch, viewDepsDirs, withReadOnlyView, branchName, copyEvidence, listExportOutputs, attachmentsDir, EVIDENCE_MAX_FILES, EVIDENCE_MAX_BYTES, mirrorOperatorEvidence, syncSandboxWithBase, type BaseSync, conflictMarkerFiles, duplicateAddedTestTitles } from "./sandbox.js";
 import { resolveProtectedPaths, parseAllowProtected, evaluateProtectedPaths, parseExportTo } from "./policy.js";
 import { addComment } from "../services/comments.js";
 import { getSetting } from "../services/settings.js";
@@ -271,7 +271,7 @@ export async function reviewStage(
       ).then((r) => noteAccount(run, "review", r))));
     }
     return results;
-  });
+  }, await viewDepsDirs(ticket.projectId));
   run.child = undefined;
   if (run.stopped) return settleStopped(run, actorId);
   if (run.stallReason) { await bounce(run, actorId, run.stallReason, ""); setCause(run, "stall", run.stallReason); return settle(run, "failed"); }

@@ -82,13 +82,23 @@ export function SandboxDiffViewer({
       )}
 
       {diffMode === "unified" && (
-        <pre className="p-4 text-code-sm text-on-surface font-mono whitespace-pre-wrap overflow-x-auto">
-          {diff}
+        <pre className="p-4 text-code-sm font-mono overflow-x-auto">
+          {diff.split(/\r?\n/).map((line, i) => {
+            const cls = /^(diff |index |--- |\+\+\+ |@@)/.test(line)
+              ? "text-on-surface-variant"
+              : line.startsWith("+")
+                ? "bg-green-500/10 text-green-300"
+                : line.startsWith("-")
+                  ? "bg-red-500/10 text-red-300"
+                  : "text-on-surface";
+            return <div key={i} className={`whitespace-pre ${cls}`}>{line}</div>;
+          })}
         </pre>
       )}
 
       {diffMode === "sbs" && (
         <div className="flex flex-col md:flex-row h-[600px] overflow-hidden">
+          {diffParsed.length > 1 && (
           <div className="w-full md:w-64 border-r border-white/10 overflow-y-auto bg-surface-container-lowest">
             {diffParsed.map(f => (
               <button
@@ -104,6 +114,7 @@ export function SandboxDiffViewer({
               </button>
             ))}
           </div>
+          )}
           <div className="flex-1 overflow-y-auto bg-background p-2 font-mono text-code-sm">
             {selectedDiffFile ? (
               <div className="space-y-4">

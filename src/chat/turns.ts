@@ -30,7 +30,7 @@ import { applyEffort, splitEffort, EFFORTS, type EffortLevel } from "../relay/ef
 import { chatCodexCmd, readOnlyCmd } from "../relay/wall.js";
 import { redactSecrets } from "../forge/redact.js";
 import { mcpRegistration } from "../relay/doctor.js";
-import { parseModelRef, history, historyText, isSdkLane, isCodexLane, isAgyLane, takesEntry, CODEX_NO_ASK_REASON } from "./roster.js";
+import { parseModelRef, history, historyText, isSdkLane, runsOwnLoop, isCodexLane, isAgyLane, takesEntry, CODEX_NO_ASK_REASON } from "./roster.js";
 import { DEFAULT_PORT } from "../runtime/port.js";
 import { recallBlock } from "../services/recall.js";
 import { fenceUntrusted, UNTRUSTED_CLAUSE } from "../relay/prompts.js";
@@ -511,7 +511,7 @@ export async function runTurn(
 
     const config = agentName ? loadRelayConfig(process.env.VIBEOPS_RELAY_CONFIG) : undefined;
     const agentDef = agentName ? config!.agents[agentName] : undefined;
-    const lane = !agentName || (agentDef && isSdkLane(agentDef)) ? "sdk" as const : agentDef?.type === "http" || (agentDef?.local && agentDef?.baseUrl) ? "http" as const : agentDef ? "cli" as const : undefined;
+    const lane = !agentName || (agentDef && isSdkLane(agentDef)) ? "sdk" as const : agentDef && runsOwnLoop(agentDef) ? "http" as const : agentDef ? "cli" as const : undefined;
     meta.lane = lane;
 
     const cliWrites = lane === "cli" && !!agentDef && !!session.projectId && !session.foreignRead && (

@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { buildRoster, laneReadsSecrets, parseModelRef, history, historyText, CHAT_HISTORY_CAP } from "../src/chat/roster.js";
+import { buildRoster, laneFiles, laneReadsSecrets, parseModelRef, history, historyText, CHAT_HISTORY_CAP } from "../src/chat/roster.js";
 import type { RelayConfig } from "../src/relay/config.js";
 import { templates } from "../src/relay/bootstrap-config.js";
 import { SECRET_FILE_RULES } from "../src/relay/wall.js";
@@ -59,12 +59,31 @@ describe("http lanes in the roster", () => {
     },
   };
 
-  it("includes an http lane despite empty roles, never tool-capable, models deferred to the catalog", () => {
+  it("includes an http lane despite empty roles, tool-capable, models deferred to the catalog", () => {
     const roster = buildRoster(httpConfig);
     const or = roster.find((r) => r.agent === "openrouter");
     expect(or).toBeDefined();
-    expect(or!.toolCapable).toBe(false);
+    expect(or!.toolCapable).toBe(true);
     expect(or!.models).toEqual([]); // filled by the /chat/models route from the provider catalog
+  });
+
+  it("an own-loop lane is tool-capable and reads (http, or local with a baseUrl)", () => {
+    const httpAgent = { cmd: [], type: "http" as const, roles: [] as ("plan" | "work" | "review")[], baseUrl: "https://example.com/v1" };
+    const localWithUrl = { cmd: ["claude", "-p", "{promptFile}"], roles: ["work" as const], local: true, baseUrl: "http://127.0.0.1:8080/v1" };
+    const localNoUrl = { cmd: ["claude", "-p", "{promptFile}"], roles: ["work" as const], local: true };
+    const roster = buildRoster({
+      workdir: "/tmp",
+      agents: {
+        http: httpAgent,
+        localLoop: localWithUrl,
+        localPlain: localNoUrl,
+      },
+    });
+    expect(roster.find((r) => r.agent === "http")!.toolCapable).toBe(true);
+    expect(laneFiles(httpAgent)).toBe("read");
+    expect(roster.find((r) => r.agent === "localLoop")!.toolCapable).toBe(true);
+    expect(laneFiles(localWithUrl)).toBe("read");
+    expect(roster.find((r) => r.agent === "localPlain")!.toolCapable).toBe(false);
   });
 });
 

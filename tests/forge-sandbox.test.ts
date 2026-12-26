@@ -7,7 +7,7 @@ import {
   assertTicketId, sandboxPath, sandboxExists, ensureSandbox, branchName,
   forgeCommit, sandboxDiff, sandboxDiffSummary, promoteSandbox, discardSandbox,
   unlinkDeps, hasCommitsToPromote, sandboxActivity, sandboxWorkingDiff,
-  snapshotDeps, emptyDepsDirs, detectDepsLeak, listSandboxTicketIds, sandboxSizeBytes, sandboxUsage, resetSandboxUsageCache, withReadOnlyView,
+  snapshotDeps, emptyDepsDirs, detectDepsLeak, listSandboxTicketIds, sandboxSizeBytes, sandboxUsage, resetSandboxUsageCache, viewDepsDirs, withReadOnlyView,
   validateExportPath, exportOutputs, copyEvidence, EVIDENCE_MAX_BYTES,
   DEPS_DIRS, resolveDepsDirs, resolveFrontendDeps,
   stageOperatorEvidence, mirrorOperatorEvidence, OPERATOR_EVIDENCE_MAX_FILES, OPERATOR_EVIDENCE_MAX_TOTAL, OPERATOR_EVIDENCE_DIR,
@@ -15,6 +15,7 @@ import {
 } from "../src/forge/sandbox.js";
 import { vibeopsHome } from "../src/runtime/home.js";
 import { ConflictError } from "../src/services/errors.js";
+import { setSetting } from "../src/services/settings.js";
 
 const TID = "11111111-2222-3333-4444-555555555555";
 const TID2 = "22222222-3333-4444-5555-666666666666";
@@ -1332,5 +1333,44 @@ describe("syncSandboxWithBase", () => {
     expect(existsSync(join(sp, "c.txt"))).toBe(true);
     expect(git(workdir, "status", "--porcelain").trim()).toBe("");
     expect((await syncSandboxWithBase(workdir, TID)).state).toBe("current");
+  });
+});
+
+describe("withReadOnlyView deps", () => {
+  it("links deps entries into the view, removes the link cleanly, keeps base intact, and leaves strayPaths empty", async () => {
+    const appModules = join(workdir, "app", "node_modules");
+    mkdirSync(appModules, { recursive: true });
+    writeFileSync(join(appModules, "pkg.txt"), "installed\n");
+
+    let seenPath = "";
+    const { result, strayPaths } = await withReadOnlyView(
+      workdir,
+      TID,
+      "review",
+      "HEAD",
+      async (view) => {
+        seenPath = view;
+        return {
+          root: readFileSync(join(view, "node_modules", "marker.txt"), "utf-8"),
+          app: readFileSync(join(view, "app", "node_modules", "pkg.txt"), "utf-8"),
+        };
+      },
+      ["node_modules", join("app", "node_modules"), "missing_deps"],
+    );
+
+    expect(result.root).toBe(readFileSync(join(workdir, "node_modules", "marker.txt"), "utf-8"));
+    expect(result.app).toBe("installed\n");
+    expect(strayPaths).toEqual([]);
+    expect(existsSync(seenPath)).toBe(false);
+    expect(existsSync(join(workdir, "node_modules", "marker.txt"))).toBe(true);
+    expect(existsSync(join(appModules, "pkg.txt"))).toBe(true);
+  });
+
+  it("viewDepsDirs returns defaults with no settings and honours project forge.depsDirs", async () => {
+    const plain = "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee";
+    const custom = "ffffffff-1111-2222-3333-444444444444";
+    expect(await viewDepsDirs(plain)).toEqual(DEPS_DIRS);
+    await setSetting(`forge.depsDirs.${custom}`, JSON.stringify(["node_modules", "web/node_modules"]));
+    expect(await viewDepsDirs(custom)).toEqual(["node_modules", join("web", "node_modules")]);
   });
 });

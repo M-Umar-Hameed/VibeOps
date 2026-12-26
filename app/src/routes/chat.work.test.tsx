@@ -242,6 +242,8 @@ test("each kind of question card renders detail and answers with exact bodies", 
       lastSentence: null, origins: [], status: "open", answerText: null,
     },
   ];
+  running = true;
+  turn = "t1";
   renderChat();
   const cards = await screen.findAllByRole("group", { name: "Question from the agent" });
   expect(cards).toHaveLength(6);
@@ -468,6 +470,8 @@ test("list rows show state for needs and works without extra requests", async ()
     { ...baseSession, id: "s2", title: "Works row", running: true, last: null, state: "works" },
     { ...baseSession, id: "s3", title: "Idle row", running: false, last: null, state: null },
   ];
+  running = true;
+  turn = "t1";
   renderChat();
   const nav = screen.getByRole("navigation", { name: "Chats" });
   expect(await within(nav).findByText("Needs row")).toBeInTheDocument();
@@ -504,7 +508,7 @@ test("live steps show present step and count, open on click, and indent helper s
       ]}
     />,
   );
-  const toggle = screen.getByRole("button", { name: "Searched files for foo, 2 steps" });
+  const toggle = screen.getByRole("button", { name: "Searching files for foo, 2 steps" });
   expect(toggle).toHaveAttribute("aria-expanded", "false");
   expect(screen.queryByText("Read a.ts")).toBeNull();
   fireEvent.click(toggle);
@@ -512,4 +516,37 @@ test("live steps show present step and count, open on click, and indent helper s
   expect(screen.getByText("Read a.ts")).toBeInTheDocument();
   const entries = screen.getAllByTestId("tool-trace-entry");
   expect(within(entries[1]).getByRole("button").className).toContain("pl-10");
+});
+
+test("answered question lines are gone when no turn is running while Take over stays", async () => {
+  running = true;
+  turn = "t1";
+  copyState = {
+    exists: true,
+    branch: "vibeops/chat-s1",
+    base: "main",
+    files: [{ path: "src/a.ts", status: "M", additions: 1, deletions: 0 }],
+    additions: 1,
+    deletions: 0,
+    commits: 1,
+    checkpoints: ["1111111111111111111111111111111111111111"],
+  };
+  questions = [{
+    id: "q-done", sessionId: "s1", turnId: "t1", tool: "bash",
+    summary: "npm test",
+    detail: { kind: "command", command: "npm test" },
+    lastSentence: null, origins: [], status: "open", answerText: null,
+  }];
+  const { qc } = renderChat();
+  const card = await screen.findByRole("group", { name: "Question from the agent" });
+  fireEvent.click(within(card).getByRole("button", { name: "Allow once" }));
+  expect(await screen.findByRole("button", { name: /Allowed once/ })).toBeInTheDocument();
+
+  running = false;
+  turn = null;
+  await qc.invalidateQueries({ queryKey: ["chat", "session", "s1"] });
+  await waitFor(() => expect(screen.queryByRole("button", { name: /Allowed once/ })).toBeNull());
+  expect(screen.queryByText("Always allowed in this chat")).toBeNull();
+  expect(screen.queryByText("Declined")).toBeNull();
+  expect(screen.getByRole("button", { name: "Take over" })).toBeInTheDocument();
 });

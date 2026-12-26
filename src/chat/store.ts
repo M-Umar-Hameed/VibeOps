@@ -6,6 +6,7 @@ import { noZeroBytes } from "../services/knowledge.js";
 import { getSetting, setSetting } from "../services/settings.js";
 import { endLeftOver } from "../runtime/proc-start.js";
 import { errorReason } from "../services/errors.js";
+import { emitEvent } from "../api/events.js";
 
 export const FREEDOM_LEVELS: readonly ChatFreedom[] = ["read", "ask", "edit", "free"];
 export const isFreedom = (v: unknown): v is ChatFreedom => typeof v === "string" && (FREEDOM_LEVELS as readonly string[]).includes(v);
@@ -224,13 +225,17 @@ export async function markForeign(sessionId: string | undefined, origin: string 
   const incoming = (Array.isArray(origin) ? origin : [origin]).filter((o) => typeof o === "string" && o.length > 0);
   const toAdd = incoming.length ? incoming : ["unknown"];
   const at = new Date().toISOString();
+  let added = false;
   await db.transaction(async (tx) => {
     const [row] = await tx.select({ foreignRead: chatSessions.foreignRead }).from(chatSessions).where(eq(chatSessions.id, sessionId)).limit(1);
     if (!row) return;
-    const origins = [...new Set([...(row.foreignRead?.origins ?? []), ...toAdd])];
+    const prev = row.foreignRead?.origins ?? [];
+    added = toAdd.some((o) => !prev.includes(o));
+    const origins = [...new Set([...prev, ...toAdd])];
     const foreignRead: ForeignRead = { origins, at };
     await tx.update(chatSessions).set({ foreignRead }).where(eq(chatSessions.id, sessionId));
   });
+  if (added) emitEvent("chat.changed", { id: sessionId });
 }
 
 export async function markForeignFromKnowledge(sessionId: string | undefined, hits: { sourceKind: string; sourceRef: string }[]): Promise<void> {

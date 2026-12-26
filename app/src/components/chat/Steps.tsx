@@ -6,25 +6,82 @@ export function duration(ms: number) {
   return s < 60 ? `${s} s` : `${Math.floor(s / 60)} min ${s % 60} s`;
 }
 
-export function stepWords(step: Step): string {
+function relativeCopyPath(p: string, copy?: string): string {
+  if (!copy) return p;
+  const escaped = copy.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  const re = new RegExp(`^.*[\\\\/]chat[\\\\/]${escaped}[\\\\/]`);
+  if (!re.test(p)) return p;
+  return p.replace(re, "").replace(/\\/g, "/");
+}
+
+function hostOf(url: string | undefined): string | undefined {
+  if (!url) return undefined;
+  try {
+    return new URL(url).hostname || url;
+  } catch {
+    return url;
+  }
+}
+
+export function stepWords(step: Step, copy?: string): string {
   const input = (step.input ?? {}) as Record<string, unknown>;
   const v = (...keys: string[]) => keys.map((k) => input[k]).find((x) => typeof x === "string" && x) as string | undefined;
   const say = (words: string, value: string | undefined) => (value === undefined ? step.name : `${words} ${value}`);
+  const running = step.state === "running";
+  const t = (done: string, active: string) => (running ? active : done);
+  const rel = (p: string | undefined) => (p === undefined ? undefined : relativeCopyPath(p, copy));
+  const cmd = (s: string | undefined) => (s === undefined ? undefined : s.replace(/\s+/g, " ").trim().slice(0, 80));
   const name = step.name.replace(/^mcp__.+?__/, "");
   switch (name) {
-    case "knowledge_search": return say("Searched knowledge:", v("query"));
-    case "ticket_read": return say("Read ticket", v("id"));
-    case "Read": return say("Read", v("file_path", "path"));
-    case "Grep": return say("Searched files for", v("pattern"));
-    case "Glob": return say("Listed files", v("pattern"));
+    case "knowledge_search": return say(t("Searched knowledge:", "Searching knowledge:"), v("query"));
+    case "ticket_read": return say(t("Read ticket", "Reading ticket"), v("id"));
+    case "read_file":
+    case "Read": return say(t("Read", "Reading"), rel(v("file_path", "path")));
+    case "list_files": return t("Listed files", "Listing files");
+    case "search":
+    case "Grep": return say(t("Searched files for", "Searching files for"), v("pattern"));
+    case "Glob": return say(t("Listed files", "Listing files"), v("pattern"));
+    case "edit_file":
+    case "Edit": return say(t("Changed", "Changing"), rel(v("file_path", "path")));
+    case "write_file":
+    case "Write": return say(t("Wrote", "Writing"), rel(v("file_path", "path")));
+    case "run":
+    case "Bash":
+    case "PowerShell": return say(t("Ran", "Running"), cmd(v("command")));
+    case "todo":
+    case "TodoWrite": return t("Updated the step list", "Updating the step list");
+    case "Task":
+    case "helper": {
+      const task = v("task", "prompt", "description");
+      return task ? `Helper: ${task.slice(0, 60)}` : step.name;
+    }
+    case "web_search": return say(t("Searched the web for", "Searching the web for"), v("query"));
+    case "web_read": return say(t("Read", "Reading"), hostOf(v("url")));
+    case "skill_read": return say(t("Read the skill", "Reading the skill"), v("name"));
+    case "thinking": return t("Thought", "Thinking");
+    case "summary": return t("Summarised older messages", "Summarising older messages");
     case "board_tickets": return "Listed board tickets";
     case "run_read": // the name until December 2026
-    case "forge_log": return say("Read the last run of ticket", v("ticketId"));
+    case "forge_log": return say(t("Read the last run of ticket", "Reading the last run of ticket"), v("ticketId"));
     case "browser_snapshot": return "Looked at the page";
     case "browser_read": return "Read part of the page";
     case "browser_act": return v("targetOrigin") ? say("Acted on page", v("targetOrigin")) : "Acted on a page";
     default: return step.name;
   }
+}
+
+export function stepSummary(step: Step): string {
+  const s = step.summary ?? "";
+  if (!s) return "";
+  const name = step.name.replace(/^mcp__.+?__/, "");
+  if (name === "thinking" || name === "summary") return "";
+  if (name === "edit_file" || name === "Edit" || name === "write_file" || name === "Write") {
+    return step.state === "failed" ? s : (s.match(/\+\d+ -\d+$/)?.[0] ?? "");
+  }
+  if (name === "run" || name === "Bash" || name === "PowerShell") {
+    return s.match(/exit \d+$/)?.[0] ?? "";
+  }
+  return s;
 }
 
 function Timer() {
@@ -40,7 +97,7 @@ function Timer() {
 const show = (v: unknown) => (typeof v === "string" ? v : JSON.stringify(v, null, 2));
 const monoClass = "max-h-[240px] overflow-auto rounded-lg bg-surface-container-lowest p-3 font-mono text-xs whitespace-pre-wrap [overflow-wrap:anywhere]";
 
-export function Steps({ steps, live, openId }: { steps: Step[]; live?: boolean; openId?: number | null }) {
+export function Steps({ steps, live, openId, copy }: { steps: Step[]; live?: boolean; openId?: number | null; copy?: string }) {
   const [open, setOpen] = useState(false);
   const [detail, setDetail] = useState<number | null>(null);
   useEffect(() => {
@@ -60,20 +117,19 @@ export function Steps({ steps, live, openId }: { steps: Step[]; live?: boolean; 
         className="flex items-center gap-1 h-6 text-on-surface-variant hover:text-on-surface">
         <span aria-hidden="true" className="material-symbols-outlined text-[18px] text-outline">{open ? "expand_more" : "chevron_right"}</span>
         {current ? (
-          <>
-            <span>{stepWords(current)}</span>
-            <span>, {count}</span>
-          </>
+          <span>{stepWords(current, copy)}, {count}</span>
         ) : summary}
       </button>
       {open && (
         <ul>
-          {steps.map((s) => (
+          {steps.map((s) => {
+            const extra = stepSummary(s);
+            return (
             <li key={s.id} data-testid="tool-trace-entry">
               <button type="button" aria-expanded={detail === s.id} onClick={() => setDetail(detail === s.id ? null : s.id)}
                 className={`flex w-full items-center gap-2 min-h-6 ${s.parent !== undefined ? "pl-10" : "pl-[22px]"} text-left text-on-surface-variant hover:text-on-surface`}>
-                <span className="[overflow-wrap:anywhere]">{stepWords(s)}</span>
-                {s.summary && <span className="text-outline truncate min-w-0">{s.summary}</span>}
+                <span className="[overflow-wrap:anywhere]">{stepWords(s, copy)}</span>
+                {extra && <span className="text-outline truncate min-w-0">{extra}</span>}
                 {s.state === "failed" && <span className="text-error">failed</span>}
                 {live && s.state === "running" && <Timer />}
               </button>
@@ -84,7 +140,8 @@ export function Steps({ steps, live, openId }: { steps: Step[]; live?: boolean; 
                 </div>
               )}
             </li>
-          ))}
+            );
+          })}
         </ul>
       )}
     </div>

@@ -1,6 +1,7 @@
 import { describe, it, expect, test } from "vitest";
 import { randomUUID } from "node:crypto";
 import * as store from "../src/chat/store.js";
+import { events } from "../src/api/events.js";
 import { db } from "../src/db/client.js";
 import { projects } from "../src/db/schema.js";
 
@@ -86,4 +87,25 @@ test("boot marks a turn cut off by a restart so the user message is not left una
   expect(await store.getMessages(empty.id)).toHaveLength(0);
   await store.markInterruptedChats();
   expect(await store.getMessages(cut.id)).toHaveLength(2);
+});
+
+test("markForeign emits chat.changed only when it adds an origin", async () => {
+  const sess = await store.createSession("foreign-events", "sonnet");
+  const seen: { type: string; payload: unknown }[] = [];
+  const onEvent = (e: { type: string; payload: unknown }) => {
+    if (e.type === "chat.changed" && (e.payload as { id?: string })?.id === sess.id) seen.push(e);
+  };
+  events.on("event", onEvent);
+  try {
+    await store.markForeign(sess.id, "example.com");
+    expect(seen).toEqual([{ type: "chat.changed", payload: { id: sess.id } }]);
+
+    await store.markForeign(sess.id, "example.com");
+    expect(seen).toHaveLength(1);
+
+    await store.markForeign(sess.id, "other.example");
+    expect(seen).toHaveLength(2);
+  } finally {
+    events.off("event", onEvent);
+  }
 });

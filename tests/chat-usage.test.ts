@@ -101,7 +101,7 @@ describe("chat usage numbers and context window", () => {
     const res = await runChatTurn({ userBody: "x", tools: [], model: "big" });
     expect(res.use).toMatchObject({ in: 10, out: 300, context: 310 });
     expect(res.use?.genMs).toBeGreaterThanOrEqual(20);
-    expect(res.use?.firstMs).toBeUndefined();
+    expect(res.use?.firstMs).toBeGreaterThanOrEqual(0); // a step is a first sign too
     expect(res.windowReported).toBe(200000);
   });
 

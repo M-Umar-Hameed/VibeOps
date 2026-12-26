@@ -93,7 +93,7 @@ test("InfoLine shows all numbers, opens and closes details, and formats low and 
   expect(screen.getByText("800")).toBeInTheDocument();
   expect(screen.getByText("Written")).toBeInTheDocument();
   expect(screen.getByText("240")).toBeInTheDocument();
-  expect(screen.getByText("First word after")).toBeInTheDocument();
+  expect(screen.getByText("First sign after")).toBeInTheDocument();
   expect(screen.getByText("2 s")).toBeInTheDocument();
   expect(screen.getByText("Waited for you")).toBeInTheDocument();
   expect(screen.getByText("3 s")).toBeInTheDocument();

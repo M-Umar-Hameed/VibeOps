@@ -301,12 +301,11 @@ export async function runChatTurn(params: {
           callFirst.set(key, Date.now()); // not the first piece: the input of a tool comes in one piece at the end
           callId.set(key, e.message?.id);
           if (key === "") ownModel = e.message?.model ?? ownModel;
+        } else if (e.type === "content_block_start") {
+          // Many turns begin with a step and not with a word: the first sign of either counts.
+          if (key === "" && firstMs === undefined) firstMs = Math.max(0, Date.now() - turnStart);
         } else if (e.type === "content_block_delta") {
-          const isText = e.delta?.type === "text_delta" && !!e.delta.text;
-          const isThinking = e.delta?.type === "thinking_delta" && !!e.delta.thinking;
-          if (isText || isThinking) {
-            if (key === "" && firstMs === undefined) firstMs = Math.max(0, Date.now() - turnStart);
-          }
+          if (key === "" && firstMs === undefined) firstMs = Math.max(0, Date.now() - turnStart);
           if (e.delta?.type === "text_delta") {
             streamed = true;
             append(e.delta.text);

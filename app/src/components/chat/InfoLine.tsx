@@ -35,7 +35,7 @@ export function InfoLine({ meta, stepCount = 0 }: { meta?: Meta | null; stepCoun
   if (use?.in && use.in > 0) rows.push(["Read new", use.in.toLocaleString("en-US")]);
   if (use?.cached && use.cached > 0) rows.push(["From the cache", use.cached.toLocaleString("en-US")]);
   if (use?.out && use.out > 0) rows.push(["Written", use.out.toLocaleString("en-US")]);
-  if (use?.firstMs && use.firstMs > 0) rows.push(["First word after", formatMs(use.firstMs)]);
+  if (use?.firstMs && use.firstMs > 0) rows.push(["First sign after", formatMs(use.firstMs)]);
   if (use?.waitMs && use.waitMs > 0) rows.push(["Waited for you", formatMs(use.waitMs)]);
   if (meta.cost && meta.cost > 0) rows.push(["Cost", `$${(meta.cost / 1e6).toFixed(meta.cost < 10_000 ? 4 : 2)}`]);
   if (stepCount > 0) rows.push(["Steps", String(stepCount)]);

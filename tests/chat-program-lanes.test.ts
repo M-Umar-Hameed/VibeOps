@@ -604,7 +604,7 @@ setTimeout(() => {}, 30000);
     expect(env.CUSTOM_API_TOKEN).toBeUndefined();
     expect(env.DATABASE_URL).toBeUndefined();
     expect(env.PORT).toBeUndefined();
-    expect(env.VIBEOPS_HOME).toBeUndefined();
+    expect(env.VIBEOPS_HOME).toContain("vibeops-worker-home-"); // a test home, never the default one of this computer
     expect(env.MY_LANE_KEY).toBe("keep-me");
     expect(env.VIBEOPS_CHAT_KEY).toBe("chat-key");
   });

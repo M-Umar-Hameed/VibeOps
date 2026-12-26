@@ -82,16 +82,7 @@ export function turnEnv(folder: string, login = true): Record<string, string> {
 
 // Program lanes (codex, agy) get the filtered turn environment plus the names the lane sets itself.
 export function programEnv(folder: string, laneVars: Record<string, string> = {}): Record<string, string> {
-  const keep = new Set(Object.keys(laneVars));
-  const filtered = filterEnv(
-    sdkEnv({ type: "sdk", roles: [], cmd: [], env: laneVars }, folder, {}),
-    keep,
-    false,
-  );
-  if (!keep.has("VIBEOPS_HOME")) delete filtered.VIBEOPS_HOME;
-  if (!keep.has("PORT")) delete filtered.PORT;
-  if (!keep.has("DATABASE_URL")) delete filtered.DATABASE_URL;
-  return filtered;
+  return filterEnv(sdkEnv({ type: "sdk", roles: [], cmd: [], env: laneVars }, folder, {}), new Set(Object.keys(laneVars)), false);
 }
 
 function laneEnv(agent: RelayAgent | undefined, folder: string, accountEnv: Record<string, string>): Record<string, string> {

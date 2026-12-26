@@ -8,6 +8,19 @@ function rolloutLine(payload: object, type = "event_msg"): string {
   return JSON.stringify({ timestamp: new Date().toISOString(), type, payload });
 }
 
+test("codex reader knows the form of newer versions", async () => {
+  const root = mkdtempSync(join(tmpdir(), "codex-new-"));
+  const item = (it: object) => rolloutLine({ type: "item_completed", thread_id: "t", item: it });
+  writeFileSync(join(root, "rollout-2.jsonl"), [
+    item({ type: "UserMessage", content: [{ type: "text", text: "make a file" }] }),
+    item({ type: "Reasoning", summary_text: ["secret"], raw_content: [] }),
+    item({ type: "AgentMessage", content: [{ type: "Text", text: "Done." }, { type: "Image", url: "x" }] }),
+    item({ type: "CommandExecution", content: null }),
+  ].join("\n"));
+  const docs = await makeCodexSource(root).listSessionDocs(30);
+  expect(docs[0].text).toBe("make a file\n\nDone.");
+});
+
 test("codex reader extracts user/agent messages only, skips noise and old files", async () => {
   const root = mkdtempSync(join(tmpdir(), "codex-"));
   const day = join(root, "2026", "07", "12");

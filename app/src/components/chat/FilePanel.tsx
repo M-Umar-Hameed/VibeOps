@@ -97,6 +97,7 @@ function TreeRows({ nodes, depth, expanded, changed, activePath, onToggleDir, on
 
 export function FilePanel({
   sessionId,
+  hasProject,
   pending,
   wide,
   onToggleWide,
@@ -113,6 +114,7 @@ export function FilePanel({
   onAskLines,
 }: {
   sessionId: string;
+  hasProject: boolean;
   pending: boolean;
   wide: boolean;
   onToggleWide: () => void;
@@ -218,12 +220,16 @@ export function FilePanel({
       className={`${wide ? "w-1/2" : "w-[420px]"} max-w-full shrink-0 flex flex-col border-l border-white/10 bg-background max-[1099px]:absolute max-[1099px]:inset-y-0 max-[1099px]:right-0 max-[1099px]:z-30 min-[1100px]:static`}
     >
       <div className="h-14 shrink-0 flex items-center gap-1 px-3 border-b border-white/10">
-        <button type="button" aria-pressed={view === "files"} onClick={() => onViewChange("files")} className={tabClass(view === "files")}>
-          Files
-        </button>
-        <button type="button" aria-pressed={view === "changes"} onClick={() => onViewChange("changes")} className={tabClass(view === "changes")}>
-          Changes
-        </button>
+        {hasProject && (
+          <>
+            <button type="button" aria-pressed={view === "files"} onClick={() => onViewChange("files")} className={tabClass(view === "files")}>
+              Files
+            </button>
+            <button type="button" aria-pressed={view === "changes"} onClick={() => onViewChange("changes")} className={tabClass(view === "changes")}>
+              Changes
+            </button>
+          </>
+        )}
         {graph && (
           <button type="button" aria-pressed={view === "graph"} onClick={() => onViewChange("graph")} className={tabClass(view === "graph")}>
             Graph

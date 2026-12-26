@@ -113,3 +113,8 @@ describe("relay-limits", () => {
     expect(parseResetTime("resets 9am", morning)).toEqual(new Date(2026, 9, 24, 9, 0));
   });
 });
+
+it("reads a time that is still to go, as agy says it", () => {
+  const now = new Date("2026-12-26T09:04:47Z");
+  expect(parseResetTime("Individual quota reached. Resets in 2h6m12s. (response may be truncated)", now)?.toISOString()).toBe("2026-12-26T11:10:59.000Z");
+});

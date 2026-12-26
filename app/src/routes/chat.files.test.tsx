@@ -309,3 +309,20 @@ test("chat.changed invalidation refetches the file tree and the open file", asyn
     expect(calls((p, m) => m === "GET" && p === "/chat/sessions/s1/files/content?path=src%2Fa.ts").length).toBeGreaterThan(contentBefore);
   });
 });
+
+test("the graph has its own button, also in a chat without a project", async () => {
+  session = { ...baseSession, projectId: null };
+  messages = [
+    { id: "u1", role: "user", body: "look", createdAt: at },
+    { id: "a1", role: "assistant", body: "done", createdAt: at, meta: { status: "ok", steps: [{ id: 1, name: "web_search", input: { query: "x" }, state: "ok", summary: "" }] } },
+  ];
+  renderChat();
+  const button = await screen.findByRole("button", { name: "Graph" });
+  expect(screen.queryByRole("button", { name: "Files" })).toBeNull();
+  fireEvent.click(button);
+  const panel = await screen.findByLabelText("File panel");
+  expect(within(panel).getByText(/Searched the web for/)).toBeInTheDocument();
+  expect(within(panel).queryByRole("button", { name: "Changes" })).toBeNull();
+  fireEvent.click(button);
+  expect(screen.queryByLabelText("File panel")).toBeNull();
+});

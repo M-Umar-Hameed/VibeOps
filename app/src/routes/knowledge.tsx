@@ -15,7 +15,9 @@ import type { Hit } from "../api/types.js";
 
 function formatSummary(summary: any) {
   if (!summary || typeof summary !== "object") return "";
-  return Object.entries(summary).map(([source, r]: any) => `${source} ${r?.indexed ?? 0}`).join(", ");
+  const fresh = Object.entries(summary).filter(([, r]: any) => r?.indexed || r?.failed)
+    .map(([source, r]: any) => `${source} ${r.indexed}${r.failed ? ` (${r.failed} failed)` : ""}`);
+  return fresh.length ? `New since the last sync: ${fresh.join(", ")}` : "Nothing new since the last sync";
 }
 
 const SOURCE_LABEL: Record<string, string> = { vault: "Vault, read only", repo: "Repo doc", chat: "Chat", session: "Session" };

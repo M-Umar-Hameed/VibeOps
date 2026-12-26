@@ -83,6 +83,13 @@ export function ChatScreen() {
     });
   }, [sid]);
 
+  // One button per view; the one that is open closes the panel.
+  const togglePanel = (view: "files" | "graph") => {
+    const shown = panel.open && (panelView === "graph") === (view === "graph");
+    if (!shown) setPanelView(view);
+    updatePanel({ open: !shown });
+  };
+
   const closePanel = useCallback(() => {
     updatePanel({ open: false });
     filesBtnRef.current?.focus();
@@ -550,7 +557,8 @@ export function ChatScreen() {
           omitted={omitted}
           actions={actions}
           onChats={() => setDrawer(true)}
-          files={hasProject ? { open: panel.open, onToggle: () => updatePanel({ open: !panel.open }), buttonRef: filesBtnRef } : undefined}
+          files={hasProject ? { open: panel.open && panelView !== "graph", onToggle: () => togglePanel("files"), buttonRef: filesBtnRef } : undefined}
+          graph={hasGraph ? { open: panel.open && panelView === "graph", onToggle: () => togglePanel("graph") } : undefined}
         />
         {!sid ? (
           <NewChat projects={projects} projectId={newProject} options={options} model={model} onStart={(t) => send(t)}>
@@ -645,13 +653,14 @@ export function ChatScreen() {
           </>
         )}
       </section>
-      {hasProject && sid && panel.open && (
+      {sid && panel.open && (hasProject || panelView === "graph") && (
         <FilePanel
           sessionId={sid}
           pending={pending}
           wide={panel.wide}
           onToggleWide={() => updatePanel({ wide: !panel.wide })}
           onClose={closePanel}
+          hasProject={hasProject}
           view={panelView}
           onViewChange={setPanelView}
           graph={hasGraph ? <TurnGraph steps={graphSteps} runs={graphRuns} waiting={waitingSteps} onOpen={handleGraphOpen} /> : undefined}

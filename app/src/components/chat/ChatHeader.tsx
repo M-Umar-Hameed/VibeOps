@@ -68,13 +68,16 @@ export function MoveSelect({ session: s, projects, onDone }: { session: ChatSess
   );
 }
 
-export function ChatHeader({ session: s, projects, omitted, actions, onChats, files }: {
+type PanelButton = { open: boolean; onToggle: () => void; buttonRef?: React.RefObject<HTMLButtonElement | null> };
+
+export function ChatHeader({ session: s, projects, omitted, actions, onChats, files, graph }: {
   session: ChatSession | undefined;
   projects: Project[];
   omitted?: number;
   actions: ChatActions;
   onChats: () => void;
-  files?: { open: boolean; onToggle: () => void; buttonRef?: React.RefObject<HTMLButtonElement | null> };
+  files?: PanelButton;
+  graph?: PanelButton;
 }) {
   const queryClient = useQueryClient();
   const [editing, setEditing] = useState<Editing>(null);
@@ -175,22 +178,16 @@ export function ChatHeader({ session: s, projects, omitted, actions, onChats, fi
               )}
             </div>
           )}
-          {s.projectId && files && (
-            <button
-              ref={files.buttonRef}
-              type="button"
-              aria-label="Files"
-              aria-expanded={files.open}
-              onClick={files.onToggle}
+          {([["Files", files], ["Graph", graph]] as const).map(([name, b]) => b && (
+            <button key={name} ref={b.buttonRef} type="button" aria-label={name} aria-expanded={b.open} onClick={b.onToggle}
               className={`h-9 px-3 shrink-0 rounded-lg border text-sm transition-colors duration-150 ${
-                files.open
+                b.open
                   ? "bg-surface-container-highest border-white/20 text-on-surface"
                   : "bg-surface-container-high border-white/10 text-on-surface-variant hover:text-on-surface hover:bg-surface-container-highest"
-              }`}
-            >
-              Files
+              }`}>
+              {name}
             </button>
-          )}
+          ))}
           <button type="button" aria-label="Chat actions" className="h-9 w-9 shrink-0 flex items-center justify-center rounded-lg text-outline hover:text-on-surface"
             onClick={(e) => { const r = e.currentTarget.getBoundingClientRect(); setMenu({ x: r.right - 260, y: r.bottom }); }}>
             <span aria-hidden="true" className="material-symbols-outlined text-[18px]">more_vert</span>

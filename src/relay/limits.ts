@@ -18,7 +18,7 @@ export function parseResetTime(text: string, now = new Date()): Date | undefined
   const sane = (d: Date) => (d.getTime() > now.getTime() && d.getTime() - now.getTime() <= MAX_AHEAD_MS ? d : undefined);
   const epoch = /limit reached\|(\d{10})\b/i.exec(text);
   if (epoch) return sane(new Date(Number(epoch[1]) * 1000));
-  const rel = /(?:try again|retry) in\s+((?:\d+(?:\.\d+)?\s*(?:days?|hours?|hrs?|minutes?|mins?|seconds?|secs?|[dhms])(?![a-z])[\s,]*(?:and\s+)?)+)/i.exec(text);
+  const rel = /(?:try again|retry|resets?) in\s+((?:\d+(?:\.\d+)?\s*(?:days?|hours?|hrs?|minutes?|mins?|seconds?|secs?|[dhms])(?![a-z])[\s,]*(?:and\s+)?)+)/i.exec(text);
   if (rel) {
     let ms = 0;
     for (const [, n, u] of rel[1].matchAll(/(\d+(?:\.\d+)?)\s*([dhms])/gi)) ms += Number(n) * UNIT_MS[u.toLowerCase()];

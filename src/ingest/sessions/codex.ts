@@ -5,8 +5,8 @@ import { readJsonlDelta, TAIL_BYTES, MAX_TAIL_BYTES } from "./tail.js";
 import type { SessionSource, SessionDoc } from "./source.js";
 import { pathSessionKey, keepNewest } from "./session-key.js";
 
-// Rollout jsonl: clean conversation text lives in event_msg lines with
-// payload.type user_message/agent_message; everything else is tool/reasoning noise.
+// Rollout jsonl: clean conversation text lives in event_msg lines with payload.type user_message/agent_message, since
+// codex 0.16 in item_completed with an item UserMessage/AgentMessage; everything else is tool/reasoning noise.
 function extractText(raw: string): string {
   const out: string[] = [];
   for (const line of raw.split("\n")) {
@@ -14,8 +14,12 @@ function extractText(raw: string): string {
     try { d = JSON.parse(line); } catch { continue; }
     if (d?.type !== "event_msg") continue;
     const p = d.payload;
-    if (p?.type !== "user_message" && p?.type !== "agent_message") continue;
-    if (typeof p.message === "string" && p.message.trim()) out.push(p.message.trim());
+    let said: unknown;
+    if (p?.type === "user_message" || p?.type === "agent_message") said = p.message;
+    else if (p?.type === "item_completed" && /^(User|Agent)Message$/.test(p.item?.type) && Array.isArray(p.item.content)) {
+      said = p.item.content.map((c: any) => c?.text).filter((t: unknown) => typeof t === "string").join("\n");
+    }
+    if (typeof said === "string" && said.trim()) out.push(said.trim());
   }
   return out.join("\n\n");
 }

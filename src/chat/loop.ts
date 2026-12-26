@@ -392,7 +392,8 @@ export async function runAgentLoop(p: AgentLoopParams): Promise<AgentLoopResult>
   let textSoFar = "";
   let usage: HttpTurnResult["usage"];
   let use: HttpTurnResult["use"];
-  let useEffort = p.effort;
+  // A local model without a limit thinks for minutes over a change of ten lines, with the same result.
+  let useEffort = p.effort ?? (p.local ? "low" as const : undefined);
   let notedNoEffort = false;
   let changedFiles = false;
   let reminded = false;
@@ -460,7 +461,7 @@ export async function runAgentLoop(p: AgentLoopParams): Promise<AgentLoopResult>
           return { ok: false, error: p.signal?.aborted ? undefined : failedRequest(p, e), content: "", thinking: "", toolCalls: [] };
         }
         if (!res.ok) return { ok: false, error: formatRefusal(res.status, await res.text().catch(() => "")), content: "", thinking: "", toolCalls: [] };
-        if (!notedNoEffort) {
+        if (p.effort && !notedNoEffort) {
           notedNoEffort = true;
           say(`${NO_EFFORT_NOTE}\n`);
         }

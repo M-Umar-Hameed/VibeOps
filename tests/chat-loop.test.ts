@@ -630,6 +630,12 @@ describe("chat agent loop", () => {
     expect(bodies[0].reasoning_effort).toBeUndefined();
     expect(bodies[0].max_tokens).toBe(3000);
 
+    // Without a level a local model thinks a little, not without a limit
+    bodies = [];
+    const s0 = await store.createSession("budget none", "loc::local-test", proj.id);
+    await runTurn(actor, s0.id, "think");
+    expect(bodies[0].reasoning_budget_tokens).toBe(LOCAL_REASONING_BUDGETS.low);
+
     // Explicit maxTurnTokens overrides default; large context caps at 16384
     bodies = [];
     vi.spyOn(configMod, "loadRelayConfig").mockReturnValue({

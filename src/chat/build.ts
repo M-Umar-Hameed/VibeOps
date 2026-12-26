@@ -27,6 +27,9 @@ function stripForgeFooter(text: string): string {
   return (idx >= 0 ? text.slice(0, idx) : text).trim();
 }
 
+// REPORT: and VERDICT: are marks for the Forge, not for a reader.
+const readable = (text: string) => text.replace(/^[ \t]*(?:REPORT:[ \t]*|VERDICT:.*)/gm, "").trim();
+
 async function readCauseDetail(runId: string): Promise<string | undefined> {
   const mem = runs.get(runId);
   if (mem) {
@@ -48,10 +51,10 @@ async function formatBuildMessage(ticketId: string, runId: string, status: strin
     const report = [...comments].reverse().find((c) => c.kind === "report");
     const review = [...comments].reverse().find((c) => c.kind === "review");
     const parts = [`The build of ${title} passed its review. It is not in your project yet: read it and promote it.`];
-    if (report?.body.trim()) parts.push(`What changed:\n${cutAtLine(report.body)}`);
+    if (report?.body.trim()) parts.push(`**What changed**\n\n${cutAtLine(readable(report.body))}`);
     if (review?.body) {
-      const cleaned = stripForgeFooter(review.body);
-      if (cleaned) parts.push(`Reviewer:\n${cutAtLine(cleaned)}`);
+      const cleaned = readable(stripForgeFooter(review.body));
+      if (cleaned) parts.push(`**Reviewer**\n\n${cutAtLine(cleaned)}`);
     }
     return redactSecrets(parts.join("\n\n"));
   }

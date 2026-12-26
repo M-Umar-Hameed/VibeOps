@@ -208,6 +208,7 @@ test("no reading again after the run is over", async () => {
   expect(count).toBe(1);
   await act(async () => { await vi.advanceTimersByTimeAsync(5000); });
   await waitFor(() => expect(count).toBe(2));
+  expect(await screen.findByText("The build passed its review")).toBeInTheDocument();
   await act(async () => { await vi.advanceTimersByTimeAsync(15_000); });
   expect(count).toBe(2);
 });
@@ -322,7 +323,7 @@ test("Send back without text cannot be sent", async () => {
   fireEvent.click(await screen.findByRole("button", { name: "Send back" }));
   const field = await screen.findByRole("textbox", { name: "What is wrong?" });
   expect(document.activeElement).toBe(field);
-  const sendBtn = within(field.parentElement!).getByRole("button", { name: "Send" });
+  const sendBtn = within(field.parentElement!).getByRole("button", { name: "Send to the worker" });
   expect(sendBtn).toBeDisabled();
   fireEvent.change(field, { target: { value: "   " } });
   expect(sendBtn).toBeDisabled();
@@ -347,7 +348,7 @@ test("Send back with text posts findings", async () => {
   fireEvent.click(sendBackBtn);
   const field = await screen.findByRole("textbox", { name: "What is wrong?" });
   fireEvent.change(field, { target: { value: "  Missing edge case  " } });
-  fireEvent.click(within(field.parentElement!).getByRole("button", { name: "Send" }));
+  fireEvent.click(within(field.parentElement!).getByRole("button", { name: "Send to the worker" }));
   expect(await screen.findByText("The worker is on it again")).toBeInTheDocument();
   expect(calls(`/forge/tickets/${TICKET_ID}/send-back`)[0][1].body).toEqual({ findings: "Missing edge case" });
 });

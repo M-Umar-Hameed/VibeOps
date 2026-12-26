@@ -51,7 +51,7 @@ export function BuildRunLine({ ticketId, runId }: { ticketId: string; runId: str
     );
   }
 
-  const stateText = run ? (active ? stageLabel(run.stage) : (failureLine(run.status) ?? stageLabel(run.stage))) : stageLabel("");
+  const stateText = run ? (active ? stageLabel(run.stage) : (failureLine(run.status) ?? "The build passed its review")) : stageLabel("");
   const startMs = run ? Date.parse(run.startedAt) : NaN;
   const endMs = run?.finishedAt ? Date.parse(run.finishedAt) : active ? now : startMs;
   const elapsed = Number.isNaN(startMs) ? "" : elapsedLabel(startMs, Number.isNaN(endMs) ? startMs : endMs);
@@ -201,7 +201,7 @@ export function BuildResult({ message: m, newest }: { message: ChatMessage; newe
           />
           <div className="flex flex-wrap gap-2">
             <button type="button" className={BTN} disabled={sending || !findings.trim()} onClick={() => void sendBack()}>
-              Send
+              Send to the worker
             </button>
             <button type="button" className={BTN} disabled={sending} onClick={closeSendBack}>
               Cancel

@@ -205,8 +205,9 @@ describe("chat build", () => {
         build: { ticketId: proposal.ref, runId: proposal.runId, status: "passed" },
       });
       expect(m.body).toContain("The build of Passed build passed its review. It is not in your project yet: read it and promote it.");
-      expect(m.body).toContain("What changed:");
-      expect(m.body).toContain("Reviewer:");
+      expect(m.body).toContain("**What changed**");
+      expect(m.body).toContain("**Reviewer**");
+      expect(m.body).not.toMatch(/REPORT:|VERDICT:/);
       expect(m.body).not.toContain("[forge:");
       expect(changed).toContain(session.id);
 

@@ -54,13 +54,16 @@ function parseTranscript(raw: string): string {
   return out.trim();
 }
 
+// The person's words stand inside <USER_REQUEST>; what the program adds around them (<ADDITIONAL_METADATA>, ...) is not theirs.
+const requestOf = (text: string) => (/<USER_REQUEST>([\s\S]*?)<\/USER_REQUEST>/.exec(text)?.[1] ?? text.replace(/<([A-Z_]+)>[\s\S]*?<\/\1>/g, "")).trim();
+
 // A conversation is named by its first user text, a file of its work folder by its file name.
 export function antigravityName(lines: string[], ref: string): SessionNameParts {
   if (!ref.endsWith("transcript.jsonl")) return { title: basename(ref), asked: null, startedAt: null, endedAt: null, messageCount: 0 };
   let asked: string | null = null, messageCount = 0;
   const { startedAt, endedAt } = scanLines(lines, (d) => d?.timestamp, (d) => {
     if (typeof d?.content !== "string" || !d.content.trim()) return;
-    if (d.type === "USER_INPUT") { messageCount++; asked ??= d.content.trim().slice(0, ASKED_MAX); }
+    if (d.type === "USER_INPUT") { messageCount++; asked ??= requestOf(d.content).slice(0, ASKED_MAX) || null; }
     else if (d.type === "PLANNER_RESPONSE") messageCount++;
   });
   return { title: asked, asked, startedAt, endedAt, messageCount };

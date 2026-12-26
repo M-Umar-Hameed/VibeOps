@@ -410,9 +410,11 @@ test("a topic is called by the words that many of its notes have and few others"
     }
   }
   const { groups } = await (await app.request(`/knowledge/brain/${P.id}/topics`, { headers })).json() as { groups: { name: string; count: number }[] };
-  for (const g of groups) {
+  const real = groups.filter((g) => g.count > 3); // a third group of one or two is called by its document
+  expect(real).toHaveLength(2);
+  for (const g of real) {
     const words = g.name.split(", ");
-    if (g.count > 3) expect(words).toHaveLength(3);
+    expect(words).toHaveLength(3);
     const from = words.some((w) => ["invoice", "picker", "keeps", "keyboard", "focus"].includes(w)) ? sets[0][1] : sets[1][1];
     for (const w of words) expect(from.toLowerCase()).toContain(w);
   }

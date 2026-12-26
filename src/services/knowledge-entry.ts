@@ -170,7 +170,7 @@ export async function getEntry(kindParam: string, ref: string): Promise<Entry> {
       where source_kind = 'session' and source_ref = ${ref} and btrim(content) <> '' order by chunk_index desc limit 1`);
     const n = await one(dsql`select title, asked, program, started_at, ended_at from session_names where source_ref = ${ref}`);
     // A row without a title and asked only records that the file is gone; it counts like no row.
-    const named = n && n.title !== null && n.asked !== null ? n : null;
+    const named = n && (n.title !== null || n.asked !== null) ? n : null;
     const asked = named?.asked ?? sessionTitle(first.map((r) => r.c).join("\n"));
     title = named?.title ?? asked;
     if (named?.started_at) head.date = iso(named.started_at);

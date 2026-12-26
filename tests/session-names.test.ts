@@ -8,6 +8,7 @@ import { db } from "../src/db/client.js";
 import { embeddings, sessionNames } from "../src/db/schema.js";
 import { upsertSourceDoc, deleteSessionDocs } from "../src/services/knowledge.js";
 import { FakeEmbedder, type Embedder } from "../src/knowledge/embedder.js";
+import { getPoints } from "../src/services/knowledge-map.js";
 import { ingestSessions } from "../src/ingest/sessions/ingest.js";
 import { saveNames, sweepNames } from "../src/ingest/sessions/names.js";
 import { readEnds } from "../src/ingest/sessions/tail.js";
@@ -79,6 +80,9 @@ test("names an Antigravity conversation by its first user text and a work file b
   const ref = "brain/c1/.system_generated/logs/transcript.jsonl";
   const lines = jl({ type: "PLANNER_RESPONSE", content: "thinking" }, { type: "USER_INPUT", content: "  build the export page  " }, { type: "USER_INPUT", content: "second" });
   expect(antigravityName(lines, ref)).toMatchObject({ title: "build the export page", asked: "build the export page", messageCount: 3 });
+  const wrapped = jl({ type: "USER_INPUT", content: "<USER_REQUEST>\n@.task.md\nbuild it\n</USER_REQUEST>\n<ADDITIONAL_METADATA>\nThe current time is 9\n</ADDITIONAL_METADATA>" });
+  expect(antigravityName(wrapped, ref)).toMatchObject({ asked: "@.task.md\nbuild it" });
+  expect(antigravityName(jl({ type: "USER_INPUT", content: "do this <ADDITIONAL_METADATA>x</ADDITIONAL_METADATA>" }), ref)).toMatchObject({ asked: "do this" });
   expect(antigravityName([], "brain/c1/plan.md")).toMatchObject({ title: "plan.md", asked: null });
 });
 
@@ -330,4 +334,25 @@ test("skips unchanged files by size for codex, claude-code, and antigravity and 
   expect((await makeAntigravitySource([agDir]).namesFor!(new Set([agRef]), new Map([[agRef, Buffer.byteLength(agBody)]]))).size).toBe(0);
   expect(read.bytes).toBe(0);
   rmSync(agDir, { recursive: true, force: true });
+});
+
+test("a stored title with tags or line breaks is made again although the file has not changed; a work file keeps its name", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "names-raw-"));
+  const talk = `brain/${randomUUID()}/.system_generated/logs/transcript.jsonl`, file = `brain/${randomUUID()}/scratch/list_25.txt`;
+  const body = JSON.stringify({ type: "USER_INPUT", content: "<USER_REQUEST>\nClose every ticket\nof the list\n</USER_REQUEST>" }) + "\n";
+  for (const [ref, text] of [[talk, body], [file, "=== 4e8b6428 [open] created=2026"]] as const) {
+    mkdirSync(join(dir, ref, ".."), { recursive: true });
+    writeFileSync(join(dir, ref), text);
+    await upsertSourceDoc("session", ref, text, emb, undefined, null);
+  }
+  const raw = "<USER_REQUEST>\nClose every ticket\nof the list\n</USER_REQUEST>";
+  await db.insert(sessionNames).values({ sourceRef: talk, title: raw, asked: raw, program: "Antigravity", size: Buffer.byteLength(body) });
+  const src = makeAntigravitySource([dir]);
+  await sweepNames([src]);
+  expect(await nameRow(talk)).toMatchObject({ title: "Close every ticket of the list", asked: "Close every ticket\nof the list" });
+  expect(await nameRow(file)).toMatchObject({ title: "list_25.txt", asked: null });
+  const points = (await getPoints("main")).points;
+  expect(points.find((p) => p[1] === file)?.[2]).toBe("list_25.txt");
+  expect(points.find((p) => p[1] === talk)?.[2]).toBe("Close every ticket of the list");
+  rmSync(dir, { recursive: true, force: true });
 });

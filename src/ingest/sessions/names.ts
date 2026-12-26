@@ -7,6 +7,10 @@ import type { SessionNamed, SessionSource } from "./source.js";
 
 export const NAMES_PER_SWEEP = 200;
 
+const TITLE_MAX = 200;
+const asTitle = dsql`left(btrim(regexp_replace(sn.asked, '\\s+', ' ', 'g')), ${TITLE_MAX})`;
+const oneLine = (s: string | null) => s?.replace(/\s+/g, " ").trim().slice(0, TITLE_MAX) ?? null;
+
 // Every indexed session without a row, newest first, and those whose stored name is only the first question.
 async function refsToName(): Promise<{ fresh: string[]; onlyAsked: string[]; sizes: Map<string, number | null> }> {
   const fresh = rowsOf(await db.execute(dsql`
@@ -14,10 +18,11 @@ async function refsToName(): Promise<{ fresh: string[]; onlyAsked: string[]; siz
     where e.source_kind = 'session' and sn.source_ref is null
     group by e.source_ref order by max(e.created_at) desc`));
   const onlyAsked = rowsOf(await db.execute(dsql`
-    select sn.source_ref, sn.size from session_names sn
-    where sn.title is not distinct from sn.asked and sn.asked is not null`));
+    select sn.source_ref, sn.size, (sn.title like '<%' or sn.title like E'%\\n%') as raw from session_names sn
+    where sn.asked is not null and (sn.title = ${asTitle} or sn.title like '<%' or sn.title like E'%\\n%')`));
   const sizes = new Map<string, number | null>(
-    onlyAsked.map((r) => [String(r.source_ref), r.size === null || r.size === undefined ? null : Number(r.size)]),
+    // A title from before titles were one line without tags is made again, whatever the size says.
+    onlyAsked.map((r) => [String(r.source_ref), r.raw || r.size === null || r.size === undefined ? null : Number(r.size)]),
   );
   return { fresh: fresh.map((r) => String(r.source_ref)), onlyAsked: onlyAsked.map((r) => String(r.source_ref)), sizes };
 }
@@ -32,9 +37,7 @@ export async function saveNames(found: Map<string, SessionNamed>): Promise<numbe
   let written = 0;
   for (const [sourceRef, n] of found) {
     const o = old.get(sourceRef);
-    // A name that is only the first question stays until the file has grown: a longer transcript can hold the real title.
-    if (o && o.title === o.asked && n.asked !== null && n.title !== null && n.title === n.asked && n.size !== null && n.size <= (o.size ?? 0)) continue;
-    const row = { sourceRef, program: n.program, title: clean(n.title), asked: clean(n.asked), startedAt: n.startedAt, endedAt: n.endedAt, messages: n.messages, size: n.size };
+    const row = { sourceRef, program: n.program, title: clean(oneLine(n.title)), asked: clean(n.asked), startedAt: n.startedAt, endedAt: n.endedAt, messages: n.messages, size: n.size };
     if (o && o.program === row.program && o.title === row.title && o.asked === row.asked && same(o.startedAt, row.startedAt)
       && same(o.endedAt, row.endedAt) && o.messages === row.messages && o.size === row.size) continue;
     await db.insert(sessionNames).values(row).onConflictDoUpdate({ target: sessionNames.sourceRef, set: row });

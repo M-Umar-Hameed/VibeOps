@@ -336,7 +336,7 @@ async function resolveMeta(items: { kind: string; ref: string }[]): Promise<Map<
     for (const ref of sessRefs) {
       const n = named.get(ref);
       // A row without a title and asked only records that the file is gone; it counts like no row.
-      const real = n && n.title !== null && n.asked !== null;
+      const real = n && (n.title !== null || n.asked !== null);
       const title = real && n.title ? n.title.slice(0, 90) : sessionTitle((text.get(ref) ?? []).join("\n"));
       out.set(`session:${ref}`, { kind: "session", title });
     }
@@ -568,7 +568,7 @@ export async function getOrigin(param: string): Promise<BrainOrigin> {
       for (const r of rows) {
         const at = r.d ? iso(r.d) : null;
         if (at && (!newest || at > newest)) newest = at;
-        const real = r.title !== null && r.asked !== null;
+        const real = r.title !== null || r.asked !== null;
         const prog = (real && r.program ? (r.program as string) : null) ?? programOf(r.ref as string);
         const cur = byProg.get(prog) ?? { count: 0, newest: null };
         cur.count++;

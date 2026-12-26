@@ -268,7 +268,7 @@ export async function getPoints(param: string): Promise<Points> {
     for (const p of sessions) {
       const n = named.get(p[1]);
       // A row without a title and asked only records that the file is gone; it counts like no row.
-      const real = n && n.title !== null && n.asked !== null;
+      const real = n && (n.title !== null || n.asked !== null);
       p[2] = real && n.title ? n.title.slice(0, TITLE) : sessionTitle((text.get(p[1]) ?? []).join("\n"));
       if (real && n.startedAt) p[3] = iso(n.startedAt);
     }

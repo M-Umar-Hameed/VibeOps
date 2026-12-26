@@ -7,6 +7,7 @@ export function ObsidianIntegrationCard() {
   const queryClient = useQueryClient();
   const [vaultPath, setVaultPath] = useState("");
   const [editingPath, setEditingPath] = useState(false);
+  const [saveError, setSaveError] = useState("");
 
   const { data: status, isLoading } = useQuery({
     queryKey: ["obsidian-status"],
@@ -35,13 +36,21 @@ export function ObsidianIntegrationCard() {
   });
 
   const handleSavePath = async () => {
-    await api.patch("/settings/obsidian.vault_path", { value: vaultPath });
-    setEditingPath(false);
+    setSaveError("");
+    try {
+      await api.patch("/settings/obsidian.vault_path", { value: vaultPath });
+      setEditingPath(false);
+    } catch (e: any) {
+      setSaveError(e?.message || "Failed to save vault path");
+      return;
+    }
     // Re-point the watcher at the new path and refresh status.
     await api.post("/knowledge/obsidian/stop").catch(() => {});
-    await api.post("/knowledge/obsidian/start", { vaultPath }).catch(() => {});
+    stopWatcher.reset();
+    startWatcher.mutate(vaultPath);
     queryClient.invalidateQueries({ queryKey: ["obsidian-status"] });
   };
+  const watcherError = (startWatcher.error || stopWatcher.error) as Error | null;
 
   return (
     <div className="card rounded-xl p-6 flex flex-col gap-4">
@@ -89,6 +98,7 @@ export function ObsidianIntegrationCard() {
                   )}
                 </div>
               )}
+              {saveError && <span className="text-error text-xs mt-1 block">{saveError}</span>}
             </div>
 
             <div className="flex flex-col gap-2 border-t border-white/10 pt-4">
@@ -116,14 +126,20 @@ export function ObsidianIntegrationCard() {
               )}
             </div>
             
-            <button
-              type="button"
-              onClick={() => status?.isRunning ? stopWatcher.mutate() : startWatcher.mutate(status?.vaultPath || vaultPath)}
-              disabled={startWatcher.isPending || stopWatcher.isPending || (!status?.vaultPath && !vaultPath)}
-              className={`${BTN} mt-auto self-start`}
-            >
-              {status?.isRunning ? "Stop watching" : "Start watching"}
-            </button>
+            <div className="flex flex-wrap items-center gap-2 mt-auto">
+              <button
+                type="button"
+                onClick={() => {
+                  if (status?.isRunning) { startWatcher.reset(); stopWatcher.mutate(); }
+                  else { stopWatcher.reset(); startWatcher.mutate(status?.vaultPath || vaultPath); }
+                }}
+                disabled={startWatcher.isPending || stopWatcher.isPending || (!status?.vaultPath && !vaultPath)}
+                className={BTN}
+              >
+                {status?.isRunning ? "Stop watching" : "Start watching"}
+              </button>
+              {watcherError && <span className="text-error text-xs">{watcherError.message || "Watcher action failed"}</span>}
+            </div>
           </>
         )}
       </div>

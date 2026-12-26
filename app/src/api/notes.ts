@@ -1,8 +1,8 @@
 import { apiFetch } from "./client.js";
 import type { Note } from "./types.js";
 export const notes = {
-  list: (filter: { scope?: string; refId?: string; limit?: number } = {}) =>
-    apiFetch("/notes", { query: { scope: filter.scope, refId: filter.refId, limit: filter.limit?.toString() } }) as Promise<Note[]>,
+  list: (filter: { scope?: string; refId?: string; limit?: number; before?: string } = {}) =>
+    apiFetch("/notes", { query: { scope: filter.scope, refId: filter.refId, limit: filter.limit?.toString(), before: filter.before } }) as Promise<Note[]>,
   get: (id: string) => apiFetch(`/notes/${id}`) as Promise<Note>,
   save: (input: { body: string; scope: string; refId?: string; title?: string }) =>
     apiFetch("/notes", { method: "POST", body: input }) as Promise<Note>,

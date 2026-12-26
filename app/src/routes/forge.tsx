@@ -1,6 +1,7 @@
-import { useState, useEffect, useMemo, useCallback } from "react";
+import { useState, useEffect, useMemo, useCallback, useRef } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { api } from "../lib/api.js";
+import { NotFoundError } from "../api/errors.js";
 import { useStreamConnected } from "../lib/events.js";
 import { useProject } from "../context/project.js";
 import { SpecEditor } from "../components/SpecEditor.js";
@@ -28,6 +29,7 @@ export function ForgeScreen() {
   const [workAgent, setWorkAgent] = useState("auto::");
   const [reviewAgent, setReviewAgent] = useState("auto::");
   const [selectedActivityFile, setSelectedActivityFile] = useState<string | null>(null);
+  const fetchedMissing = useRef<Set<string>>(new Set());
 
   const ticketsQ = useQuery({
     queryKey: ["forge", "tickets", activeProjectId],
@@ -134,18 +136,31 @@ export function ForgeScreen() {
   useEffect(() => {
     if (!ticketsQ.isSuccess || !closedQ.isSuccess) return;
     const inEither = (tid: string) => tickets.some(t => t.id === tid) || closedTickets.some(t => t.id === tid);
-    if (selectedTicket) {
-      if (!inEither(selectedTicket.id)) {
-        setSelectedTicket(null);
-        localStorage.removeItem(SELECTED_TICKET_KEY);
+    const targetId = selectedTicket?.id ?? localStorage.getItem(SELECTED_TICKET_KEY);
+    if (!targetId) return;
+    if (inEither(targetId)) {
+      if (!selectedTicket) {
+        const found = tickets.find(t => t.id === targetId) ?? closedTickets.find(t => t.id === targetId);
+        if (found) setSelectedTicket(found);
       }
       return;
     }
-    const saved = localStorage.getItem(SELECTED_TICKET_KEY);
-    if (!saved) return;
-    const found = tickets.find(t => t.id === saved) ?? closedTickets.find(t => t.id === saved);
-    if (found) setSelectedTicket(found);
-    else localStorage.removeItem(SELECTED_TICKET_KEY);
+    if (fetchedMissing.current.has(targetId)) return;
+    fetchedMissing.current.add(targetId);
+    api.get(`/tickets/${targetId}`)
+      .then((row) => {
+        if (row && typeof row === "object" && "id" in row) {
+          setSelectedTicket(row as Ticket);
+        }
+      })
+      .catch((e: any) => {
+        if (e instanceof NotFoundError || e?.status === 404) {
+          setSelectedTicket((cur) => (cur?.id === targetId ? null : cur));
+          if (localStorage.getItem(SELECTED_TICKET_KEY) === targetId) {
+            localStorage.removeItem(SELECTED_TICKET_KEY);
+          }
+        }
+      });
   }, [ticketsQ.data, ticketsQ.isSuccess, closedQ.data, closedQ.isSuccess, selectedTicket]);
 
   const handleSelectTicket = useCallback((t: Ticket) => setSelectedTicket(t), []);

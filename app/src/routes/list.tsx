@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { useStreamConnected, useStreamDown } from "../lib/events.js";
 import { Link } from "@tanstack/react-router";
@@ -21,6 +21,12 @@ export function ListScreen() {
   const [projectId, setProjectId] = useState<string>("");
   const [status, setStatus] = useState<string>("");
   const [q, setQ] = useState("");
+  const [debouncedQ, setDebouncedQ] = useState("");
+
+  useEffect(() => {
+    const timer = setTimeout(() => setDebouncedQ(q), 300);
+    return () => clearTimeout(timer);
+  }, [q]);
   
   const projQ = useQuery({ queryKey: ["projects"], queryFn: projects.list });
   const actQ = useQuery({ queryKey: ["actors"], queryFn: actors.list });
@@ -40,19 +46,23 @@ export function ListScreen() {
     // ponytail: updatedAt stands for the closing time; a later edit of a closed ticket counts it again.
     : s === "promoted" ? t.status === "closed" && Date.now() - Date.parse(t.updatedAt) < 7 * 86400_000
     : s ? t.status === s : t.status !== "closed";
-  const local = !q && (status === "" || status === "plan" || status === "promoted");
+  const local = !debouncedQ && (status === "" || status === "plan" || status === "promoted");
 
   const queryQ = useQuery({
-    queryKey: ["tickets", { activeProjectId, projectId, status, q }],
+    queryKey: ["tickets", { activeProjectId, projectId, status, q: debouncedQ }],
     // /search spans every project and status, so narrow it to the active filters here.
-    queryFn: () => q
-      ? tickets.search(q).then((r) => r.filter((t) => (!effectiveProjectId || t.projectId === effectiveProjectId) && inStop(t, status)))
-      : tickets.list({ projectId: effectiveProjectId, status }),
+    queryFn: () => debouncedQ
+      ? tickets.search(debouncedQ).then((r) => ({
+          rows: r.filter((t) => (!effectiveProjectId || t.projectId === effectiveProjectId) && inStop(t, status)),
+          truncated: r.length === 200,
+        }))
+      : tickets.list({ projectId: effectiveProjectId, status }).then((rows) => ({ rows, truncated: false })),
     enabled: !local,
     refetchInterval: streamConnected ? false : 5000,
   });
   const listQ = local ? boardQ : queryQ;
-  const rows = local ? board.filter((t) => inStop(t, status)) : queryQ.data;
+  const rows = local ? board.filter((t) => inStop(t, status)) : queryQ.data?.rows;
+  const truncated = !local && !!queryQ.data?.truncated;
 
   const count = (s: string) => board.filter((t) => inStop(t, s)).length;
   const waiting = count("review");
@@ -63,7 +73,7 @@ export function ListScreen() {
     `${count("promoted")} promoted this week`,
   ] : [];
 
-  const pagedTickets = usePaged(rows ?? [], `${activeProjectId}|${projectId}|${status}|${q}`);
+  const pagedTickets = usePaged(rows ?? [], `${activeProjectId}|${projectId}|${status}|${debouncedQ}`);
   const actorName = (id: string | null) => actQ.data?.find((a) => a.id === id)?.name ?? "Unassigned";
 
   const projectName = (id: string) => projQ.data?.find((p) => p.id === id)?.name ?? "";
@@ -187,6 +197,7 @@ export function ListScreen() {
           </table>
         </div>
         {pagedTickets.pager && <div className="border-t border-white/5">{pagedTickets.pager}</div>}
+        {truncated && <div className="px-3 pt-2 text-xs text-outline">First 200</div>}
       </section>
 
       <section className="grid grid-cols-1 lg:grid-cols-3 gap-6 border-t border-white/10 pt-4">

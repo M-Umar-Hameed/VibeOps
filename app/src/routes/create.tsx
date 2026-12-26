@@ -74,9 +74,13 @@ export function CreateScreen() {
               ...(work?.model ? { workModel: work.model } : {}),
               extraPrompt: "", force: false, effort,
             }) as Promise<{ runId: string; doctorWarnings?: string[] }>}
-            onCreated={(t, { pipelineError }) => {
+            onCreated={(t, { pipelineError, reason }) => {
               qc.invalidateQueries({ queryKey: ["tickets"] });
-              if (!pipelineError) nav({ to: "/tickets/$id", params: { id: t.id } });
+              nav(
+                pipelineError
+                  ? { to: "/tickets/$id", params: { id: t.id }, state: { runFailed: reason } as never }
+                  : { to: "/tickets/$id", params: { id: t.id } },
+              );
             }}
             submitDisabled={!projectId}
             modelOptions={modelOptionsForRole(agentsQ.data ?? [], "work")}
@@ -723,20 +727,23 @@ function CouncilList({ rows, activeCount, max, onOpen, onRowMenu }: {
 
 export function VerdictCard({ rating, decision, councilId }: { rating?: number; decision?: Decision; councilId?: string }) {
   const [notice, setNotice] = useState<string | null>(null);
+  const [err, setErr] = useState("");
   const handleExport = async () => {
     if (!councilId) return;
+    setErr("");
     try {
       await exportBrief("council", councilId);
     } catch (e) {
-      console.error(e);
+      setErr(e instanceof Error ? e.message : "Export failed");
     }
   };
   const handleSendToNotebookLM = async () => {
     if (!councilId) return;
+    setErr("");
     try {
       setNotice(await sendBriefToNotebookLM("council", councilId));
     } catch (e) {
-      console.error(e);
+      setErr(e instanceof Error ? e.message : "Failed to send to NotebookLM");
     }
   };
 
@@ -757,7 +764,8 @@ export function VerdictCard({ rating, decision, councilId }: { rating?: number; 
           </span>
         </div>
         {councilId && (
-          <div className="flex items-center gap-3">
+          <div className="flex flex-wrap items-center gap-3">
+            {err && <span className="text-error text-xs">{err}</span>}
             <button
               type="button"
               onClick={handleSendToNotebookLM}

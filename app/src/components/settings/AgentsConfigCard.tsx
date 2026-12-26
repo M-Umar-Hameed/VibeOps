@@ -12,6 +12,7 @@ type AgentConfig = { name: string; roles: string[]; models: AgentModel[]; type?:
 
 export function AgentsConfigCard() {
   const queryClient = useQueryClient();
+  const [repairError, setRepairError] = useState("");
 
   const { data: agents, isFetching, error } = useQuery({
     queryKey: ["forge", "agents"],
@@ -34,19 +35,23 @@ export function AgentsConfigCard() {
       {error && (
         <div className="border border-error/50 bg-error-container/20 rounded-lg px-4 py-3 text-error text-sm flex flex-col items-start gap-3">
           <span className="break-all">{(error as Error).message}</span>
-          <button
-            onClick={async () => {
-              try {
-                await api.post("/relay/bootstrap");
-                queryClient.invalidateQueries({ queryKey: ["forge", "agents"] });
-              } catch (e: any) {
-                // ignore
-              }
-            }}
-            className={BTN}
-          >
-            Repair config
-          </button>
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              onClick={async () => {
+                setRepairError("");
+                try {
+                  await api.post("/relay/bootstrap");
+                  queryClient.invalidateQueries({ queryKey: ["forge", "agents"] });
+                } catch (e: any) {
+                  setRepairError(e?.message || "Failed to repair config");
+                }
+              }}
+              className={BTN}
+            >
+              Repair config
+            </button>
+            {repairError && <span className="text-error text-xs">{repairError}</span>}
+          </div>
         </div>
       )}
 

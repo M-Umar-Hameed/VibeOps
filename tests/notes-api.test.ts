@@ -1,4 +1,7 @@
 import { expect, test } from "vitest";
+import { eq } from "drizzle-orm";
+import { db } from "../src/db/client.js";
+import { notes } from "../src/db/schema.js";
 import { createActor } from "../src/services/actors.js";
 import { app } from "../src/api/app.js";
 
@@ -94,4 +97,42 @@ test("REST notes: malformed or oversized input is a 400, never a 500 or a stored
   expect((await patch("garbage")).status).toBe(400);
   expect((await patch(JSON.stringify({ expectedVersion: 1, body: { a: 1 } }))).status).toBe(400);
   expect((await patch(JSON.stringify({ expectedVersion: 1, body: "b".repeat(64_001) }))).status).toBe(400);
+});
+
+test("REST notes: before paginates without gap or duplicate and rejects bad time with 400", async () => {
+  const { apiKey } = await createActor({ name: `notes-api-page-${Date.now()}`, kind: "human" });
+  const h = { Authorization: `Bearer ${apiKey}`, "Content-Type": "application/json" };
+
+  const badBefore = await app.request("/notes?before=not-a-date", { headers: h });
+  expect(badBefore.status).toBe(400);
+
+  const proj = await (await app.request("/projects", {
+    method: "POST", headers: h,
+    body: JSON.stringify({ key: `np-${Date.now()}`, name: "Notes Page" }),
+  })).json();
+
+  const ids: string[] = [];
+  for (let i = 0; i < 4; i++) {
+    const res = await app.request("/notes", {
+      method: "POST", headers: h,
+      body: JSON.stringify({ body: `page note ${i}`, scope: "project", refId: proj.id, title: `p-${i}` }),
+    });
+    expect(res.status).toBe(201);
+    const n = await res.json();
+    ids.push(n.id);
+    await db.update(notes).set({ createdAt: new Date(Date.UTC(2026, 0, 1, 0, 0, i)) }).where(eq(notes.id, n.id));
+  }
+
+  const p1Res = await app.request(`/notes?scope=project&refId=${proj.id}&limit=2`, { headers: h });
+  expect(p1Res.status).toBe(200);
+  const p1 = await p1Res.json();
+  expect(p1.map((n: { id: string }) => n.id)).toEqual([ids[3], ids[2]]);
+
+  const p2Res = await app.request(`/notes?scope=project&refId=${proj.id}&limit=2&before=${encodeURIComponent(p1[1].createdAt)}`, { headers: h });
+  expect(p2Res.status).toBe(200);
+  const p2 = await p2Res.json();
+  expect(p2.map((n: { id: string }) => n.id)).toEqual([ids[1], ids[0]]);
+
+  const combined = [...p1, ...p2].map((n: { id: string }) => n.id);
+  expect(new Set(combined).size).toBe(4);
 });

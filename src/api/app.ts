@@ -277,7 +277,7 @@ app.get("/tickets", async (c) => {
   });
   return c.json(enriched);
 });
-app.get("/search", async (c) => c.json(await searchTickets(c.req.query("q") ?? "")));
+app.get("/search", async (c) => c.json(await searchTickets(c.req.query("q") ?? "", 200)));
 
 app.get("/projects", async (c) => c.json(await listProjects()));
 app.post("/projects", async (c) => {
@@ -438,10 +438,18 @@ app.get("/notes", async (c) => {
   if (scope && !["global", "project", "ticket"].includes(scope)) {
     return c.json({ error: "invalid scope" }, 400);
   }
+  const beforeRaw = c.req.query("before");
+  let before: Date | undefined;
+  if (beforeRaw) {
+    const ms = Date.parse(beforeRaw);
+    if (Number.isNaN(ms)) return c.json({ error: "invalid before" }, 400);
+    before = new Date(ms);
+  }
   const n = Number(c.req.query("limit"));
   return c.json(await listNotes({
     scope: scope as never, refId: c.req.query("refId"),
     limit: Number.isFinite(n) && n > 0 ? Math.min(Math.floor(n), NOTES_LIST_MAX) : undefined,
+    before,
   }));
 });
 app.get("/notes/:id", async (c) => c.json(await getNote(c.req.param("id"))));

@@ -1,4 +1,6 @@
 import { expect, test } from "vitest";
+import { db } from "../src/db/client.js";
+import { tickets } from "../src/db/schema.js";
 import { createActor } from "../src/services/actors.js";
 import { app } from "../src/api/app.js";
 
@@ -123,4 +125,23 @@ test("POST /notes returns 400 on malformed JSON body", async () => {
   const h = await admin();
   const res = await app.request("/notes", { method: "POST", headers: h, body: "not json" });
   expect(res.status).toBe(400);
+});
+
+test("GET /search limits results to 200", async () => {
+  const h = await admin();
+  const proj = await makeProject(h);
+  const token = `srchlim-${Date.now()}-${Math.floor(Math.random() * 1e6)}`;
+  await db.insert(tickets).values(
+    Array.from({ length: 205 }, (_, i) => ({
+      projectId: proj.id,
+      title: `${token}-${i}`,
+      body: "match",
+      status: "open" as const,
+      priority: "normal" as const,
+    })),
+  );
+  const res = await app.request(`/search?q=${encodeURIComponent(token)}`, { headers: h });
+  expect(res.status).toBe(200);
+  const rows = await res.json();
+  expect(rows).toHaveLength(200);
 });

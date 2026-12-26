@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { Link } from "@tanstack/react-router";
+import { Link, useLocation } from "@tanstack/react-router";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { tickets } from "../api/tickets.js";
 import { comments } from "../api/comments.js";
@@ -21,6 +21,8 @@ import { BTN, BTN_MAIN, FIELD } from "../lib/ui.js";
 
 export function DetailScreen({ id }: { id: string }) {
   const qc = useQueryClient();
+  const location = useLocation();
+  const runFailed = (location.state as { runFailed?: string } | undefined)?.runFailed;
   const tq = useQuery({ queryKey: ["ticket", id], queryFn: () => tickets.get(id) });
   const hq = useQuery({ queryKey: ["history", id], queryFn: () => history.get(id) });
   const cq = useQuery({ queryKey: ["comments", id], queryFn: () => comments.list(id) });
@@ -105,6 +107,7 @@ export function DetailScreen({ id }: { id: string }) {
   return (
     <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 pb-8">
       <div className="col-span-1 lg:col-span-9 space-y-6 min-w-0">
+        {runFailed && <div role="alert" className="text-error text-xs">The ticket was created, but its run did not start: {runFailed}</div>}
         {conflict && <div className={alert}>This ticket changed elsewhere and was reloaded. Redo your edit and save again</div>}
         {error && <div className={alert}>{error}</div>}
 

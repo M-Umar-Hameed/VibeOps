@@ -1,5 +1,6 @@
+import { Link } from "@tanstack/react-router";
 import { StageTrack, type TrackState } from "../../components/StageTrack.js";
-import { FIELD } from "../../lib/ui.js";
+import { BTN, FIELD } from "../../lib/ui.js";
 import { statusLabel } from "../../lib/status.js";
 import { useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
@@ -50,7 +51,8 @@ export function TicketHeader({ selectedTicket, runActiveForTicket, onTicketUpdat
       </div>
       <div className="flex items-center gap-2 shrink-0">
         {statusError && <span className="text-error text-xs">{statusError}</span>}
-        {(selectedTicket.status === "planned" || selectedTicket.status === "review") ? (
+        <Link to="/tickets/$id" params={{ id: selectedTicket.id }} className={BTN}>Open ticket</Link>
+        {selectedTicket.status === "review" ? (
           <span className="text-sm text-on-surface-variant">{statusLabel(selectedTicket.status)}</span>
         ) : (
           <select
@@ -62,6 +64,9 @@ export function TicketHeader({ selectedTicket, runActiveForTicket, onTicketUpdat
             onChange={(e) => handleStatusChange(e.target.value)}
           >
             <option className="bg-surface text-on-surface" value="open">Open</option>
+            {selectedTicket.status === "planned" && (
+              <option className="bg-surface text-on-surface" value="planned">Planned</option>
+            )}
             <option className="bg-surface text-on-surface" value="in_progress">In progress</option>
             <option className="bg-surface text-on-surface" value="closed">Closed</option>
           </select>

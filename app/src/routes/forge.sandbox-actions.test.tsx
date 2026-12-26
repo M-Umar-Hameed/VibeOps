@@ -3,6 +3,11 @@ import { render, screen, fireEvent, waitFor } from "@testing-library/react";
 
 const apiFetch = vi.fn();
 vi.mock("../api/client.js", () => ({ apiFetch: (...a: any[]) => apiFetch(...a) }));
+vi.mock("@tanstack/react-router", () => ({
+  Link: ({ to, params, className, children }: any) => (
+    <a href={typeof to === "string" ? to.replace("$id", params?.id ?? "") : "#"} className={className}>{children}</a>
+  ),
+}));
 
 const { mockState } = vi.hoisted(() => ({ mockState: { activeProjectId: null as string | null } }));
 vi.mock("../context/project.js", () => ({

@@ -28,6 +28,10 @@ export function DiscussionPane({ selectedTicket, actors, onTicketUpdated }: Disc
     queryFn: () => api.get(`/tickets/${selectedTicket.id}/comments`),
   });
   const ticketComments = Array.isArray(commentsQ.data) ? commentsQ.data : [];
+  const lastComment = ticketComments.length ? ticketComments[ticketComments.length - 1] : undefined;
+  const canRetryStatus = selectedTicket.status === "review"
+    && typeof lastComment?.body === "string"
+    && lastComment.body.startsWith("CHANGE REQUEST:");
 
   const actorName = (aid: string) => actors.find((a: any) => a.id === aid)?.name ?? aid;
 
@@ -47,24 +51,28 @@ export function DiscussionPane({ selectedTicket, actors, onTicketUpdated }: Disc
   };
 
   const handleRequestChanges = async () => {
-    if (!selectedTicket || !commentInput.trim()) return;
+    if (!selectedTicket) return;
+    const text = commentInput.trim();
+    if (!text && !canRetryStatus) return;
     setRequestingChanges(true);
     setCommentError("");
     try {
-      const body = `CHANGE REQUEST:\n${commentInput}`;
-      await api.post(`/tickets/${selectedTicket.id}/comments`, { body });
+      if (text) {
+        const body = `CHANGE REQUEST:\n${commentInput}`;
+        await api.post(`/tickets/${selectedTicket.id}/comments`, { body });
+        setCommentInput("");
+        await queryClient.invalidateQueries({ queryKey: ["tickets", selectedTicket.id, "comments"] });
+      }
       if (selectedTicket.status === "review") {
-        const updated = await api.patch(`/tickets/${selectedTicket.id}`, { 
-          expectedVersion: selectedTicket.version, 
-          status: "planned" 
+        const updated = await api.patch(`/tickets/${selectedTicket.id}`, {
+          expectedVersion: selectedTicket.version,
+          status: "planned",
         });
         await queryClient.invalidateQueries({ queryKey: ["forge", "tickets"] });
         onTicketUpdated(updated as Ticket);
       } else {
         await queryClient.invalidateQueries({ queryKey: ["forge", "tickets"] });
       }
-      setCommentInput("");
-      await queryClient.invalidateQueries({ queryKey: ["tickets", selectedTicket.id, "comments"] });
     } catch (e: any) {
       setCommentError(e.message || "Failed to request changes");
     } finally {
@@ -88,7 +96,7 @@ export function DiscussionPane({ selectedTicket, actors, onTicketUpdated }: Disc
         <div className="flex justify-end gap-2">
           <button 
             className={BTN}
-            disabled={!commentInput.trim() || postingComment || requestingChanges || (selectedTicket.status !== "review" && selectedTicket.status !== "planned")}
+            disabled={(!commentInput.trim() && !canRetryStatus) || postingComment || requestingChanges || (selectedTicket.status !== "review" && selectedTicket.status !== "planned")}
             onClick={handleRequestChanges}
             title="Enabled when status is review or planned"
           >

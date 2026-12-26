@@ -168,6 +168,9 @@ export function ProjectBindingsCard({
                 </button>
               )}
             </div>
+            {saveMutation.isError && (
+              <span className="text-error text-xs">{(saveMutation.error as Error).message || "Failed to save"}</span>
+            )}
             {syncMsg && <p className="text-xs text-on-surface-variant">{syncMsg}</p>}
           </form>
         )}

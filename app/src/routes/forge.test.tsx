@@ -3,6 +3,11 @@ import { render, screen, fireEvent, waitFor, act } from "@testing-library/react"
 
 const apiFetch = vi.fn();
 vi.mock("../api/client.js", () => ({ apiFetch: (...a: any[]) => apiFetch(...a) }));
+vi.mock("@tanstack/react-router", () => ({
+  Link: ({ to, params, className, children }: any) => (
+    <a href={typeof to === "string" ? to.replace("$id", params?.id ?? "") : "#"} className={className}>{children}</a>
+  ),
+}));
 
 const { mockState } = vi.hoisted(() => ({ mockState: { activeProjectId: null as string | null } }));
 vi.mock("../context/project.js", () => ({
@@ -826,6 +831,7 @@ test("restores stored ticket selection on mount and renders its run history", as
 test("clears a stored ticket id absent from the list and shows no empty detail panel", async () => {
   apiFetch.mockImplementation(async (path) => {
     if (path === "/tickets") return [{ id: "t2", title: "Other Ticket", status: "open" }];
+    if (path === "/tickets/t1") throw new NotFoundError("ticket not found");
     if (path === "/forge/agents") return [];
     if (path === "/forge/skills") return [];
     return {};
@@ -1117,8 +1123,8 @@ test("Closed list pages at 50 per page after filtering", async () => {
     return path === "/forge/agents" || path === "/forge/skills" ? [] : {};
   });
   render(wrap(<ForgeScreen />));
-  await waitFor(() => expect(screen.getByText("Closed (70)")).toBeInTheDocument());
-  fireEvent.click(screen.getByText("Closed (70)"));
+  await waitFor(() => expect(screen.getByText("Closed (70+)")).toBeInTheDocument());
+  fireEvent.click(screen.getByText("Closed (70+)"));
   await waitFor(() => expect(screen.getByText("Done 49")).toBeInTheDocument());
   expect(screen.queryByText("Done 50")).toBeNull();
   fireEvent.click(screen.getByRole("button", { name: "Next" }));
@@ -1166,8 +1172,8 @@ test("selecting a closed ticket on page 2 shows page 2 of the Closed list", asyn
     return path === "/forge/agents" || path === "/forge/skills" ? [] : {};
   });
   render(wrap(<ForgeScreen />));
-  await waitFor(() => expect(screen.getByText("Closed (70)")).toBeInTheDocument());
-  fireEvent.click(screen.getByText("Closed (70)"));
+  await waitFor(() => expect(screen.getByText("Closed (70+)")).toBeInTheDocument());
+  fireEvent.click(screen.getByText("Closed (70+)"));
   await waitFor(() => expect(screen.getAllByText("Done 60").length).toBeGreaterThan(0));
   expect(screen.queryByText("Done 0")).toBeNull();
 });

@@ -12,7 +12,10 @@ vi.mock("../api/comments.js", () => ({ comments: { list: vi.fn(async () => []), 
 vi.mock("../api/history.js", () => ({ history: { get: vi.fn(async () => []) } }));
 vi.mock("../api/actors.js", () => ({ actors: { list: vi.fn(async () => []) } }));
 vi.mock("../api/projects.js", () => ({ projects: { list: vi.fn(async () => [{ id: "p1", key: "P1", name: "Alpha Project" }]) } }));
-vi.mock("@tanstack/react-router", () => ({ Link: (p: any) => <a onClick={p.onClick}>{p.children}</a> }));
+vi.mock("@tanstack/react-router", () => ({
+  Link: (p: any) => <a onClick={p.onClick}>{p.children}</a>,
+  useLocation: () => ({ state: {} }),
+}));
 
 import { DetailScreen } from "./detail.js";
 import { SELECTED_TICKET_KEY } from "./forge/types.js";

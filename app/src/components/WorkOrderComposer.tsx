@@ -17,7 +17,7 @@ export type ComposerTicket = { id: string };
 type Props = {
   createTicket: (draft: { title: string; body: string }) => Promise<ComposerTicket>;
   launchPipeline: (ticket: ComposerTicket, effort: EffortLevel, work?: { agent: string; model?: string }) => Promise<{ doctorWarnings?: string[] } | void>;
-  onCreated: (ticket: ComposerTicket, opts: { ran: boolean; pipelineError: boolean }) => void | Promise<void>;
+  onCreated: (ticket: ComposerTicket, opts: { ran: boolean; pipelineError: boolean; reason?: string }) => void | Promise<void>;
   submitDisabled?: boolean;
   inlineControls?: ReactNode;
   moreOptions?: ReactNode;
@@ -73,14 +73,17 @@ export function WorkOrderComposer({ createTicket, launchPipeline, onCreated, sub
       const t = await create();
       if (!t) return;
       let pipelineError = false;
+      let reason: string | undefined;
       try {
         const res = await launchPipeline(t, effort, model ? splitPair(model) : undefined);
         if (res && res.doctorWarnings?.length) setWarnings(res.doctorWarnings);
       } catch (e: any) {
-        setError(e.message || "Pipeline start failed");
+        const msg: string = e.message || "Pipeline start failed";
+        reason = msg;
+        setError(msg);
         pipelineError = true;
       }
-      await onCreated(t, { ran: true, pipelineError });
+      await onCreated(t, { ran: true, pipelineError, reason });
     } finally {
       setCreating(false);
     }

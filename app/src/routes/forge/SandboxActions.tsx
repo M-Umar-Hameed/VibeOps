@@ -1,3 +1,4 @@
+import { ConfirmButton } from "../../components/ConfirmButton.js";
 import { BTN, BTN_MAIN } from "../../lib/ui.js";
 type SandboxActionsProps = {
   viewDiff: boolean;
@@ -74,15 +75,15 @@ export function SandboxActions({
         </button>
       )}
       {!gateOverridden && (
-        <button
-          type="button"
-          onClick={onOverrideGate}
+        <ConfirmButton
+          question="Treat every gate block as a warning in all later runs of this ticket?"
+          confirmLabel="Approve override"
+          onConfirm={onOverrideGate}
           disabled={runActiveForTicket}
-          title={runActiveForTicket ? "Pipeline run in progress for this ticket" : "Downgrade every mechanical gate block to a warning for this and all later runs"}
           className={BTN}
         >
           Override gate
-        </button>
+        </ConfirmButton>
       )}
       <button
         type="button"

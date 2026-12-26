@@ -162,7 +162,7 @@ export const TicketListPane = memo(function TicketListPane({
             onClick={() => setClosedExpanded(v => !v)}
             className="flex items-center gap-1 w-full"
           >
-            <h3 className="text-xs font-semibold text-outline tabular-nums">Closed ({closedTickets.length})</h3>
+            <h3 className="text-xs font-semibold text-outline tabular-nums">Closed ({closedTickets.length}{closedTickets.length >= 50 ? "+" : ""})</h3>
             <span className="material-symbols-outlined text-base text-on-surface-variant">{closedExpanded ? "expand_less" : "expand_more"}</span>
           </button>
           {closedExpanded && (

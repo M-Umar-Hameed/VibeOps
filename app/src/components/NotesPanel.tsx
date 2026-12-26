@@ -2,7 +2,7 @@ import { statusLabel } from "../lib/status.js";
 import { BTN } from "../lib/ui.js";
 import { ConfirmButton } from "./ConfirmButton.js";
 import { useState } from "react";
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useMutation, useInfiniteQuery, useQueryClient } from "@tanstack/react-query";
 import { notes } from "../api/notes.js";
 import { StaleVersionError } from "../api/errors.js";
 import type { Note } from "../api/types.js";
@@ -12,9 +12,16 @@ const inputClass = "w-full bg-surface-container-lowest border border-white/5 px-
 
 export function NotesPanel() {
   const qc = useQueryClient();
-  const listQ = useQuery({ queryKey: ["notes"], queryFn: () => notes.list() });
+  const listQ = useInfiniteQuery({
+    queryKey: ["notes"],
+    queryFn: ({ pageParam }) => notes.list({ limit: 50, before: pageParam }),
+    initialPageParam: undefined as string | undefined,
+    getNextPageParam: (last) => (last.length === 50 ? last[49].createdAt : undefined),
+  });
+  const allNotes = listQ.data?.pages.flat() ?? [];
 
   const [expandedId, setExpandedId] = useState<string | null>(null);
+  const [pendingTarget, setPendingTarget] = useState<Note | "close" | null>(null);
   const [draftTitle, setDraftTitle] = useState("");
   const [draftBody, setDraftBody] = useState("");
   const [conflict, setConflict] = useState(false);
@@ -24,14 +31,27 @@ export function NotesPanel() {
   const [newBody, setNewBody] = useState("");
   const [createError, setCreateError] = useState<string | null>(null);
 
-  const current = listQ.data?.find((n) => n.id === expandedId);
+  const current = allNotes.find((n) => n.id === expandedId);
+  const dirty = !!current && (draftBody !== current.body || draftTitle !== (current.title ?? ""));
 
   function expand(n: Note) {
     setExpandedId(n.id);
+    setPendingTarget(null);
     setDraftTitle(n.title ?? "");
     setDraftBody(n.body);
     setConflict(false);
     setActionError(null);
+  }
+
+  function handleRowClick(n: Note) {
+    if (expandedId === n.id) {
+      if (dirty) setPendingTarget("close");
+      else { setExpandedId(null); setPendingTarget(null); }
+    } else if (dirty) {
+      setPendingTarget(n);
+    } else {
+      expand(n);
+    }
   }
 
   // A note is also a row of the knowledge source list.
@@ -42,7 +62,7 @@ export function NotesPanel() {
 
   const save = useMutation({
     mutationFn: () => notes.update(current!.id, current!.version, { title: draftTitle !== (current!.title ?? "") ? draftTitle : undefined, body: draftBody }),
-    onSuccess: () => { setConflict(false); setExpandedId(null); refresh(); },
+    onSuccess: () => { setConflict(false); setExpandedId(null); setPendingTarget(null); refresh(); },
     onError: (e) => {
       if (e instanceof StaleVersionError) { setConflict(true); qc.invalidateQueries({ queryKey: ["notes"] }); }
       else setActionError(e instanceof Error ? e.message : "Failed to save note");
@@ -51,7 +71,7 @@ export function NotesPanel() {
 
   const remove = useMutation({
     mutationFn: () => notes.remove(current!.id, current!.version),
-    onSuccess: () => setExpandedId(null),
+    onSuccess: () => { setExpandedId(null); setPendingTarget(null); },
     onError: (e) => setActionError(e instanceof Error ? e.message : "Failed to delete note"),
     onSettled: refresh,
   });
@@ -85,16 +105,40 @@ export function NotesPanel() {
       <div className="divide-y divide-white/5">
         {listQ.isError && <div className="text-error text-xs">Failed to load notes</div>}
         {listQ.isLoading && <div className="text-on-surface-variant/70 text-xs">Loading notes</div>}
-        {listQ.data?.length === 0 && <div className="font-code-sm text-on-surface-variant/50 text-xs ">No notes yet</div>}
-        {listQ.data?.map((n) => (
+        {listQ.isSuccess && allNotes.length === 0 && <div className="font-code-sm text-on-surface-variant/50 text-xs ">No notes yet</div>}
+        {allNotes.map((n) => (
           <div key={n.id} className="overflow-hidden">
             <button
               className="w-full flex items-center justify-between gap-3 px-3 h-11 rounded-lg hover:bg-white/5 transition-colors cursor-pointer text-left"
-              onClick={() => (expandedId === n.id ? setExpandedId(null) : expand(n))}
+              onClick={() => handleRowClick(n)}
             >
               <span className="text-sm text-on-surface truncate">{n.title || n.body.split("\n")[0].slice(0, 80)}</span>
               <span className={badgeClass}>{statusLabel(n.scope)}</span>
             </button>
+
+            {((pendingTarget === "close" && expandedId === n.id) || (pendingTarget !== "close" && pendingTarget?.id === n.id)) && (
+              <div
+                role="group"
+                aria-label="Discard your changes?"
+                className="flex flex-wrap items-center gap-2 px-3 pb-3"
+                onKeyDown={(e) => { if (e.key === "Escape") { e.stopPropagation(); setPendingTarget(null); } }}
+              >
+                <span className="text-xs text-on-surface-variant">Discard your changes?</span>
+                <button
+                  type="button"
+                  className={`${BTN} !text-error`}
+                  onClick={() => {
+                    if (pendingTarget === "close") { setExpandedId(null); setPendingTarget(null); }
+                    else if (pendingTarget) expand(pendingTarget);
+                  }}
+                >
+                  Discard
+                </button>
+                <button type="button" autoFocus className={BTN} onClick={() => setPendingTarget(null)}>
+                  Cancel
+                </button>
+              </div>
+            )}
 
             {expandedId === n.id && (
               <div className="p-4 space-y-3 border-t border-white/5">
@@ -131,6 +175,16 @@ export function NotesPanel() {
           </div>
         ))}
       </div>
+      {listQ.hasNextPage && (
+        <button
+          type="button"
+          className="text-xs text-on-surface-variant hover:text-on-surface cursor-pointer disabled:opacity-50"
+          disabled={listQ.isFetchingNextPage}
+          onClick={() => listQ.fetchNextPage()}
+        >
+          {listQ.isFetchingNextPage ? "Loading..." : "Show older notes"}
+        </button>
+      )}
 
       <div className="space-y-2 pt-4 border-t border-white/5">
         <p className="text-xs text-outline">New note</p>

@@ -35,11 +35,15 @@ export async function listTickets(
   return pageAll(db, (tx, limit, offset) => query(tx).limit(Math.min(limit, max - offset)).offset(offset), size);
 }
 
-export async function searchTickets(term: string): Promise<Ticket[]> {
+export async function searchTickets(term: string, limit?: number): Promise<Ticket[]> {
   const pattern = `%${term}%`;
-  return pageAll(db, (tx, limit, offset) => tx.select().from(tickets)
-    .where(or(ilike(tickets.title, pattern), ilike(tickets.body, pattern)))
-    .orderBy(tickets.id).limit(limit).offset(offset), await rowsPerPage(db, tickets, tickets.body));
+  const max = limit && limit > 0 ? limit : Infinity;
+  return pageAll(db, (tx, pageLimit, offset) => {
+    if (offset >= max) return Promise.resolve([]);
+    return tx.select().from(tickets)
+      .where(or(ilike(tickets.title, pattern), ilike(tickets.body, pattern)))
+      .orderBy(tickets.id).limit(Math.min(pageLimit, max - offset)).offset(offset);
+  }, await rowsPerPage(db, tickets, tickets.body));
 }
 
 export type TicketHit = {

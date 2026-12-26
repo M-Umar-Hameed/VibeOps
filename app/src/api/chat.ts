@@ -78,6 +78,24 @@ export type CopyState =
       checkpoints?: string[];
     };
 
+export type FileTree = {
+  root: "copy" | "project";
+  branch: string | null;
+  files: string[];
+  more: boolean;
+  changed: { path: string; status: "A" | "M" | "D" }[];
+};
+export type FileContent = {
+  path: string;
+  size: number;
+  text: string;
+  truncated: boolean;
+  binary: boolean;
+  changedLines: [number, number][];
+};
+export type FileHit = { path: string; line: number; text: string };
+export type FileSearch = { hits: FileHit[]; more: boolean };
+
 export type ChatSession = {
   id: string; title: string; model: string; projectId?: string | null;
   freedom?: Freedom;

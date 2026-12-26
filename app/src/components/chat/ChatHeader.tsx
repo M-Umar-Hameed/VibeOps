@@ -68,12 +68,13 @@ export function MoveSelect({ session: s, projects, onDone }: { session: ChatSess
   );
 }
 
-export function ChatHeader({ session: s, projects, omitted, actions, onChats }: {
+export function ChatHeader({ session: s, projects, omitted, actions, onChats, files }: {
   session: ChatSession | undefined;
   projects: Project[];
   omitted?: number;
   actions: ChatActions;
   onChats: () => void;
+  files?: { open: boolean; onToggle: () => void; buttonRef?: React.RefObject<HTMLButtonElement | null> };
 }) {
   const queryClient = useQueryClient();
   const [editing, setEditing] = useState<Editing>(null);
@@ -173,6 +174,22 @@ export function ChatHeader({ session: s, projects, omitted, actions, onChats }: 
                 </div>
               )}
             </div>
+          )}
+          {s.projectId && files && (
+            <button
+              ref={files.buttonRef}
+              type="button"
+              aria-label="Files"
+              aria-expanded={files.open}
+              onClick={files.onToggle}
+              className={`h-9 px-3 shrink-0 rounded-lg border text-sm transition-colors duration-150 ${
+                files.open
+                  ? "bg-surface-container-highest border-white/20 text-on-surface"
+                  : "bg-surface-container-high border-white/10 text-on-surface-variant hover:text-on-surface hover:bg-surface-container-highest"
+              }`}
+            >
+              Files
+            </button>
           )}
           <button type="button" aria-label="Chat actions" className="h-9 w-9 shrink-0 flex items-center justify-center rounded-lg text-outline hover:text-on-surface"
             onClick={(e) => { const r = e.currentTarget.getBoundingClientRect(); setMenu({ x: r.right - 260, y: r.bottom }); }}>

@@ -1,5 +1,9 @@
-import React, { useState } from "react";
+import React, { useContext, useState } from "react";
 import { AttachmentImage } from "./AttachmentImage.js";
+import { parseFileRef, splitFilePaths } from "./chat/fileFind.js";
+
+export type FilePathsCtx = { files: ReadonlySet<string>; open: (path: string, line?: number) => void };
+export const FilePaths = React.createContext<FilePathsCtx | null>(null);
 
 // A chat attachment's path (see forge-routes.ts) always sits under an
 // "attachments" dir and ends in "<uuid>.<ext>". Any other image link is
@@ -147,12 +151,22 @@ async function openOutside(url: string) {
   }
 }
 
-function link(key: number, label: string, href: string): React.ReactNode | null {
+function link(key: number, label: string, href: string, filePaths: FilePathsCtx | null): React.ReactNode | null {
   if (/^https?:\/\//i.test(href)) {
     return (
       <a key={key} href={href} target="_blank" rel="noreferrer noopener" className={linkClass}
         onClick={(e) => { e.preventDefault(); void openOutside(href); }}>{label}</a>
     );
+  }
+  if (filePaths) {
+    const ref = parseFileRef(href);
+    if (ref && filePaths.files.has(ref.path)) {
+      return (
+        <button key={key} type="button" className={linkClass} onClick={() => filePaths.open(ref.path, ref.line)}>
+          {label}
+        </button>
+      );
+    }
   }
   if (/^\/(?![/\\])[^\\]*$/.test(href)) {
     return <a key={key} href={href} className={linkClass} onClick={(e) => { e.preventDefault(); go(href); }}>{label}</a>;
@@ -160,25 +174,51 @@ function link(key: number, label: string, href: string): React.ReactNode | null 
   return null;
 }
 
-function inline(text: string): React.ReactNode[] {
+function inline(text: string, filePaths: FilePathsCtx | null): React.ReactNode[] {
   const out: React.ReactNode[] = [];
   let bold: React.ReactNode[] | null = null;
   let key = 0;
   let from = 0;
   const push = (n: React.ReactNode) => { (bold ?? out).push(n); };
-  const plain = (s: string) => { if (s) push(<React.Fragment key={key++}>{s}</React.Fragment>); };
+  const plain = (s: string) => {
+    if (!s) return;
+    if (!filePaths) {
+      push(<React.Fragment key={key++}>{s}</React.Fragment>);
+      return;
+    }
+    for (const part of splitFilePaths(s, filePaths.files)) {
+      if (part.t === "text") push(<React.Fragment key={key++}>{part.v}</React.Fragment>);
+      else {
+        push(
+          <button key={key++} type="button" className={linkClass} onClick={() => filePaths.open(part.path, part.line)}>
+            {part.raw}
+          </button>,
+        );
+      }
+    }
+  };
   for (const m of text.matchAll(INLINE_RE)) {
     plain(text.slice(from, m.index));
     from = m.index + m[0].length;
     const [all, code, alt, src, label, href, stars, em1, em2] = m;
     if (code) {
-      push(<code key={key++} className="font-mono text-[13px] bg-surface-container-highest px-1 rounded">{code.slice(1, -1)}</code>);
+      const inner = code.slice(1, -1);
+      const ref = filePaths ? parseFileRef(inner) : null;
+      if (ref && filePaths?.files.has(ref.path)) {
+        push(
+          <button key={key++} type="button" className={`font-mono text-[13px] bg-surface-container-highest px-1 rounded ${linkClass}`} onClick={() => filePaths.open(ref.path, ref.line)}>
+            {inner}
+          </button>,
+        );
+      } else {
+        push(<code key={key++} className="font-mono text-[13px] bg-surface-container-highest px-1 rounded">{inner}</code>);
+      }
     } else if (src !== undefined) {
       const file = attachmentFile(src);
       if (file) push(<AttachmentImage key={key++} file={file} alt={alt} />);
       else plain(all);
     } else if (href !== undefined) {
-      const a = link(key, label, href);
+      const a = link(key, label, href, filePaths);
       if (a) { key++; push(a); } else plain(all);
     } else if (stars) {
       if (bold) { out.push(<strong key={key++} className="font-semibold">{bold}</strong>); bold = null; }
@@ -231,35 +271,35 @@ function CodeBlock({ lang, code }: { lang: string; code: string }) {
   );
 }
 
-function render(blocks: Block[]): React.ReactNode[] {
+function render(blocks: Block[], filePaths: FilePathsCtx | null): React.ReactNode[] {
   return blocks.map((b, key) => {
     switch (b.t) {
-      case "p": return <p key={key}>{inline(b.text)}</p>;
+      case "p": return <p key={key}>{inline(b.text, filePaths)}</p>;
       case "h": {
         const Tag = b.level <= 2 ? "h3" : "h4";
-        return <Tag key={key} className={`font-semibold mt-3 first:mt-0 ${b.level <= 2 ? "text-[15px]" : "text-sm"}`}>{inline(b.text)}</Tag>;
+        return <Tag key={key} className={`font-semibold mt-3 first:mt-0 ${b.level <= 2 ? "text-[15px]" : "text-sm"}`}>{inline(b.text, filePaths)}</Tag>;
       }
       case "hr": return <hr key={key} className="border-white/10" />;
       case "code": return <CodeBlock key={key} lang={b.lang} code={b.code} />;
       case "quote":
-        return <blockquote key={key} className="border-l-2 border-white/10 pl-3 text-on-surface-variant space-y-2">{render(b.blocks)}</blockquote>;
+        return <blockquote key={key} className="border-l-2 border-white/10 pl-3 text-on-surface-variant space-y-2">{render(b.blocks, filePaths)}</blockquote>;
       case "table":
         return (
           <div key={key} className="overflow-x-auto">
             <table className="border-collapse text-left">
               <thead>
-                <tr>{b.head.map((c, i) => <th key={i} className="border-b border-white/20 py-1 pr-4 font-semibold align-bottom">{inline(c)}</th>)}</tr>
+                <tr>{b.head.map((c, i) => <th key={i} className="border-b border-white/20 py-1 pr-4 font-semibold align-bottom">{inline(c, filePaths)}</th>)}</tr>
               </thead>
               <tbody>
                 {b.rows.map((r, i) => (
-                  <tr key={i}>{r.map((c, j) => <td key={j} className="border-b border-white/5 py-1 pr-4 align-top">{inline(c)}</td>)}</tr>
+                  <tr key={i}>{r.map((c, j) => <td key={j} className="border-b border-white/5 py-1 pr-4 align-top">{inline(c, filePaths)}</td>)}</tr>
                 ))}
               </tbody>
             </table>
           </div>
         );
       case "list": {
-        const items = b.items.map((it, i) => <li key={i} className="space-y-1">{inline(it.text)}{render(it.children)}</li>);
+        const items = b.items.map((it, i) => <li key={i} className="space-y-1">{inline(it.text, filePaths)}{render(it.children, filePaths)}</li>);
         return b.ordered
           ? <ol key={key} start={b.start} className="list-decimal pl-5 space-y-1">{items}</ol>
           : <ul key={key} className="list-disc pl-5 space-y-1">{items}</ul>;
@@ -271,5 +311,6 @@ function render(blocks: Block[]): React.ReactNode[] {
 // Renders untrusted model output as React elements only: no HTML parsing,
 // no dangerouslySetInnerHTML. Raw HTML in input stays literal text.
 export function Markdown({ text, className }: { text: string; className?: string }) {
-  return <div className={`${className ?? "space-y-2 leading-relaxed text-left"} break-words [overflow-wrap:anywhere]`}>{render(parse(text))}</div>;
+  const filePaths = useContext(FilePaths);
+  return <div className={`${className ?? "space-y-2 leading-relaxed text-left"} break-words [overflow-wrap:anywhere]`}>{render(parse(text), filePaths)}</div>;
 }

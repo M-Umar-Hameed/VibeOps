@@ -1,12 +1,12 @@
-import { useCallback, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useRouter } from "@tanstack/react-router";
 import { api } from "../lib/api.js";
 import { useProject } from "../context/project.js";
-import { go, Markdown } from "../components/Markdown.js";
+import { FilePaths, go, Markdown } from "../components/Markdown.js";
 import {
   MODEL_KEY, TICKET_DRAFT_KEY, MESSAGE_MAX, modelOptions, resolveModel, splitEffort,
-  type ChatMessage, type ChatSession, type CopyState, type Freedom, type Proposal, type RosterEntry, type SessionDetail,
+  type ChatMessage, type ChatSession, type CopyState, type FileTree, type Freedom, type Proposal, type RosterEntry, type SessionDetail,
 } from "../api/chat.js";
 import { ChatList } from "../components/chat/ChatList.js";
 import { ChatHeader, ModelSelect, type ChatActions } from "../components/chat/ChatHeader.js";
@@ -19,6 +19,7 @@ import { button, Card, done, ProposalCard } from "../components/chat/ProposalCar
 import { BuildResult } from "../components/chat/BuildLine.js";
 import { QuestionList } from "../components/chat/QuestionCard.js";
 import { AnswerChangedLine, WorkLine } from "../components/chat/WorkLine.js";
+import { FilePanel, getPanelState, setPanelState } from "../components/chat/FilePanel.js";
 import { dropDraft, getDraft, nextKey, patchDraft, postMessage, useDraft, useTurn, startEdit, endEdit, type Outgoing } from "../components/chat/useTurn.js";
 
 // The open chat is the address (/chat?s=<id>), so reload, Back and links work.
@@ -51,6 +52,31 @@ export function ChatScreen() {
   const [effortError, setEffortError] = useState("");
   const [freedomError, setFreedomError] = useState("");
   const [older, setOlder] = useState<{ sid: string; messages: ChatMessage[]; more: boolean } | null>(null);
+  const [panel, setPanel] = useState(() => (sid ? getPanelState(sid) : { open: false, wide: false }));
+  const [panelView, setPanelView] = useState<"files" | "changes">("files");
+  const [openFile, setOpenFile] = useState<{ path: string; line?: number } | null>(null);
+  const filesBtnRef = useRef<HTMLButtonElement>(null);
+  const searchRef = useRef<HTMLInputElement>(null);
+
+  useEffect(() => {
+    setPanel(sid ? getPanelState(sid) : { open: false, wide: false });
+    setPanelView("files");
+    setOpenFile(null);
+  }, [sid]);
+
+  const updatePanel = useCallback((patch: Partial<{ open: boolean; wide: boolean }>) => {
+    if (!sid) return;
+    setPanel((prev) => {
+      const next = { ...prev, ...patch };
+      setPanelState(sid, next);
+      return next;
+    });
+  }, [sid]);
+
+  const closePanel = useCallback(() => {
+    updatePanel({ open: false });
+    filesBtnRef.current?.focus();
+  }, [updatePanel]);
 
   const { data: roster = [] } = useQuery<RosterEntry[]>({
     queryKey: ["chat", "models"],
@@ -72,6 +98,46 @@ export function ChatScreen() {
     queryFn: () => api.get(`/chat/sessions/${sid}/copy`) as Promise<CopyState>,
     enabled: !!sid,
   });
+
+  const hasProject = !!sid && !!session?.projectId;
+  const treeQuery = useQuery<FileTree>({
+    queryKey: ["chat", "copy", sid, "tree"],
+    queryFn: () => api.get(`/chat/sessions/${sid}/files`) as Promise<FileTree>,
+    enabled: hasProject,
+    placeholderData: (prev, prevQuery) => (prevQuery?.queryKey[2] === sid ? prev : undefined),
+  });
+
+  const fileSet = useMemo(() => new Set(treeQuery.data?.files ?? []), [treeQuery.data?.files]);
+  const openFileInPanel = useCallback((path: string, line?: number) => {
+    if (!sid) return;
+    updatePanel({ open: true });
+    setPanelView("files");
+    setOpenFile({ path, line });
+  }, [sid, updatePanel]);
+
+  const filePathsCtx = useMemo(
+    () => (hasProject && fileSet.size ? { files: fileSet, open: openFileInPanel } : null),
+    [hasProject, fileSet, openFileInPanel],
+  );
+
+  const askAboutLines = useCallback((quote: string) => {
+    patchDraft(key, (d) => ({ text: [d.text, quote].filter(Boolean).join("\n\n") }));
+    document.querySelector<HTMLTextAreaElement>('textarea[aria-label="Message"]')?.focus();
+  }, [key]);
+
+  useEffect(() => {
+    if (!hasProject) return;
+    const onKey = (e: KeyboardEvent) => {
+      if ((e.ctrlKey || e.metaKey) && !e.shiftKey && !e.altKey && e.key.toLowerCase() === "p") {
+        e.preventDefault();
+        updatePanel({ open: true });
+        setPanelView("files");
+        requestAnimationFrame(() => searchRef.current?.focus());
+      }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [hasProject, updatePanel]);
 
   const lastUsed = localStorage.getItem(MODEL_KEY);
   const model = resolveModel(options, draft.model, session?.model, lastUsed)?.value ?? "";
@@ -392,7 +458,14 @@ export function ChatScreen() {
       <ChatList openId={sid} activeProjectId={activeProjectId} projects={projects} options={options} actions={actions}
         open={drawer} onClose={closeDrawer} onOpen={(id) => { setDrawer(false); openChat(id); }} />
       <section className="flex-1 min-w-0 flex flex-col text-sm">
-        <ChatHeader session={session} projects={projects} omitted={omitted} actions={actions} onChats={() => setDrawer(true)} />
+        <ChatHeader
+          session={session}
+          projects={projects}
+          omitted={omitted}
+          actions={actions}
+          onChats={() => setDrawer(true)}
+          files={hasProject ? { open: panel.open, onToggle: () => updatePanel({ open: !panel.open }), buttonRef: filesBtnRef } : undefined}
+        />
         {!sid ? (
           <NewChat projects={projects} projectId={newProject} options={options} model={model} onStart={(t) => send(t)}>
             {draft.sending && <UserMessage body={draft.sending.body}><span className="text-xs text-outline">Sending...</span></UserMessage>}
@@ -402,6 +475,7 @@ export function ChatScreen() {
         ) : (
           <>
             <div className="relative flex-1 min-h-0">
+              <FilePaths.Provider value={filePathsCtx}>
               <div ref={pane} className="h-full overflow-y-auto p-4 [overflow-anchor:none]"
                 onScroll={(e) => {
                   const el = e.currentTarget;
@@ -462,6 +536,7 @@ export function ChatScreen() {
                   {sid && <QuestionList sessionId={sid} projectName={project} />}
                 </div>
               </div>
+              </FilePaths.Provider>
               {away && (
                 <button type="button" onClick={toEnd} className="absolute bottom-2 left-1/2 -translate-x-1/2 h-8 px-3 rounded-lg bg-surface-container-highest border border-white/10 text-xs">
                   Latest
@@ -474,6 +549,24 @@ export function ChatScreen() {
           </>
         )}
       </section>
+      {hasProject && sid && panel.open && (
+        <FilePanel
+          sessionId={sid}
+          pending={pending}
+          wide={panel.wide}
+          onToggleWide={() => updatePanel({ wide: !panel.wide })}
+          onClose={closePanel}
+          view={panelView}
+          onViewChange={setPanelView}
+          openFile={openFile}
+          onOpenFile={setOpenFile}
+          tree={treeQuery.data}
+          treePending={treeQuery.isPending}
+          treeError={treeQuery.isError ? (treeQuery.error as Error) : null}
+          searchRef={searchRef}
+          onAskLines={askAboutLines}
+        />
+      )}
     </div>
   );
 }

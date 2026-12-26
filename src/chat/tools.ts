@@ -180,17 +180,17 @@ export function buildChatTools(
       },
     ),
     tool(
-      "run_read",
-      "Read the state of a ticket's last Forge run and the end of its log (read-only).",
+      "forge_log",
+      "Read the state and the end of the log of a ticket's last Forge run. Needs the id of a ticket; it reads no files.",
       { ticketId: z.string() },
       async ({ ticketId }) => {
         const t = await findTicket(ticketId);
         const run = t ? (await listRunsWithHistory(t.id, { limit: 1 }))[0] : undefined;
         if (!run) {
-          rec("run_read", { ticketId }, "no run");
-          return text(t ? "no Forge run for this ticket" : "no such ticket");
+          rec("forge_log", { ticketId }, "no run");
+          return text(t ? "no Forge run for this ticket" : "no such ticket. This tool gives the log of a Forge run, it does not read files or run commands");
         }
-        rec("run_read", { ticketId }, `run ${run.status}`);
+        rec("forge_log", { ticketId }, `run ${run.status}`);
         return text(fenceUntrusted("run", `status: ${run.status}, stage: ${run.stage}\n${await logTail(run.id)}`));
       },
     ),

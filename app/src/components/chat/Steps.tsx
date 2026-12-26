@@ -18,7 +18,8 @@ export function stepWords(step: Step): string {
     case "Grep": return say("Searched files for", v("pattern"));
     case "Glob": return say("Listed files", v("pattern"));
     case "board_tickets": return "Listed board tickets";
-    case "run_read": return say("Read the last run of ticket", v("ticketId"));
+    case "run_read": // the name until December 2026
+    case "forge_log": return say("Read the last run of ticket", v("ticketId"));
     case "browser_snapshot": return "Looked at the page";
     case "browser_read": return "Read part of the page";
     case "browser_act": return v("targetOrigin") ? say("Acted on page", v("targetOrigin")) : "Acted on a page";

@@ -220,7 +220,7 @@ test("browser and board steps are in words", () => {
   expect(words("browser_read", { ref: "e1" })).toBe("Read part of the page");
   expect(words("browser_snapshot")).toBe("Looked at the page");
   expect(words("board_tickets")).toBe("Listed board tickets");
-  expect(words("run_read", { ticketId: "abc" })).toBe("Read the last run of ticket abc");
+  expect(words("forge_log", { ticketId: "abc" })).toBe("Read the last run of ticket abc");
 });
 
 test("an agent without tools and no project says it has no tools", async () => {

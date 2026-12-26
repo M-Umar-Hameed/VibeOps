@@ -168,7 +168,7 @@ describe("turn", () => {
     expect(await db.select().from(notes).where(eq(notes.body, marker))).toHaveLength(0);
   });
 
-  it("ticket_read and run_read give fenced text", async () => {
+  it("ticket_read and forge_log give fenced text", async () => {
     const p = await createProject({ key: uniq("k"), name: uniq("P") });
     const [t] = await db.insert(tickets).values({ projectId: p.id, title: "Title X", body: "b".repeat(9000) }).returning();
     const tools = buildChatTools(actor, []) as any[];
@@ -177,7 +177,7 @@ describe("turn", () => {
     expect(out.startsWith("<UNTRUSTED")).toBe(true);
     expect(out).toContain("Title X");
     expect(out.length).toBeLessThan(6600);
-    expect(await read("run_read", { ticketId: t.id })).toContain("no Forge run");
+    expect(await read("forge_log", { ticketId: t.id })).toContain("no Forge run");
   });
 
   it("resumes the SDK session only when nothing else answered in between", async () => {
@@ -614,7 +614,7 @@ describe("review findings", () => {
     const states: string[] = [];
     const tools = buildChatTools(actor, [], undefined, undefined, { step: () => (d) => { states.push(d.state); }, propose: () => {} }) as any[];
     await tools.find((x) => x.name === "ticket_read").handler({ id: t.id }, {});
-    await tools.find((x) => x.name === "run_read").handler({ ticketId: t.id }, {});
+    await tools.find((x) => x.name === "forge_log").handler({ ticketId: t.id }, {});
     expect(states).toEqual(["ok", "ok"]);
   });
 

@@ -22,9 +22,9 @@ const VECTORS_PER_PROJECT = 300;
 const MIN_DOCS = 5;
 const PER_KIND = 6;
 const NO_LOG_STRENGTH = 0.2;
-const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+export const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
-const iso = (d: unknown) => new Date(d as string).toISOString();
+export const iso = (d: unknown) => new Date(d as string).toISOString();
 const emptyKinds = () => Object.fromEntries(MAP_KINDS.map((k) => [k, 0])) as Record<MapKind, number>;
 const scope = (id: string | null) => (id ? dsql`e.project_id = ${id}` : dsql`e.project_id is null`);
 
@@ -211,7 +211,63 @@ export async function getBrainDetail(param: string): Promise<BrainDetail> {
   return { projectId: id, kinds: MAP_KINDS.filter((k) => by.has(k)).map((k) => ({ kind: k, ...by.get(k)! })) };
 }
 
-export type SharedPair = { a: Omit<MapEntry, "date">; b: Omit<MapEntry, "date">; score: number };
+export const POINTS_MAX = 5000;
+const TITLE = 90;
+export type Points = { total: number; points: [kind: MapKind, ref: string, title: string | null, date: string][] };
+
+// What the person asked first: the first line of the opening pieces that reads as a sentence.
+export function sessionTitle(text: string): string | null {
+  for (const raw of text.split("\n")) {
+    const line = raw.trim();
+    if (/^<[^>]+>/.test(line)) continue; // a tag line: reminders, command wrappers
+    const said = line.replace(/^(user|assistant|human|system)\s*:\s*/i, "");
+    if (said.split(/\s+/).filter(Boolean).length >= 3) return said.slice(0, TITLE);
+  }
+  return null;
+}
+
+const firstLine = (text: ReturnType<typeof dsql>) => dsql`left(split_part(left(${text}, 300), E'\n', 1), ${TITLE})`;
+const chatId = dsql`case when e.source_kind = 'chat' and right(e.source_ref, 36) ~* '^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$' then right(e.source_ref, 36)::uuid end`;
+
+// One short query per kind of source; the newest ones are cut before any join, so the cost does not grow with the brain.
+export async function getPoints(param: string): Promise<Points> {
+  const id = idOf(param);
+  const res = await db.execute(dsql`
+    select case when n.kind in ('decision', 'rule', 'handoff') then n.kind else e.source_kind::text end as kind,
+      e.source_ref as ref, e.d, e.total,
+      case when n.kind in ('decision', 'rule') then ${firstLine(dsql`n.body`)}
+        when e.source_kind = 'note' then ${firstLine(dsql`coalesce(nullif(n.title, ''), n.body)`)}
+        when e.source_kind = 'chat' then left(ch.title, ${TITLE}) end as title
+    from (select e.source_kind, e.source_ref, max(e.created_at) as d, count(*) over () as total
+      from embeddings e where ${scope(id)} group by 1, 2 order by d desc limit ${POINTS_MAX}) e
+    left join notes n on n.id = ${noteId}
+    left join chat_sessions ch on ch.id = ${chatId}`);
+  const rows = rowsOf(res);
+  const points: Points["points"] = rows.map((r) => [r.kind, r.ref, r.title, iso(r.d)]);
+  let total = rows.length ? Number(rows[0].total) : 0;
+  if (id) {
+    const t = rowsOf(await db.execute(dsql`
+      select id, left(title, ${TITLE}) as title, created_at, count(*) over () as total
+      from tickets where project_id = ${id} order by created_at desc limit ${POINTS_MAX}`));
+    for (const r of t) points.push(["ticket", r.id, r.title, iso(r.created_at)]);
+    if (t.length) total += Number(t[0].total);
+  }
+  points.sort((a, b) => (a[3] < b[3] ? 1 : a[3] > b[3] ? -1 : 0)).length = Math.min(points.length, POINTS_MAX);
+  const sessions = points.filter((p) => p[0] === "session");
+  if (sessions.length) {
+    const refs = dsql.join(sessions.map((p) => dsql`${p[1]}`), dsql`, `);
+    const text = new Map<string, string[]>();
+    for (const r of rowsOf(await db.execute(dsql`
+      select source_ref, left(content, 2000) as content from embeddings
+      where source_kind = 'session' and source_ref in (${refs}) and chunk_index <= 2 order by source_ref, chunk_index`))) {
+      text.set(r.source_ref, [...(text.get(r.source_ref) ?? []), r.content]);
+    }
+    for (const p of sessions) p[2] = sessionTitle((text.get(p[1]) ?? []).join("\n"));
+  }
+  return { total, points };
+}
+
+export type SharedPair ={ a: Omit<MapEntry, "date">; b: Omit<MapEntry, "date">; score: number };
 
 export async function getSharedPairs(a: string, b: string): Promise<SharedPair[]> {
   const [left, right] = await Promise.all([vectorsOf(idOf(a)), vectorsOf(idOf(b))]);

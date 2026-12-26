@@ -211,6 +211,7 @@ export function ForgeScreen() {
             />
 
             <PipelineSettingsPane
+              agentsLoaded={agentsQ.isSuccess}
               agents={agents} skills={skills} doctorStatuses={doctorStatuses} tickets={tickets}
               recovery={selectedTicket ? recoveryByTicket.get(selectedTicket.id) : undefined}
               planAgent={planAgent} setPlanAgent={clearEffortErr(setPlanAgent)} workAgent={workAgent} setWorkAgent={clearEffortErr(setWorkAgent)}

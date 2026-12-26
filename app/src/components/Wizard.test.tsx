@@ -57,7 +57,8 @@ test("one call makes the project, and the ticket goes into it", async () => {
 test("no agent found is said, and the wizard goes on", async () => {
   get.mockResolvedValue([{ name: "claude", binary: "claude", probe: { ok: false } }]);
   await toStep2();
-  expect(await screen.findByText("No agent found on this computer. Install Claude Code, Codex, Gemini or Antigravity and sign in there. You can do this later: Settings, AI models.")).toBeInTheDocument();
+  expect(await screen.findByText(/No agent found on this computer\. Install Claude Code, Codex, Gemini or Antigravity and sign in there\. You can do this later:/)).toBeInTheDocument();
+  expect(screen.getByRole("link", { name: "Settings, AI models" })).toHaveAttribute("href", "/settings?tab=ai");
   expect(screen.queryByText("claude (claude)")).toBeNull();
   fireEvent.click(screen.getByRole("button", { name: "Continue without agents" }));
   await waitFor(() => expect(post).toHaveBeenCalledWith("/relay/bootstrap"));

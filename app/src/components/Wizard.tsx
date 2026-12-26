@@ -1,4 +1,6 @@
 import { BTN, BTN_MAIN, FIELD } from "../lib/ui.js";
+import { AGENT_DOT, agentState } from "../lib/agentState.js";
+import { AgentSetupLink } from "./AgentSetupLink.js";
 import { useState, useEffect, useRef } from "react";
 import { useNavigate } from "@tanstack/react-router";
 import { useQuery } from "@tanstack/react-query";
@@ -8,7 +10,7 @@ import { tickets } from "../api/tickets.js";
 import { pickFolder, dialogAvailable } from "../lib/native-dialog.js";
 import { useProject } from "../context/project.js";
 
-type DoctorStatus = { name: string; binary: string; probe: { ok: boolean; error?: string } };
+type DoctorStatus = { name: string; binary: string; probe: { ok: boolean; error?: string }; auth?: { known: boolean; connected: boolean | null } };
 
 export function Wizard({ onComplete }: { onComplete: () => void }) {
   const [step, setStep] = useState(1);
@@ -106,10 +108,10 @@ export function Wizard({ onComplete }: { onComplete: () => void }) {
               <div className="text-sm text-on-surface-variant">Looking for agents</div>
             ) : (
               <div className="flex flex-col gap-2">
-                {noAgent && <p className="text-sm text-on-surface-variant">No agent found on this computer. Install Claude Code, Codex, Gemini or Antigravity and sign in there. You can do this later: Settings, AI models.</p>}
+                {noAgent && <p className="text-sm text-on-surface-variant">No agent found on this computer. Install Claude Code, Codex, Gemini or Antigravity and sign in there. You can do this later: <AgentSetupLink>Settings, AI models</AgentSetupLink>.</p>}
                 {!noAgent && ((docQ.data as DoctorStatus[]) || []).map((s: DoctorStatus) => (
                   <div key={s.name} className="flex items-center gap-2">
-                    <span className={`w-2 h-2 rounded-full ${s.probe.ok ? "bg-green-500" : "bg-red-500"}`}></span>
+                    <span className={`w-2 h-2 rounded-full ${AGENT_DOT[agentState(s)]}`}></span>
                     <span className="text-on-surface">{s.name} ({s.binary})</span>
                   </div>
                 ))}

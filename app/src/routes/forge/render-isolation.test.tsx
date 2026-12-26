@@ -117,7 +117,7 @@ test("RunStatusPane renders no agent text when none is given", () => {
 });
 
 const settingsProps = {
-  agents: [] as Agent[], skills: [], doctorStatuses: {}, tickets: [] as Ticket[],
+  agents: [{ name: "a1", roles: ["plan", "work", "review"] }] as Agent[], skills: [], doctorStatuses: {}, tickets: [] as Ticket[],
   planAgent: "auto::", setPlanAgent: vi.fn(), workAgent: "claude::Sonnet", setWorkAgent: vi.fn(),
   reviewAgent: "auto::", setReviewAgent: vi.fn(), extraPrompt: "", onExtraPromptChange: vi.fn(),
   activeRunId: null, isSubmitting: false, interruptedRun: false, runStage: "", runStatus: "", runError: "",

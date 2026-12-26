@@ -5,7 +5,6 @@ import { useNavigate } from "@tanstack/react-router";
 import { knowledge, type MapKind } from "../api/knowledge.js";
 import { BrainMap } from "../components/knowledge/BrainMap.js";
 import { go } from "../components/Markdown.js";
-import { notes } from "../api/notes.js";
 import { apiFetch } from "../api/client.js";
 import { NotesPanel } from "../components/NotesPanel.js";
 import { useProject } from "../context/project.js";
@@ -230,18 +229,7 @@ export function KnowledgeScreen() {
     enabled: !!activeSource
   });
 
-  const [body, setBody] = useState("");
-  const [scope, setScope] = useState("global");
-  const [refId, setRefId] = useState("");
-  const [saved, setSaved] = useState(false);
-  const [terminalOpen, setTerminalOpen] = useState(false);
-  const notePanelRef = usePanelFocus(terminalOpen, () => setTerminalOpen(false));
-
-  const save = useMutation({
-    mutationFn: () => notes.save({ body, scope, refId: scope === "global" ? undefined : refId }),
-    onSuccess: () => { setSaved(true); setBody(""); setTimeout(() => setSaved(false), 3000); qc.invalidateQueries({ queryKey: ["notes"] }); qc.invalidateQueries({ queryKey: ["knowledge", "sources"] }); },
-  });
-  const saveError = save.error ? (save.error instanceof Error ? save.error.message : "Failed to save note") : null;
+  const [noteSeed, setNoteSeed] = useState<{ text: string; n: number } | null>(null);
 
   const [syncResult, setSyncResult] = useState<string | null>(null);
   const [syncError, setSyncError] = useState<string | null>(null);
@@ -310,7 +298,6 @@ export function KnowledgeScreen() {
               {(sync.isPending || !!runningJob) && <span className="material-symbols-outlined animate-spin text-[18px]">sync</span>}
               Sync sessions
             </button>
-            <button type="button" className={BTN} aria-expanded={terminalOpen} onClick={() => setTerminalOpen(!terminalOpen)}>Write a note</button>
           </div>
           {syncError && <div className="text-error text-xs text-right">{syncError}</div>}
           {runningJob ? (
@@ -397,12 +384,13 @@ export function KnowledgeScreen() {
             </>
           ) : tab === "Map" ? (
             <div className="w-full">
+              <p className="text-sm text-on-surface-variant mb-3">Each project has a brain: everything VibeOps knows about it.</p>
               {mapQuery.isPending && <div role="status" className="text-center text-on-surface-variant text-sm">Loading the map</div>}
               {mapQuery.isError && <div className="text-error text-xs">{mapQuery.error.message}</div>}
               {mapQuery.data && (
                 <BrainMap map={mapQuery.data} initialProjectId={fromAddress.brain ?? activeProjectId} initialEntry={mapEntry} nameOf={mapName}
                   onOpenChat={(id) => go(`/chat?s=${encodeURIComponent(id)}`)} onOpenTicket={(id) => nav({ to: "/tickets/$id", params: { id } })}
-                  onWriteNote={(title) => { setBody(title); setTerminalOpen(true); }}
+                  onWriteNote={(title) => setNoteSeed((s) => ({ text: title, n: (s?.n ?? 0) + 1 }))}
                   onChange={(s) => writeAddress(s.brain, s.entry)} />
               )}
             </div>
@@ -593,79 +581,9 @@ export function KnowledgeScreen() {
         </div>
 
         <div className="w-full mt-8">
-          <NotesPanel />
+          <NotesPanel seed={noteSeed} />
         </div>
       </section>
-
-      
-      <div 
-        ref={notePanelRef}
-        inert={!terminalOpen}
-        className={`fixed right-4 md:right-8 top-[116px] max-h-[calc(100vh-132px)] overflow-y-auto w-[calc(100vw-32px)] md:w-[380px] card flex flex-col border border-white/10 shadow-2xl z-50 rounded-lg overflow-hidden transition-transform duration-500 ease-in-out ${terminalOpen ? 'translate-x-0' : 'translate-x-[calc(100vw+32px)] md:translate-x-[420px]'}`}
-      >
-        <div className="p-4 bg-surface-container-high flex items-center justify-between border-b border-white/10">
-          <div className="flex items-center gap-2">
-            <span className="text-[15px] font-semibold text-on-surface">Write a note</span>
-          </div>
-          <button className="text-outline hover:text-on-surface cursor-pointer" aria-label="Close" onClick={() => setTerminalOpen(false)}>
-            <span className="material-symbols-outlined">close</span>
-          </button>
-        </div>
-        
-        <div className="p-4 space-y-4 text-sm">
-          {saved && (
-            <div className="text-green-400 text-xs">Note saved</div>
-          )}
-          {saveError && (
-            <div className="bg-error-container/20 border border-error p-2 rounded text-error text-center">{saveError}</div>
-          )}
-          <div className="space-y-1">
-            <label className="text-on-surface-variant text-xs">Scope</label>
-            <div className="relative">
-              <select 
-                className="w-full bg-surface-container-lowest border border-white/5 px-3 py-2 pr-8 rounded-lg text-on-surface appearance-none outline-none focus-visible:ring-1 focus-visible:ring-primary-fixed-dim cursor-pointer"
-                aria-label="Scope" value={scope} 
-                onChange={(e) => setScope(e.target.value)}
-              >
-                <option className="bg-surface" value="global">Global</option>
-                <option className="bg-surface" value="project">Project</option>
-                <option className="bg-surface" value="ticket">Ticket</option>
-              </select>
-              <span className="absolute right-3 top-1/2 -translate-y-1/2 material-symbols-outlined text-sm opacity-50 pointer-events-none">expand_more</span>
-            </div>
-          </div>
-          
-          {scope !== "global" && (
-            <div className="space-y-1">
-              <label className="text-on-surface-variant text-xs">Reference id</label>
-              <input 
-                className="w-full bg-surface-container-lowest border border-white/5 px-3 py-2 rounded-lg text-on-surface outline-none focus-visible:ring-1 focus-visible:ring-primary-fixed-dim"
-                value={refId} 
-                onChange={(e) => setRefId(e.target.value)} 
-                placeholder={`Enter ${scope} ID`} 
-              />
-            </div>
-          )}
-          
-          <div className="space-y-1">
-            <label className="text-on-surface-variant text-xs">Note</label>
-            <textarea 
-              className="w-full bg-surface-container-lowest border border-white/5 px-3 py-2 rounded-lg text-on-surface outline-none focus-visible:ring-1 focus-visible:ring-primary-fixed-dim min-h-[100px] resize-y"
-              value={body} 
-              onChange={(e) => setBody(e.target.value)} 
-              aria-label="Note text" placeholder="Markdown" data-autofocus 
-            />
-          </div>
-          
-          <button 
-            className={`${BTN} w-full`}
-            disabled={!body || save.isPending} 
-            onClick={() => save.mutate()}
-          >
-            {save.isPending ? "Saving" : "Save note"}
-          </button>
-        </div>
-      </div>
 
       {/* Markdown Viewer Panel */}
       <div 

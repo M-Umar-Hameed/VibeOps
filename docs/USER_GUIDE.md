@@ -16,13 +16,13 @@ VibeOps needs no AI provider API key; a key is optional in Settings. You install
 | codex | `npm install -g @openai/codex` | `codex login` |
 | kimi | `pip install kimi-cli` (or `uv tool install kimi-cli`) | run `kimi` once; the setup wizard stores your Moonshot key locally |
 
-Once logged in, open **Settings > AI models**. The **Agent logins** card has a **Run checks** button. Click it to confirm each connection. The **Accounts** card lists your signed-in accounts, and **Add account** adds one. See [docs/AGENT_CLIS.md](AGENT_CLIS.md) for detailed relay wiring instructions.
+Once logged in, **Settings** opens on **AI models**. The **Agent logins** card has a **Run checks** button. Click it to confirm each connection. The **Accounts** card lists your signed-in accounts, and **Add account** adds one. See [docs/AGENT_CLIS.md](AGENT_CLIS.md) for detailed relay wiring instructions.
 
 Optional: **Settings > AI models** also has provider API-key fields under *Optional provider API keys*. These are a fallback that VibeOps passes through to a CLI that is not signed in above. The normal path needs none of them, and they can stay empty. The Voyage key is the one key VibeOps itself uses, for embeddings. It is optional. Without it, everything is embedded on this computer by the local model voyage-4-nano. It is downloaded once (about 243 MB), runs in its own process with low priority and uses about 700 MB of memory while it works. With a key saved in the **Embeddings (used by VibeOps)** section, the text of notes, documents, indexed sessions and chats is sent to Voyage for better vectors. Search questions never leave this computer. When Voyage fails, the local model does the work.
 
 A model file (.gguf) under **Settings > AI models > Local models** needs a llama.cpp program (`llama-server`) built for your graphics card. Enter its full path when you add the model file; VibeOps starts and stops it by itself when work needs it. The built-in engine is only for old NVIDIA cards and is not part of the installer.
 
-After an update from an older version, old parts of the search index are converted in the background, with a key through Voyage. The **System status** list on the **Board** shows how many parts are left. Until then only exact words find notes and documents of that time, and nothing finds old session text.
+After an update from an older version, old parts of the search index are converted in the background, with a key through Voyage. The **System status** list on the **Board** shows how many parts are still to be read. Until then only exact words find notes and documents of that time, and nothing finds old session text.
 
 ## Your first ticket
 1. Click **New ticket** in the sidebar, then choose **Quick create**. The Forge screen has the same composer.
@@ -54,11 +54,12 @@ Council turns an idea into a ticket. Click **New ticket** in the sidebar, then c
 Right-click a session in the council list to stop it, resume it, retry it or dismiss it. **Resume session**, **Retry (new session)**, **Stop session** and **Dismiss session** are the options. **Dismiss session** applies when the council is waiting for answers.
 
 ## Knowledge
-Click **Knowledge** in the sidebar. It has three tabs: **Search**, **Sessions** and **Index**.
-- **Search** runs a search over your indexed knowledge. It matches by meaning and also by exact words, so a name in code such as `checkTimeoutMs` is found in documents and notes (not in session transcripts). A result found by its words shows **exact words** in place of the match percentage. Type a query and click **Search**. **Write a note** at the top of the page opens the note editor.
+Click **Knowledge** in the sidebar. Each project has a brain: everything VibeOps knows about it. It has four tabs: **Search**, **Map**, **Sessions** and **Index**.
+- **Search** runs a search over your indexed knowledge. It matches by meaning and also by exact words, so a name in code such as `checkTimeoutMs` is found in documents and notes (not in session transcripts). A result found by its words shows **exact words** in place of the match percentage. Type a query and click **Search**.
+- **Map** shows each project's brain and the documents inside it.
 - **Sessions** lists indexed agent sessions. Click **Sync sessions** to index new ones.
 - **Index** lists the indexed sources of the active project, with global notes and the shared vault, and you can filter them by text or kind. The list holds the newest 5000. Open one to read it and to see similar documents. Below the list, counts for all projects show what is indexed per kind, who searches, and how many searches found nothing.
-- The note editor, titled **Write a note**, saves a note to the index. Pick a **Scope**: **Global**, **Project** or **Ticket**, and click **Save note**.
+- The **Notes** panel below the tabs has the **New note** form. Pick **Belongs to**: **Everywhere** or a project by name, and click **Add note**. Notes for a ticket are written on the ticket page.
 
 To index a project's repo docs, right-click the project in the sidebar and choose **Index docs**. After that the server reads its changed documents again by itself, 10 minutes after each start and then daily, and not while a Forge run is active.
 
@@ -68,7 +69,7 @@ Agents get your memory unasked: at each prompt, and at the start of a session, w
 VibeOps organizes work into projects. Click **Add project** in the sidebar to create a new one (the project key is optional), or **Import from folder...** to batch-import existing directories. The sidebar shows the folder name next to a project that has a folder. When you add a project whose folder is not a git repository, **Initialize git** creates one.
 
 ## Connect GitHub issues
-The token is shared by all projects. Select **All projects** in the sidebar, open **Settings > Integrations**, enter a **Personal access token** in the **GitHub** card and click **Connect GitHub**. Then select your project, set **Repository (e.g. owner/repo)** in the `owner/repo` format and click **Save**, which also syncs. **Sync now** pulls the issues into your VibeOps queue again later.
+The token is shared by all projects. Select **All projects** in the sidebar, open **Settings > Integrations**, enter a **Personal access token** in the **GitHub** card and click **Connect GitHub**. A saved card shows **Saved** with **Remove** and **Configure** (**Cancel** leaves editing). Then select your project, set **Repository (e.g. owner/repo)** in the `owner/repo` format and click **Save**, which also syncs. **Sync now** pulls the issues into your VibeOps queue again later.
 
 The sync also pushes. It creates GitHub issues for tickets that have no link yet. When you close a linked ticket here, the next **Sync now** closes its GitHub issue.
 
@@ -77,11 +78,11 @@ The first sync of a repository reads all its issues, also the old ones. Later sy
 ## Knowledge & vault
 Each project has its own vault, so knowledge stays separate per repo. The vaults are in your user folder, also when `VIBEOPS_HOME` points elsewhere. Drop markdown or PDF files into a project's vault folder (default `~/.vibeops/vaults/<projectId>`). They are indexed automatically and scoped to that project. A search run for project A never returns project B's vault content. To change a project's vault path, open **Settings > Integrations** while that project is active.
 
-The original shared vault at `~/.vibeops/vault` still works and is indexed as a legacy shared source visible to every project. New content should go to per-project vaults. To limit a top-level folder of that shared vault to one project, set `obsidian.vault_projects` to a JSON map from folder to project key: `PATCH /settings/obsidian.vault_projects` with the body `{"value":"{\"Handbook\":\"vibeops\"}"}`. Files of a mapped folder are found only in that project and in a search without a project. Other folders stay visible everywhere. Saving the map moves the indexed files at once, without new embeddings, and answers with the number of moved files. A project key that does not exist is ignored. Search uses the local embedder unless a Voyage key is set. If Voyage fails, search falls back to the local embedder for a cooldown, so knowledge search keeps working without a key.
+The original shared vault at `~/.vibeops/vault` still works and is indexed as a legacy shared source visible to every project. New content should go to per-project vaults. To limit a top-level folder of that shared vault to one project, set `obsidian.vault_projects` to a JSON map from folder to project key: `PATCH /settings/obsidian.vault_projects` with the body `{"value":"{\"Handbook\":\"vibeops\"}"}`. Files of a mapped folder are found only in that project and in a search without a project. Other folders stay visible everywhere. Saving the map moves the indexed files at once, without new embeddings, and answers with the number of moved files. A project key that does not exist is ignored. Search uses the local search model unless a Voyage key is set. If Voyage fails, search falls back to the local search model for a cooldown, so knowledge search keeps working without a key.
 
 ## Troubleshooting
 - **Too Many Requests (429):** The same key failed 20 times within one minute, so the server blocks it for up to a minute. A key stored in the app wins over `credentials.json`, so a restart does not replace a stale one: open **Settings > Local node**, enter the current key or click **Find the local server**, and click **Save**.
-- **Red dot under Agent logins:** The CLI is either not installed or not authenticated. Run the vendor login command again, then click **Run checks**.
+- **Red or neutral dot under Agent logins:** Red means the CLI is not found or its tools are not registered; neutral with **Not signed in** means it is installed but not signed in. Sign in with the vendor login command, then click **Run checks**.
 - **Lane is paused:** When the last two runs of a lane failed less than an hour ago with the same planner or worker error, a new run on that lane is refused. Choose another lane or fix the cause; the pause ends one hour after the last failure, and **Run anyway (force)** in the Forge starts it all the same.
 - **Empty diff on forge run:** This is often caused by missing agent permission flags (e.g., missing `--sandbox` or dangerously flags).
 - **Where usage is shown:** Open **Usage** in the sidebar, or the **Token usage** tab under **Settings > AI models**. It reads token usage from local session logs for all projects.

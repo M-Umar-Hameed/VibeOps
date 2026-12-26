@@ -1,4 +1,5 @@
 import { BTN } from "../../lib/ui.js";
+import { AGENT_DOT, AGENT_WORDS, agentState } from "../../lib/agentState.js";
 import { useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { api } from "../../lib/api.js";
@@ -32,14 +33,9 @@ const GENERIC_CONNECT = {
   note: "Authenticate this CLI in your terminal the way its provider expects. VibeOps only runs the program. It never sees or stores the credentials.",
 };
 
-function dotColor(s: DoctorStatus): string {
-  if (!s.probe.ok || s.mcp?.registered === false) return "bg-red-500";
-  return "bg-green-500";
-}
-
 function authLabel(s: DoctorStatus): string {
   if (!s.auth.known) return "Sign-in unknown";
-  return s.auth.connected ? "Signed in" : "Not signed in";
+  return s.auth.connected ? AGENT_WORDS.ready : AGENT_WORDS.signin;
 }
 
 export function AgentDoctorCard() {
@@ -123,7 +119,7 @@ export function AgentDoctorCard() {
               <div key={s.name} className="flex flex-col border border-white/5 rounded-lg px-4 py-3">
                 <div className="flex items-center justify-between gap-4">
                   <div className="flex items-center gap-2">
-                    <span className={`w-2 h-2 rounded-full ${dotColor(s)}`} />
+                    <span className={`w-2 h-2 rounded-full ${AGENT_DOT[agentState(s)]}`} />
                     <span className="text-sm font-medium text-on-surface">{s.name}</span>
                     {s.binary !== s.name && <span className="text-xs text-on-surface-variant font-code-sm">{s.binary}</span>}
                   </div>

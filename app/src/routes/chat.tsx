@@ -4,6 +4,7 @@ import { useRouter } from "@tanstack/react-router";
 import { api } from "../lib/api.js";
 import { useProject } from "../context/project.js";
 import { FilePaths, go, Markdown } from "../components/Markdown.js";
+import { AgentSetupLink } from "../components/AgentSetupLink.js";
 import {
   MODEL_KEY, TICKET_DRAFT_KEY, MESSAGE_MAX, modelOptions, resolveModel, splitEffort,
   type BuildRun, type ChatMessage, type ChatSession, type CopyState, type FileTree, type Freedom, type Proposal, type Question, type RosterEntry, type SessionDetail,
@@ -122,10 +123,11 @@ export function ChatScreen() {
     filesBtnRef.current?.focus();
   }, [updatePanel]);
 
-  const { data: roster = [] } = useQuery<RosterEntry[]>({
+  const rosterQ = useQuery<RosterEntry[]>({
     queryKey: ["chat", "models"],
     queryFn: () => api.get("/chat/models") as Promise<RosterEntry[]>,
   });
+  const roster = rosterQ.data ?? [];
   const options = modelOptions(roster);
 
   const detailQuery = useQuery<SessionDetail>({
@@ -575,11 +577,15 @@ export function ChatScreen() {
   const messageCount = messages.filter((m) => !m.meta?.summary).length;
   const row = (
     <>
-      {options.length > 0 && (
+      {options.length > 0 ? (
         <>
           <ModelSelect options={options} value={model} onChange={onModel} />
           <EffortSelect quiet model={model} levels={chosenOpt?.efforts} onChange={onModel} error={effortError || undefined} />
         </>
+      ) : rosterQ.isSuccess && (
+        <span className="text-xs text-on-surface-variant">
+          No agent is set up yet. <AgentSetupLink />
+        </span>
       )}
       {sid ? (
         <FreedomSelect

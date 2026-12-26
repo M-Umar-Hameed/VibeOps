@@ -99,7 +99,7 @@ test("renders system status components", async () => {
   expect(screen.queryByText("Search index")).toBeNull();
 });
 
-test.each([[1234, "1234 parts left to convert"], [1, "1 part left to convert"], [0, null]])("search index row with %i parts left", async (partsLeft, text) => {
+test.each([[1234, "1234 parts still to be read"], [1, "1 part still to be read"], [0, null]])("search index row with %i parts left", async (partsLeft, text) => {
   apiFetch.mockImplementation((path: string) => Promise.resolve(path === "/system/status"
     ? { db: "ok", embedder: "voyage-4-nano (local)", partsLeft, watcher: { status: "running", indexed: 1 }, activeRuns: 0, uptimeMs: 1 }
     : undefined));
@@ -276,7 +276,7 @@ test.each([
   [{ search: "loading" }, "fake-embedder, loading", "bg-outline-variant", null],
   [{ search: "failed", searchError: "no disk space" }, "fake-embedder, not available", "bg-red-500", "no disk space"],
   [{}, "fake-embedder", "bg-green-500", null],
-])("the Embedder row with %j", async (extra, value, dot, title) => {
+])("the Search model row with %j", async (extra, value, dot, title) => {
   apiFetch.mockImplementation((path: string) => Promise.resolve(path === "/system/status"
     ? { db: "ok", embedder: "fake-embedder", watcher: { status: "running", indexed: 1 }, activeRuns: 0, ...extra }
     : undefined));

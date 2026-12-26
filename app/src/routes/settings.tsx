@@ -11,13 +11,13 @@ type TabId = "node" | "integrations" | "ai" | "mcp" | "plugins";
 export function SettingsScreen() {
   const rawTab = new URLSearchParams(window.location.search).get("tab");
   const TAB_IDS: TabId[] = ["node", "integrations", "ai", "mcp", "plugins"];
-  const initTab: TabId = TAB_IDS.includes(rawTab as TabId) ? (rawTab as TabId) : "integrations";
+  const initTab: TabId = TAB_IDS.includes(rawTab as TabId) ? (rawTab as TabId) : "ai";
   const [activeTab, setActiveTab] = useState<TabId>(initTab);
   const [rejected] = useState(isAuthRejected);
 
   const tabs: { id: TabId; label: string; icon: string }[] = [
-    { id: "integrations", label: "Integrations", icon: "hub" },
     { id: "ai", label: "AI models", icon: "psychology" },
+    { id: "integrations", label: "Integrations", icon: "hub" },
     { id: "mcp", label: "MCP servers", icon: "lan" },
     { id: "plugins", label: "Plugins", icon: "extension" },
     { id: "node", label: "Local node", icon: "dns" },

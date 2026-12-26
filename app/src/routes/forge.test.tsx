@@ -1232,7 +1232,8 @@ test("Run History context shows the error inline", async () => {
 test("a paused lane refusal offers Run anyway, which posts force", async () => {
   apiFetch.mockImplementation(async (path: string, init?: any) => {
     if (path === "/tickets") return [{ id: "t1", title: "My Ticket", status: "open" }];
-    if (path === "/forge/agents" || path === "/forge/skills") return [];
+    if (path === "/forge/agents") return [{ name: "agent-a", roles: ["plan", "work", "review"] }];
+    if (path === "/forge/skills") return [];
     if (path.includes("/sandbox")) return { exists: false };
     if (path === "/forge/pipeline") {
       if (!init.body.force) throw new Error('lane "x" is paused for work: its last two runs failed');

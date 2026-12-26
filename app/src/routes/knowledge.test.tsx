@@ -647,11 +647,11 @@ test("a failing note edit shows the error instead of doing nothing", async () =>
   expect(await screen.findByText("title exceeds 500 characters")).toBeInTheDocument();
 });
 
-test("a failing save from the side panel shows the error", async () => {
+test("a failing save from New note shows the error", async () => {
   notesSave.mockRejectedValueOnce(new Error("refId must be a uuid"));
   render(wrap(<KnowledgeScreen />));
-  fireEvent.change(screen.getByPlaceholderText("Markdown"), { target: { value: "panel note" } });
-  fireEvent.click(screen.getByText("Save note"));
+  fireEvent.change(screen.getByPlaceholderText("Note"), { target: { value: "new note" } });
+  fireEvent.click(screen.getByRole("button", { name: "Add note" }));
   expect(await screen.findByText("refId must be a uuid")).toBeInTheDocument();
 });
 
@@ -723,14 +723,6 @@ test("title and empty text use plain words", () => {
   expect(screen.getByRole("heading", { name: "Knowledge" })).toBeInTheDocument();
   expect(screen.queryByText("Universal Knowledge Index")).toBeNull();
   expect(screen.getByText(/It does not hold source code/)).toBeInTheDocument();
-});
-
-test("closed side panels are inert so keyboard focus cannot land in them", async () => {
-  render(wrap(<KnowledgeScreen />));
-  const textarea = screen.getByPlaceholderText("Markdown");
-  expect(textarea.closest("[inert]")).not.toBeNull();
-  fireEvent.click(screen.getByRole("button", { name: "Write a note" }));
-  await waitFor(() => expect(textarea.closest("[inert]")).toBeNull());
 });
 
 test("a note result shows its first line and not its id", async () => {
@@ -870,10 +862,6 @@ test("sessions and chats of one day are told apart, and the filter finds the vis
 });
 
 test.each([
-  ["saving from the side panel", async () => {
-    fireEvent.change(screen.getByPlaceholderText("Markdown"), { target: { value: "panel note" } });
-    fireEvent.click(screen.getByText("Save note"));
-  }],
   ["adding a note", async () => {
     fireEvent.change(screen.getByPlaceholderText("Note"), { target: { value: "new body" } });
     fireEvent.click(screen.getByText("Add note"));
@@ -940,17 +928,6 @@ test("a session with a name shows it with the date in place of its id; without o
   expect(sourceName("session", ref, "Speed up the build", "2026-12-01T10:00:00Z")).toBe(`Speed up the build, ${day}`);
   expect(sourceName("session", ref, "Speed up the build", "")).toBe("Speed up the build");
   expect(sourceName("session", ref, null, "2026-12-01T10:00:00Z")).toBe(`Session, ${day}, aaaaaaaa`);
-});
-
-test("Write a note takes the focus, closes on Esc and gives it back", async () => {
-  render(wrap(<KnowledgeScreen />));
-  const opener = screen.getByRole("button", { name: "Write a note" });
-  opener.focus();
-  fireEvent.click(opener);
-  await waitFor(() => expect(document.activeElement).toBe(screen.getByPlaceholderText("Markdown")));
-  fireEvent.keyDown(document.activeElement!, { key: "Escape" });
-  expect(opener).toHaveAttribute("aria-expanded", "false");
-  expect(opener).toHaveFocus();
 });
 
 test("the source panel closes on Esc and gives the focus back", async () => {

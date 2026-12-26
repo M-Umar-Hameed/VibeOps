@@ -1,16 +1,17 @@
 import { statusLabel } from "../lib/status.js";
 import { BTN } from "../lib/ui.js";
 import { ConfirmButton } from "./ConfirmButton.js";
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useMutation, useInfiniteQuery, useQueryClient } from "@tanstack/react-query";
 import { notes } from "../api/notes.js";
 import { StaleVersionError } from "../api/errors.js";
+import { useProject } from "../context/project.js";
 import type { Note } from "../api/types.js";
 
 const badgeClass = "text-xs text-outline shrink-0";
 const inputClass = "w-full bg-surface-container-lowest border border-white/5 px-3 py-2 rounded-lg text-on-surface outline-none focus-visible:ring-1 focus-visible:ring-primary-fixed-dim text-sm";
 
-export function NotesPanel() {
+export function NotesPanel({ seed }: { seed?: { text: string; n: number } | null } = {}) {
   const qc = useQueryClient();
   const listQ = useInfiniteQuery({
     queryKey: ["notes"],
@@ -19,6 +20,10 @@ export function NotesPanel() {
     getNextPageParam: (last) => (last.length === 50 ? last[49].createdAt : undefined),
   });
   const allNotes = listQ.data?.pages.flat() ?? [];
+  const { projects, activeProjectId } = useProject();
+  const orderedProjects = activeProjectId
+    ? [...projects].sort((a, b) => (a.id === activeProjectId ? -1 : b.id === activeProjectId ? 1 : 0))
+    : projects;
 
   const [expandedId, setExpandedId] = useState<string | null>(null);
   const [pendingTarget, setPendingTarget] = useState<Note | "close" | null>(null);
@@ -29,7 +34,16 @@ export function NotesPanel() {
 
   const [newTitle, setNewTitle] = useState("");
   const [newBody, setNewBody] = useState("");
+  const [newScope, setNewScope] = useState("global");
   const [createError, setCreateError] = useState<string | null>(null);
+  const bodyRef = useRef<HTMLTextAreaElement>(null);
+
+  useEffect(() => {
+    if (!seed) return;
+    setNewBody((typed) => (typed.trim() ? `${typed.trimEnd()}\n${seed.text}` : seed.text));
+    bodyRef.current?.focus();
+    bodyRef.current?.scrollIntoView?.({ block: "center" });
+  }, [seed?.n]);
 
   const current = allNotes.find((n) => n.id === expandedId);
   const dirty = !!current && (draftBody !== current.body || draftTitle !== (current.title ?? ""));
@@ -77,7 +91,12 @@ export function NotesPanel() {
   });
 
   const create = useMutation({
-    mutationFn: () => notes.save({ body: newBody, scope: "global", title: newTitle || undefined }),
+    mutationFn: () =>
+      notes.save(
+        newScope === "global"
+          ? { body: newBody, scope: "global", title: newTitle || undefined }
+          : { body: newBody, scope: "project", refId: newScope, title: newTitle || undefined },
+      ),
     onSuccess: () => {
       setCreateError(null);
       setNewTitle(""); setNewBody("");
@@ -193,8 +212,23 @@ export function NotesPanel() {
             {createError}
           </div>
         )}
+        <label className="flex items-center gap-2 text-xs text-on-surface-variant">
+          <span>Belongs to</span>
+          <select
+            aria-label="Belongs to"
+            className="bg-surface-container-lowest border border-white/5 px-3 py-2 rounded-lg text-on-surface outline-none focus-visible:ring-1 focus-visible:ring-primary-fixed-dim text-sm cursor-pointer"
+            value={newScope}
+            onChange={(e) => setNewScope(e.target.value)}
+          >
+            <option value="global">Everywhere</option>
+            {orderedProjects.map((p) => (
+              <option key={p.id} value={p.id}>{p.name}</option>
+            ))}
+          </select>
+        </label>
         <input className={inputClass} value={newTitle} onChange={(e) => setNewTitle(e.target.value)} aria-label="Note title" placeholder="Title (optional)" />
         <textarea
+          ref={bodyRef}
           className={`${inputClass} min-h-[80px] resize-y`}
           aria-label="Note text" value={newBody}
           onChange={(e) => setNewBody(e.target.value)}

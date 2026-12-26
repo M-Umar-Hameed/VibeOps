@@ -1,4 +1,6 @@
 import { BTN, BTN_MAIN, FIELD } from "../../lib/ui.js";
+import { AGENT_DOT, agentState } from "../../lib/agentState.js";
+import { AgentSetupLink } from "../../components/AgentSetupLink.js";
 import { statusLabel } from "../../lib/status.js";
 import { shownModel, splitEffort } from "../../api/chat.js";
 import { EffortSelect, keepEffort } from "../../components/EffortSelect.js";
@@ -32,6 +34,7 @@ type PipelineSettingsPaneProps = {
   autoPicks?: Partial<Record<Role, string>>;
   runAgents?: Partial<Record<Role, string>>;
   runMain?: boolean;
+  agentsLoaded?: boolean;
 };
 
 type Role = "plan" | "work" | "review";
@@ -63,6 +66,7 @@ export function PipelineSettingsPane({
   autoPicks,
   runAgents,
   runMain = true,
+  agentsLoaded = true,
 }: PipelineSettingsPaneProps) {
   // An active run's agents win: the selects do not describe a run already started.
   function pickLine(role: Role, value: string) {
@@ -77,8 +81,7 @@ export function PipelineSettingsPane({
 
   function dotColor(name: string): string {
     const s = doctorStatuses[name];
-    if (!s) return "bg-white/20";
-    return s.probe.ok ? "bg-green-500" : "bg-red-500";
+    return s ? AGENT_DOT[agentState(s)] : "bg-white/20";
   }
 
   function roleOptions(list: Agent[]): ModelOption[] {
@@ -130,15 +133,23 @@ export function PipelineSettingsPane({
   // covers the selected ticket, so it cannot show the others.
   const running = tickets.filter((t) => t.activeRun);
 
+  const noAgents = agentsLoaded && agents.length === 0;
+
   return (
     <div className="@container border-t border-white/10 pt-4 flex flex-col gap-4">
       <h3 className="text-[15px] font-semibold text-on-surface">Pipeline</h3>
       
-      <div className="grid grid-cols-1 @xl:grid-cols-3 gap-4">
-        {renderRoleSelect("plan", "Plan model", planAgents, planAgent, setPlanAgent)}
-        {renderRoleSelect("work", "Work model", workAgents, workAgent, setWorkAgent)}
-        {renderRoleSelect("review", "Review model", reviewAgents, reviewAgent, setReviewAgent)}
-      </div>
+      {noAgents ? (
+        <p className="text-sm text-on-surface-variant">
+          No agent is set up yet. <AgentSetupLink />
+        </p>
+      ) : (
+        <div className="grid grid-cols-1 @xl:grid-cols-3 gap-4">
+          {renderRoleSelect("plan", "Plan model", planAgents, planAgent, setPlanAgent)}
+          {renderRoleSelect("work", "Work model", workAgents, workAgent, setWorkAgent)}
+          {renderRoleSelect("review", "Review model", reviewAgents, reviewAgent, setReviewAgent)}
+        </div>
+      )}
 
       <PromptComposer
         extraPrompt={extraPrompt}
@@ -164,7 +175,8 @@ export function PipelineSettingsPane({
       <div className="flex items-center flex-wrap gap-4 gap-y-2 pt-2">
         <button
           onClick={() => onRun()}
-          disabled={!!activeRunId || isSubmitting || !planAgent || !workAgent || !reviewAgent}
+          disabled={!!activeRunId || isSubmitting || !planAgent || !workAgent || !reviewAgent || noAgents}
+          title={noAgents ? "No agent is set up yet" : undefined}
           className={runMain ? BTN_MAIN : BTN}
         >
           Run pipeline

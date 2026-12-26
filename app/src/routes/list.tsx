@@ -211,12 +211,12 @@ export function ListScreen() {
           {away ? statusRow("Server", "Not reachable", "bg-red-500") : statusQ.data && (
             <>
               {statusRow("Database", statusQ.data.db, statusQ.data.db === "ok" ? ok : "bg-red-500")}
-              {statusQ.data.search === "loading" ? statusRow("Embedder", `${statusQ.data.embedder}, loading`, off, statusQ.data.searchError)
-                : statusQ.data.search === "failed" ? statusRow("Embedder", `${statusQ.data.embedder}, not available`, "bg-red-500", statusQ.data.searchError)
-                : statusRow("Embedder", statusQ.data.embedder, ok)}
-              {statusQ.data.partsLeft > 0 && statusRow("Search index", `${statusQ.data.partsLeft} ${statusQ.data.partsLeft === 1 ? "part" : "parts"} left to convert`, off)}
-              {statusRow("Watcher", `${statusLabel(statusQ.data.watcher?.status ?? "")} (${statusQ.data.watcher?.indexed} indexed)`, statusQ.data.watcher?.status === "running" ? ok : off)}
-              {statusRow("Forge", `${statusQ.data.activeRuns} active runs`, ok)}
+              {statusQ.data.search === "loading" ? statusRow("Search model", `${statusQ.data.embedder}, loading`, off, statusQ.data.searchError)
+                : statusQ.data.search === "failed" ? statusRow("Search model", `${statusQ.data.embedder}, not available`, "bg-red-500", statusQ.data.searchError)
+                : statusRow("Search model", statusQ.data.embedder, ok)}
+              {statusQ.data.partsLeft > 0 && statusRow("Search index", `${statusQ.data.partsLeft} ${statusQ.data.partsLeft === 1 ? "part" : "parts"} still to be read`, off)}
+              {statusRow("Folder watch", `${statusLabel(statusQ.data.watcher?.status ?? "")} (${statusQ.data.watcher?.indexed} files read)`, statusQ.data.watcher?.status === "running" ? ok : off)}
+              {statusRow("Forge", statusQ.data.activeRuns === 1 ? "1 run is active" : `${statusQ.data.activeRuns} runs are active`, ok)}
             </>
           )}
           {!away && statusRow("Uptime", metricsQ.data ? formatUptime(metricsQ.data.uptimeMs) : "--", ok)}

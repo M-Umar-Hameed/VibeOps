@@ -202,7 +202,7 @@ export function SandboxPane({
           )}
           {!hasViolations && sandbox.lastVerdict !== "pass" && (
             <div className="text-xs text-on-surface-variant">
-              {`Promote unlocks after a passing review. Approve override records YOUR passing review on the ticket, then Promote merges.${!gateOverridden ? " Override gate clears mechanical blocks the pipeline cannot clear by itself." : ""}`}
+              {`Approve override counts as a passing review so Promote can merge.${!gateOverridden ? " Override gate turns blocking checks into warnings." : ""}`}
             </div>
           )}
 

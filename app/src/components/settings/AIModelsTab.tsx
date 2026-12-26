@@ -275,7 +275,7 @@ export function AIModelsTab() {
             <div>
               <h3 className="text-[15px] font-semibold text-on-surface">Cost caps for routing</h3>
               <p className="text-xs text-on-surface-variant mt-1">
-                Estimates from logged usage; pipelines refuse to start past a cap (force overrides via API). Empty means no cap.
+                Estimates from logged usage; a pipeline does not start past a cap unless you choose Run anyway. Empty means no cap.
               </p>
             </div>
             
@@ -338,7 +338,7 @@ export function AIModelsTab() {
           <div className="card rounded-xl p-6 flex flex-col gap-4">
             <div>
               <h3 className="text-[15px] font-semibold text-on-surface">Communication profile</h3>
-              <p className="text-xs text-on-surface-variant mt-1">Auto: terse internal agent traffic, natural prose for user-facing output, ponytail code discipline on work and review. Off disables all style clauses.</p>
+              <p className="text-xs text-on-surface-variant mt-1">Auto: agents write to each other in short sentences and to people in normal prose, and they make the smallest change that works. Off turns this off.</p>
             </div>
             
             <div>

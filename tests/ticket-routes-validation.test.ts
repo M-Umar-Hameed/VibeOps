@@ -142,13 +142,14 @@ test("GET /search limits results to 200", async () => {
   );
   const res = await app.request(`/search?q=${encodeURIComponent(token)}`, { headers: h });
   expect(res.status).toBe(200);
-  const rows = await res.json();
+  const { tickets: rows, truncated } = await res.json();
   expect(rows).toHaveLength(200);
+  expect(truncated).toBe(true);
 
   const other = await makeProject(h);
   await db.insert(tickets).values({ projectId: other.id, title: `${token}-other`, body: "match", updatedAt: new Date(Date.UTC(2020, 0, 1)) });
-  const all = await (await app.request(`/search?q=${encodeURIComponent(token)}`, { headers: h })).json();
+  const all = await (await app.request(`/search?q=${encodeURIComponent(token)}`, { headers: h })).json().then((r: { tickets: { title: string }[] }) => r.tickets);
   expect(all.some((t: { title: string }) => t.title === `${token}-other`)).toBe(false); // the oldest is cut off
-  const one = await (await app.request(`/search?q=${encodeURIComponent(token)}&projectId=${other.id}`, { headers: h })).json();
+  const one = await (await app.request(`/search?q=${encodeURIComponent(token)}&projectId=${other.id}`, { headers: h })).json().then((r: { tickets: { title: string }[] }) => r.tickets);
   expect(one.map((t: { title: string }) => t.title)).toEqual([`${token}-other`]);
 });

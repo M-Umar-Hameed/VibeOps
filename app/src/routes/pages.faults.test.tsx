@@ -332,7 +332,7 @@ test("Board search waits 300ms and says when only the newest 200 matches were se
 
   apiFetch.mockImplementation(async (path: string, init?: any) => {
     if (path === "/tickets") return [];
-    if (path === "/search") return init?.query?.q === "abc" ? twoHundred : [];
+    if (path === "/search") return init?.query?.q === "abc" ? { tickets: twoHundred, truncated: true } : { tickets: [], truncated: false };
     if (path === "/projects" || path === "/actors" || path === "/system/logs") return [];
     if (path === "/system/metrics") return { uptimeMs: 1000, cpuLoad: 1, memoryUsed: 2 };
     if (path === "/system/status") return { db: "ok", embedder: "fake", activeRuns: 0 };

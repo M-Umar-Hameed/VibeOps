@@ -17,7 +17,7 @@ vi.mock("node:fs/promises", async (orig) => {
   };
 });
 
-import { sweepLeftovers } from "../src/runtime/leftovers.js";
+import { sweepLeftovers, sweepMarks } from "../src/runtime/leftovers.js";
 import { inUseTestHome, newTestHome } from "../src/runtime/test-home.js";
 import { dropTestHome } from "../src/relay/invoke.js";
 import { buildFileTools } from "../src/chat/file-tools.js";
@@ -258,5 +258,25 @@ describe("one home for one turn", () => {
     expect(turnEnv("/w", false, h).VIBEOPS_HOME).toBe(h);
     expect(turnEnv("/w", false).VIBEOPS_HOME).not.toBe(turnEnv("/w", false).VIBEOPS_HOME);
     expect(readdirSync(root)).toEqual([]);
+  });
+});
+
+describe("pictures of browser_marks", () => {
+  it("go after a week, by their exact name only", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "marks-sweep-"));
+    const put = (rel: string, days: number) => {
+      mkdirSync(join(dir, rel, ".."), { recursive: true });
+      writeFileSync(join(dir, rel), "x");
+      const at = new Date(Date.now() - days * 24 * HOUR);
+      utimesSync(join(dir, rel), at, at);
+    };
+    const chat = randomUUID(), old = `marks-${randomUUID()}.png`, young = `marks-${randomUUID()}.png`;
+    put(join(chat, old), 8);
+    put(join(chat, young), 6);
+    put(join(chat, "holiday.png"), 90);
+    expect(await sweepMarks(dir)).toBe(1);
+    expect(readdirSync(join(dir, chat)).sort()).toEqual(["holiday.png", young].sort());
+    expect(await sweepMarks(join(dir, "none"))).toBe(0);
+    rmSync(dir, { recursive: true, force: true });
   });
 });

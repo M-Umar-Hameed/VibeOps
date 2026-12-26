@@ -14,6 +14,8 @@ const HOME_NAME = [
 ];
 const DAY_MS = 24 * 60 * 60_000;
 const SWEEP_LIMIT = 200;
+const AGAIN_MS = 10 * 60_000;
+const MARKS_DAYS = 7;
 const PAUSE_EVERY = 200;
 const sleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
 
@@ -86,9 +88,25 @@ export async function sweepLeftovers(o: SweepOpts = {}): Promise<{ removed: numb
   return { removed, bytes };
 }
 
-// A minute after the start (not while the server starts), then once a day.
+// The pictures of browser_marks (src/browser/marks-run.ts) show what a page looked like in a chat; nobody opens them after a week.
+export async function sweepMarks(dir = join(tmpdir(), "vibeops-marks"), now = Date.now()): Promise<number> {
+  let removed = 0;
+  for (const e of await readdir(dir, { recursive: true, withFileTypes: true }).catch(() => [])) {
+    if (!e.isFile() || !/^marks-[0-9a-f-]{36}\.png$/.test(e.name)) continue;
+    const file = join(e.parentPath, e.name);
+    if (now - (await lstat(file)).mtimeMs < MARKS_DAYS * DAY_MS) continue;
+    await rm(file, { force: true });
+    removed++;
+  }
+  return removed;
+}
+
+// A minute after the start (not while the server starts), then once a day; a long backlog goes on every ten minutes.
 export function startLeftoverSweep(): void {
-  const run = () => void sweepLeftovers().catch((e) => console.warn(`leftovers: sweep failed: ${(e as Error).message}`));
+  const run = () => void (async () => {
+    await sweepMarks();
+    if ((await sweepLeftovers()).removed >= SWEEP_LIMIT) setTimeout(run, AGAIN_MS).unref();
+  })().catch((e) => console.warn(`leftovers: sweep failed: ${(e as Error).message}`));
   setTimeout(run, 60_000).unref();
   setInterval(run, DAY_MS).unref();
 }

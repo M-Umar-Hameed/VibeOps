@@ -1,14 +1,15 @@
 import type { Step } from "../../api/chat.js";
 
-export const NODE_W = 132;
-export const NODE_H = 32;
-export const NODE_GAP = 24;
-export const MAX_COLS = 12;
+export const NODE_W = 168;
+export const NODE_H = 28;
+export const COL_GAP = 24;
+export const ROW_GAP = 12;
+export const MAX_ROWS = 40;
 
 const END_SIZE = 8;
-const STEP_X = NODE_W + NODE_GAP;
-const STEP_Y = NODE_H + NODE_GAP;
-const LABEL_MAX = 16;
+const STEP_X = NODE_W + COL_GAP;
+const STEP_Y = NODE_H + ROW_GAP;
+const LABEL_MAX = 24; // Derived from NODE_W (168px) at text-xs on one line.
 
 export type GraphStep = Step;
 
@@ -202,8 +203,8 @@ function makeNode(base: Omit<GraphNode, "x" | "y" | "w" | "h">): GraphNode {
   if (base.kind === "end") {
     return {
       ...base,
-      x: base.col * STEP_X,
-      y: base.row * STEP_Y + (NODE_H - END_SIZE) / 2,
+      x: base.col * STEP_X + (NODE_W - END_SIZE) / 2,
+      y: base.row * STEP_Y,
       w: END_SIZE,
       h: END_SIZE,
     };
@@ -211,46 +212,27 @@ function makeNode(base: Omit<GraphNode, "x" | "y" | "w" | "h">): GraphNode {
   return { ...base, x: base.col * STEP_X, y: base.row * STEP_Y, w: NODE_W, h: NODE_H };
 }
 
-// Orthogonal edge routing: strictly inside gap columns/rows so no segment crosses a node interior.
+// Orthogonal edge routing: strictly inside gap strips so no segment crosses a node interior.
 function routeEdge(from: GraphNode, to: GraphNode, kind: GraphEdge["kind"], id: string): GraphEdge {
+  let points: { x: number; y: number }[];
   if (kind === "sendback") {
-    const x1 = from.x + from.w / 2;
-    const x2 = to.x + to.w / 2;
-    const yBot = from.y + from.h;
-    const yLoop = yBot + NODE_GAP / 2;
-    return {
-      id,
-      from: from.id,
-      to: to.id,
-      kind,
-      points: [
-        { x: x1, y: yBot },
-        { x: x1, y: yLoop },
-        { x: x2, y: yLoop },
-        { x: x2, y: yBot },
-      ],
-    };
+    const xRight = from.x + from.w;
+    const xLoop = xRight + COL_GAP / 2;
+    const fy = from.y + from.h / 2;
+    const ty = to.y + to.h / 2;
+    points = [{ x: xRight, y: fy }, { x: xLoop, y: fy }, { x: xLoop, y: ty }, { x: xRight, y: ty }];
+  } else if (from.col === to.col) {
+    points = [{ x: from.x + from.w / 2, y: from.y + from.h }, { x: to.x + to.w / 2, y: to.y }];
+  } else if (to.col > from.col) {
+    const tx = to.x + to.w / 2;
+    const fy = from.y + from.h / 2;
+    points = [{ x: from.x + from.w, y: fy }, { x: tx, y: fy }, { x: tx, y: to.y }];
+  } else {
+    const fx = from.x + from.w / 2;
+    const ty = to.y + to.h / 2;
+    points = [{ x: fx, y: from.y + from.h }, { x: fx, y: ty }, { x: to.x + to.w, y: ty }];
   }
-  const x1 = from.x + from.w;
-  const y1 = from.y + from.h / 2;
-  const x2 = to.x;
-  const y2 = to.y + to.h / 2;
-  if (from.row === to.row) {
-    return { id, from: from.id, to: to.id, kind, points: [{ x: x1, y: y1 }, { x: x2, y: y2 }] };
-  }
-  const xm = from.x + from.w + NODE_GAP / 2;
-  return {
-    id,
-    from: from.id,
-    to: to.id,
-    kind,
-    points: [
-      { x: x1, y: y1 },
-      { x: xm, y: y1 },
-      { x: xm, y: y2 },
-      { x: x2, y: y2 },
-    ],
-  };
+  return { id, from: from.id, to: to.id, kind, points };
 }
 
 function normalizeStageState(raw: string | undefined): GraphState {
@@ -310,17 +292,16 @@ function buildRunStages(run: GraphRun): { stage: string; state: GraphState; send
   });
 }
 
-const maxRows = (list: readonly GraphNode[]) => list.reduce((m, n) => Math.max(m, n.row + 1), 0);
+const maxCols = (list: readonly GraphNode[]) => list.reduce((m, n) => Math.max(m, n.col + 1), 0);
 
 export function layoutGraph(input: LayoutInput): GraphLayout {
-  const { steps, runs = [], waiting = new Set<number>(), expanded = false } = input;
+  const { runs = [], waiting = new Set<number>(), expanded = false } = input;
+  const steps = input.steps.filter((s) => bareTool(s.name) !== "thinking");
   const nodes: GraphNode[] = [];
   const rawEdges: { from: GraphNode; to: GraphNode; kind: GraphEdge["kind"] }[] = [];
 
   const childrenByParent = new Map<number, GraphStep[]>();
   const stepById = new Set(steps.map((s) => s.id));
-  const parentOrder = new Map<number, number>();
-  steps.forEach((s, idx) => parentOrder.set(s.id, idx));
 
   const rootSteps: GraphStep[] = [];
   for (const s of steps) {
@@ -333,17 +314,17 @@ export function layoutGraph(input: LayoutInput): GraphLayout {
     }
   }
 
-  const helperRows = new Map<number, GraphNode[]>();
+  const helperCols = new Map<number, GraphNode[]>();
   const rootNodes: GraphNode[] = [];
-  let nextRow = 1;
-  let cursorCol = 0;
+  let nextCol = 1;
+  let cursorRow = 0;
 
   const placeHelperSubtree = (parentNode: GraphNode, parentStepId: number) => {
     const kids = childrenByParent.get(parentStepId);
     if (!kids?.length) return;
-    const row = nextRow++;
+    const col = nextCol++;
     const hNodes: GraphNode[] = [];
-    let col = parentNode.col + 1;
+    let row = parentNode.row + 1;
     for (const k of kids) {
       const { label, title } = stepLabel(k);
       const hNode = makeNode({
@@ -360,26 +341,20 @@ export function layoutGraph(input: LayoutInput): GraphLayout {
       nodes.push(hNode);
       rawEdges.push({ from: hNodes[hNodes.length - 1] ?? parentNode, to: hNode, kind: hNodes.length ? "flow" : "spawn" });
       hNodes.push(hNode);
-      col++;
+      row++;
     }
-    helperRows.set(parentStepId, hNodes);
+    helperCols.set(parentStepId, hNodes);
     kids.forEach((k, idx) => placeHelperSubtree(hNodes[idx], k.id));
+    if (row > cursorRow) cursorRow = row;
   };
 
   for (const g of mergeSteps(rootSteps)) {
-    // Push the next agent node past any already-placed helper whose steps preceded this group in input order.
-    const firstIdx = Math.min(...g.steps.map((s) => parentOrder.get(s.id) ?? 0));
-    for (const hNodes of helperRows.values()) {
-      const lastKidIdx = Math.max(...hNodes.flatMap((n) => n.stepIds.map((id) => parentOrder.get(id) ?? 0)));
-      const endCol = hNodes[hNodes.length - 1].col;
-      if (lastKidIdx < firstIdx && cursorCol <= endCol) cursorCol = endCol + 1;
-    }
     const id = g.steps.length === 1 ? `step-${g.steps[0].id}` : `step-${g.steps[0].id}-${g.steps[g.steps.length - 1].id}`;
     const node = makeNode({
       id,
       kind: "step",
-      col: cursorCol,
-      row: 0,
+      col: 0,
+      row: cursorRow,
       label: g.label,
       title: g.title,
       state: mergeState(g.steps, waiting),
@@ -389,35 +364,32 @@ export function layoutGraph(input: LayoutInput): GraphLayout {
     nodes.push(node);
     if (rootNodes.length) rawEdges.push({ from: rootNodes[rootNodes.length - 1], to: node, kind: "flow" });
     rootNodes.push(node);
-    cursorCol++;
-    // Place helpers spawned by any step in this node immediately so concurrent siblings land on rows 1, 2, ...
+    cursorRow++;
+    // Place helpers spawned by any step in this node immediately so concurrent siblings share rows in cols 1, 2, ...
     for (const s of g.steps) placeHelperSubtree(node, s.id);
   }
 
-  // Ended helpers return to the first row-0 node strictly right of their last node, or to a small row-0 end point.
-  const endNodes = new Map<number, GraphNode>();
-  for (const hNodes of helperRows.values()) {
+  // Ended helpers return to the first col-0 node strictly below their last node, or to one shared col-0 end point.
+  let endNode: GraphNode | undefined;
+  for (const hNodes of helperCols.values()) {
     if (hNodes.some((n) => n.state === "running" || n.state === "waiting")) continue;
     const last = hNodes[hNodes.length - 1];
-    let target = rootNodes.find((rn) => rn.col > last.col);
+    let target = rootNodes.find((rn) => rn.row > last.row);
     if (!target) {
-      const endCol = last.col + 1;
-      target = endNodes.get(endCol);
-      if (!target) {
-        target = makeNode({ id: `end-${endCol}`, kind: "end", col: endCol, row: 0, label: "", title: "", state: "ok", stepIds: [] });
-        endNodes.set(endCol, target);
-        nodes.push(target);
+      if (!endNode) {
+        endNode = makeNode({ id: `end-${cursorRow}`, kind: "end", col: 0, row: cursorRow, label: "", title: "", state: "ok", stepIds: [] });
+        nodes.push(endNode);
       }
+      target = endNode;
     }
     rawEdges.push({ from: last, to: target, kind: "return" });
   }
 
-  // Forge runs start one column after the turn's last real step, one row per run.
-  const stepNodes = nodes.filter((n) => n.kind !== "end");
-  const runStartCol = stepNodes.length ? Math.max(...stepNodes.map((n) => n.col)) + 1 : 0;
+  // Forge runs start one row after the turn's last step, one column per run.
+  const runStartRow = nodes.length ? Math.max(...nodes.map((n) => n.row)) + 1 : 0;
 
   for (const run of runs) {
-    const row = nextRow++;
+    const col = nextCol++;
     const stages = buildRunStages(run);
     const runNodes: GraphNode[] = [];
     let lastWork: GraphNode | null = null;
@@ -427,8 +399,8 @@ export function layoutGraph(input: LayoutInput): GraphLayout {
       const rNode = makeNode({
         id: `run-${run.id}-${i}-${st.stage}`,
         kind: "run",
-        col: runStartCol + i,
-        row,
+        col,
+        row: runStartRow + i,
         label: shortLabel(text),
         title: `${text} (${run.id})`,
         state: st.state,
@@ -445,14 +417,14 @@ export function layoutGraph(input: LayoutInput): GraphLayout {
     }
   }
 
-  const totalCols = nodes.reduce((m, n) => Math.max(m, n.col + 1), 0);
+  const totalRows = nodes.reduce((m, n) => Math.max(m, n.row + 1), 0);
 
-  if (!expanded && totalCols > MAX_COLS) {
-    const cutoff = totalCols - (MAX_COLS - 1);
-    const hidden = nodes.filter((n) => n.col < cutoff);
+  if (!expanded && totalRows > MAX_ROWS) {
+    const cutoff = totalRows - (MAX_ROWS - 1);
+    const hidden = nodes.filter((n) => n.row < cutoff);
     const visible = nodes
-      .filter((n) => n.col >= cutoff && (n.kind !== "end" || rawEdges.some((e) => e.to.id === n.id && e.from.col >= cutoff)))
-      .map((n) => makeNode({ ...n, col: n.col - cutoff + 1 }));
+      .filter((n) => n.row >= cutoff && (n.kind !== "end" || rawEdges.some((e) => e.to.id === n.id && e.from.row >= cutoff)))
+      .map((n) => makeNode({ ...n, row: n.row - cutoff + 1 }));
     const hiddenCount = hidden.filter((n) => n.kind !== "end").length;
     const foldNode = makeNode({
       id: "fold",
@@ -467,12 +439,12 @@ export function layoutGraph(input: LayoutInput): GraphLayout {
     const visibleById = new Map(visible.map((n) => [n.id, n]));
     const finalNodes = [foldNode, ...visible];
 
-    // Re-route boundary edges through fold -> leftmost visible node on each row so no segment crosses a node.
-    const rowLeftmost = new Map<number, GraphNode>();
+    // Re-route boundary edges through fold -> topmost visible node in each column so no segment crosses a node.
+    const colTopmost = new Map<number, GraphNode>();
     for (const v of visible) {
       if (v.kind === "end") continue;
-      const cur = rowLeftmost.get(v.row);
-      if (!cur || v.col < cur.col) rowLeftmost.set(v.row, v);
+      const cur = colTopmost.get(v.col);
+      if (!cur || v.row < cur.row) colTopmost.set(v.col, v);
     }
     const finalEdges: GraphEdge[] = [];
     const seenEdge = new Set<string>();
@@ -487,14 +459,14 @@ export function layoutGraph(input: LayoutInput): GraphLayout {
       const vt = visibleById.get(e.to.id);
       if (vf && vt) pushEdge(vf, vt, e.kind);
       else if (!vf && vt) {
-        const entry = rowLeftmost.get(vt.row);
-        if (entry) pushEdge(foldNode, entry, entry.row === 0 ? "flow" : "spawn");
+        const entry = colTopmost.get(vt.col);
+        if (entry) pushEdge(foldNode, entry, entry.col === 0 ? "flow" : "spawn");
       }
     }
 
-    return { nodes: finalNodes, edges: finalEdges, cols: MAX_COLS, rows: maxRows(finalNodes), folded: hiddenCount };
+    return { nodes: finalNodes, edges: finalEdges, cols: maxCols(finalNodes), rows: MAX_ROWS, folded: hiddenCount };
   }
 
   const edges = rawEdges.map((e, i) => routeEdge(e.from, e.to, e.kind, `e-${i}`));
-  return { nodes, edges, cols: totalCols, rows: maxRows(nodes), folded: 0 };
+  return { nodes, edges, cols: maxCols(nodes), rows: totalRows, folded: 0 };
 }

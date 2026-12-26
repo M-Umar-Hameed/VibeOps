@@ -1,6 +1,6 @@
 import { expect, test, vi } from "vitest";
 import { render, screen, fireEvent } from "@testing-library/react";
-import { layoutGraph, MAX_COLS, NODE_GAP, NODE_H, NODE_W, waitingStepIds, type GraphEdge, type GraphNode, type GraphRun, type GraphStep } from "./layoutGraph.js";
+import { COL_GAP, layoutGraph, MAX_ROWS, NODE_H, NODE_W, ROW_GAP, waitingStepIds, type GraphEdge, type GraphNode, type GraphRun, type GraphStep } from "./layoutGraph.js";
 import { TurnGraph } from "./TurnGraph.js";
 
 const step = (id: number, name = "Tool", input: unknown = {}, extra: Partial<GraphStep> = {}): GraphStep => ({
@@ -60,15 +60,19 @@ function assertCleanLayout(nodes: GraphNode[], edges: GraphEdge[]) {
   }
 }
 
-test("layoutGraph places a turn of 5 steps in 5 columns", () => {
+test("layoutGraph places a turn of 5 steps in 5 rows", () => {
   const steps = [1, 2, 3, 4, 5].map((id) => step(id, `Step${id}`));
   const g = layoutGraph({ steps });
   expect(g.nodes).toHaveLength(5);
-  expect(g.nodes.map((n) => n.col)).toEqual([0, 1, 2, 3, 4]);
-  expect(g.nodes.every((n) => n.row === 0)).toBe(true);
+  expect(g.nodes.map((n) => n.row)).toEqual([0, 1, 2, 3, 4]);
+  expect(g.nodes.every((n) => n.col === 0)).toBe(true);
   expect(g.edges).toHaveLength(4);
-  expect(g.cols).toBe(5);
-  expect(g.rows).toBe(1);
+  for (const e of g.edges) {
+    expect(e.points).toHaveLength(2);
+    expect(e.points[0].x).toBe(e.points[1].x);
+  }
+  expect(g.cols).toBe(1);
+  expect(g.rows).toBe(5);
   expect(g.folded).toBe(0);
 });
 
@@ -76,6 +80,8 @@ test("layoutGraph folds consecutive reading steps and repeated commands", () => 
   const reads = [1, 2, 3, 4, 5, 6, 7].map((id) => step(id, "Read", { file_path: `f${id}.ts` }));
   const g = layoutGraph({ steps: reads });
   expect(g.nodes).toHaveLength(1);
+  expect(g.rows).toBe(1);
+  expect(g.nodes[0].row).toBe(0);
   expect(g.nodes[0].label).toBe("Read 7 files");
   expect(g.nodes[0].title).toBe("Read 7 files");
   expect(g.nodes[0].stepIds).toEqual([1, 2, 3, 4, 5, 6, 7]);
@@ -87,10 +93,11 @@ test("layoutGraph folds consecutive reading steps and repeated commands", () => 
   ];
   const gc = layoutGraph({ steps: cmds });
   expect(gc.nodes).toHaveLength(1);
+  expect(gc.rows).toBe(1);
   expect(gc.nodes[0].title).toBe("npm test, 3 times");
 });
 
-test("layoutGraph places two helper agents at the same time on rows 1 and 2", () => {
+test("layoutGraph places two helper agents at the same time on columns 1 and 2", () => {
   const steps: GraphStep[] = [
     step(1, "Task"),
     step(2, "Edit", { path: "a.ts" }, { parent: 1 }),
@@ -100,12 +107,20 @@ test("layoutGraph places two helper agents at the same time on rows 1 and 2", ()
     step(6, "Done"),
   ];
   const g = layoutGraph({ steps });
+  const caller1 = g.nodes.find((n) => n.stepIds.includes(1))!;
+  const caller2 = g.nodes.find((n) => n.stepIds.includes(4))!;
   const h1 = g.nodes.find((n) => n.stepIds.includes(2))!;
   const h2 = g.nodes.find((n) => n.stepIds.includes(5))!;
-  expect(h1.row).toBe(1);
-  expect(h2.row).toBe(2);
-  expect(g.edges.filter((e) => e.kind === "spawn")).toHaveLength(2);
-  expect(g.edges.filter((e) => e.kind === "return")).toHaveLength(2);
+  expect(h1.col).toBe(1);
+  expect(h2.col).toBe(2);
+  expect(h1.row).toBe(caller1.row + 1);
+  expect(h2.row).toBe(caller2.row + 1);
+  const spawns = g.edges.filter((e) => e.kind === "spawn");
+  expect(spawns).toHaveLength(2);
+  for (const e of spawns) expect(e.points).toHaveLength(3);
+  const returns = g.edges.filter((e) => e.kind === "return");
+  expect(returns).toHaveLength(2);
+  for (const e of returns) expect(e.points).toHaveLength(3);
   assertCleanLayout(g.nodes, g.edges);
 });
 
@@ -127,31 +142,35 @@ test("layoutGraph lays out a Forge run with one send back", () => {
     ],
   }];
   const g = layoutGraph({ steps, runs });
-  const runNodes = g.nodes.filter((n) => n.kind === "run").sort((a, b) => a.col - b.col);
-  expect(runNodes[0].col).toBe(1);
+  const runNodes = g.nodes.filter((n) => n.kind === "run").sort((a, b) => a.row - b.row);
+  expect(runNodes.every((n) => n.col === 1)).toBe(true);
+  expect(runNodes[0].row).toBe(1);
   expect(runNodes.map((n) => n.stage)).toEqual(["plan", "work", "checks", "review", "work", "checks", "review", "promote"]);
   const back = g.edges.filter((e) => e.kind === "sendback");
   expect(back).toHaveLength(1);
   expect(back[0].from).toBe(runNodes[3].id);
   expect(back[0].to).toBe(runNodes[1].id);
+  expect(back[0].points).toHaveLength(4);
+  expect(back[0].points[1].x).toBe(runNodes[3].x + runNodes[3].w + COL_GAP / 2);
+  expect(back[0].points[2].x).toBe(runNodes[3].x + runNodes[3].w + COL_GAP / 2);
   assertCleanLayout(g.nodes, g.edges);
 });
 
-test("layoutGraph folds more than 12 columns and unfolds when expanded", () => {
-  const steps = Array.from({ length: 25 }, (_, i) => step(i + 1, `Action${i + 1}`));
+test("layoutGraph folds more than 40 rows and unfolds when expanded", () => {
+  const steps = Array.from({ length: 45 }, (_, i) => step(i + 1, `Action${i + 1}`));
   const folded = layoutGraph({ steps });
-  expect(folded.cols).toBe(MAX_COLS);
-  expect(folded.folded).toBe(14);
+  expect(folded.rows).toBe(MAX_ROWS);
+  expect(folded.folded).toBe(6);
   expect(folded.nodes[0].kind).toBe("fold");
-  expect(folded.nodes[0].label).toBe("14 earlier");
-  expect(folded.nodes[0].col).toBe(0);
-  expect(folded.nodes).toHaveLength(12);
+  expect(folded.nodes[0].label).toBe("6 earlier");
+  expect(folded.nodes[0].row).toBe(0);
+  expect(folded.nodes).toHaveLength(40);
   assertCleanLayout(folded.nodes, folded.edges);
 
   const open = layoutGraph({ steps, expanded: true });
   expect(open.folded).toBe(0);
-  expect(open.cols).toBe(25);
-  expect(open.nodes).toHaveLength(25);
+  expect(open.rows).toBe(45);
+  expect(open.nodes).toHaveLength(45);
   expect(open.nodes.some((n) => n.kind === "fold")).toBe(false);
   assertCleanLayout(open.nodes, open.edges);
 });
@@ -230,14 +249,19 @@ test("click and keyboard navigation work with roving tabindex and accessible sta
   const failBtn = screen.getByRole("button", { name: /failed/ });
 
   buttons[0].focus();
-  fireEvent.keyDown(buttons[0], { key: "ArrowRight" });
+  fireEvent.keyDown(buttons[0], { key: "ArrowDown" });
   expect(document.activeElement).toBe(waitBtn);
   expect(waitBtn).toHaveAttribute("tabindex", "0");
   expect(buttons[0]).toHaveAttribute("tabindex", "-1");
 
-  buttons[0].focus();
-  fireEvent.keyDown(buttons[0], { key: "ArrowDown" });
+  fireEvent.keyDown(waitBtn, { key: "ArrowUp" });
+  expect(document.activeElement).toBe(buttons[0]);
+
+  fireEvent.keyDown(buttons[0], { key: "ArrowRight" });
   expect(document.activeElement).toBe(failBtn);
+
+  fireEvent.keyDown(failBtn, { key: "ArrowLeft" });
+  expect(document.activeElement).toBe(buttons[0]);
 
   fireEvent.keyDown(failBtn, { key: "Enter" });
   expect(onOpen).toHaveBeenCalledTimes(1);
@@ -248,36 +272,36 @@ test("click and keyboard navigation work with roving tabindex and accessible sta
   expect(onOpen.mock.calls[1][0].stepIds).toEqual([2]);
 });
 
-test("clicking fold node unfolds earlier columns", () => {
-  const steps = Array.from({ length: 15 }, (_, i) => step(i + 1, `S${i + 1}`));
+test("clicking fold node unfolds earlier rows", () => {
+  const steps = Array.from({ length: 45 }, (_, i) => step(i + 1, `S${i + 1}`));
   render(<TurnGraph steps={steps} />);
-  const foldBtn = screen.getByRole("button", { name: /4 earlier/ });
+  const foldBtn = screen.getByRole("button", { name: /6 earlier/ });
   fireEvent.click(foldBtn);
-  expect(screen.queryByRole("button", { name: /4 earlier/ })).toBeNull();
-  expect(screen.getAllByRole("button")).toHaveLength(15);
+  expect(screen.queryByRole("button", { name: /6 earlier/ })).toBeNull();
+  expect(screen.getAllByRole("button")).toHaveLength(45);
 });
 
-test("live growing scrolls to right end unless user scrolled away", () => {
+test("live growing scrolls to bottom unless user scrolled up", () => {
   const initial = [step(1, "One"), step(2, "Two")];
   const { rerender } = render(<TurnGraph steps={initial} />);
   const scroller = screen.getByTestId("turn-graph-scroll");
-  Object.defineProperty(scroller, "scrollWidth", { value: 1000, configurable: true });
-  Object.defineProperty(scroller, "clientWidth", { value: 400, configurable: true });
-  scroller.scrollLeft = 0;
+  Object.defineProperty(scroller, "scrollHeight", { value: 1000, configurable: true });
+  Object.defineProperty(scroller, "clientHeight", { value: 400, configurable: true });
+  scroller.scrollTop = 0;
 
   rerender(<TurnGraph steps={[...initial, step(3, "Three")]} />);
   expect(screen.getByRole("button", { name: /Three/ })).toBeInTheDocument();
-  expect(scroller.scrollLeft).toBe(600);
+  expect(scroller.scrollTop).toBe(600);
 
-  // User scrolls away to the left: next step must not pull scrollLeft back.
-  scroller.scrollLeft = 50;
+  // User scrolls up: next step must not pull scrollTop back down.
+  scroller.scrollTop = 50;
   fireEvent.scroll(scroller);
   rerender(<TurnGraph steps={[...initial, step(3, "Three"), step(4, "Four")]} />);
   expect(screen.getByRole("button", { name: /Four/ })).toBeInTheDocument();
-  expect(scroller.scrollLeft).toBe(50);
+  expect(scroller.scrollTop).toBe(50);
 });
 
-test("ended helper without a later agent node returns to an end point in row 0; running helper has no return line", () => {
+test("ended helper without a later agent node returns to an end point in col 0; running helper has no return line", () => {
   const endedSteps: GraphStep[] = [
     step(1, "Task"),
     step(2, "Edit", { path: "a.ts" }, { parent: 1, state: "ok" }),
@@ -289,10 +313,10 @@ test("ended helper without a later agent node returns to an end point in row 0; 
   const lastHelper = ended.nodes.find((n) => n.stepIds.includes(3))!;
   const endNode = ended.nodes.find((n) => n.id === returns[0].to)!;
   expect(endNode.kind).toBe("end");
-  expect(endNode.row).toBe(0);
-  expect(endNode.col).toBe(lastHelper.col + 1);
+  expect(endNode.col).toBe(0);
+  expect(endNode.row).toBe(lastHelper.row + 1);
   const tip = returns[0].points[returns[0].points.length - 1];
-  expect(tip).toEqual({ x: (lastHelper.col + 1) * (NODE_W + NODE_GAP), y: NODE_H / 2 });
+  expect(tip).toEqual({ x: (NODE_W + endNode.w) / 2, y: (lastHelper.row + 1) * (NODE_H + ROW_GAP) + endNode.h / 2 });
   assertCleanLayout(ended.nodes, ended.edges);
 
   const runningSteps: GraphStep[] = [
@@ -308,6 +332,23 @@ test("ended helper without a later agent node returns to an end point in row 0; 
   // Ended helper renders its end point as a non-button dot.
   render(<TurnGraph steps={endedSteps} />);
   expect(screen.getAllByRole("button")).toHaveLength(3);
+});
+
+test("thinking gets no node and leaves no marker on the next step", () => {
+  const steps: GraphStep[] = [
+    step(1, "Read", { file_path: "a.ts" }),
+    step(2, "thinking"),
+    step(3, "Edit", { path: "a.ts" }),
+  ];
+  const g = layoutGraph({ steps });
+  expect(g.nodes).toHaveLength(2);
+  expect(g.nodes.some((n) => n.label.toLowerCase().includes("thinking"))).toBe(false);
+  expect(g.edges).toHaveLength(1);
+  expect(g.edges[0].from).toBe(g.nodes[0].id);
+  expect(g.edges[0].to).toBe(g.nodes[1].id);
+  expect(g.edges[0].kind).toBe("flow");
+  expect(g.edges[0].points).toHaveLength(2);
+  assertCleanLayout(g.nodes, g.edges);
 });
 
 test("waitingStepIds marks only the newest running step of the open question's tool and turn", () => {

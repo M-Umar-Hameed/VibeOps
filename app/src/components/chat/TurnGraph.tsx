@@ -1,9 +1,10 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import {
+  COL_GAP,
   layoutGraph,
-  NODE_GAP,
   NODE_H,
   NODE_W,
+  ROW_GAP,
   type GraphNode,
   type GraphRun,
   type GraphState,
@@ -68,14 +69,14 @@ export function TurnGraph({
   useEffect(() => {
     const el = scrollRef.current;
     if (!el || !atEndRef.current) return;
-    el.scrollLeft = Math.max(0, el.scrollWidth - el.clientWidth);
-  }, [layout.nodes.length, layout.cols]);
+    el.scrollTop = Math.max(0, el.scrollHeight - el.clientHeight);
+  }, [layout.nodes.length, layout.rows]);
 
   if (!layout.nodes.length) return null;
 
   const hasSendBack = layout.edges.some((e) => e.kind === "sendback");
-  const svgW = layout.nodes.reduce((m, n) => Math.max(m, n.x + n.w), NODE_W) + PAD * 2;
-  const svgH = Math.max(NODE_H, layout.rows * NODE_H + Math.max(0, layout.rows - 1) * NODE_GAP) + PAD * 2 + (hasSendBack ? NODE_GAP : 0);
+  const svgW = layout.nodes.reduce((m, n) => Math.max(m, n.x + n.w), NODE_W) + PAD * 2 + (hasSendBack ? COL_GAP / 2 : 0);
+  const svgH = Math.max(NODE_H, layout.rows * NODE_H + Math.max(0, layout.rows - 1) * ROW_GAP) + PAD * 2;
 
   const activate = (node: GraphNode) => {
     if (node.kind === "fold") {
@@ -86,22 +87,17 @@ export function TurnGraph({
   };
 
   const moveFocus = (from: GraphNode, key: string): GraphNode | undefined => {
-    const idx = ordered.findIndex((n) => n.id === from.id);
-    if (key === "ArrowRight") {
-      return ordered.find((n) => n.row === from.row && n.col > from.col) ?? ordered[idx + 1];
-    }
-    if (key === "ArrowLeft") {
-      return [...ordered].reverse().find((n) => n.row === from.row && n.col < from.col) ?? ordered[idx - 1];
-    }
     if (key === "ArrowDown") {
-      const below = ordered.filter((n) => n.row > from.row);
-      below.sort((a, b) => Math.abs(a.col - from.col) - Math.abs(b.col - from.col) || a.row - b.row);
-      return below[0];
+      return ordered.find((n) => n.col === from.col && n.row > from.row);
     }
     if (key === "ArrowUp") {
-      const above = ordered.filter((n) => n.row < from.row);
-      above.sort((a, b) => Math.abs(a.col - from.col) - Math.abs(b.col - from.col) || b.row - a.row);
-      return above[0];
+      return [...ordered].reverse().find((n) => n.col === from.col && n.row < from.row);
+    }
+    if (key === "ArrowRight" || key === "ArrowLeft") {
+      const targetCol = from.col + (key === "ArrowRight" ? 1 : -1);
+      const candidates = ordered.filter((n) => n.col === targetCol);
+      candidates.sort((a, b) => Math.abs(a.row - from.row) - Math.abs(b.row - from.row) || a.row - b.row);
+      return candidates[0];
     }
     return undefined;
   };
@@ -112,7 +108,7 @@ export function TurnGraph({
       data-testid="turn-graph-scroll"
       onScroll={(e) => {
         const el = e.currentTarget;
-        atEndRef.current = el.scrollWidth - el.scrollLeft - el.clientWidth <= 8;
+        atEndRef.current = el.scrollHeight - el.scrollTop - el.clientHeight <= 8;
       }}
       className="flex-1 min-h-0 overflow-auto p-3"
     >

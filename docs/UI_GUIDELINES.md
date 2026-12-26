@@ -18,7 +18,7 @@ Text: primary `text-on-surface`, secondary `text-on-surface-variant`, muted `tex
 
 One main button per view (`BTN_MAIN` in `app/src/lib/ui.ts`); every other button is `BTN`, text buttons only for Cancel-like actions; fields are `FIELD`. 4 px grid, rows of one list share one height, cards 12 px radius, controls 8 px, never a box in a box in a box. Selected means a raised surface (`bg-surface-container-highest`), not a coloured bar or tint. Hover changes background or text in 150 ms; nothing moves or pulses except a running state.
 
-The four stops Plan, Work, Review, Promote are `StageTrack`: small in ticket rows, large on the board, a ticket and a run. Nowhere else. The chat's Graph view draws its own SVG of steps and runs in `app/src/components/chat/TurnGraph.tsx` and does not use `StageTrack`.
+The four stops Plan, Work, Review, Promote are `StageTrack`: small in ticket rows, large on the board, a ticket and a run. Nowhere else. The chat's Graph view draws its own top-to-bottom SVG of steps and runs in `app/src/components/chat/TurnGraph.tsx` (column 0 is the agent, with one column to the right per helper agent and per Forge run) and does not use `StageTrack`.
 
 ## Layout
 

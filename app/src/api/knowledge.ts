@@ -8,6 +8,22 @@ export type KnowledgeMap = { brains: MapBrain[]; links: MapLink[]; empty: number
 export type MapEntry = { kind: MapKind; ref: string; title: string | null; date: string };
 export type BrainDetail = { projectId: string | null; kinds: { kind: MapKind; count: number; entries: MapEntry[] }[] };
 export type SharedPair = { a: Omit<MapEntry, "date">; b: Omit<MapEntry, "date">; score: number };
+export type Points = { total: number; points: [kind: MapKind, ref: string, title: string | null, date: string][] };
+export type Near = { kind: MapKind; ref: string; title: string | null; projectId: string | null; project: string; score: number };
+export type Entry = {
+  kind: MapKind; ref: string; title: string | null; date: string; until: string | null;
+  by: string | null; origin: "person" | "agent" | "session" | null; projectId: string | null; project: string;
+  about:
+    | { text: string; markdown: boolean }
+    | { text: string; reason: string | null; domain: string | null; replaced: string | null }
+    | { program: string; first: string | null; last: string | null }
+    | { model: string; messages: number; first: string | null; last: string | null; chatId: string }
+    | { status: string; priority: string; text: string; comments: { by: string; date: string; text: string }[]; runs: { status: string; stage: string; date: string }[] };
+  holds: { pieces: number; words: number };
+  use: { found: number; last: string | null };
+  near: Near[];
+};
+export type Content = { pieces: { index: number; role: string | null; text: string; date: string }[]; next: number | null };
 
 export const knowledge = {
   search: (q: string, limit?: number, projectId?: string | null) =>
@@ -17,4 +33,8 @@ export const knowledge = {
   map: () => apiFetch("/knowledge/map") as Promise<KnowledgeMap>,
   brain: (id: string) => apiFetch(`/knowledge/map/${encodeURIComponent(id)}`) as Promise<BrainDetail>,
   shared: (a: string, b: string) => apiFetch("/knowledge/map/shared", { query: { a, b } }) as Promise<SharedPair[]>,
+  points: (id: string) => apiFetch(`/knowledge/map/${encodeURIComponent(id)}/points`) as Promise<Points>,
+  entry: (kind: MapKind, ref: string) => apiFetch("/knowledge/entry", { query: { kind, ref } }) as Promise<Entry>,
+  content: (kind: MapKind, ref: string, from: number) =>
+    apiFetch("/knowledge/entry/content", { query: { kind, ref, from: String(from) } }) as Promise<Content>,
 };

@@ -93,6 +93,20 @@ export const sourceName = (kind: string, ref: string, title: string | null, crea
 // The most rows /knowledge/sources returns.
 const SOURCE_LIST_MAX = 5000;
 
+const MAP_KINDS: MapKind[] = ["decision", "rule", "note", "handoff", "session", "repo", "vault", "ticket", "chat"];
+function readAddress(): { brain: string | null; entry: { kind: MapKind; ref: string } | null } {
+  const q = new URLSearchParams(window.location.search);
+  const e = q.get("entry") ?? "";
+  const kind = e.slice(0, e.indexOf(":")) as MapKind;
+  return { brain: q.get("brain"), entry: MAP_KINDS.includes(kind) ? { kind, ref: e.slice(e.indexOf(":") + 1) } : null };
+}
+function writeAddress(brain: string | null, entry: { kind: MapKind; ref: string } | null) {
+  const u = new URL(window.location.href);
+  if (brain) u.searchParams.set("brain", brain); else u.searchParams.delete("brain");
+  if (entry) u.searchParams.set("entry", `${entry.kind}:${entry.ref}`); else u.searchParams.delete("entry");
+  if (u.href !== window.location.href) window.history.replaceState(window.history.state, "", u);
+}
+
 function RecentSearches({ projectId, onOpen }: { projectId: string | null; onOpen: (h: SearchHit) => void }) {
   const [noHits, setNoHits] = useState(false);
   const [openId, setOpenId] = useState<string | null>(null);
@@ -175,11 +189,15 @@ function RecentSearches({ projectId, onOpen }: { projectId: string | null; onOpe
 export function KnowledgeScreen() {
   const nav = useNavigate();
   const qc = useQueryClient();
-  const { activeProjectId, setActiveProject } = useProject();
+  const { activeProjectId } = useProject();
   const [q, setQ] = useState("");
   const [submitted, setSubmitted] = useState("");
   const [activeSource, setActiveSource] = useState<{kind: string, ref: string, citation: string} | null>(null);
-  const [tab, setTab] = useState<"Search" | "Map" | "Sessions" | "Index">("Search");
+  // The address keeps the place on the map: ?brain=<id>&entry=<kind>:<ref>
+  const [fromAddress] = useState(readAddress);
+  const [mapEntry, setMapEntry] = useState<{ kind: MapKind; ref: string } | null>(fromAddress.entry);
+  const [tab, setTab] = useState<"Search" | "Map" | "Sessions" | "Index">(fromAddress.brain || fromAddress.entry ? "Map" : "Search");
+  useEffect(() => { if (tab !== "Map") { writeAddress(null, null); setMapEntry(null); } }, [tab]);
   const [sessionFilter, setSessionFilter] = useState("");
   const [sourceFilter, setSourceFilter] = useState("");
   const [kindFilter, setKindFilter] = useState("");
@@ -261,19 +279,8 @@ export function KnowledgeScreen() {
   const sourceKindOf = (kind: MapKind) => (kind === "decision" || kind === "rule" || kind === "handoff" ? "note" : kind);
   const mapName = (kind: MapKind, ref: string, title: string | null, date: string) =>
     kind === "ticket" ? title ?? ref : sourceName(sourceKindOf(kind), ref, title, date);
-  const openMapEntry = (e: { kind: MapKind; ref: string }, name: string) => {
-    if (e.kind === "ticket") nav({ to: "/tickets/$id", params: { id: e.ref } });
-    else if (e.kind === "chat") go(`/chat?s=${encodeURIComponent(e.ref.slice(-36))}`);
-    else openSource(sourceKindOf(e.kind), e.ref, name);
-  };
-  // Tickets have no list in this screen to filter.
-  const openMapKind = (projectId: string | null, kind: MapKind) => {
-    if (kind === "ticket") return;
-    setActiveProject(projectId);
-    if (kind === "session") { setTab("Sessions"); return; }
-    setKindFilter(sourceKindOf(kind));
-    setTab("Index");
-  };
+  // A search of the past opens the same panel as a click on the map.
+  const openOnMap = (kind: string, ref: string) => { setMapEntry({ kind: kind as MapKind, ref }); setTab("Map"); };
 
   const openHit = (h: Pick<Hit, "sourceKind" | "sourceRef" | "citation">, name: string) => {
     if (h.sourceKind === "ticket") {
@@ -285,7 +292,7 @@ export function KnowledgeScreen() {
 
   return (
     <div className="flex flex-col pb-8">
-      <section className="w-full max-w-4xl">
+      <section className={tab === "Map" ? "w-full" : "w-full max-w-4xl"}>
         <div className="space-y-4">
           <div className="flex items-center gap-2">
             <h2 className="text-[20px] font-semibold text-on-surface mr-auto">Knowledge</h2>
@@ -389,7 +396,9 @@ export function KnowledgeScreen() {
               {mapQuery.isPending && <div role="status" className="text-center text-on-surface-variant text-sm">Loading the map</div>}
               {mapQuery.isError && <div className="text-error text-xs">{mapQuery.error.message}</div>}
               {mapQuery.data && (
-                <BrainMap map={mapQuery.data} initialProjectId={activeProjectId} nameOf={mapName} onOpenEntry={openMapEntry} onOpenKind={openMapKind} />
+                <BrainMap map={mapQuery.data} initialProjectId={fromAddress.brain ?? activeProjectId} initialEntry={mapEntry} nameOf={mapName}
+                  onOpenChat={(id) => go(`/chat?s=${encodeURIComponent(id)}`)} onOpenTicket={(id) => nav({ to: "/tickets/$id", params: { id } })}
+                  onChange={(s) => writeAddress(s.brain, s.entry)} />
               )}
             </div>
           ) : tab === "Index" ? (
@@ -507,7 +516,7 @@ export function KnowledgeScreen() {
                       </tbody>
                     </table>
                   </div>
-                  <RecentSearches projectId={activeProjectId} onOpen={(h) => openHit({ sourceKind: h.kind, sourceRef: h.ref, citation: h.ref }, sourceName(h.kind, h.ref, h.title ?? null, ""))} />
+                  <RecentSearches projectId={activeProjectId} onOpen={(h) => openOnMap(h.kind, h.ref)} />
                   <div className="space-y-3">
                     <h3 className="text-[15px] font-semibold text-on-surface">Hits by source kind</h3>
                     <table className="w-full text-left">

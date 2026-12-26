@@ -10,12 +10,15 @@ const notesRemove = vi.fn();
 const knowledgeGetSource = vi.fn();
 const knowledgeSearch = vi.fn();
 const knowledgeMap = vi.fn();
-const knowledgeBrain = vi.fn();
+const knowledgePoints = vi.fn();
+const knowledgeEntry = vi.fn();
 vi.mock("../api/knowledge.js", () => ({ knowledge: {
   search: (...a: any[]) => knowledgeSearch(...a),
   getSource: (...a: any[]) => knowledgeGetSource(...a),
   map: (...a: any[]) => knowledgeMap(...a),
-  brain: (...a: any[]) => knowledgeBrain(...a),
+  points: (...a: any[]) => knowledgePoints(...a),
+  entry: (...a: any[]) => knowledgeEntry(...a),
+  content: async () => ({ pieces: [], next: null }),
 } }));
 vi.mock("../api/notes.js", () => ({ notes: {
   list: (...a: any[]) => notesList(...a),
@@ -175,16 +178,58 @@ test("the Map tab is the second tab and shows the brains", async () => {
   expect(await within(await screen.findByRole("group", { name: "Map of brains" })).findByRole("button", { name: "Shop, 214 documents" })).toBeInTheDocument();
 });
 
-test("an active project opens the map at its level and an entry opens in the panel", async () => {
+const entryOf = (kind: string, ref: string) => ({
+  kind, ref, title: "Pricing", date: "2026-01-01T00:00:00.000Z", until: null, by: null, origin: null, projectId: "proj-A", project: "Shop",
+  about: { text: "the prices", markdown: false }, holds: { pieces: 1, words: 2 }, use: { found: 0, last: null }, near: [],
+});
+const pointsOfA = { total: 1, points: [["note", "n-1", "Pricing", "2026-01-01T00:00:00.000Z"]] };
+
+test("an active project opens the map at its level, a point opens the panel and the address keeps it", async () => {
   mockProjectId = "proj-A";
   knowledgeMap.mockReset().mockResolvedValue(mapOf());
-  knowledgeBrain.mockReset().mockResolvedValue({ projectId: "proj-A", kinds: [{ kind: "note", count: 214, entries: [{ kind: "note", ref: "n-1", title: "Pricing", date: "2026-01-01T00:00:00.000Z" }] }] });
+  knowledgePoints.mockReset().mockResolvedValue(pointsOfA);
+  knowledgeEntry.mockReset().mockImplementation(async (k: string, r: string) => entryOf(k, r));
   render(wrap(<KnowledgeScreen />));
   fireEvent.click(screen.getByRole("button", { name: "Map" }));
-  const one = await screen.findByRole("group", { name: "Map of one brain" });
-  expect(knowledgeBrain).toHaveBeenCalledWith("proj-A");
-  fireEvent.click(await within(one).findByRole("button", { name: "Pricing" }));
-  await waitFor(() => expect(knowledgeGetSource).toHaveBeenCalledWith("note", "n-1"));
+  await screen.findByRole("group", { name: "Map of one brain" });
+  expect(knowledgePoints).toHaveBeenCalledWith("proj-A");
+  fireEvent.click(await screen.findByRole("button", { name: "Notes, 1" }));
+  fireEvent.click(await screen.findByRole("button", { name: "Pricing" }));
+  expect(await screen.findByText("the prices")).toBeInTheDocument();
+  expect(knowledgeGetSource).not.toHaveBeenCalled();
+  await waitFor(() => expect(window.location.search).toBe("?brain=proj-A&entry=note%3An-1"));
+  fireEvent.click(screen.getByRole("button", { name: "Search" }));
+  await waitFor(() => expect(window.location.search).toBe(""));
+});
+
+test("a reload with a brain and an entry in the address shows the same panel", async () => {
+  window.history.replaceState({}, "", "/?brain=proj-A&entry=note%3An-1");
+  knowledgeMap.mockReset().mockResolvedValue(mapOf());
+  knowledgePoints.mockReset().mockResolvedValue(pointsOfA);
+  knowledgeEntry.mockReset().mockImplementation(async (k: string, r: string) => entryOf(k, r));
+  render(wrap(<KnowledgeScreen />));
+  expect(await screen.findByText("the prices")).toBeInTheDocument();
+  expect(knowledgeEntry).toHaveBeenCalledWith("note", "n-1");
+  await screen.findByRole("group", { name: "Map of one brain" });
+  window.history.replaceState({}, "", "/");
+});
+
+test("a recent search opens the panel on the Map tab, the search results keep their panel", async () => {
+  knowledgeMap.mockReset().mockResolvedValue(mapOf());
+  knowledgePoints.mockReset().mockResolvedValue(pointsOfA);
+  knowledgeEntry.mockReset().mockImplementation(async (k: string, r: string) => entryOf(k, r));
+  mockSources([], []);
+  const hits = [{ kind: "note", ref: "n-1", score: 0.9, title: "Pricing" }];
+  apiFetch.mockImplementation(async (url: string) =>
+    url === "/knowledge/searches" ? [{ id: "s1", createdAt: "2026-01-01T00:00:00.000Z", caller: "agent", projectName: null, hitCount: 1, topScore: 0.9, hits }]
+      : url === "/system/knowledge-usage" ? usagePayload : url === "/knowledge/sources" ? [] : []);
+  render(wrap(<KnowledgeScreen />));
+  fireEvent.click(screen.getByRole("button", { name: "Index" }));
+  fireEvent.click(await screen.findByRole("button", { name: new Date("2026-01-01T00:00:00.000Z").toLocaleString() }));
+  fireEvent.click(await screen.findByRole("button", { name: /Pricing/ }));
+  expect(await screen.findByText("the prices")).toBeInTheDocument();
+  expect(knowledgeGetSource).not.toHaveBeenCalled();
+  expect(screen.getByRole("button", { name: "Map" }).className).toContain("border-on-surface");
 });
 
 test("the graph tab is gone", () => {
@@ -740,13 +785,17 @@ test("index tab lists recent searches and opens the returned documents", async (
   expect(toggle).toHaveAttribute("aria-expanded", "false");
   fireEvent.click(toggle);
   expect(toggle).toHaveAttribute("aria-expanded", "true");
-  fireEvent.click(screen.getByRole("button", { name: /sop\.md/ }));
-  await waitFor(() => expect(knowledgeGetSource).toHaveBeenCalledWith("vault", "sop.md"));
-
   fireEvent.click(within(rows[1]).getByRole("button"));
   expect(screen.getByText("None", { selector: "td p" })).toBeInTheDocument();
   fireEvent.click(within(rows[2]).getByRole("button"));
   expect(screen.getByText("Not recorded")).toBeInTheDocument();
+
+  knowledgeMap.mockReset().mockResolvedValue(mapOf());
+  knowledgeEntry.mockReset().mockImplementation(async (k: string, r: string) => entryOf(k, r));
+  fireEvent.click(toggle);
+  fireEvent.click(screen.getByRole("button", { name: /sop\.md/ }));
+  await waitFor(() => expect(knowledgeEntry).toHaveBeenCalledWith("vault", "sop.md"));
+  expect(knowledgeGetSource).not.toHaveBeenCalled();
 });
 
 test("recent searches filter to no result and to the active project", async () => {

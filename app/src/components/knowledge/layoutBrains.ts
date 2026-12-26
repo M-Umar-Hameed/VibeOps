@@ -5,7 +5,7 @@ export type BrainDot = { id: string; x: number; y: number; r: number };
 export type BrainLayout = { w: number; h: number; main: BrainCircle; nodes: BrainCircle[]; copies: BrainDot[] };
 export type BrainInput = { id: string; name: string; documents: number; copyOf?: string };
 
-const RADII = [12, 16, 20, 24, 28]; // five clearly different sizes
+const DOC_STEP = 2.6;
 const MAIN_R = 40;
 const RING_MAX = 12;
 const GAP = 8;
@@ -19,7 +19,16 @@ const MIN_W = 520;
 const MIN_H = 400;
 export const NAME_MAX = 18;
 
-export const cutName = (name: string) => (name.length > NAME_MAX ? `${name.slice(0, NAME_MAX)}…` : name);
+// A brain is drawn as its documents: one dot each, a sunflower; the circle is what the dots need.
+export const DOT_R = 0.9;
+export const radiusOf = (documents: number) => Math.max(12, 0.56 * DOC_STEP * Math.sqrt(documents) + 5);
+export const docDots = (documents: number) =>
+  Array.from({ length: documents }, (_, i) => {
+    const d = 0.56 * DOC_STEP * Math.sqrt(i + 0.5);
+    return { x: d * Math.cos(i * 2.39996), y: d * Math.sin(i * 2.39996) };
+  });
+
+export const cutName =(name: string) => (name.length > NAME_MAX ? `${name.slice(0, NAME_MAX)}…` : name);
 
 // The copies stand above the lower edge of the circle, for the name is under it.
 const arc = (r: number, far: number) => Math.PI + 2 * Math.asin((r - COPY_R) / far);
@@ -48,11 +57,10 @@ export const clashes = (a: BrainCircle, b: BrainCircle) =>
 // Main in the middle, the 12 projects that know most on the first ring, the rest on a second one,
 // the copies of a project as dots around it. A ring grows until nothing touches, so the rule holds
 // for any count; the frame is what the circles need.
-export function layoutBrains(all: BrainInput[]): BrainLayout {
+export function layoutBrains(all: BrainInput[], mainDocuments = 0): BrainLayout {
   const projects = all.filter((p) => !p.copyOf).sort((a, b) => b.documents - a.documents);
   const copiesOf = (id: string) => all.filter((p) => p.copyOf === id);
-  const most = Math.max(1, ...projects.map((p) => p.documents));
-  const main = circleOf("main", "Main brain", 0, 0, MAIN_R);
+  const main = circleOf("main", "Main brain", 0, 0, Math.max(MAIN_R, radiusOf(mainDocuments)));
   const placed: BrainCircle[] = [main];
   const nodes: BrainCircle[] = [];
 
@@ -60,8 +68,7 @@ export function layoutBrains(all: BrainInput[]): BrainLayout {
     for (let radius = from; items.length; radius += 6) {
       const made = items.map((p, i) => {
         const angle = turn + (i / items.length) * 2 * Math.PI - Math.PI / 2;
-        const t = Math.min(5, Math.max(1, Math.ceil(5 * Math.sqrt(p.documents / most))));
-        return circleOf(p.id, p.name, WIDE * radius * Math.cos(angle), radius * Math.sin(angle), RADII[t - 1], copiesOf(p.id).length);
+        return circleOf(p.id, p.name, WIDE * radius * Math.cos(angle), radius * Math.sin(angle), radiusOf(p.documents), copiesOf(p.id).length);
       });
       const free = made.every((c, i) => placed.every((o) => !clashes(c, o)) && made.slice(i + 1).every((o) => !clashes(c, o)));
       if (free) { placed.push(...made); nodes.push(...made); return radius; }

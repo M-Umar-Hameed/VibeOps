@@ -214,10 +214,6 @@ export async function runAgent(
   logPath?: string,
   chat?: ChatRunOptions,
 ): Promise<AgentResult> {
-  if (agent.loop === "own" && agent.local && agent.baseUrl) {
-    const { runLoopAgent } = await import("./loop-agent.js");
-    return runLoopAgent(agent, prompt, workdir, { onData, logPath });
-  }
   if (!needsAgyHook(agent.cmd) || !existsSync(workdir)) return runAgentInner(agent, prompt, workdir, onData, onSpawn, logPath, chat);
   return withAgyHook(
     agent.cmd,

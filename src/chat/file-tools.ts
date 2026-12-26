@@ -258,7 +258,7 @@ export async function gitGrep(
   const hits: GitGrepHit[] = [];
   for (const rawLine of res.stdout.split(/\r?\n/)) {
     if (!rawLine) continue;
-    const m = /^(.+?):(\d+):(.*)$/.exec(rawLine);
+    const m = rawLine.match(/^(.+?):(\d+):(.*)$/);
     if (!m) continue;
     hits.push({ file: m[1], line: Number(m[2]), text: m[3] });
   }

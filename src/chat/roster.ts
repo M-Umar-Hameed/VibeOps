@@ -1,5 +1,6 @@
 import type { RelayAgent, RelayConfig } from "../relay/config.js";
-import type { ChatFreedom } from "../db/schema.js";
+import type { ChatFreedom, Meta } from "../db/schema.js";
+import { fenceUntrusted } from "../relay/prompts.js";
 import { chatCodexCmd, readOnlyCmd } from "../relay/wall.js";
 import { needsAgyHook } from "../forge/agy-hook.js";
 import { binBasename } from "../relay/doctor.js";
@@ -139,3 +140,27 @@ export function historyText(h: { messages: HistoryMessage[]; omitted: number }):
 
 export const needsSummary = (usedTokens: number, contextTokens: number): boolean =>
   contextTokens > 0 && usedTokens > 0.8 * contextTokens;
+
+// What a model gets as the conversation: from the newest summary on, a build result fenced as foreign text.
+export function chatHistoryMessages(prior: { id?: string; role: string; body: string; meta?: Meta | null }[], userBody: string) {
+  const summaryIdx = prior.reduce((found, m, i) => (m.meta?.summary ? i : found), -1);
+  const items: { role: string; body: string }[] = [];
+  if (summaryIdx >= 0) {
+    const summary = prior[summaryIdx];
+    const upToIdx = prior.findIndex((m) => m.id === summary.meta!.summary!.upTo);
+    const start = upToIdx >= 0 ? upToIdx + 1 : summaryIdx + 1;
+    items.push({ role: "user", body: `Summary of the earlier part:\n${summary.body}` });
+    for (let i = start; i < prior.length; i++) {
+      const m = prior[i];
+      if (m.meta?.summary) continue;
+      items.push({ role: m.role, body: m.meta?.build ? fenceUntrusted("build", m.body) : m.body });
+    }
+  } else {
+    for (const m of prior) {
+      if (m.meta?.summary) continue;
+      items.push({ role: m.role, body: m.meta?.build ? fenceUntrusted("build", m.body) : m.body });
+    }
+  }
+  items.push({ role: "user", body: userBody });
+  return items;
+}

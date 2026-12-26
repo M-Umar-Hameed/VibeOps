@@ -18,7 +18,8 @@ import { addComment, listComments } from "../src/services/comments.js";
 import { settleAll, listRunsWithHistory } from "../src/forge/runs.js";
 import * as store from "../src/chat/store.js";
 import { startBuildListener } from "../src/chat/build.js";
-import { chatHistoryMessages, setChatAgent, runTurn, CHAT_CAPABILITIES, CLI_CAPABILITIES } from "../src/chat/turns.js";
+import { chatHistoryMessages } from "../src/chat/roster.js";
+import { setChatAgent, runTurn, CHAT_CAPABILITIES, CLI_CAPABILITIES } from "../src/chat/turns.js";
 import { historyText, history } from "../src/chat/roster.js";
 import type { Proposal } from "../src/db/schema.js";
 

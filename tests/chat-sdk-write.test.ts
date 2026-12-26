@@ -532,4 +532,32 @@ describe("chat SDK write lane", () => {
       vi.unstubAllEnvs();
     }
   });
+
+  it("a project without a folder, or a folder without git, still answers and only reads", async () => {
+    const actor = await makeAdmin();
+    const plain = track(mkdtempSync(path.join(tmpdir(), "chat-sdk-plain-")));
+    const seen: any[] = [];
+    const answer = async function* (options: any) {
+      seen.push(options);
+      yield { type: "assistant", parent_tool_use_id: null, message: { content: [{ type: "text", text: "hello" }] } };
+      yield resultMsg();
+    };
+    const ask = async (repoPath: string) => {
+      const proj = await makeProject(repoPath);
+      const sess = await store.createSession("no copy", "sonnet", proj.id);
+      await store.updateSessionRuntime(sess.id, { freedom: "free" });
+      makeStream([], answer);
+      await runTurn(actor, sess.id, "hi");
+      return (await store.getMessages(sess.id)).find((m) => m.role === "assistant")!;
+    };
+
+    const gone = await ask(path.join(plain, "not-there"));
+    expect(gone.meta?.status).toBe("ok");
+    expect(gone.body).toBe("hello");
+
+    const noGit = await ask(plain);
+    expect(noGit.meta?.status).toBe("ok");
+    expect(noGit.body).toMatch(/^\[read-only: .*not a git repository.*\]\s+hello$/s);
+    expect(seen[1].tools).toEqual(READ_TOOLS);
+  });
 });

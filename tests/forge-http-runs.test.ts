@@ -178,7 +178,7 @@ describe("forge http lane (integration through runs.ts)", () => {
       await awaitRun(runId);
 
       expect(getRunOutput(runId, 0)?.status).toBe("passed");
-      expect(spy).toHaveBeenCalledWith(expect.anything(), expect.any(String), modelId, expect.anything());
+      expect(spy).toHaveBeenCalledWith(expect.anything(), expect.any(String), modelId, expect.anything(), undefined);
     } finally {
       spy.mockRestore();
     }

@@ -72,13 +72,7 @@ function isObj(v: unknown): v is Record<string, unknown> {
 }
 
 function extractAddresses(text: string): string[] {
-  const seen = new Set<string>();
-  ADDRESS_RE.lastIndex = 0;
-  let m: RegExpExecArray | null;
-  while ((m = ADDRESS_RE.exec(text)) !== null) {
-    seen.add(`http://localhost:${m[1]}`);
-  }
-  return [...seen];
+  return [...new Set([...text.matchAll(ADDRESS_RE)].map((m) => `http://localhost:${m[1]}`))];
 }
 
 function lastLines(text: string, n: number): string {

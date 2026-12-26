@@ -22,7 +22,8 @@ import { fetchCatalog, CATALOG_CACHE } from "../src/chat/catalog.js";
 import { runAgentLoop } from "../src/chat/loop.js";
 import { runChatTurn } from "../src/chat/agent.js";
 import * as store from "../src/chat/store.js";
-import { runTurn, setChatAgent, pauseTurnLimit, resumeTurnLimit } from "../src/chat/turns.js";
+import { runTurn, setChatAgent } from "../src/chat/turns.js";
+import { pauseTurnLimit, resumeTurnLimit } from "../src/chat/live.js";
 
 process.env.EMBED_PROVIDER = "fake";
 
@@ -350,6 +351,8 @@ describe("chat usage numbers and context window", () => {
         { role: "user", content: "5" },
         { role: "assistant", content: "6" },
         { role: "user", content: "7" },
+        { role: "assistant", content: "8" },
+        { role: "user", content: "9" },
       ],
       tools: [],
       extraTools: [],

@@ -11,7 +11,7 @@ import { relayConfigPath } from "../relay/bootstrap-config.js";
 import { ConflictError, NotFoundError, ValidationError } from "../services/errors.js";
 import { emitEvent } from "../api/events.js";
 import * as store from "./store.js";
-import { getTurnSignal, isRunning, lastAgentSentence, liveTurn, pauseTurnLimit, resumeTurnLimit } from "./turns.js";
+import { getTurnSignal, isRunning, lastAgentSentence, liveTurn, pauseTurnLimit, resumeTurnLimit } from "./live.js";
 
 export const QUESTION_TIMEOUT_MS = 10 * 60_000;
 export const TIMEOUT_REFUSAL = "The owner did not answer. Stop here and report what you have.";

@@ -358,3 +358,14 @@ export async function runChatTurn(params: {
 
   return { ok, text, error, sessionId, usage, ...(use ? { use } : {}), ...(windowReported !== undefined ? { windowReported } : {}) };
 }
+
+type AgentFn = (p: Parameters<typeof runChatTurn>[0]) => Promise<ChatTurnResult>;
+
+// ponytail: test seam only
+let agentImpl: AgentFn = runChatTurn;
+export function setChatAgent(fn: AgentFn) {
+  agentImpl = fn;
+}
+export function callChatAgent(p: Parameters<typeof runChatTurn>[0]): Promise<ChatTurnResult> {
+  return agentImpl(p);
+}

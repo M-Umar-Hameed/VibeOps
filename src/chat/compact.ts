@@ -11,9 +11,10 @@ import { getSetting } from "../services/settings.js";
 import { ConflictError, NotFoundError, ValidationError, errorReason } from "../services/errors.js";
 import { formatRefusal, providerError } from "./http-lane.js";
 import { SUMMARY_SYSTEM, summaryPrompt } from "./loop.js";
-import { history, isSdkLane, needsSummary, parseModelRef } from "./roster.js";
+import { callChatAgent } from "./agent.js";
+import { chatHistoryMessages, history, isSdkLane, needsSummary, parseModelRef } from "./roster.js";
 import * as store from "./store.js";
-import { callChatAgent, chatHistoryMessages, isRunning } from "./turns.js";
+import { isRunning } from "./live.js";
 
 export const KEEP_RECENT_CHAT_MESSAGES = 6;
 const COMPACT_TIMEOUT_MS = 120_000;

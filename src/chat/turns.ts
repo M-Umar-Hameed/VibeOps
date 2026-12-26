@@ -4,7 +4,7 @@ import { randomBytes, randomUUID, timingSafeEqual } from "node:crypto";
 import { eq, sql } from "drizzle-orm";
 import { db } from "../db/client.js";
 import { projects, type Meta, type Step, type Proposal } from "../db/schema.js";
-import { programEnv, runChatTurn, type ChatTurnResult } from "./agent.js";
+import { callChatAgent, programEnv, type ChatTurnResult } from "./agent.js";
 import { extractImageAttachments } from "./attachments.js";
 import { buildChatTools, type ToolCall, type ToolHooks } from "./tools.js";
 import { cliSinks } from "./proposals.js";
@@ -30,7 +30,7 @@ import { applyEffort, splitEffort, EFFORTS, type EffortLevel } from "../relay/ef
 import { chatCodexCmd, readOnlyCmd } from "../relay/wall.js";
 import { redactSecrets } from "../forge/redact.js";
 import { mcpRegistration } from "../relay/doctor.js";
-import { parseModelRef, history, historyText, isSdkLane, runsOwnLoop, isCodexLane, isAgyLane, takesEntry, CODEX_NO_ASK_REASON } from "./roster.js";
+import { chatHistoryMessages, parseModelRef, history, historyText, isSdkLane, runsOwnLoop, isCodexLane, isAgyLane, takesEntry, CODEX_NO_ASK_REASON } from "./roster.js";
 import { DEFAULT_PORT } from "../runtime/port.js";
 import { recallBlock } from "../services/recall.js";
 import { fenceUntrusted, UNTRUSTED_CLAUSE } from "../relay/prompts.js";
@@ -40,6 +40,7 @@ import { drainBrowserCalls } from "../browser/pending-grants.js";
 import { errorReason } from "../services/errors.js";
 import { emitEvent } from "../api/events.js";
 import { closeOpenQuestions, decide, QUESTION_TIMEOUT_MS } from "./gate.js";
+import { isRunning, limitControls, live, liveTurn, running, stops, type ChatEvent, type Live } from "./live.js";
 import { projectInstructions } from "./instructions.js";
 import { autoCompact } from "./compact.js";
 import { chatSkillBlock, chatSkillIndex, chatSkills, inlineSkills, skillReadTool } from "./skills.js";
@@ -83,16 +84,7 @@ ${CHAT_SURFACES}`;
 // zapier.com" on a lane with no tools at all).
 export const NO_TOOLS_CLAUSE = "\nThis lane has no tools. You cannot read pages, drive the browser, search the board, or save anything. Never say you are doing or have done such an action; say plainly that this model has no tools here and suggest a tool-capable model.";
 
-type AgentFn = (p: Parameters<typeof runChatTurn>[0]) => Promise<ChatTurnResult>;
-
-// ponytail: test seam only
-let agentImpl: AgentFn = runChatTurn;
-export function setChatAgent(fn: AgentFn) {
-  agentImpl = fn;
-}
-export function callChatAgent(p: Parameters<typeof runChatTurn>[0]): Promise<ChatTurnResult> {
-  return agentImpl(p);
-}
+export { setChatAgent } from "./agent.js";
 
 export class ChatBusyError extends Error {
   constructor(message: string) {
@@ -108,14 +100,7 @@ const KEEP_LIVE_MS = 10 * 60_000;
 const STEP_CAP = 200;
 const FIELD_CAP = 4_000;
 
-export type ChatEvent = { t: "text"; s: string } | { t: "step"; step: Step } | { t: "proposal"; proposal: Proposal };
 
-// served: events up to here were handed out and must not change any more.
-type Live = { turn: string; events: ChatEvent[]; status: "running" | "idle"; served: number; chars: number; waiters: Set<() => void> };
-
-const running = new Set<string>();
-const stops = new Map<string, AbortController>();
-const limitControls = new Map<string, { pause: () => void; resume: () => void; clear: () => void }>();
 // Per-turn random keys authorizing POST /chat/gate for running agy chat turns.
 const gateKeys = new Map<string, { sessionId: string; key: string }>();
 
@@ -138,39 +123,6 @@ export function lookupGateTurn(turnId: string, presentedKey: string): string | n
 // answer rows a running turn still writes
 const writing = new Set<string>();
 export const isWriting = (messageId: string) => writing.has(messageId);
-const live = new Map<string, Live>();
-
-export function isRunning(sessionId: string) {
-  return running.has(sessionId);
-}
-
-export function liveTurn(sessionId: string): string | null {
-  return running.has(sessionId) ? live.get(sessionId)?.turn ?? null : null;
-}
-
-export function getTurnSignal(sessionId: string): AbortSignal | undefined {
-  return stops.get(sessionId)?.signal;
-}
-
-export function pauseTurnLimit(sessionId: string): void {
-  limitControls.get(sessionId)?.pause();
-}
-
-export function resumeTurnLimit(sessionId: string): void {
-  limitControls.get(sessionId)?.resume();
-}
-
-export function lastAgentSentence(sessionId: string): string | null {
-  if (!running.has(sessionId)) return null;
-  const l = live.get(sessionId);
-  if (!l) return null;
-  const full = l.events.filter((e): e is { t: "text"; s: string } => e.t === "text").map((e) => e.s).join("").trim();
-  if (!full) return null;
-  const parts = full.split(/(?<=[.!?])\s+|\r?\n+/).map((p) => p.trim()).filter(Boolean);
-  const last = parts.at(-1);
-  return last ? last.slice(-500) : null;
-}
-
 // Stop button: aborts whichever lane is running. The turn still ends through
 // runTurn's normal path, so the partial reply is persisted and the session freed.
 export function stopTurn(sessionId: string): boolean {
@@ -319,29 +271,6 @@ async function projectFolder(projectId: string | null): Promise<string | undefin
 }
 
 const withoutRelayLines = (s: string) => s.split("\n").filter((l) => !l.startsWith("[forge:")).join("\n");
-
-export function chatHistoryMessages(prior: { id?: string; role: string; body: string; meta?: Meta | null }[], userBody: string) {
-  const summaryIdx = prior.reduce((found, m, i) => (m.meta?.summary ? i : found), -1);
-  const items: { role: string; body: string }[] = [];
-  if (summaryIdx >= 0) {
-    const summary = prior[summaryIdx];
-    const upToIdx = prior.findIndex((m) => m.id === summary.meta!.summary!.upTo);
-    const start = upToIdx >= 0 ? upToIdx + 1 : summaryIdx + 1;
-    items.push({ role: "user", body: `Summary of the earlier part:\n${summary.body}` });
-    for (let i = start; i < prior.length; i++) {
-      const m = prior[i];
-      if (m.meta?.summary) continue;
-      items.push({ role: m.role, body: m.meta?.build ? fenceUntrusted("build", m.body) : m.body });
-    }
-  } else {
-    for (const m of prior) {
-      if (m.meta?.summary) continue;
-      items.push({ role: m.role, body: m.meta?.build ? fenceUntrusted("build", m.body) : m.body });
-    }
-  }
-  items.push({ role: "user", body: userBody });
-  return items;
-}
 
 const capInput = (input: unknown) => {
   const s = JSON.stringify(input) ?? "";
@@ -571,6 +500,16 @@ export async function runTurn(
       buildChatTools(actor, calls, projectId, sessionId, hooks, skills, program);
 
     let res: LaneResult;
+    // A project without a folder or without git gives no copy. The chat then only reads; the reason is said when there is a folder.
+    let copyNote = "";
+    const openWork = async (): Promise<ChatWork | undefined> => {
+      try {
+        return await beginWork(sessionId, session.projectId!);
+      } catch (e) {
+        if (await projectFolder(session.projectId)) copyNote = `[read-only: could not prepare a copy of the project (${errorReason(e)})]\n\n`;
+        return undefined;
+      }
+    };
 
     if (lane === "sdk") {
       // SDK lane (and non-local claude CLI lanes): tool-capable, resumable. Legacy 'sonnet'/'opus' land here (no '::').
@@ -587,7 +526,8 @@ export async function runTurn(
             ? `Earlier messages of this chat:\n${historyText({ messages: earlier, omitted: all.omitted })}\n\nuser: ${userBody}`
             : userBody;
         };
-        if (writes) work = await beginWork(sessionId, session.projectId!);
+        if (writes) work = await openWork();
+        if (copyNote) onData(copyNote);
         const folder = work ? work.copy : await projectFolder(session.projectId);
         const skills = chatSkills(folder, agentDef?.skillAllowlist);
         const skillBlock = chatSkillBlock(skills, userBody);
@@ -603,7 +543,7 @@ export async function runTurn(
           ...(agentDef ? { agent: agentDef } : {}),
           ...(acct ? { accountEnv: acct.env } : {}),
           systemPrompt: sysBase + caps + (skillBlock ? `\n\n${skillBlock}` : ""), images, folder,
-          level: session.freedom,
+          level: work ? session.freedom : "read" as const,
           decide: (tool: string, input: unknown) => decide({ sessionId, turnId: state.turn, tool, input }),
           onData, onAbort: onStop, turnStart: started,
           onTool: (name: string, input: unknown, parentToolUseId?: string | null, toolUseId?: string) => {
@@ -618,13 +558,13 @@ export async function runTurn(
         let noted: Promise<unknown> = Promise.resolve();
         let out: ChatTurnResult | undefined;
         try {
-          out = await agentImpl({ ...base, userBody: resume ? userBody : withHistory(), resume });
+          out = await callChatAgent({ ...base, userBody: resume ? userBody : withHistory(), resume });
         } catch (e) {
           if (ac.signal.aborted || !resume) throw e;
         }
         // C3: a stale resume gives nothing -> one fresh retry
         if (!out || (resume && !out.ok && !out.text && !text && !ac.signal.aborted)) {
-          out = await agentImpl({ ...base, userBody: withHistory() });
+          out = await callChatAgent({ ...base, userBody: withHistory() });
         }
         // The limit of one account: remember it, and go on with the next one when nothing was done yet.
         for (let used = acct; agentDef && used?.account && !out.ok && !ac.signal.aborted;) {
@@ -633,14 +573,14 @@ export async function runTurn(
           if (!next?.account || next.allExhaustedUntil || next.account === used.account) break;
           used = next;
           text = "";
-          out = await agentImpl({ ...base, accountEnv: used.env, userBody: withHistory() });
+          out = await callChatAgent({ ...base, accountEnv: used.env, userBody: withHistory() });
         }
         if (out.sessionId) {
           base.onSession(out.sessionId);
           await noted;
           await store.updateSessionRuntime(sessionId, { sdkSessionId: out.sessionId });
         }
-        res = out;
+        res = copyNote ? { ...out, text: copyNote + out.text } : out;
       }
     } else if (!agentDef) {
       res = { ok: false, text: "", error: `unknown agent "${agentName}" in relay config` };
@@ -681,15 +621,8 @@ export async function runTurn(
           } else if (ac.signal.aborted) {
             res = { ok: false, text: "" };
           } else {
-            let copyError: string | undefined;
             let todoItems: TodoItem[] = [];
-            if (writes && modelHasTools) {
-              try {
-                work = await beginWork(sessionId, session.projectId!);
-              } catch (e) {
-                copyError = errorReason(e);
-              }
-            }
+            if (writes && modelHasTools) work = await openWork();
             const workDir = modelHasTools ? work?.copy ?? (await projectFolder(session.projectId)) : undefined;
             const allFileTools = workDir
               ? [
@@ -757,7 +690,6 @@ export async function runTurn(
             const system = fileTools.length
               ? [LOOP_INSTRUCTIONS, memBlock, projInstr, skillBlock].filter(Boolean).join("\n\n")
               : sysBase + (modelHasTools ? CHAT_CAPABILITIES : NO_TOOLS_CLAUSE) + (skillBlock ? `\n\n${skillBlock}` : "");
-            const copyNote = copyError ? `[read-only: could not prepare a copy of the project (${copyError})]\n\n` : "";
             if (copyNote) onData(copyNote);
             omit();
             const loopMessages = all.messages.map((m) => ({
@@ -816,34 +748,19 @@ export async function runTurn(
       if (isCodex && marked) {
         const origins = session.foreignRead!.origins.length ? session.foreignRead!.origins.join(", ") : "foreign text";
         notice = `This chat has read ${origins}. Codex only reads until you trust the chat again.`;
-        readOnly = readOnlyCmd(cmd);
-        if (readOnly) cmd = readOnly;
-        if (readOnly && folder) workDir = folder;
       } else if (isCodex && freedom === "ask") {
         notice = CODEX_NO_ASK_REASON;
-        readOnly = readOnlyCmd(cmd);
-        if (readOnly) cmd = readOnly;
-        if (readOnly && folder) workDir = folder;
-      } else if (isCodex && (freedom === "edit" || freedom === "free") && session.projectId) {
-        const writeCmd = chatCodexCmd(cmd);
-        if (writeCmd) {
-          work = await beginWork(sessionId, session.projectId);
-          cmd = writeCmd;
-          workDir = work.copy;
-        } else {
-          readOnly = readOnlyCmd(cmd);
-          if (readOnly) cmd = readOnly;
-          if (readOnly && folder) workDir = folder;
-        }
+      }
+      const writeCmd = isCodex && cliWrites ? chatCodexCmd(cmd) : null;
+      if (writeCmd || (isAgy && freedom !== "read" && session.projectId)) work = await openWork();
+      if (copyNote) notice = copyNote.trim();
+      if (work) {
+        if (writeCmd) cmd = writeCmd;
+        workDir = work.copy;
       } else if (isAgy) {
-        if (freedom !== "read" && session.projectId) {
-          work = await beginWork(sessionId, session.projectId);
-          workDir = work.copy;
-        } else if (folder) {
-          workDir = folder;
-        }
+        if (folder) workDir = folder;
       } else {
-        // Never write. The project's folder only for a program with a read-only mode of its own; every other lane stays in the relay workdir.
+        // The project's folder only for a program with a read-only mode of its own; every other lane stays in the relay workdir.
         readOnly = readOnlyCmd(cmd);
         if (readOnly) cmd = readOnly;
         if (readOnly && folder) workDir = folder;

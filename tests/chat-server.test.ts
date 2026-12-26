@@ -1,3 +1,4 @@
+import { isRunning } from "../src/chat/live.js";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { createServer, type Server } from "node:http";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
@@ -441,7 +442,7 @@ async function inChatTurn(projectIds: (string | undefined)[], fn: (got: any[][],
 }
 
 // a released turn must end before the next test swaps the agent
-const idle = async (id: string) => { while (turns.isRunning(id)) await new Promise((r) => setTimeout(r, 20)); };
+const idle = async (id: string) => { while (isRunning(id)) await new Promise((r) => setTimeout(r, 20)); };
 
 describe("review findings", () => {
   it("an accepted ticket proposal carries no Forge gate lines", async () => {

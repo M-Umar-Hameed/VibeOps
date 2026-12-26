@@ -560,11 +560,11 @@ describe("review findings", () => {
     await idle(s.id);
   });
 
-  it("sends the history after a stopped turn instead of resuming", async () => {
+  it("sends the history after a turn that was stopped before its session began", async () => {
     const calls: any[] = [];
     setChatAgent(async (x) => {
       calls.push({ body: x.userBody, resume: x.resume });
-      if (x.userBody === "remember TWO") turns.stopTurn(s.id);
+      if (x.userBody === "remember TWO") { turns.stopTurn(s.id); return { ok: true, text: "r" }; }
       return { ok: true, text: "r", sessionId: "S1" };
     });
     const s = await store.createSession("stop", "sonnet");

@@ -622,6 +622,8 @@ export async function runTurn(
         };
         let noted: Promise<unknown> = Promise.resolve();
         let out: ChatTurnResult | undefined;
+        // A turn that is stopped before its session begins is not in the session: only a session that answers counts again.
+        if (session.sdkSessionId) await store.updateSessionRuntime(sessionId, { sdkSessionId: null });
         try {
           out = await callChatAgent({ ...base, userBody: resume ? userBody : withHistory(), resume });
         } catch (e) {

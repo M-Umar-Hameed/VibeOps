@@ -96,7 +96,10 @@ export function registerChatRoutes(app: Hono<AppEnv>): void {
     const projectId = c.req.query("projectId") || undefined;
     if (projectId && !store.UUID_RE.test(projectId)) return c.json({ error: "projectId must be a project id" }, 400);
     const rows = await store.listSessions({ q: c.req.query("q"), limit: limit + 1, before, projectId });
-    const sessions = rows.slice(0, limit).map((s) => ({ ...s, running: isRunning(s.id) }));
+    const sessions = rows.slice(0, limit).map(({ needsYou, ...s }) => {
+      const running = isRunning(s.id);
+      return { ...s, running, state: running ? "works" : needsYou ? "needs" : null };
+    });
     return c.json({ sessions, more: rows.length > limit });
   });
 

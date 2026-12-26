@@ -33,7 +33,7 @@ export function shownModel(text: string): string {
   return effort ? `${model}, ${EFFORT_WORDS[effort].toLowerCase()}` : text;
 }
 
-export type Step = { id: number; name: string; input: unknown; state: "running" | "ok" | "failed"; summary: string; result?: string; ms?: number; grantOrigin?: string };
+export type Step = { id: number; name: string; input: unknown; state: "running" | "ok" | "failed"; summary: string; result?: string; ms?: number; grantOrigin?: string; parent?: number };
 export type Proposal = { kind: "rule" | "decision" | "ticket"; text: string; title?: string; rationale?: string; domain?: string; state: "open" | "accepted" | "declined"; ref?: string;
   runId?: string; buildError?: string;
   scope?: "global" | "project" | "ticket"; refId?: string; supersedesId?: string; project?: string };
@@ -44,8 +44,39 @@ export type BuildRun = { id: string; status: string; stage: string; startedAt: s
 export const RUN_ACTIVE = (s: string) => s === "running";
 export type ChatEvent = { t: "text"; s: string } | { t: "step"; step: Step } | { t: "proposal"; proposal: Proposal };
 
-export type ChatSession = { id: string; title: string; model: string; projectId?: string | null; createdAt: string; updatedAt?: string };
-export type ListedSession = ChatSession & { running: boolean; last: "user" | "assistant" | null };
+export type Freedom = "read" | "ask" | "edit" | "free";
+export const FREEDOM: readonly [Freedom, string, string][] = [
+  ["read", "Read only", "The agent only reads. It changes nothing."],
+  ["ask", "Ask first", "Every change and command waits for your answer."],
+  ["edit", "Edit freely", "File changes go ahead; commands wait for your answer."],
+  ["free", "Work freely", "Changes and commands go ahead. Dangerous commands are still refused."],
+];
+export type Question = {
+  id: string; sessionId: string; turnId: string; tool: string; summary: string;
+  lastSentence: string | null; origins: string[];
+  status: "open" | "once" | "always" | "no" | "expired" | "stopped";
+  answerText: string | null;
+};
+export type CopyState =
+  | { exists: false }
+  | {
+      exists: true;
+      branch: string;
+      base: string | null;
+      files: { path: string; status: "A" | "M" | "D"; additions: number; deletions: number }[];
+      additions: number;
+      deletions: number;
+      commits: number;
+    };
+
+export type ChatSession = {
+  id: string; title: string; model: string; projectId?: string | null;
+  freedom?: Freedom;
+  foreignRead?: { origins: string[]; at: string } | null;
+  always?: { edit: boolean; commands: string[] };
+  createdAt: string; updatedAt?: string;
+};
+export type ListedSession = ChatSession & { running: boolean; last: "user" | "assistant" | null; state?: "works" | "needs" | null };
 export type ChatMessage = {
   id: string; role: string; body: string; createdAt: string; meta?: Meta | null;
   toolCalls?: { name: string; input: unknown; summary: string; grantOrigin?: string }[];

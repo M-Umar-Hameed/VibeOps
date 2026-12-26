@@ -3,11 +3,11 @@ import { api } from "../../lib/api.js";
 import type { DiffFile } from "../../lib/diff-parse.js";
 
 type SandboxDiffViewerProps = {
-  ticketId: string;
+  ticketId?: string;
   diff: string;
   diffParsed: DiffFile[];
-  selectedActivityFile: string | null;
-  onActivityFileConsumed: () => void;
+  selectedActivityFile?: string | null;
+  onActivityFileConsumed?: () => void;
   onError: (msg: string) => void;
 };
 
@@ -37,11 +37,12 @@ export function SandboxDiffViewer({
     if (selectedActivityFile && diffParsed.length > 0) {
       const match = diffParsed.find(f => f.path === selectedActivityFile);
       if (match) setSelectedDiffFile(match);
-      onActivityFileConsumed();
+      onActivityFileConsumed?.();
     }
   }, [selectedActivityFile, diffParsed, onActivityFileConsumed]);
 
   const fetchExplain = async (fresh = false) => {
+    if (!ticketId) return;
     setExplaining(true);
     onError("");
     try {
@@ -59,7 +60,9 @@ export function SandboxDiffViewer({
       <div className="flex items-center gap-1 border-b border-white/10 bg-surface-container-highest p-1">
         <button onClick={() => setDiffMode("sbs")} className={`px-3 py-1.5 text-xs font-semibold rounded ${diffMode === "sbs" ? "bg-surface-container-highest text-on-surface" : "text-on-surface hover:bg-white/5"}`}>Side-by-side</button>
         <button onClick={() => setDiffMode("unified")} className={`px-3 py-1.5 text-xs font-semibold rounded ${diffMode === "unified" ? "bg-surface-container-highest text-on-surface" : "text-on-surface hover:bg-white/5"}`}>Unified</button>
-        <button onClick={() => { setDiffMode("explain"); if (!diffExplain && !explaining) fetchExplain(); }} className={`px-3 py-1.5 text-xs font-semibold rounded ${diffMode === "explain" ? "bg-surface-container-highest text-on-surface" : "text-on-surface hover:bg-white/5"}`}>Explain</button>
+        {ticketId && (
+          <button onClick={() => { setDiffMode("explain"); if (!diffExplain && !explaining) fetchExplain(); }} className={`px-3 py-1.5 text-xs font-semibold rounded ${diffMode === "explain" ? "bg-surface-container-highest text-on-surface" : "text-on-surface hover:bg-white/5"}`}>Explain</button>
+        )}
       </div>
 
       {diffMode === "explain" && (

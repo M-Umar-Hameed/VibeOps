@@ -44,28 +44,34 @@ export function Steps({ steps, live }: { steps: Step[]; live?: boolean }) {
   const [detail, setDetail] = useState<number | null>(null);
   if (!steps.length) return null;
   const ms = steps.reduce((sum, s) => sum + (s.ms ?? 0), 0);
-  const summary = `${steps.length} ${steps.length === 1 ? "step" : "steps"}${ms >= 1000 ? `, ${duration(ms)}` : ""}`;
-  const shown = live || open;
+  const count = `${steps.length} ${steps.length === 1 ? "step" : "steps"}`;
+  const summary = `${count}${ms >= 1000 ? `, ${duration(ms)}` : ""}`;
+  const current = live ? ([...steps].reverse().find((s) => s.state === "running") ?? steps[steps.length - 1]) : undefined;
   return (
     <div data-testid="tool-trace" className="text-xs">
-      <button type="button" aria-expanded={shown} disabled={live} onClick={() => setOpen(!open)}
-        className="flex items-center gap-1 h-6 text-on-surface-variant enabled:hover:text-on-surface">
-        <span aria-hidden="true" className="material-symbols-outlined text-[18px] text-outline">{shown ? "expand_more" : "chevron_right"}</span>
-        {summary}
+      <button type="button" aria-expanded={open} onClick={() => setOpen(!open)}
+        className="flex items-center gap-1 h-6 text-on-surface-variant hover:text-on-surface">
+        <span aria-hidden="true" className="material-symbols-outlined text-[18px] text-outline">{open ? "expand_more" : "chevron_right"}</span>
+        {current ? (
+          <>
+            <span>{stepWords(current)}</span>
+            <span>, {count}</span>
+          </>
+        ) : summary}
       </button>
-      {shown && (
+      {open && (
         <ul>
           {steps.map((s) => (
             <li key={s.id} data-testid="tool-trace-entry">
               <button type="button" aria-expanded={detail === s.id} onClick={() => setDetail(detail === s.id ? null : s.id)}
-                className="flex w-full items-center gap-2 min-h-6 pl-[22px] text-left text-on-surface-variant hover:text-on-surface">
+                className={`flex w-full items-center gap-2 min-h-6 ${s.parent !== undefined ? "pl-10" : "pl-[22px]"} text-left text-on-surface-variant hover:text-on-surface`}>
                 <span className="[overflow-wrap:anywhere]">{stepWords(s)}</span>
                 {s.summary && <span className="text-outline truncate min-w-0">{s.summary}</span>}
                 {s.state === "failed" && <span className="text-error">failed</span>}
                 {live && s.state === "running" && <Timer />}
               </button>
               {detail === s.id && (
-                <div className="ml-[22px] my-1 space-y-1">
+                <div className={`${s.parent !== undefined ? "ml-10" : "ml-[22px]"} my-1 space-y-1`}>
                   <pre className={monoClass}>{show(s.input)}</pre>
                   {s.result && <pre className={monoClass}>{s.result}</pre>}
                 </div>

@@ -107,7 +107,7 @@ test("chat.changed and stream (re)open refresh the chats", async () => {
   const spy = vi.spyOn(qc, "invalidateQueries");
   await startEventStream(qc);
   const keys = () => spy.mock.calls.map((c) => JSON.stringify((c[0] as any).queryKey));
-  const chats = [JSON.stringify(["chat", "session"]), JSON.stringify(["chat", "sessions"])];
+  const chats = [JSON.stringify(["chat", "session"]), JSON.stringify(["chat", "sessions"]), JSON.stringify(["chat", "copy"])];
   FakeES.last!.onopen?.();
   expect(keys()).toEqual(expect.arrayContaining(chats));
   spy.mockClear();

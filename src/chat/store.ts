@@ -36,7 +36,7 @@ export async function createSession(title?: string, model = "sonnet", projectId?
   return row;
 }
 
-export type ListedSession = ChatSession & { last: "user" | "assistant" | null };
+export type ListedSession = ChatSession & { last: "user" | "assistant" | null; needsYou: boolean };
 
 export async function listSessions(opts: { q?: string; limit?: number; before?: Date; projectId?: string } = {}): Promise<ListedSession[]> {
   const conds: (SQL | undefined)[] = [];
@@ -52,9 +52,18 @@ export async function listSessions(opts: { q?: string; limit?: number; before?: 
   const query = db.select({
     session: chatSessions,
     last: sql<ListedSession["last"]>`(select m.role from chat_messages m where m.session_id = chat_sessions.id order by m.created_at desc limit 1)`,
+    needsYou: sql<boolean>`(
+      exists (select 1 from chat_questions q where q.session_id = chat_sessions.id and q.status = 'open')
+      or exists (select 1 from chat_messages m where m.session_id = chat_sessions.id and m.meta @> '{"proposals":[{"state":"open"}]}'::jsonb)
+      or exists (
+        select 1 from chat_messages m
+        join tickets t on t.id::text = m.meta->'build'->>'ticketId'
+        where m.session_id = chat_sessions.id and m.meta->'build'->>'status' = 'passed' and t.status = 'review'
+      )
+    )`,
   }).from(chatSessions).where(and(...conds)).orderBy(desc(chatSessions.updatedAt), desc(chatSessions.id)).$dynamic();
   const rows = await (opts.limit ? query.limit(opts.limit) : query);
-  return rows.map((r) => ({ ...r.session, last: r.last }));
+  return rows.map((r) => ({ ...r.session, last: r.last, needsYou: Boolean(r.needsYou) }));
 }
 
 // chatSessions.id is a uuid column, so a non-uuid path param (a stray or hand-typed

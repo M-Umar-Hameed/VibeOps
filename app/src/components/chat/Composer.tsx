@@ -1,7 +1,37 @@
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { api } from "../../lib/api.js";
+import { FREEDOM, type Freedom } from "../../api/chat.js";
 import { patchDraft, getDraft, useDraft, endEdit, settleFile, type Attached } from "./useTurn.js";
 import { button } from "./ProposalCard.js";
+
+const NO_PROJECT_REASON = "Pick a project to let the agent change files";
+
+export function FreedomSelect({ value, hasProject, onChange, error }: {
+  value: Freedom;
+  hasProject: boolean;
+  onChange?: (f: Freedom) => void;
+  error?: string;
+}) {
+  const effective: Freedom = hasProject ? value : "read";
+  const currentTitle = hasProject ? FREEDOM.find(([v]) => v === effective)?.[2] : NO_PROJECT_REASON;
+  return (
+    <>
+      <select
+        aria-label="Freedom"
+        value={effective}
+        disabled={!hasProject || !onChange}
+        title={currentTitle}
+        onChange={(e) => onChange?.(e.target.value as Freedom)}
+        className="h-9 min-w-0 px-3 rounded-lg bg-surface-container-high border border-white/10 text-sm text-on-surface disabled:opacity-50 disabled:cursor-not-allowed"
+      >
+        {FREEDOM.map(([v, label, title]) => (
+          <option key={v} value={v} title={title}>{label}</option>
+        ))}
+      </select>
+      {error && <span role="alert" className="text-error text-xs">{error}</span>}
+    </>
+  );
+}
 
 const TEXT_LIMIT = 200 * 1024;
 const TEXT_NAME = /\.(txt|log|md|csv|json)$/i;
@@ -42,7 +72,7 @@ async function attach(chat: string, files: File[]) {
   }
 }
 
-export function Composer({ chat, later, pending, onSend, onStop, onEditLast, placeholder }: {
+export function Composer({ chat, later, pending, onSend, onStop, onEditLast, placeholder, row }: {
   chat: string;
   later?: number;
   pending: boolean;
@@ -50,6 +80,7 @@ export function Composer({ chat, later, pending, onSend, onStop, onEditLast, pla
   onStop?: () => void;
   onEditLast?: () => void;
   placeholder?: string;
+  row?: ReactNode;
 }) {
   const draft = useDraft(chat);
   const box = useRef<HTMLTextAreaElement>(null);
@@ -149,6 +180,7 @@ export function Composer({ chat, later, pending, onSend, onStop, onEditLast, pla
         }}
         className="block w-full resize-none overflow-y-auto rounded-lg border border-white/10 bg-surface-container-high px-3 py-2 text-sm leading-5 max-h-[218px]"
       />
+      {row && <div className="flex flex-wrap items-center gap-2">{row}</div>}
       <div className="flex items-center gap-3">
         <button type="button" className={`${button} flex items-center gap-2`} onClick={() => picker.current?.click()}>
           <span aria-hidden="true" className="material-symbols-outlined text-[18px] text-outline">attach_file</span>Attach

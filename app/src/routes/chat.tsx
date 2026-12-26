@@ -5,18 +5,20 @@ import { api } from "../lib/api.js";
 import { useProject } from "../context/project.js";
 import { go, Markdown } from "../components/Markdown.js";
 import {
-  MODEL_KEY, TICKET_DRAFT_KEY, MESSAGE_MAX, modelOptions, resolveModel,
-  type ChatMessage, type ChatSession, type Proposal, type RosterEntry, type SessionDetail,
+  MODEL_KEY, TICKET_DRAFT_KEY, MESSAGE_MAX, modelOptions, resolveModel, splitEffort,
+  type ChatMessage, type ChatSession, type Freedom, type Proposal, type RosterEntry, type SessionDetail,
 } from "../api/chat.js";
 import { ChatList } from "../components/chat/ChatList.js";
-import { ChatHeader, type ChatActions } from "../components/chat/ChatHeader.js";
+import { ChatHeader, ModelSelect, type ChatActions } from "../components/chat/ChatHeader.js";
 import { AgentMessage, UserMessage, splitImages, stepsOf } from "../components/chat/Message.js";
 import { Steps } from "../components/chat/Steps.js";
-import { Composer } from "../components/chat/Composer.js";
+import { Composer, FreedomSelect } from "../components/chat/Composer.js";
 import { NewChat } from "../components/chat/NewChat.js";
-import { isEffortError } from "../components/EffortSelect.js";
+import { EffortSelect, isEffortError } from "../components/EffortSelect.js";
 import { button, Card, done, ProposalCard } from "../components/chat/ProposalCard.js";
 import { BuildResult } from "../components/chat/BuildLine.js";
+import { QuestionList } from "../components/chat/QuestionCard.js";
+import { WorkLine } from "../components/chat/WorkLine.js";
 import { dropDraft, getDraft, nextKey, patchDraft, postMessage, useDraft, useTurn, startEdit, endEdit, type Outgoing } from "../components/chat/useTurn.js";
 
 // The open chat is the address (/chat?s=<id>), so reload, Back and links work.
@@ -47,6 +49,7 @@ export function ChatScreen() {
   const [decided, setDecided] = useState<Map<string, Decision>>(new Map());
   const [busy, setBusy] = useState(false);
   const [effortError, setEffortError] = useState("");
+  const [freedomError, setFreedomError] = useState("");
   const [older, setOlder] = useState<{ sid: string; messages: ChatMessage[]; more: boolean } | null>(null);
 
   const { data: roster = [] } = useQuery<RosterEntry[]>({
@@ -72,7 +75,7 @@ export function ChatScreen() {
   useEffect(() => {
     if (latestNotSent && isEffortError(latestNotSent.error)) setEffortError(latestNotSent.error);
   }, [latestNotSent?.key]);
-  useEffect(() => { setEffortError(""); }, [key]);
+  useEffect(() => { setEffortError(""); setFreedomError(""); }, [key]);
 
   const refresh = (id: string) =>
     queryClient.invalidateQueries({ queryKey: ["chat", "session", id], refetchType: "all" }, { throwOnError: true });
@@ -310,11 +313,54 @@ export function ChatScreen() {
     </UserMessage>
   ));
 
+  const changeFreedom = async (freedom: Freedom) => {
+    if (!sid) return;
+    setFreedomError("");
+    try {
+      await api.patch(`/chat/sessions/${sid}`, { freedom });
+      await queryClient.invalidateQueries({ queryKey: ["chat", "session", sid] });
+      void refreshList();
+    } catch (e: any) {
+      setFreedomError(e?.message || "Failed to change freedom");
+    }
+  };
+
+  const chosenOpt = options.find((o) => o.value === (splitEffort(model).model ?? model));
+  const onModel = (v: string) => { setEffortError(""); patchDraft(key, { model: v }); };
+  const row = (
+    <>
+      {options.length > 0 && (
+        <>
+          <ModelSelect options={options} value={model} onChange={onModel} />
+          <EffortSelect model={model} levels={chosenOpt?.efforts} onChange={onModel} error={effortError || undefined} />
+        </>
+      )}
+      {sid ? (
+        <FreedomSelect
+          value={session?.freedom ?? "read"}
+          hasProject={!!session?.projectId}
+          onChange={(f) => void changeFreedom(f)}
+          error={freedomError || undefined}
+        />
+      ) : (
+        <>
+          <FreedomSelect value="read" hasProject={false} />
+          <select aria-label="Project" value={newProject} onChange={(e) => patchDraft("new", { project: e.target.value })}
+            className="h-9 px-3 rounded-lg bg-surface-container-high border border-white/10 text-sm">
+            <option value="">No project</option>
+            {projects.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}
+          </select>
+        </>
+      )}
+    </>
+  );
+
   const edited = draft.replaceFrom ? messages.findIndex((m) => m.id === draft.replaceFrom) : -1;
   const composer = (
     <Composer chat={key} later={edited >= 0 && draft.replaceFrom !== lastUser?.id ? messages.length - edited - 1 : 0} pending={pending} onSend={submit} onStop={sid ? () => void stop() : undefined}
       onEditLast={lastUser && !pending ? () => edit(lastUser) : undefined}
-      placeholder={sid ? undefined : "Ask a question..."} />
+      placeholder={sid ? undefined : "Ask a question..."}
+      row={row} />
   );
   const project = projects.find((p) => p.id === session?.projectId)?.name;
   const scope = session?.projectId ? project ?? "this project" : undefined;
@@ -329,12 +375,9 @@ export function ChatScreen() {
       <ChatList openId={sid} activeProjectId={activeProjectId} projects={projects} options={options} actions={actions}
         open={drawer} onClose={closeDrawer} onOpen={(id) => { setDrawer(false); openChat(id); }} />
       <section className="flex-1 min-w-0 flex flex-col text-sm">
-        <ChatHeader session={session} projects={projects} options={sid ? options : []} model={model}
-          onModel={(v) => { setEffortError(""); patchDraft(key, { model: v }); }} effortError={effortError || undefined}
-          omitted={omitted} actions={actions} onChats={() => setDrawer(true)} />
+        <ChatHeader session={session} projects={projects} omitted={omitted} actions={actions} onChats={() => setDrawer(true)} />
         {!sid ? (
-          <NewChat projects={projects} projectId={newProject} options={options} model={model} effortError={effortError || undefined}
-            onProject={(id) => patchDraft("new", { project: id })} onModel={(v) => { setEffortError(""); patchDraft("new", { model: v }); }} onStart={(t) => send(t)}>
+          <NewChat projects={projects} projectId={newProject} options={options} model={model} onStart={(t) => send(t)}>
             {draft.sending && <UserMessage body={draft.sending.body}><span className="text-xs text-outline">Sending...</span></UserMessage>}
             {notSent}
             {composer}
@@ -377,6 +420,8 @@ export function ChatScreen() {
                       </AgentMessage>
                     );
                   })}
+                  {sid && <QuestionList sessionId={sid} />}
+                  {sid && <WorkLine sessionId={sid} pending={pending} />}
                   {pending && (
                     <div className="space-y-2">
                       {live && <Steps steps={live.steps} live />}

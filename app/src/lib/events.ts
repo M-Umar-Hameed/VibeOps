@@ -3,7 +3,7 @@ import { QueryClient, type QueryKey } from "@tanstack/react-query";
 import { queryClient } from "./queryClient.js";
 import { getSettings } from "../settings.js";
 
-export type EventType = "run.stage" | "run.settled" | "ticket.changed" | "engine.changed" | "chat.changed" | "database.cleanup";
+export type EventType = "run.stage" | "run.settled" | "ticket.changed" | "engine.changed" | "chat.changed" | "chat.question" | "database.cleanup";
 
 // One mapping table: event type -> query keys to invalidate. run.settled also
 // refreshes the sandbox verdict (the 1s output poll can miss the terminal
@@ -13,7 +13,8 @@ export const INVALIDATIONS: Record<EventType, QueryKey[]> = {
   "run.settled": [["forge", "runs"], ["forge", "tickets"], ["forge", "sandbox"], ["forge", "recovery"], ["tickets"], ["jobs"]],
   "ticket.changed": [["tickets"], ["ticket"], ["history"], ["comments"], ["forge", "tickets"], ["jobs"]],
   "engine.changed": [["local-engine"]],
-  "chat.changed": [["chat", "session"], ["chat", "sessions"]],
+  "chat.changed": [["chat", "session"], ["chat", "sessions"], ["chat", "copy"]],
+  "chat.question": [["chat", "questions"], ["chat", "sessions"]],
   "database.cleanup": [],
 };
 

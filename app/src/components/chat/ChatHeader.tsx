@@ -1,6 +1,8 @@
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
+import { useQueryClient } from "@tanstack/react-query";
+import { api } from "../../lib/api.js";
 import { ContextMenu, type MenuItemSpec } from "../ContextMenu.js";
-import { EffortSelect, keepEffort } from "../EffortSelect.js";
+import { keepEffort } from "../EffortSelect.js";
 import { splitEffort, type ChatSession, type ModelOption } from "../../api/chat.js";
 import type { Project } from "../../api/types.js";
 
@@ -66,22 +68,60 @@ export function MoveSelect({ session: s, projects, onDone }: { session: ChatSess
   );
 }
 
-export function ChatHeader({ session: s, projects, options, model, onModel, effortError, omitted, actions, onChats }: {
+export function ChatHeader({ session: s, projects, omitted, actions, onChats }: {
   session: ChatSession | undefined;
   projects: Project[];
-  options: ModelOption[];
-  model: string;
-  onModel: (v: string) => void;
-  effortError?: string;
   omitted?: number;
   actions: ChatActions;
   onChats: () => void;
 }) {
+  const queryClient = useQueryClient();
   const [editing, setEditing] = useState<Editing>(null);
   const [menu, setMenu] = useState<{ x: number; y: number } | null>(null);
+  const [webOpen, setWebOpen] = useState(false);
+  const [trustBusy, setTrustBusy] = useState(false);
+  const [trustError, setTrustError] = useState("");
+  const webBtnRef = useRef<HTMLButtonElement>(null);
+  const wasWebOpen = useRef(false);
+
+  useEffect(() => {
+    setWebOpen(false);
+    setTrustError("");
+  }, [s?.id]);
+
+  useEffect(() => {
+    if (!webOpen && wasWebOpen.current) webBtnRef.current?.focus();
+    wasWebOpen.current = webOpen;
+  }, [webOpen]);
+
+  useEffect(() => {
+    if (!webOpen) return;
+    const onKey = (e: KeyboardEvent) => { if (e.key === "Escape") { e.stopPropagation(); setWebOpen(false); } };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [webOpen]);
+
   const project = projects.find((p) => p.id === s?.projectId);
   const mine = editing && editing.id === s?.id ? editing.what : null;
-  const chosen = options.find((o) => o.value === (splitEffort(model).model ?? model));
+  const foreign = s?.foreignRead;
+
+  const liftTrust = async () => {
+    if (!s) return;
+    setTrustBusy(true);
+    setTrustError("");
+    try {
+      await api.post(`/chat/sessions/${s.id}/trust`);
+      setWebOpen(false);
+      await queryClient.invalidateQueries({ queryKey: ["chat", "session", s.id] });
+      void queryClient.invalidateQueries({ queryKey: ["chat", "questions", s.id] });
+      void queryClient.invalidateQueries({ queryKey: ["chat", "sessions"] });
+    } catch (e: any) {
+      setTrustError(e?.message || "Failed to trust this chat");
+    } finally {
+      setTrustBusy(false);
+    }
+  };
+
   return (
     <header className={`h-14 shrink-0 flex items-center gap-3 px-4 border-b border-white/10 ${s ? "" : "min-[1100px]:hidden"}`}>
       <button type="button" onClick={onChats} className="min-[1100px]:hidden h-9 px-3 rounded-lg bg-surface-container-high border border-white/10 text-sm">Chats</button>
@@ -104,11 +144,35 @@ export function ChatHeader({ session: s, projects, options, model, onModel, effo
       </div>
       {s && (
         <>
-          {options.length > 0 && (
-            <>
-              <ModelSelect options={options} value={model} onChange={onModel} />
-              <EffortSelect model={model} levels={chosen?.efforts} onChange={onModel} error={effortError} />
-            </>
+          {foreign && (
+            <div className="relative">
+              <button
+                ref={webBtnRef}
+                type="button"
+                aria-expanded={webOpen}
+                onClick={() => { setWebOpen((v) => !v); setTrustError(""); }}
+                className="inline-flex items-center gap-2 h-9 px-3 rounded-lg bg-surface-container-high border border-white/10 text-xs text-on-surface hover:bg-surface-container-highest"
+              >
+                <span aria-hidden="true" className="size-2 rounded-full bg-primary-fixed-dim" />
+                Read from the web
+              </button>
+              {webOpen && (
+                <div role="dialog" aria-label="Read from the web" className="absolute right-0 top-11 z-50 w-72 rounded-xl border border-white/10 bg-surface-container p-3 space-y-2">
+                  <ul className="space-y-1 text-xs font-mono text-on-surface-variant">
+                    {foreign.origins.map((o) => <li key={o} className="truncate">{o}</li>)}
+                  </ul>
+                  <button
+                    type="button"
+                    disabled={trustBusy}
+                    onClick={() => void liftTrust()}
+                    className="h-9 px-3 rounded-lg bg-surface-container-high border border-white/10 text-sm text-on-surface hover:bg-surface-container-highest disabled:opacity-50 disabled:cursor-not-allowed"
+                  >
+                    Trust this chat again
+                  </button>
+                  {trustError && <p role="alert" className="text-error text-xs">{trustError}</p>}
+                </div>
+              )}
+            </div>
           )}
           <button type="button" aria-label="Chat actions" className="h-9 w-9 shrink-0 flex items-center justify-center rounded-lg text-outline hover:text-on-surface"
             onClick={(e) => { const r = e.currentTarget.getBoundingClientRect(); setMenu({ x: r.right - 260, y: r.bottom }); }}>

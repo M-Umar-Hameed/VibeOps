@@ -1,18 +1,13 @@
 import { resolveModel, type ModelOption } from "../../api/chat.js";
 import type { Project } from "../../api/types.js";
-import { EffortSelect } from "../EffortSelect.js";
-import { ModelSelect } from "./ChatHeader.js";
 
 export const STARTERS = ["Which tickets wait for me", "What did we decide last week", "Explain the last failed run"];
 
-export function NewChat({ projects, projectId, options, model, effortError, onProject, onModel, onStart, children }: {
+export function NewChat({ projects, projectId, options, model, onStart, children }: {
   projects: Project[];
   projectId: string;
   options: ModelOption[];
   model: string;
-  effortError?: string;
-  onProject: (id: string) => void;
-  onModel: (v: string) => void;
   onStart: (text: string) => void;
   children: React.ReactNode;
 }) {
@@ -39,19 +34,6 @@ export function NewChat({ projects, projectId, options, model, effortError, onPr
       <div className="w-full max-w-[760px] mx-auto min-h-full flex flex-col justify-center gap-4 p-4">
         <h1 className="text-xl font-semibold text-center">{project ? `Chat about ${project.name}` : "Chat"}</h1>
         {children}
-        <div className="flex flex-wrap gap-2">
-          <select aria-label="Project" value={projectId} onChange={(e) => onProject(e.target.value)}
-            className="h-9 px-3 rounded-lg bg-surface-container-high border border-white/10 text-sm">
-            <option value="">No project</option>
-            {projects.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}
-          </select>
-          {options.length > 0 && (
-            <>
-              <ModelSelect options={options} value={chosen?.value ?? ""} onChange={onModel} />
-              <EffortSelect model={chosen?.value ?? ""} levels={chosen?.efforts} onChange={onModel} error={effortError} />
-            </>
-          )}
-        </div>
         <p className="text-xs text-on-surface-variant [overflow-wrap:anywhere]">{line}</p>
         <ul className="border-t border-white/10">
           {STARTERS.map((s) => (

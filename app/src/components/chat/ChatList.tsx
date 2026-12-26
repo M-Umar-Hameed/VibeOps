@@ -96,7 +96,9 @@ export function ChatList({ openId, activeProjectId, projects, options, actions, 
             const project = projects.find((p) => p.id === s.projectId)?.name ?? "No project";
             const model = splitEffort(s.model).model ?? s.model;
             const agent = (options.find((o) => o.value === model || o.value.endsWith(`::${model}`))?.value ?? model).split("::")[0];
-            const unread = s.id !== openId && !s.running && s.last === "assistant" && stamp(s) > (seen.get(s.id) ?? "");
+            const works = s.state === "works" || s.running;
+            const needs = !works && s.state === "needs";
+            const unread = s.id !== openId && !works && !needs && s.last === "assistant" && stamp(s) > (seen.get(s.id) ?? "");
             const what = editing?.id === s.id ? editing.what : null;
             return (
               <div key={s.id}>
@@ -116,7 +118,8 @@ export function ChatList({ openId, activeProjectId, projects, options, actions, 
                         <span className="block truncate text-sm font-medium">{s.title}</span>
                         <span className="block truncate text-xs text-outline">{project}, {agent}, {shortTime(date)}</span>
                       </button>
-                      {s.running && <span role="status" aria-label="Answer running" className="absolute right-3 bottom-3 size-3 rounded-full border border-outline border-t-transparent animate-spin motion-reduce:animate-none" />}
+                      {works && <span role="status" aria-label="Answer running" className="absolute right-3 bottom-3 size-3 rounded-full border border-outline border-t-transparent animate-spin motion-reduce:animate-none" />}
+                      {needs && <span role="status" aria-label="Needs you" className="absolute right-3 bottom-4 size-2 rounded-full bg-primary-fixed-dim" />}
                       {unread && <span role="status" aria-label="New answer" className="absolute right-3 bottom-4 size-2 rounded-full bg-primary-fixed-dim" />}
                       <button type="button" aria-label={`Actions for ${s.title}`}
                         onClick={(e) => { const r = e.currentTarget.getBoundingClientRect(); setMenu({ s, x: r.right, y: r.bottom }); }}

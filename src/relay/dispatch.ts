@@ -3,6 +3,7 @@ import type { RelayAgent } from "./config.js";
 import { runAgent as runAgentCli, type AgentResult } from "./invoke.js";
 import { runAgentSdk } from "./invoke-sdk.js";
 import { runHttpAgent } from "./http-agent.js";
+import { applyEffort } from "./effort.js";
 
 // The ONE dispatch point. cli call sites in forge/runs.ts import runAgent from
 // here unchanged; sdk agents route to the in-loop lane; http agents (plan/review
@@ -18,10 +19,14 @@ export function runAgent(
   model?: string,
   logPath?: string,
 ): Promise<AgentResult> {
-  if (agent.type === "sdk") return runAgentSdk(agent, prompt, workdir, onData, onAbort, model);
+  if (agent.type === "sdk") {
+    const { model: m, effort } = applyEffort(agent, "sdk", model, agent.cmd ?? []);
+    return runAgentSdk(agent, prompt, workdir, onData, onAbort, m, effort);
+  }
   if (agent.type === "http") {
     if (!model) return Promise.resolve({ ok: false, output: "[forge: no model saved for this http lane; save at least one model on the lane]" });
-    return runHttpAgent(agent, prompt, model, onData);
+    const { model: m, effort } = applyEffort(agent, "http", model, agent.cmd ?? []);
+    return runHttpAgent(agent, prompt, m ?? model, onData, effort);
   }
   return runAgentCli(agent, prompt, workdir, onData, onSpawn, logPath);
 }

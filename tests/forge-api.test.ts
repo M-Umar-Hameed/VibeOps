@@ -739,7 +739,10 @@ describe("forge API", () => {
     const body = await res.json();
     expect(body).toEqual([{
       name: "fake", roles: ["plan", "work", "review"],
-      models: [{ name: "fast", tier: "free", quality: 2 }, { name: "smart", tier: "expensive", quality: 5 }],
+      models: [
+        { name: "fast", tier: "free", quality: 2, efforts: [] },
+        { name: "smart", tier: "expensive", quality: 5, efforts: [] },
+      ],
       type: "cli",
     }]);
   });
@@ -1488,7 +1491,7 @@ it("PATCH /relay/agents/:name updates relay.json while keeping cmd untouched", a
   const list = await listRes.json();
   const agent = list.find((a: any) => a.name === "fake");
   expect(agent.roles).toEqual(["plan", "work"]);
-  expect(agent.models).toEqual([{ name: "fast", tier: "free", quality: 2 }]);
+  expect(agent.models).toEqual([{ name: "fast", tier: "free", quality: 2, efforts: [] }]);
 });
 
 it("PATCH /relay/agents/:name returns 409 while a run is active and leaves relay.json unchanged", async () => {

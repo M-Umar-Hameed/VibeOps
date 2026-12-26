@@ -1,8 +1,9 @@
 import type { RelayAgent, RelayConfig } from "../relay/config.js";
 import { readOnlyCmd } from "../relay/wall.js";
 import { binBasename } from "../relay/doctor.js";
+import { effortLevels, type EffortLevel } from "../relay/effort.js";
 
-export type RosterModel = { name: string; toolCapable?: boolean };
+export type RosterModel = { name: string; toolCapable?: boolean; efforts: EffortLevel[] };
 export type RosterEntry = { agent: string; toolCapable: boolean; models: RosterModel[] };
 
 // Every relay agent that holds any role, with its models. toolCapable is true for
@@ -21,7 +22,9 @@ export function buildRoster(config: RelayConfig): RosterEntry[] {
     roster.push({
       agent: name,
       toolCapable: agent.type === "sdk" || agent.mcp === true || (agent.mcp !== false && takesEntry(agent)),
-      models: fixed ? [{ name: "" }] : (agent.models ?? []).map((m) => ({ name: m.name })),
+      models: fixed
+        ? [{ name: "", efforts: effortLevels(agent, undefined, name) }]
+        : (agent.models ?? []).map((m) => ({ name: m.name, efforts: effortLevels(agent, m.name, name) })),
     });
   }
   return roster;

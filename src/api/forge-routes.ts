@@ -8,6 +8,7 @@ import { and, desc, eq, inArray, ne } from "drizzle-orm";
 import { db } from "../db/client.js";
 import { comments, tickets, type Actor } from "../db/schema.js";
 import { loadRelayConfig } from "../relay/config.js";
+import { effortLevels, splitEffort } from "../relay/effort.js";
 import { relayConfigPath, writeRelayConfig } from "../relay/bootstrap-config.js";
 import { addLocalLane, localLaneConfigDir, localLanesRoot, upstreamKeySetting } from "../relay/local-lane.js";
 import { engine } from "../local-llm/engine.js";
@@ -95,8 +96,9 @@ async function inheritPicks(ticketId: string, body: Record<string, unknown>, sta
   for (const role of ["plan", "work", "review"] as const) {
     if (body[`${role}Agent`] !== undefined || body[`${role}Model`] !== undefined) continue;
     const { agent, model } = parsePair(prev.agents[role]);
-    const pair = pairsForRole(config, role).find((p) => p.agent === agent && p.model?.toLowerCase() === model?.toLowerCase());
-    if (pair) { out[`${role}Agent`] = pair.agent; out[`${role}Model`] = pair.model; }
+    const { model: bareModel, effort } = splitEffort(model);
+    const pair = pairsForRole(config, role).find((p) => p.agent === agent && p.model?.toLowerCase() === bareModel?.toLowerCase());
+    if (pair) { out[`${role}Agent`] = pair.agent; out[`${role}Model`] = effort ? `${pair.model ?? ""}#${effort}` : pair.model; }
   }
   return out;
 }
@@ -226,7 +228,13 @@ export function registerForgeRoutes(app: Hono<AppEnv>): void {
           models = known.map((k) => ({ name: k.id || k.name, tier: k.tier, quality: k.quality }));
         }
       }
-      return { name, roles: a.roles, models, type: a.type ?? "cli", ...(a.local === true ? { local: true, baseUrl: a.baseUrl } : {}) };
+      return {
+        name,
+        roles: a.roles,
+        models: models.map((m) => ({ ...m, efforts: effortLevels(a, m.name, name) })),
+        type: a.type ?? "cli",
+        ...(a.local === true ? { local: true, baseUrl: a.baseUrl } : {}),
+      };
     }));
   });
 

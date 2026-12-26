@@ -20,6 +20,7 @@ import { runHttpTurn } from "./http-lane.js";
 import { toHttpTools } from "./openai-tools.js";
 import { fetchCatalog } from "./catalog.js";
 import { loadRelayConfig, resolveCmd } from "../relay/config.js";
+import { applyEffort, splitEffort } from "../relay/effort.js";
 import { readOnlyCmd } from "../relay/wall.js";
 import { binBasename } from "../relay/doctor.js";
 import { redactSecrets } from "../forge/redact.js";
@@ -367,6 +368,8 @@ export async function runTurn(
     await store.appendMessage({ sessionId, role: "user", body: userBody });
 
     const { agent: agentName, model: modelName } = parseModelRef(useModel);
+    const { model: bareModel } = splitEffort(modelName);
+    const cleanModel = bareModel ?? "";
     Object.assign(meta, { agent: agentName ?? "sdk", model: modelName, project: session.projectId });
     row = (await store.appendMessage({ sessionId, role: "assistant", body: "", meta }))?.id;
     if (row) writing.add(row);
@@ -430,8 +433,10 @@ export async function runTurn(
           : userBody;
       };
       const folder = await projectFolder(session.projectId);
+      const sdkApplied = applyEffort(agentDef ?? { cmd: [], roles: ["work"], type: "sdk" }, agentName ?? "sdk", modelName, agentDef?.cmd ?? []);
       const base = {
-        tools: tools(), model: modelName, systemPrompt: sysBase + CHAT_CAPABILITIES, images, folder,
+        tools: tools(), model: cleanModel, ...(sdkApplied.effort ? { effort: sdkApplied.effort } : {}),
+        systemPrompt: sysBase + CHAT_CAPABILITIES, images, folder,
         onData, onAbort: onStop,
         onTool: (name: string, input: unknown) => hooks.step(name, input),
         onSession: (id: string) => { noted = noted.then(() => store.rememberSdkSession(sessionId, id)).catch((e) => console.warn(`chat: could not note the SDK session of ${sessionId}: ${errorReason(e)}`)); },
@@ -460,19 +465,20 @@ export async function runTurn(
       const key = agentDef.keySetting ? await getSetting(agentDef.keySetting) : null;
       if (!key) {
         res = { ok: false, text: "", error: `no API key saved for "${agentName}". Add it in Settings (${agentDef.keySetting}).` };
-      } else if (!modelName) {
+      } else if (!cleanModel) {
         res = { ok: false, text: "", error: `pick a model for "${agentName}" - it has no default.` };
       } else {
+        const httpApplied = applyEffort(agentDef, agentName!, modelName, agentDef.cmd ?? []);
         // Gate tools per model: a provider entry explicitly marked tools:false
         // gets NO tools (streaming path, NO_TOOLS_CLAUSE) so it never narrates
         // actions it silently can't take. Anything else - the entry says
         // tools:true, or the model isn't in the catalog (catalog down/unknown
         // id) - gets the real tools + CHAT_CAPABILITIES, same as the sdk lane.
         const catalog = await fetchCatalog(agentDef.baseUrl!, key);
-        const modelHasTools = catalog.find((m) => m.id === modelName)?.tools ?? true;
+        const modelHasTools = catalog.find((m) => m.id === cleanModel)?.tools ?? true;
         omit();
         res = await runHttpTurn({
-          baseUrl: agentDef.baseUrl!, apiKey: key, model: modelName,
+          baseUrl: agentDef.baseUrl!, apiKey: key, model: cleanModel, effort: httpApplied.effort,
           system: sysBase + (modelHasTools ? CHAT_CAPABILITIES : NO_TOOLS_CLAUSE),
           history: earlier, transcript: userBody, onData, signal: ac.signal,
           tools: modelHasTools ? toHttpTools(tools()) : undefined, images,
@@ -499,6 +505,8 @@ export async function runTurn(
       const wired = !optedOut && (own || (reg ? reg.registered : agentDef.mcp === true));
       // Never write. The project's folder only for a program with a read-only mode of its own; every other lane stays in the relay workdir.
       let cmd = resolveCmd(agentDef, agentDef.cmd.some((p) => p.includes("{model}")) ? modelName || undefined : undefined);
+      const cliApplied = applyEffort(agentDef, agentName!, modelName, cmd);
+      cmd = cliApplied.cmd;
       const folder = await projectFolder(session.projectId);
       const readOnly = readOnlyCmd(cmd);
       // claude keeps transcripts on disk, which the session sync would take in.
@@ -506,7 +514,8 @@ export async function runTurn(
       else if (binBasename(cmd[0]).toLowerCase() === "claude") cmd = [...cmd, "--no-session-persistence"];
       const turnId = randomUUID();
       const entry = wired ? await chatEntry(cmd, turnId) : undefined;
-      const cliAgent = { ...agentDef, cmd: entry?.cmd ?? cmd, ...(entry ? { env: { ...agentDef.env, ...entry.env } } : {}), write: false, projectId, timeoutMs: limitMs + 5_000 };
+      const mergedEnv = (cliApplied.env || entry) ? { ...agentDef.env, ...cliApplied.env, ...entry?.env } : agentDef.env;
+      const cliAgent = { ...agentDef, cmd: entry?.cmd ?? cmd, ...(mergedEnv ? { env: mergedEnv } : {}), write: false, projectId, timeoutMs: limitMs + 5_000 };
       // Only a program that has the tools gets a sink. claude has none without the entry.
       const actorId = !entry && (wired || reg?.registered) && binBasename(cmd[0]).toLowerCase() !== "claude" ? await laneActor(cmd[0]) : undefined;
       omit();

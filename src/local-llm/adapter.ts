@@ -3,6 +3,7 @@ import type { Context, Hono, Next } from "hono";
 import { streamSSE } from "hono/streaming";
 import type { Actor } from "../db/schema.js";
 import { isLocalAgent, loadRelayConfig, type RelayAgent } from "../relay/config.js";
+import { LOCAL_REASONING_BUDGETS, splitEffort } from "../relay/effort.js";
 import { getSetting } from "../services/settings.js";
 import { engine, EngineUnavailable } from "./engine.js";
 import { readEngineLane } from "./engine-config.js";
@@ -156,9 +157,15 @@ export function registerLocalLlmRoutes(app: Hono<{ Variables: { actor: Actor } }
       return c.json(anthropicError("invalid_request_error", "invalid request body"), 400);
     }
 
-    const model =
+    const rawModel =
       typeof reqBody.model === "string" && reqBody.model ? reqBody.model : resolved.agent.models?.[0]?.name ?? "";
-    const openAIBody = toOpenAI(reqBody, model, { maxTokens: resolved.maxTurnTokens });
+    const { model: cleanModel, effort } = splitEffort(rawModel);
+    const model = cleanModel ?? "";
+    const reasoningBudgetTokens = effort ? LOCAL_REASONING_BUDGETS[effort] : undefined;
+    const openAIBody = toOpenAI(reqBody, model, {
+      maxTokens: resolved.maxTurnTokens,
+      ...(reasoningBudgetTokens !== undefined ? { reasoningBudgetTokens } : {}),
+    });
 
     let release: (() => void) | null = null;
     if (await readEngineLane(resolved.name)) {

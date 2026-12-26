@@ -4,6 +4,7 @@
 // omit `tools` for the plain streaming path.
 // ponytail: fetch + hand-rolled SSE split; no openai dep for one endpoint.
 import { errorReason } from "../services/errors.js";
+import { effortField, isEffortRefusal, NO_EFFORT_NOTE, type EffortLevel } from "../relay/effort.js";
 
 // Provider-neutral tool the http lane can call; the caller (turns.ts, via
 // openai-tools.ts) adapts the SDK chat tools into this shape.
@@ -18,6 +19,7 @@ export type HttpTurnParams = {
   baseUrl: string;
   apiKey: string;
   model: string;
+  effort?: EffortLevel;
   system: string;
   transcript: string; // the new user message
   history?: { role: string; body: string }[];
@@ -45,11 +47,14 @@ const failedRequest = (p: HttpTurnParams, e: unknown) => {
   return `request to ${p.baseUrl} failed: ${(e as Error).message}${cause ? ` (${cause})` : ""}`;
 };
 
-async function refused(res: Response): Promise<string> {
-  const body = await res.text().catch(() => "");
+function formatRefusal(status: number, body: string): string {
   let detail = body;
   try { detail = JSON.parse(body)?.error?.message ?? body; } catch {}
-  return `provider returned ${res.status}: ${detail}`;
+  return `provider returned ${status}: ${detail}`;
+}
+
+async function refused(res: Response): Promise<string> {
+  return formatRefusal(res.status, await res.text().catch(() => ""));
 }
 
 const providerError = (data: any) => {
@@ -79,28 +84,52 @@ async function runToolLoop(p: HttpTurnParams, messages: any[]): Promise<HttpTurn
   let textSoFar = "";
   let ranToolRound = false;
   let usage: HttpTurnResult["usage"];
+  let useEffort = p.effort;
+  let notedNoEffort = false;
   const done = (ok: boolean, error?: string): HttpTurnResult =>
     ({ ok, text: textSoFar, ...(error ? { error } : {}), ...(usage ? { usage } : {}) });
+  const noteNoEffort = () => {
+    if (notedNoEffort) return;
+    notedNoEffort = true;
+    const line = `${NO_EFFORT_NOTE}\n`;
+    textSoFar += line;
+    p.onData(line);
+  };
   const say = (s: string) => {
-    if (textSoFar) s = `\n\n${s}`;
+    if (textSoFar && !textSoFar.endsWith("\n")) s = `\n\n${s}`;
     textSoFar += s;
     p.onData(s);
   };
 
   for (let round = 0; round < MAX_TOOL_ROUNDS; round++) {
+    const postRound = () => fetch(`${p.baseUrl}/chat/completions`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Authorization: `Bearer ${p.apiKey}` },
+      body: JSON.stringify({ model: p.model, stream: false, messages, tools: toolDefs, ...effortField(p.baseUrl, useEffort) }),
+      signal: requestSignal(p),
+    });
     let res: Response;
     try {
-      res = await fetch(`${p.baseUrl}/chat/completions`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json", Authorization: `Bearer ${p.apiKey}` },
-        body: JSON.stringify({ model: p.model, stream: false, messages, tools: toolDefs }),
-        signal: requestSignal(p),
-      });
+      res = await postRound();
     } catch (e) {
       return done(false, p.signal?.aborted ? undefined : failedRequest(p, e));
     }
 
-    if (!res.ok) return done(false, await refused(res));
+    if (!res.ok) {
+      const raw = await res.text().catch(() => "");
+      if (useEffort && isEffortRefusal(res.status, raw)) {
+        useEffort = undefined;
+        try {
+          res = await postRound();
+        } catch (e) {
+          return done(false, p.signal?.aborted ? undefined : failedRequest(p, e));
+        }
+        if (!res.ok) return done(false, await refused(res));
+        noteNoEffort();
+      } else {
+        return done(false, formatRefusal(res.status, raw));
+      }
+    }
 
     let data: any;
     try {
@@ -165,19 +194,37 @@ export async function runHttpTurn(p: HttpTurnParams): Promise<HttpTurnResult> {
 
   if (p.tools?.length) return runToolLoop(p, messages);
 
+  let useEffort = p.effort;
+  let notedNoEffort = false;
+  const postStream = () => fetch(`${p.baseUrl}/chat/completions`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json", Authorization: `Bearer ${p.apiKey}` },
+    body: JSON.stringify({ model: p.model, stream: true, messages, ...effortField(p.baseUrl, useEffort) }),
+    signal: requestSignal(p),
+  });
   let res: Response;
   try {
-    res = await fetch(`${p.baseUrl}/chat/completions`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json", Authorization: `Bearer ${p.apiKey}` },
-      body: JSON.stringify({ model: p.model, stream: true, messages }),
-      signal: requestSignal(p),
-    });
+    res = await postStream();
   } catch (e) {
     return p.signal?.aborted ? { ok: false, text: "" } : { ok: false, text: "", error: failedRequest(p, e) };
   }
 
-  if (!res.ok) return { ok: false, text: "", error: await refused(res) };
+  if (!res.ok) {
+    const raw = await res.text().catch(() => "");
+    if (useEffort && isEffortRefusal(res.status, raw)) {
+      useEffort = undefined;
+      try {
+        res = await postStream();
+      } catch (e) {
+        return p.signal?.aborted ? { ok: false, text: "" } : { ok: false, text: "", error: failedRequest(p, e) };
+      }
+      if (!res.ok) return { ok: false, text: "", error: await refused(res) };
+      notedNoEffort = true;
+    } else {
+      return { ok: false, text: "", error: formatRefusal(res.status, raw) };
+    }
+  }
+  const notePrefix = notedNoEffort ? `${NO_EFFORT_NOTE}\n` : "";
 
   // A 200 JSON body instead of SSE: an error object (rate limits, upstream
   // failures) or a provider that ignored stream:true.
@@ -185,13 +232,18 @@ export async function runHttpTurn(p: HttpTurnParams): Promise<HttpTurnResult> {
     const data = (await res.json().catch(() => null)) as any;
     const content = data?.choices?.[0]?.message?.content;
     const usage = addUsage(undefined, data?.usage);
-    if (typeof content === "string" && content) { p.onData(content); return { ok: true, text: content, ...(usage ? { usage } : {}) }; }
+    if (typeof content === "string" && content) {
+      const out = `${notePrefix}${content}`;
+      p.onData(out);
+      return { ok: true, text: out, ...(usage ? { usage } : {}) };
+    }
     return { ok: false, text: "", error: providerError(data) };
   }
 
   // SSE: frames are "data: <json>\n\n"; a frame can split across reads, so
   // buffer and only consume up to the last complete delimiter.
-  let text = "";
+  let text = notePrefix;
+  if (notePrefix) p.onData(notePrefix);
   let usage: HttpTurnResult["usage"];
   let buf = "";
   const reader = res.body!.getReader();
@@ -211,7 +263,7 @@ export async function runHttpTurn(p: HttpTurnParams): Promise<HttpTurnResult> {
           if (!line.startsWith("data: ")) continue;
           const data = line.slice(6);
           if (data === "[DONE]") {
-            if (!text) { text = EMPTY_STREAM_REPLY; p.onData(text); }
+            if (text === notePrefix) { text += EMPTY_STREAM_REPLY; p.onData(EMPTY_STREAM_REPLY); }
             return end(true);
           }
           try {

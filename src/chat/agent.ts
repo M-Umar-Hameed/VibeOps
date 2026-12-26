@@ -4,6 +4,7 @@ import path from "node:path";
 import { query, createSdkMcpServer, type SdkMcpToolDefinition, type SDKUserMessage } from "@anthropic-ai/claude-agent-sdk";
 import { guard } from "../relay/risk.js";
 import { SECRET_FILE_RULES } from "../relay/wall.js";
+import type { EffortLevel } from "../relay/effort.js";
 
 const OUTPUT_CAP = 300_000;
 const MAX_TURNS = 40;
@@ -68,6 +69,7 @@ export async function runChatTurn(params: {
   userBody: string;
   tools: SdkMcpToolDefinition<any>[];
   model: string; // "sonnet" | "opus"
+  effort?: EffortLevel;
   systemPrompt?: string;
   resume?: string;
   images?: { mediaType: string; data: string }[];
@@ -144,6 +146,7 @@ export async function runChatTurn(params: {
         includePartialMessages: true,
         maxTurns: MAX_TURNS,
         model: params.model,
+        ...(params.effort ? { env: { ...process.env, CLAUDE_CODE_EFFORT_LEVEL: params.effort } } : {}),
         ...(params.systemPrompt ? { systemPrompt: params.systemPrompt } : {}),
         ...(params.resume ? { resume: params.resume } : {}),
         abortController: controller,

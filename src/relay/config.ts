@@ -2,6 +2,7 @@ import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { isAbsolute, join, relative, resolve } from "node:path";
 import { substituteCmd } from "./invoke.js";
+import { splitEffort } from "./effort.js";
 import { registerEnvSecrets } from "../forge/redact.js";
 import { ACCOUNT_ENV, laneKind } from "./accounts.js";
 import { vibeopsHome } from "../runtime/home.js";
@@ -234,18 +235,22 @@ export function validateRelayConfig(parsed: unknown, configPath: string): RelayC
 // can't use (no {model} placeholder or no models list) or that isn't in the
 // agent's list is a config/request mismatch -> throw (mapped to 400 upstream).
 export function resolveCmd(agent: RelayAgent, model?: string): string[] {
+  const { model: bare, effort } = splitEffort(model);
   const hasModelVar = agent.cmd.some((p) => p.includes("{model}"));
-  if (model !== undefined) {
+  if (model !== undefined && !(bare === "" && effort)) {
     if (!hasModelVar || !agent.models?.length) {
       throw new Error(`agent does not support model selection`);
     }
-    if (!agent.models.some((m) => m.name === model)) {
-      throw new Error(`unknown model "${model}" for this agent`);
+    if (!agent.models.some((m) => m.name === bare)) {
+      throw new Error(`unknown model "${bare}" for this agent`);
     }
-    return substituteCmd(agent.cmd, { model });
+    const sub = agent.local === true && effort ? `${bare}#${effort}` : bare!;
+    return substituteCmd(agent.cmd, { model: sub });
   }
   if (agent.models?.length) {
-    return substituteCmd(agent.cmd, { model: agent.models[0].name });
+    const def = agent.models[0].name;
+    const sub = agent.local === true && effort ? `${def}#${effort}` : def;
+    return substituteCmd(agent.cmd, { model: sub });
   }
   return agent.cmd;
 }

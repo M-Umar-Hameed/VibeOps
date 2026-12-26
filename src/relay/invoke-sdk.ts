@@ -11,6 +11,7 @@ import { registerEnvSecrets } from "../forge/redact.js";
 import { commandRisk, guard } from "./risk.js";
 import { endsCollector } from "./output.js";
 import { chooseAccount, allExhaustedResult, settleAccountResult } from "./accounts.js";
+import type { EffortLevel } from "./effort.js";
 
 const OUTPUT_CAP = 100_000;
 const DEFAULT_TIMEOUT_MS = 30 * 60_000;
@@ -198,11 +199,13 @@ export async function runAgentSdk(
   onData?: (chunk: string) => void,
   onAbort?: (abort: () => void) => void,
   model?: string,
+  effort?: EffortLevel,
 ): Promise<AgentResult> {
   const acct = await chooseAccount(agent);
   if (acct.allExhaustedUntil) return allExhaustedResult(acct.allExhaustedUntil, onData);
   const testHome = join(tmpdir(), `vibeops-worker-home-${randomUUID()}`);
   const env = sdkEnv(agent, workdir, acct.env, testHome);
+  if (effort) env.CLAUDE_CODE_EFFORT_LEVEL = effort;
   if (!env.CLAUDE_CODE_OAUTH_TOKEN && !hasCredentials(env.CLAUDE_CONFIG_DIR)) {
     const msg = "\n[forge: SDK lane has no Claude credentials on this machine. Run `claude setup-token` (or `claude login`) and retry.]\n";
     onData?.(msg);

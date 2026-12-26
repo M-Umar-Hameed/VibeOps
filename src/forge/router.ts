@@ -1,5 +1,6 @@
 import type { RelayConfig, ModelTier } from "../relay/config.js";
 import { workRoleRefusal } from "../relay/doctor.js";
+import { splitEffort } from "../relay/effort.js";
 
 export type Pick = { agent: string; model?: string };
 export type RoutingStrategy = "cheapest-first" | "quality-first" | "balanced";
@@ -60,7 +61,7 @@ export function pickAgents(
 // Capped: unknown base pair, no higher pair in the lane, or attempts < 2 keep basePick.
 export function escalate(pairs: AgentModelPair[], basePick: Pick, attempts: number): Pick {
   if (attempts < 2) return basePick;
-  const model = basePick.model?.toLowerCase();
+  const model = splitEffort(basePick.model).model?.toLowerCase();
   const base = pairs.find((p) => p.agent === basePick.agent && p.model?.toLowerCase() === model);
   if (!base) return basePick;
   const higher = pairs.filter((p) => p.agent === base.agent && p.quality > base.quality)

@@ -8,7 +8,8 @@ import { answerProposal } from "../chat/proposals.js";
 import { linkedUploads, removeUnlinkedUploads } from "../chat/attachments.js";
 import { clientError } from "../services/errors.js";
 import { loadRelayConfig } from "../relay/config.js";
-import { buildRoster, laneFiles, laneReadsSecrets } from "../chat/roster.js";
+import { applyEffort, effortLevels, EffortError, splitEffort } from "../relay/effort.js";
+import { buildRoster, laneFiles, laneReadsSecrets, parseModelRef } from "../chat/roster.js";
 import { fetchCatalog } from "../chat/catalog.js";
 import { getSetting } from "../services/settings.js";
 import { deleteChatDoc, deleteSessionDocs, moveChatDoc } from "../services/knowledge.js";
@@ -21,6 +22,20 @@ const MESSAGE_MAX = 200_000;
 const TITLE_TOO_LONG = `title must be at most ${TITLE_MAX} characters`;
 
 const int = (v: string | undefined, fallback: number, max: number) => Math.min(max, Math.max(1, Math.floor(Number(v)) || fallback));
+
+function checkChatModelEffort(ref: string): void {
+  const { agent: agentName, model: rawModel } = parseModelRef(ref);
+  const { effort } = splitEffort(rawModel);
+  if (!effort) return;
+  if (!agentName) {
+    applyEffort({ cmd: [], roles: ["work"], type: "sdk" }, "sdk", rawModel, []);
+    return;
+  }
+  const config = loadRelayConfig(process.env.VIBEOPS_RELAY_CONFIG);
+  const def = config.agents[agentName];
+  if (!def) return;
+  applyEffort(def, agentName, rawModel, def.cmd ?? []);
+}
 
 export function registerChatRoutes(app: Hono<AppEnv>): void {
   app.get("/chat/models", requireAdmin, async (c) => {
@@ -42,10 +57,11 @@ export function registerChatRoutes(app: Hono<AppEnv>): void {
         // about a fact it doesn't actually know instead of showing it wrong.
         entry.models = def.models?.length
           ? def.models.map((m) => {
-              if (catalog.length === 0) return { name: m.name };
-              return { name: m.name, toolCapable: catalog.find((c) => c.id === m.name)?.tools ?? false };
+              const efforts = effortLevels(def, m.name, entry.agent);
+              if (catalog.length === 0) return { name: m.name, efforts };
+              return { name: m.name, toolCapable: catalog.find((c) => c.id === m.name)?.tools ?? false, efforts };
             })
-          : catalog.map((m) => ({ name: m.id, toolCapable: m.tools }));
+          : catalog.map((m) => ({ name: m.id, toolCapable: m.tools, efforts: effortLevels(def, m.id, entry.agent) }));
       }
       return c.json(roster.map((r) => ({ ...r, files: laneFiles(config.agents[r.agent]), secrets: laneReadsSecrets(config.agents[r.agent]) })));
     } catch (e) {
@@ -61,6 +77,11 @@ export function registerChatRoutes(app: Hono<AppEnv>): void {
     const projectId = typeof body.projectId === "string" ? body.projectId : null;
     if (projectId && !(await store.projectExists(projectId))) {
       return c.json({ error: "project not found" }, 400);
+    }
+    try {
+      checkChatModelEffort(model);
+    } catch (e) {
+      if (e instanceof EffortError) return c.json({ error: e.message }, 400);
     }
     return c.json(await store.createSession(title, model, projectId), 201);
   });
@@ -88,7 +109,8 @@ export function registerChatRoutes(app: Hono<AppEnv>): void {
 
   app.post("/chat/sessions/:id/messages", requireAdmin, async (c) => {
     const id = c.req.param("id");
-    if (!(await store.getSession(id))) {
+    const session = await store.getSession(id);
+    if (!session) {
       return c.json({ error: "session not found" }, 404);
     }
     const body = await c.req.json().catch(() => ({}));
@@ -97,6 +119,12 @@ export function registerChatRoutes(app: Hono<AppEnv>): void {
     }
     if (body.body.length > MESSAGE_MAX) return c.json({ error: `message must be at most ${MESSAGE_MAX} characters` }, 400);
     const model = typeof body.model === "string" && body.model ? body.model : undefined;
+    try {
+      checkChatModelEffort(model ?? session.model);
+    } catch (e) {
+      if (e instanceof EffortError) return c.json({ error: e.message }, 400);
+      throw e;
+    }
     let replaceFrom: string | undefined;
     if (body.replaceFrom !== undefined && body.replaceFrom !== null) {
       const from = typeof body.replaceFrom === "string" ? await store.getMessage(body.replaceFrom) : undefined;

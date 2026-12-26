@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import { mkdirSync } from "node:fs";
 import type { RelayConfig } from "../relay/config.js";
 import { resolveCmd } from "../relay/config.js";
+import { applyEffort } from "../relay/effort.js";
 import { pickAgents } from "../forge/router.js";
 import { downEngineLanes } from "../forge/runs.js";
 import type { ChildProcess } from "node:child_process";
@@ -181,7 +182,9 @@ async function runPersonas(session: Session, config: RelayConfig): Promise<void>
   if (stopped(session)) return;
   const personasPick = pickAgents(config, "cheapest-first", await downEngineLanes(config)).plan;
   const personaAgent = { ...config.agents[personasPick.agent] };
-  personaAgent.cmd = resolveCmd(personaAgent, personasPick.model);
+  const personaApplied = applyEffort(personaAgent, personasPick.agent, personasPick.model, resolveCmd(personaAgent, personasPick.model));
+  personaAgent.cmd = personaApplied.cmd;
+  if (personaApplied.env) personaAgent.env = { ...personaAgent.env, ...personaApplied.env };
 
   const workdir = config.workdir;
 
@@ -229,7 +232,9 @@ async function runChairman(session: Session, config: RelayConfig): Promise<void>
   if (stopped(session)) return;
   const chairmanPick = pickAgents(config, "quality-first", await downEngineLanes(config)).plan;
   const chairmanAgent = { ...config.agents[chairmanPick.agent] };
-  chairmanAgent.cmd = resolveCmd(chairmanAgent, chairmanPick.model);
+  const chairmanApplied = applyEffort(chairmanAgent, chairmanPick.agent, chairmanPick.model, resolveCmd(chairmanAgent, chairmanPick.model));
+  chairmanAgent.cmd = chairmanApplied.cmd;
+  if (chairmanApplied.env) chairmanAgent.env = { ...chairmanAgent.env, ...chairmanApplied.env };
 
   // Chairman output is user-facing (spec, verdict) — humanizer prose.
   const prompt = composeChairmanPrompt({

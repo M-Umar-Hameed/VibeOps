@@ -5,6 +5,7 @@ import { type AgentResult } from "../relay/invoke.js";
 import { type Pick } from "./router.js";
 import { logAgentUse, startAgentSession, endAgentSession } from "../services/usage.js";
 import { verifyModel, MISMATCH_WARNING } from "./verify.js";
+import { splitEffort } from "../relay/effort.js";
 import { getSetting } from "../services/settings.js";
 import { sum, eq, gte } from "drizzle-orm";
 import { db } from "../db/client.js";
@@ -19,12 +20,13 @@ export async function track(
   promptChars: number,
   fn: () => Promise<AgentResult>,
 ): Promise<AgentResult> {
-  const sessionId = await startAgentSession(`${role}:${agentName}`);
+  const bareAgent = splitEffort(agentName).model ?? agentName;
+  const sessionId = await startAgentSession(`${role}:${bareAgent}`);
   const startedAt = Date.now();
   const res = await fn();
   await endAgentSession(sessionId, res.ok);
   await logAgentUse({
-    actorId, agent: agentName, role, ticketId,
+    actorId, agent: bareAgent, role, ticketId,
     promptChars, outputChars: res.output.length, durationMs: Date.now() - startedAt, ok: res.ok,
     tokens: res.usage?.tokens, cost: res.usage?.cost,
   });
@@ -117,7 +119,7 @@ export function applyVerification(res: { ok: boolean; output: string }, composit
   const INTERPRETERS = new Set(["node", "python", "python3", "deno", "bun"]);
   const first = strip(cmd[0]);
   const binary = INTERPRETERS.has(first.toLowerCase()) && cmd[1] ? strip(cmd[1]) : first;
-  const status = verifyModel(binary, requestedModel, res.output);
+  const status = verifyModel(binary, splitEffort(requestedModel).model, res.output);
   if (status !== "unknown") {
     const marker = `\n\n[forge: verification=${status}]`;
     res.output += marker;

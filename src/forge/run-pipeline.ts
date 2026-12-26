@@ -3,6 +3,7 @@ import { parsePlanSteps, formatStepPlanSlice } from "./plan-steps.js";
 import { join } from "node:path";
 import { execFileSync } from "node:child_process";
 import { type RelayConfig, type RelayAgent } from "../relay/config.js";
+import { splitEffort } from "../relay/effort.js";
 import { roleStyle } from "../relay/style.js";
 import { composePlanPrompt, composeWorkPrompt, fenceUntrusted, parseVerdict, type ReworkContext } from "../relay/prompts.js";
 import { loadWall } from "../relay/wall.js";
@@ -354,11 +355,11 @@ export async function pipeline(
     append(run, `=== FORGE plan (${run.agents.plan}) ===\n`);
     const knowledge = await getKnowledgeSafe(knowledgeQuery(ticket), ticket.projectId, run.id);
     const memory = await getMemorySafe(ticket.title, ticket.projectId, run.id);
-    const isSlm = isSlmWorker(run.agents.work, modelOf(run.agents.work), config.agents);
+    const isSlm = isSlmWorker(run.agents.work, splitEffort(modelOf(run.agents.work)).model, config.agents);
     let sizingClause = "";
     let sizingTooBig = false;
     if (isSlm) {
-      const sizing = await evaluateTaskSizing(ticket, priorPlan, run.agents.work, modelOf(run.agents.work), config.agents);
+      const sizing = await evaluateTaskSizing(ticket, priorPlan, run.agents.work, splitEffort(modelOf(run.agents.work)).model, config.agents);
       sizingTooBig = sizing.isTooBig;
       sizingClause = atomicDirective(sizing);
       if (sizing.isTooBig) {
@@ -686,7 +687,7 @@ export async function pipeline(
   };
 
   const stepModeSetting = await getSetting("forge.slmStepByStep");
-  const slmSteps = isSlmWorker(run.agents.work, modelOf(run.agents.work), config.agents) && !rework && stepModeSetting !== "false"
+  const slmSteps = isSlmWorker(run.agents.work, splitEffort(modelOf(run.agents.work)).model, config.agents) && !rework && stepModeSetting !== "false"
     ? parsePlanSteps(plan)
     : [];
 

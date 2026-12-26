@@ -5,6 +5,7 @@ import { join } from "node:path";
 import { vibeopsHome } from "../runtime/home.js";
 import { startTimeReader } from "../runtime/proc-start.js";
 import { resolveCmd, loadRelayConfig, isLocalAgent, type RelayConfig, type RelayAgent } from "../relay/config.js";
+import { EFFORTS, applyEffort, splitEffort } from "../relay/effort.js";
 import { pipelineStartWarnings, pipelineStartBlockingError } from "../relay/doctor.js";
 import { parseVerdict } from "../relay/prompts.js";
 import { killTree, killPidTree } from "../relay/invoke.js";
@@ -260,10 +261,12 @@ export async function resolvePicks(
 async function lanePauseReason(
   config: RelayConfig, role: "plan" | "work", agent: RelayAgent, pick: Pick,
 ): Promise<string | null> {
-  const lane = composite(pick);
+  const barePick = { agent: pick.agent, model: splitEffort(pick.model).model };
+  const lane = composite(barePick);
+  const variants = [lane, ...EFFORTS.map((e) => `${lane}#${e}`)];
   const account = (await availableAccount(agent)).account?.id;
   const rows = await db.select().from(forgeRuns)
-    .where(and(eq(role === "plan" ? forgeRuns.planAgent : forgeRuns.workAgent, lane), isNotNull(forgeRuns.finishedAt)))
+    .where(and(inArray(role === "plan" ? forgeRuns.planAgent : forgeRuns.workAgent, variants), isNotNull(forgeRuns.finishedAt)))
     .orderBy(desc(forgeRuns.finishedAt)).limit(20);
   // ponytail: stage_times is never written, so the stage a run ended in is the only record of
   // what ran. A run that skipped the role (kept plan, review-only resume) on a lane without
@@ -323,10 +326,17 @@ export async function startPipeline(
   };
   // sdk/http agents carry no cmd to substitute a model into -- sdk gets its model
   // via the dispatch model param below, http via runHttpAgent's model argument.
-  const resolveIfCli = (a: RelayAgent, m?: string) => (a.type === "sdk" || a.type === "http") ? (a.cmd ?? []) : resolveCmd(a, m);
-  agents.plan.cmd = resolveIfCli(agents.plan, planPick.model);
-  agents.work.cmd = resolveIfCli(agents.work, workPick.model);
-  agents.review.cmd = resolveIfCli(agents.review, reviewPick.model);
+  // Effort is validated and applied for every lane before anything starts.
+  const resolveRole = (a: RelayAgent, agentName: string, m?: string) => {
+    const baseCmd = (a.type === "sdk" || a.type === "http") ? (a.cmd ?? []) : resolveCmd(a, m);
+    return applyEffort(a, agentName, m, baseCmd);
+  };
+  const planApplied = resolveRole(agents.plan, planPick.agent, planPick.model);
+  const workApplied = resolveRole(agents.work, workPick.agent, workPick.model);
+  const reviewApplied = resolveRole(agents.review, reviewPick.agent, reviewPick.model);
+  agents.plan.cmd = planApplied.cmd;
+  agents.work.cmd = workApplied.cmd;
+  agents.review.cmd = reviewApplied.cmd;
 
   const cap = resolveMaxActive(await getSetting("forge.maxActiveRuns"));
   const laneCap = resolveLaneMaxActive(await getSetting("forge.maxActivePerLane"), workPick.agent, config.agents);
@@ -413,9 +423,9 @@ export async function startPipeline(
   // shallow spreads of shared config, so never mutate the nested env in place (leaks
   // across runs). sdk-lane agents ignore agent.env and have no OS child: no token, no
   // pid (documented S2-A1 scope).
-  agents.plan.env = { ...agents.plan.env, VIBEOPS_RUN_TOKEN: runToken };
-  agents.work.env = { ...agents.work.env, VIBEOPS_RUN_TOKEN: runToken };
-  agents.review.env = { ...agents.review.env, VIBEOPS_RUN_TOKEN: runToken };
+  agents.plan.env = { ...agents.plan.env, ...planApplied.env, VIBEOPS_RUN_TOKEN: runToken };
+  agents.work.env = { ...agents.work.env, ...workApplied.env, VIBEOPS_RUN_TOKEN: runToken };
+  agents.review.env = { ...agents.review.env, ...reviewApplied.env, VIBEOPS_RUN_TOKEN: runToken };
 
   const run: Run = {
     id, ticketId: opts.ticketId, stage: "plan", status: "running",

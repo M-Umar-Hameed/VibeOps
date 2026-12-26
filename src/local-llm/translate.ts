@@ -103,7 +103,11 @@ export function findRepeat(text: string, span = 200, times = 3): boolean {
   return false;
 }
 
-export function toOpenAI(req: AnthropicRequest, model: string, opts?: { maxTokens?: number }): Record<string, unknown> {
+export function toOpenAI(
+  req: AnthropicRequest,
+  model: string,
+  opts?: { maxTokens?: number; reasoningBudgetTokens?: number },
+): Record<string, unknown> {
   const messages: OpenAIMessage[] = [];
 
   if (req.system !== undefined) {
@@ -218,6 +222,7 @@ export function toOpenAI(req: AnthropicRequest, model: string, opts?: { maxToken
   body.temperature = req.temperature ?? 0.2;
   if (req.top_p !== undefined) body.top_p = req.top_p;
   if (req.stop_sequences && req.stop_sequences.length > 0) body.stop = req.stop_sequences;
+  if (opts?.reasoningBudgetTokens !== undefined) body.reasoning_budget_tokens = opts.reasoningBudgetTokens;
 
   return body;
 }

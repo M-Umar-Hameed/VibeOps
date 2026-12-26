@@ -250,10 +250,12 @@ export type ForgeRun = typeof forgeRuns.$inferSelect;
 
 export type Step = { id: number; name: string; input: unknown; state: "running" | "ok" | "failed"; summary: string; result?: string; ms?: number; grantOrigin?: string };
 export type Proposal = { kind: "rule" | "decision" | "ticket"; text: string; title?: string; rationale?: string; domain?: string; state: "open" | "accepted" | "declined"; ref?: string;
+  runId?: string; buildError?: string;
   // where an MCP call wants it stored; project names it when that is not the chat's
   scope?: "global" | "project" | "ticket"; refId?: string; supersedesId?: string; project?: string };
 export type Meta = { status: "ok" | "failed" | "stopped" | "timeout" | "interrupted"; agent?: string; model?: string; ms?: number; tokens?: number; cost?: number;
   error?: string; omitted?: number; memory?: number; steps?: Step[]; proposals?: Proposal[];
+  build?: { ticketId: string; runId: string; status: string };
   // server only: the lane and project of this answer, for the SDK resume rule
   lane?: "sdk" | "http" | "cli"; project?: string | null;
   // server only: the running program of a command line turn

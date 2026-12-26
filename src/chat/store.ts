@@ -94,6 +94,27 @@ export async function getMessages(sessionId: string): Promise<ChatMessage[]> {
   return (await getMessagePage(sessionId)).messages;
 }
 
+// Sessions holding a ticket proposal for this ticket that started a Forge build.
+export async function findBuildSessions(ticketId: string): Promise<string[]> {
+  const rows = await db.select({ sessionId: chatMessages.sessionId, meta: chatMessages.meta })
+    .from(chatMessages)
+    .where(sql`${chatMessages.meta}->'proposals' @> ${JSON.stringify([{ ref: ticketId }])}::jsonb`);
+  const sessions = new Set<string>();
+  for (const r of rows) {
+    if (r.meta?.proposals?.some((p) => p.ref === ticketId && typeof p.runId === "string" && p.runId.length > 0)) {
+      sessions.add(r.sessionId);
+    }
+  }
+  return [...sessions];
+}
+
+export async function hasBuildMessage(sessionId: string, runId: string): Promise<boolean> {
+  const [row] = await db.select({ id: chatMessages.id }).from(chatMessages)
+    .where(and(eq(chatMessages.sessionId, sessionId), sql`${chatMessages.meta}->'build'->>'runId' = ${runId}`))
+    .limit(1);
+  return !!row;
+}
+
 // Neither text nor jsonb can hold a zero byte.
 const clean = <T>(v: T): T => JSON.parse(JSON.stringify(v), (_key, x) => (typeof x === "string" ? noZeroBytes(x) : x));
 

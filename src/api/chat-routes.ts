@@ -120,8 +120,9 @@ export function registerChatRoutes(app: Hono<AppEnv>): void {
   app.post("/chat/messages/:id/proposals/:index", requireAdmin, async (c) => {
     const body = await c.req.json().catch(() => ({}));
     if (typeof body.accept !== "boolean") return c.json({ error: "accept must be true or false" }, 400);
+    if (body.build !== undefined && typeof body.build !== "boolean") return c.json({ error: "build must be true or false" }, 400);
     try {
-      const proposal = await answerProposal(c.get("actor"), c.req.param("id"), Number(c.req.param("index")), body.accept, isWriting);
+      const proposal = await answerProposal(c.get("actor"), c.req.param("id"), Number(c.req.param("index")), body.accept, isWriting, body.build === true);
       emitEvent("chat.changed", { id: (await store.getMessage(c.req.param("id")))?.sessionId });
       return c.json(proposal);
     } catch (e) {

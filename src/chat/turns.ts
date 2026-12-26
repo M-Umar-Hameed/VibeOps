@@ -50,14 +50,16 @@ Talk to the owner in plain language: what you did, what happened, what they can 
 Never say you are navigating, clicking, typing or opening anything unless a tool result in this same turn confirms it happened; if you did not call a tool, say plainly that you did not act. The browser actions run in a separate VibeOps window, never in the owner's own tabs.
 `;
 
+const BUILD_GUIDANCE = "When the owner asks for a change in the code, do not say that you cannot do it. Ask what is unclear, at most a few questions, and then propose ONE ticket with a clear title, what has to change, what must hold afterwards and how it is checked. Under the suggestion the owner has a Build button; pressing it creates the ticket and starts the Forge, and the result comes into this chat by itself. Never say that a build is running or finished unless a message of this chat says so.";
+
 export const CHAT_CAPABILITIES = `
-${UNTRUSTED_NOTE} Saving a rule or a decision and creating a ticket are only proposed: the owner accepts or declines with a button under your reply, so never say it is saved or created. You can read one ticket and the state and log of its last Forge run.
+${UNTRUSTED_NOTE} Saving a rule or a decision and creating a ticket are only proposed: the owner accepts or declines with a button under your reply, so never say it is saved or created. ${BUILD_GUIDANCE} You can read one ticket and the state and log of its last Forge run.
 
 ${CHAT_SURFACES}`;
 
 // A CLI lane reaches the MCP tools, not the chat tools: no run log, and some of them write at once.
 export const CLI_CAPABILITIES = `
-${UNTRUSTED_NOTE} Saving a rule or a decision and creating a ticket are only proposed: the owner accepts or declines with a button under your reply, so never say it is saved or created. Changing or commenting on a ticket and saving a plain note take effect at once, so do that only when the owner asks. You cannot change the status of a ticket. You can read a ticket and its history; you cannot read the log of a Forge run.
+${UNTRUSTED_NOTE} Saving a rule or a decision and creating a ticket are only proposed: the owner accepts or declines with a button under your reply, so never say it is saved or created. ${BUILD_GUIDANCE} Changing or commenting on a ticket and saving a plain note take effect at once, so do that only when the owner asks. You cannot change the status of a ticket. You can read a ticket and its history; you cannot read the log of a Forge run.
 
 ${CHAT_SURFACES}`;
 
@@ -256,6 +258,13 @@ async function projectFolder(projectId: string | null): Promise<string | undefin
 
 const withoutRelayLines = (s: string) => s.split("\n").filter((l) => !l.startsWith("[forge:")).join("\n");
 
+export function chatHistoryMessages(prior: { role: string; body: string; meta?: Meta | null }[], userBody: string) {
+  return [
+    ...prior.map((m) => ({ role: m.role, body: m.meta?.build ? fenceUntrusted("build", m.body) : m.body })),
+    { role: "user", body: userBody },
+  ];
+}
+
 const capInput = (input: unknown) => {
   const s = JSON.stringify(input) ?? "";
   return s.length > FIELD_CAP ? s.slice(0, FIELD_CAP) : input;
@@ -402,7 +411,7 @@ export async function runTurn(
     const limitMs = agentDef?.timeoutMs ?? TURN_LIMIT_MS;
     limit = setTimeout(() => ac.abort("timeout"), limitMs);
 
-    const all = history([...prior, { role: "user", body: userBody }]);
+    const all = history(chatHistoryMessages(prior, userBody));
     const earlier = all.messages.slice(0, -1);
     const omit = () => { if (all.omitted) meta.omitted = all.omitted; };
     const tools = () => buildChatTools(actor, calls, projectId, sessionId, hooks);

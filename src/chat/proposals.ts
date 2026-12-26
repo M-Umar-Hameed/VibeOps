@@ -1,11 +1,14 @@
 import type { Actor, Proposal } from "../db/schema.js";
 import { stripGateDirectives } from "../forge/policy.js";
+import { redactSecrets } from "../forge/redact.js";
+import { startPipeline } from "../forge/runs.js";
+import { loadRelayConfig } from "../relay/config.js";
 import { getTicket } from "../services/history.js";
 import { listProjects } from "../services/projects.js";
 import type { ToolHooks } from "./tools.js";
 import { saveNote } from "../services/notes.js";
 import { createTicket } from "../services/tickets.js";
-import { ConflictError, NotFoundError, ValidationError } from "../services/errors.js";
+import { ConflictError, NotFoundError, ValidationError, publicMessage } from "../services/errors.js";
 import * as store from "./store.js";
 
 export type NewProposal = Omit<Proposal, "state" | "ref">;
@@ -40,9 +43,10 @@ export async function proposeInChat(p: NewProposal, find: (projectId?: string) =
 
 const answering = new Set<string>();
 
-export async function answerProposal(actor: Actor, messageId: string, index: number, accept: boolean, busy: (messageId: string) => boolean): Promise<Proposal> {
-  const key = `${messageId}:${index}`;
-  if (answering.has(key)) throw new ConflictError("this proposal is being answered");
+export async function answerProposal(actor: Actor, messageId: string, index: number, accept: boolean, busy: (messageId: string) => boolean, build = false): Promise<Proposal> {
+  // One answer at a time for the whole message: its suggestions are stored together, and a build takes a while to start.
+  const key = messageId;
+  if (answering.has(key)) throw new ConflictError("a suggestion of this answer is being saved, try again in a moment");
   answering.add(key);
   try {
     const message = await store.getMessage(messageId);
@@ -51,6 +55,8 @@ export async function answerProposal(actor: Actor, messageId: string, index: num
     if (proposal.state !== "open") throw new ConflictError(`this proposal was already ${proposal.state}`);
     // The running turn still writes this row and would put the proposal back to open.
     if (busy(message.id)) throw new ConflictError("wait until the turn has ended");
+    if (build && !accept) throw new ValidationError("build requires accept to be true");
+    if (build && proposal.kind !== "ticket") throw new ValidationError("only a ticket proposal can be built");
     if (accept) {
       const chatProject = (await store.getSession(message.sessionId))?.projectId ?? undefined;
       if (proposal.kind === "ticket") {
@@ -69,6 +75,21 @@ export async function answerProposal(actor: Actor, messageId: string, index: num
     }
     proposal.state = accept ? "accepted" : "declined";
     await store.updateMessage(message.id, { meta: message.meta! });
+    if (build) {
+      try {
+        const config = loadRelayConfig(process.env.VIBEOPS_RELAY_CONFIG);
+        const { runId } = await startPipeline(actor.id, config, {
+          ticketId: proposal.ref!, planAgent: "auto", workAgent: "auto", reviewAgent: "auto",
+        });
+        proposal.runId = runId;
+      } catch (e) {
+        const msg = redactSecrets(publicMessage(e));
+        proposal.buildError = /^relay config (?:not found at |at )/.test(msg)
+          ? "Forge relay config is missing or invalid."
+          : msg;
+      }
+      await store.updateMessage(message.id, { meta: message.meta! });
+    }
     return proposal;
   } finally {
     answering.delete(key);

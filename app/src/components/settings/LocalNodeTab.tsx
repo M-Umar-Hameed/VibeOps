@@ -10,6 +10,7 @@ import { formatAge } from "../../routes/knowledge.js";
 import { getNotifyEnabled, setNotifyEnabled } from "../../lib/notify.js";
 import { BrowserGrantsCard } from "./BrowserGrantsCard.js";
 import { ActorsCard } from "./ActorsCard.js";
+import { StorageSection } from "./StorageSection.js";
 
 type BackupStatus = {
   lastLocalExport: { at: string; path: string } | null;
@@ -217,6 +218,8 @@ export function LocalNodeTab({ rejected }: { rejected: boolean }) {
         </div>
 
         <BrowserGrantsCard />
+
+        <StorageSection />
 
         <ActorsCard />
       </div>

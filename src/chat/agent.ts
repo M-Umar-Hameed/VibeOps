@@ -78,18 +78,19 @@ function filterEnv(env: Record<string, string>, keep: ReadonlySet<string>, login
 
 // The commands of a turn inherit this: no key or setting of the server, never its live home, database or port.
 // Claude itself needs its login; a local or API model never does.
-export function turnEnv(folder: string, login = true): Record<string, string> {
-  return filterEnv(sdkEnv({ type: "sdk", roles: [], cmd: [] }, folder, {}), new Set(), login);
+// `home` is the one test home of the turn (a name; the folder is made by what writes there). Without it each call names a new one.
+export function turnEnv(folder: string, login = true, home?: string): Record<string, string> {
+  return filterEnv(sdkEnv({ type: "sdk", roles: [], cmd: [] }, folder, {}, home), new Set(), login);
 }
 
 // Program lanes (codex, agy) get the filtered turn environment plus the names the lane sets itself.
-export function programEnv(folder: string, laneVars: Record<string, string> = {}): Record<string, string> {
-  return filterEnv(sdkEnv({ type: "sdk", roles: [], cmd: [], env: laneVars }, folder, {}), new Set(Object.keys(laneVars)), false);
+export function programEnv(folder: string, laneVars: Record<string, string> = {}, home?: string): Record<string, string> {
+  return filterEnv(sdkEnv({ type: "sdk", roles: [], cmd: [], env: laneVars }, folder, {}, home), new Set(Object.keys(laneVars)), false);
 }
 
-function laneEnv(agent: RelayAgent | undefined, folder: string, accountEnv: Record<string, string>): Record<string, string> {
+function laneEnv(agent: RelayAgent | undefined, folder: string, accountEnv: Record<string, string>, home?: string): Record<string, string> {
   const keep = new Set([...Object.keys(agent?.env ?? {}), ...Object.keys(accountEnv)]);
-  return filterEnv(sdkEnv(agent ?? { type: "sdk", roles: [], cmd: [] }, folder, accountEnv), keep, true);
+  return filterEnv(sdkEnv(agent ?? { type: "sdk", roles: [], cmd: [] }, folder, accountEnv, home), keep, true);
 }
 
 export type ChatTurnResult = {
@@ -147,6 +148,7 @@ export async function runChatTurn(params: {
   onSession?: (id: string) => void;
   ephemeral?: boolean; // no transcript on disk
   turnStart?: number;
+  home?: string; // the test home of the turn
 }): Promise<ChatTurnResult> {
   const agent = params.agent;
   const isCliLane = !!agent && agent.type !== "sdk" && !!agent.cmd?.[0];
@@ -162,7 +164,7 @@ export async function runChatTurn(params: {
   }
 
   const folder = params.folder;
-  const env: Record<string, string> = { ...laneEnv(agent, folder ?? "", params.accountEnv ?? {}), ...(params.effort ? { CLAUDE_CODE_EFFORT_LEVEL: params.effort } : {}) };
+  const env: Record<string, string> = { ...laneEnv(agent, folder ?? "", params.accountEnv ?? {}, params.home), ...(params.effort ? { CLAUDE_CODE_EFFORT_LEVEL: params.effort } : {}) };
   if (!env.CLAUDE_CODE_OAUTH_TOKEN && !env.ANTHROPIC_API_KEY && !env.ANTHROPIC_AUTH_TOKEN && !hasCredentials(env.CLAUDE_CONFIG_DIR)) {
     return { ok: false, text: "", error: "SDK lane has no Claude credentials on this machine. Run `claude setup-token` (or `claude login`) and retry." };
   }

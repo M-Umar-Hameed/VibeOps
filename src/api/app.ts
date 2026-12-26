@@ -668,6 +668,8 @@ app.get("/system/backup", requireAdmin, async (c) => c.json(await getBackupStatu
 app.get("/system/logs", requireAdmin, async (c) => c.json(await getSystemLogs()));
 app.get("/system/ai-usage", async (c) => c.json(await getAiUsage()));
 app.get("/system/knowledge-usage", async (c) => c.json(await getKnowledgeUsage()));
+app.get("/system/storage", requireAdmin, async (c) => c.json((await import("../services/storage.js")).storageUsage()));
+app.post("/system/storage/cleanup", requireAdmin, async (c) => c.json(await (await import("../services/storage.js")).cleanUp()));
 app.get("/system/metrics-lite", requireAdmin, (c) => c.json(snapshot()));
 // Graceful remote stop for the desktop updater: checkpoints the embedded DB and
 // exits so the NSIS installer overwrites vibeops-server.exe without a force-kill (which

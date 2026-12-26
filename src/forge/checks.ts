@@ -1,6 +1,6 @@
 import { spawn, type ChildProcess } from "node:child_process";
-import { existsSync, readFileSync, mkdtempSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { existsSync, readFileSync } from "node:fs";
+import { newTestHome } from "../runtime/test-home.js";
 import { isAbsolute, join, normalize } from "node:path";
 import { stripVTControlCharacters } from "node:util";
 import { killTree, dropTestHome } from "../relay/invoke.js";
@@ -75,7 +75,7 @@ function runOne(
   command: string, cwd: string, timeoutMs: number,
   onSpawn?: (c: ChildProcess) => void,
 ): Promise<CheckResult> {
-  const home = mkdtempSync(join(tmpdir(), "vibeops-check-home-"));
+  const home = newTestHome("check"); // a name only: the check makes the folder if it writes there
   return new Promise<CheckResult>((resolve) => {
     // shell:true — commands are operator-authored strings like "npm run typecheck".
     // A check runs project tests; it must never reach the server's own home or database.

@@ -3,6 +3,7 @@ import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from "no
 import path from "node:path";
 import { killTree } from "../relay/invoke.js";
 import { turnEnv } from "./agent.js";
+import { newTestHome } from "../runtime/test-home.js";
 import { isSecretFile, type Decision } from "./gate.js";
 import type { ToolDef } from "./http-lane.js";
 
@@ -14,6 +15,7 @@ export type FileToolsOpts = {
   copyDir: string;
   signal?: AbortSignal;
   onTodo?: (items: TodoItem[]) => void;
+  home?: string; // the test home of the turn, shared by all its commands
 };
 
 const DEFAULT_RUN_TIMEOUT_S = 180;
@@ -290,6 +292,7 @@ export async function killProcessTree(child: ChildProcess): Promise<boolean> {
 
 export function buildFileTools(opts: FileToolsOpts): LoopTool[] {
   const { allow, copyDir, signal, onTodo } = opts;
+  const home = opts.home ?? newTestHome();
   const shell = resolveRunShell();
 
   const readFile: LoopTool = {
@@ -559,7 +562,7 @@ export function buildFileTools(opts: FileToolsOpts): LoopTool[] {
       try {
         child = spawn(shell.bin, shell.args(command), {
           cwd: copyDir,
-          env: turnEnv(copyDir, false),
+          env: turnEnv(copyDir, false, home),
           detached: process.platform !== "win32",
           windowsHide: true,
           stdio: ["ignore", "pipe", "pipe"],

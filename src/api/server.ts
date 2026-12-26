@@ -8,6 +8,8 @@ import { applyEnvSettings } from "../services/settings.js";
 import { startWatcher, rescanProjectVaults } from "../ingest/watch.js";
 import { startSessionAutoSync } from "../ingest/sessions/auto-sync.js";
 import { reapStaleTickets } from "../services/reaper.js";
+import { startLeftoverSweep } from "../runtime/leftovers.js";
+import { startDailyStorageSweep } from "../services/storage.js";
 import { markInterruptedRuns, reconcileMergedTickets, reopenLostPromotes, sweepStalledRunsWithConfig } from "../forge/runs.js";
 import { restoreCouncilSessions } from "../council/runs.js";
 import { markInterruptedChats } from "../chat/store.js";
@@ -129,6 +131,9 @@ async function bootNormally() {
   setInterval(() => void sweepStalledRunsWithConfig().catch((e) => {
     console.warn(`forge: stall sweep failed: ${(e as Error).message}`);
   }), 60_000).unref();
+
+  startLeftoverSweep();
+  startDailyStorageSweep();
 
   startReindexTimers();
 

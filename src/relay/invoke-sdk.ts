@@ -1,10 +1,10 @@
-import { existsSync, realpathSync, mkdirSync } from "node:fs";
-import { homedir, tmpdir } from "node:os";
-import { randomUUID } from "node:crypto";
-import path, { join } from "node:path";
+import { existsSync, realpathSync } from "node:fs";
+import { homedir } from "node:os";
+import path from "node:path";
 import type { RelayAgent } from "./config.js";
 import type { AgentResult } from "./invoke.js";
 import { substituteCmd, dropTestHome } from "./invoke.js";
+import { newTestHome } from "../runtime/test-home.js";
 import { query, type PermissionResult, type HookCallback } from "@anthropic-ai/claude-agent-sdk";
 import { loadWall, allowRules, DENY_RULES } from "./wall.js";
 import { registerEnvSecrets } from "../forge/redact.js";
@@ -103,7 +103,7 @@ export function hasCredentials(configDir = path.join(homedir(), ".claude")): boo
 // Merge order matches invoke.ts: process.env < agent.env ({workdir} substituted) < account env.
 export function sdkEnv(
   agent: RelayAgent, workdir: string, acctEnv: Record<string, string>,
-  testHome = join(tmpdir(), `vibeops-worker-home-${randomUUID()}`),
+  testHome = newTestHome(),
 ): Record<string, string> {
   let laneEnv: Record<string, string> = {};
   if (agent.env) {
@@ -203,7 +203,7 @@ export async function runAgentSdk(
 ): Promise<AgentResult> {
   const acct = await chooseAccount(agent);
   if (acct.allExhaustedUntil) return allExhaustedResult(acct.allExhaustedUntil, onData);
-  const testHome = join(tmpdir(), `vibeops-worker-home-${randomUUID()}`);
+  const testHome = newTestHome();
   const env = sdkEnv(agent, workdir, acct.env, testHome);
   if (effort) env.CLAUDE_CODE_EFFORT_LEVEL = effort;
   if (!env.CLAUDE_CODE_OAUTH_TOKEN && !hasCredentials(env.CLAUDE_CONFIG_DIR)) {
@@ -223,7 +223,6 @@ export async function runAgentSdk(
   let ok = false;
   let cliVersion = "unknown";
   try {
-    mkdirSync(testHome, { recursive: true });
     const response = query({
       prompt,
       options: { ...buildSdkOptions(env, workdir, wall.on, wall.allowed, onData, model, agent), abortController: controller },

@@ -1,8 +1,10 @@
 import { useEffect, useState } from "react";
 import { useStreamDown, useCleaning } from "../../lib/events";
 import { useNetworkDown, useAuthRejected, useDatabaseDown } from "../../lib/queryClient";
+import { useHiddenMark } from "../../lib/visibility";
 
 export function ConnectionBanner() {
+  useHiddenMark();
   const streamDown = useStreamDown();
   const networkDown = useNetworkDown();
   const rejected = useAuthRejected();

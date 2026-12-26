@@ -16,6 +16,7 @@ import { chooseAccount, allExhaustedResult, settleAccountResult, laneKind } from
 import { parseUsageJson } from "./usage-json.js";
 import { guard } from "./risk.js";
 import { localServerUrl } from "../runtime/port.js";
+import { newTestHome, releaseTestHome } from "../runtime/test-home.js";
 
 const OUTPUT_CAP = 100_000;
 const DEFAULT_TIMEOUT_MS = 30 * 60_000;
@@ -28,8 +29,17 @@ export function agentTimeoutMs(agent: RelayAgent): number {
 
 // Not awaited: a process that outlives its stage can hold a file in there, and that must not delay the result.
 // Retries multiply per folder level, so one is enough. Pass only a path made here, never env.VIBEOPS_HOME.
-export function dropTestHome(dir: string): void {
-  void rm(dir, { recursive: true, force: true, maxRetries: 1, retryDelay: 1000 }).catch(() => {});
+// A file still held is tried again after 1, 5, 30 and 120 seconds; the sweep of leftovers gets what is still there after that.
+const DROP_RETRY_MS = [1_000, 5_000, 30_000, 120_000];
+export function dropTestHome(dir: string, attempt = 0): void {
+  if (attempt === 0) releaseTestHome(dir);
+  void rm(dir, { recursive: true, force: true }).catch((e) => {
+    if (attempt >= DROP_RETRY_MS.length) {
+      console.warn(`test home not removed: ${dir} (${(e as Error).message})`);
+      return;
+    }
+    setTimeout(() => dropTestHome(dir, attempt + 1), DROP_RETRY_MS[attempt]).unref();
+  });
 }
 const KILL_TIMEOUT_MS = 10_000;
 const EXIT_DRAIN_MS = 2_000;
@@ -311,11 +321,12 @@ async function runAgentInner(
   if (!chat && !isLocal && process.env.ANTHROPIC_API_KEY) {
     childEnv = { ...(childEnv ?? baseEnv), ENABLE_PROMPT_CACHING_1H: "1" };
   }
-  const workerTestHome = join(tmpdir(), `vibeops-worker-home-${randomUUID()}`);
+  const workerTestHome = newTestHome();
   if (chat) {
     childEnv = {
       ...(childEnv ?? baseEnv),
-      VIBEOPS_HOME: (agent.env?.VIBEOPS_HOME ? childEnv?.VIBEOPS_HOME : undefined) ?? workerTestHome,
+      // The home of the turn (made by programEnv) is shared by all its commands.
+      VIBEOPS_HOME: (agent.env?.VIBEOPS_HOME ? childEnv?.VIBEOPS_HOME : undefined) ?? chat.env.VIBEOPS_HOME ?? workerTestHome,
     };
   } else {
     const guarded = guard();
@@ -352,7 +363,6 @@ async function runAgentInner(
   }
 
   try {
-    mkdirSync(workerTestHome, { recursive: true });
     // Written inside try so the finally unlinks it on every exit path (spawn
     // throw, agent failure, timeout/kill), never only the happy return.
     if (needsFile) await writeFile(promptFile, prompt, { encoding: "utf-8", mode: 0o600 });

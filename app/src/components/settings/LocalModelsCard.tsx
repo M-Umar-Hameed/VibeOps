@@ -3,6 +3,7 @@ import { useEffect, useState } from "react";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { api } from "../../lib/api.js";
 import { useStreamDown } from "../../lib/events.js";
+import { useDocumentVisible } from "../../lib/visibility.js";
 
 type AgentModel = { name: string; tier: string; quality: number };
 type AgentConfig = {
@@ -437,12 +438,13 @@ function LaneRow({
   const isCurrent = engine?.lane === lane.name;
   const isLoading = isCurrent && engine?.status === "loading";
 
+  const visible = useDocumentVisible();
   useEffect(() => {
-    if (!isLoading) return;
+    if (!isLoading || !visible) return;
     setNow(Date.now());
     const id = setInterval(() => setNow(Date.now()), 1000);
     return () => clearInterval(id);
-  }, [isLoading]);
+  }, [isLoading, visible]);
 
   const startMutation = useMutation({
     mutationFn: () =>

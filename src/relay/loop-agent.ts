@@ -2,7 +2,8 @@ import { closeSync, existsSync, mkdirSync, openSync, writeSync } from "node:fs";
 import { dirname } from "node:path";
 import { loadRelayConfig, type RelayAgent } from "./config.js";
 import { applyEffort } from "./effort.js";
-import { startTimeLimit, type AgentResult } from "./invoke.js";
+import { startTimeLimit, dropTestHome, type AgentResult } from "./invoke.js";
+import { newTestHome } from "../runtime/test-home.js";
 import { keepEnds } from "./output.js";
 import { commandRisk } from "./risk.js";
 import { loadWall } from "./wall.js";
@@ -98,6 +99,7 @@ export async function runLoopAgent(
     writeRaw(atLineStart ? line : `\n${line}`);
   };
 
+  const stageHome = newTestHome(); // one for all commands of the stage
   const ac = new AbortController();
   const abort = () => ac.abort();
   opts.onAbort?.(abort);
@@ -188,7 +190,7 @@ export async function runLoopAgent(
       return refusal ? { kind: "refuse", text: refusal } : { kind: "allow" };
     };
 
-    const allTools = buildFileTools({ allow, copyDir: workdir, signal: ac.signal });
+    const allTools = buildFileTools({ allow, copyDir: workdir, signal: ac.signal, home: stageHome });
     const tools = write
       ? allTools.filter((t) => t.name !== "todo")
       : allTools.filter((t) => t.name !== "edit_file" && t.name !== "write_file" && t.name !== "todo");
@@ -240,6 +242,7 @@ export async function runLoopAgent(
       ...(timedOut ? { timedOut: true } : {}),
     };
   } finally {
+    dropTestHome(stageHome);
     endTimeLimit();
     releaseOnce();
     if (opts.logPath) {

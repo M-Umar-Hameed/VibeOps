@@ -15,7 +15,8 @@ import { roleStyle } from "../relay/style.js";
 import { getSetting } from "../services/settings.js";
 import { upsertSourceDoc, deleteChatDoc, moveChatDoc } from "../services/knowledge.js";
 import { getEmbedder } from "../knowledge/embedder.js";
-import { runAgent, killTree } from "../relay/invoke.js";
+import { runAgent, killTree, dropTestHome } from "../relay/invoke.js";
+import { newTestHome } from "../runtime/test-home.js";
 import { runAgentLoop, LOOP_INSTRUCTIONS, findContextWindow, DEFAULT_CONTEXT_TOKENS } from "./loop.js";
 import { contextWindow } from "./context-window.js";
 import { buildFileTools, type TodoItem } from "./file-tools.js";
@@ -329,6 +330,8 @@ export async function runTurn(
     ac.signal.aborted ? fn() : ac.signal.addEventListener("abort", fn, { once: true });
 
   const started = Date.now();
+  // One test home for every command of the turn; removed when it ends.
+  const home = newTestHome();
   const steps: Step[] = [];
   const proposals: Proposal[] = [];
   const calls: ToolCall[] = [];
@@ -610,7 +613,7 @@ export async function runTurn(
             const hosts = [...new Set(urls.map((u) => { try { return new URL(u).hostname; } catch { return ""; } }).filter(Boolean))];
             await store.markForeign(sessionId, hosts.length ? hosts : ["web"]);
           },
-          onData, onAbort: onStop, turnStart: started,
+          onData, onAbort: onStop, turnStart: started, home,
           onTool: (name: string, input: unknown, parentToolUseId?: string | null, toolUseId?: string) => {
             const parent = parentToolUseId ? stepIds.get(parentToolUseId) : undefined;
             const rec = recordStep(name, input, parent);
@@ -702,7 +705,7 @@ export async function runTurn(
             const workDir = modelHasTools ? work?.copy ?? (await projectFolder(session.projectId)) : undefined;
             const allFileTools = workDir
               ? [
-                  ...buildFileTools({ allow: ask, copyDir: workDir, signal: ac.signal, onTodo: (items) => { todoItems = items; } }),
+                  ...buildFileTools({ allow: ask, copyDir: workDir, signal: ac.signal, home, onTodo: (items) => { todoItems = items; } }),
                   buildProgramTool({ sessionId, turnId: state.turn, copyDir: workDir, ask }),
                 ]
               : [];
@@ -750,7 +753,7 @@ export async function runTurn(
                     signal: ac.signal,
                     fileTools: (readingOnly) => {
                       const raw = workDir
-                        ? buildFileTools({ allow: ask, copyDir: workDir, signal: ac.signal })
+                        ? buildFileTools({ allow: ask, copyDir: workDir, signal: ac.signal, home })
                         : [];
                       const files = work && !readingOnly ? raw : raw.filter((t) => !t.gated && t.name !== "todo");
                       return [
@@ -890,7 +893,7 @@ export async function runTurn(
         : onData;
       const chatOpts = (isCodex || isAgy)
         ? {
-            env: programEnv(workDir, mergedEnv ?? {}),
+            env: programEnv(workDir, mergedEnv ?? {}, home),
             ...(isAgy ? { hook: { matcher: ".*", timeoutSec: gateTimeoutSec } } : {}),
           }
         : undefined;
@@ -963,6 +966,7 @@ export async function runTurn(
     meta.error = `turn failed: ${errorReason(e)}`.slice(0, FIELD_CAP);
   } finally {
     finished = true;
+    dropTestHome(home);
     clearTimeout(timer);
     limitControls.get(sessionId)?.clear();
     limitControls.delete(sessionId);

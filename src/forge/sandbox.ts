@@ -252,7 +252,7 @@ export async function must(cwd: string, ...args: string[]): Promise<string> {
 }
 
 // True if p is a junction/symlink (readlink succeeds), false for a real dir or missing path.
-function isLink(p: string): boolean {
+export function isLink(p: string): boolean {
   try { readlinkSync(p); return true; } catch { return false; }
 }
 
@@ -322,7 +322,7 @@ export function unlinkDeps(ticketId: string): void {
 // left every sandbox link in place on Linux — the cause of the ENOTDIR and EEXIST
 // failures, and of base node_modules being destroyed when cleanup fell through to a
 // recursive delete.
-function dropLink(dest: string): void {
+export function dropLink(dest: string): void {
   if (process.platform === "win32") rmdirSync(dest);
   else unlinkSync(dest);
 }

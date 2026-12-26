@@ -1114,7 +1114,7 @@ test("runAgent: a local lane saved with another port reaches this server", async
 
 test("runAgent removes the throwaway home it made and never a lane's own", async () => {
   const own = mkdtempSync(join(tmpdir(), "vibeops-own-home-"));
-  const write = "const p=process.env.VIBEOPS_HOME; require('fs').writeFileSync(p + '/db', 'x'); console.log('home=' + p)";
+  const write = "const p=process.env.VIBEOPS_HOME; require('fs').mkdirSync(p, {recursive: true}); require('fs').writeFileSync(p + '/db', 'x'); console.log('home=' + p)";
   try {
     // The lane runs first: a wrong removal of its home has finished by the last line.
     const lane = await runAgent({ cmd: [process.execPath, "-e", write], roles: [], timeoutMs: 60_000, env: { VIBEOPS_HOME: own } }, "unused", process.cwd());

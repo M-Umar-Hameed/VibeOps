@@ -125,6 +125,11 @@
   }
 }
 
+/* A hidden or minimised window draws nothing (useHiddenMark in lib/visibility.ts). */
+html[data-hidden="true"] *, html[data-hidden="true"] *::before, html[data-hidden="true"] *::after {
+    animation-play-state: paused !important;
+}
+
 @layer utilities {
     @media (prefers-reduced-motion: reduce) {
         .animate-pulse { animation: none; }

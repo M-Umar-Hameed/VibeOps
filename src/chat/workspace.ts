@@ -28,6 +28,7 @@ import {
   hasCommitsToPromote,
   keepSandboxBranch,
   linkDeps,
+  listChatCopyIds,
   must,
   promoteSandbox,
   sandboxActivity,
@@ -546,4 +547,26 @@ export async function discardOrphanChatCopy(sessionId: string): Promise<{ workdi
   const bytes = await sandboxSizeBytes(key);
   await discardSandbox(workdir, key);
   return { workdir, bytes };
+}
+
+// A copy nobody used for `days` days and that holds nothing of its own is only disk: the next message makes it again
+// through ensureChatCopy. A copy with changes, or of a chat that is gone, is left to its owner.
+export async function sweepIdleChatCopies(days = 30, now = Date.now()): Promise<{ removed: string[]; bytes: number }> {
+  const removed: string[] = [];
+  let bytes = 0;
+  for (const id of listChatCopyIds()) {
+    const session = await store.getSession(id);
+    if (!session || now - new Date(session.updatedAt).getTime() < days * 86_400_000) continue;
+    try {
+      const state = await chatCopyState(id);
+      if (!state.exists || state.files.length || state.commits) continue;
+      const size = await sandboxSizeBytes(chatKey(id));
+      await discardChatCopy(id);
+      removed.push(id);
+      bytes += size;
+    } catch (e) {
+      console.warn(`chat copy sweep: ${id}: ${(e as Error).message}`);
+    }
+  }
+  return { removed, bytes };
 }

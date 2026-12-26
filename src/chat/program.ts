@@ -8,6 +8,8 @@ import { endLeftOver, startTimeReader } from "../runtime/proc-start.js";
 import { emitEvent } from "../api/events.js";
 import { errorReason } from "../services/errors.js";
 import { turnEnv } from "./agent.js";
+import { dropTestHome } from "../relay/invoke.js";
+import { newTestHome } from "../runtime/test-home.js";
 import { killProcessTree, resolveRunShell, type LoopTool } from "./file-tools.js";
 import { decide, type Decision } from "./gate.js";
 import { portHeldByTree } from "./port-owner.js";
@@ -305,16 +307,19 @@ async function startProgram(ctx: ProgramCtx, command: string, requestedName?: st
     name = defaultName(command, map);
   }
 
+  // A program outlives its turn, so it keeps its own home until it is ended.
+  const home = newTestHome();
   let child: ChildProcess;
   try {
     child = spawn(shell.bin, shell.args(command), {
       cwd: ctx.copyDir,
-      env: turnEnv(ctx.copyDir, false),
+      env: turnEnv(ctx.copyDir, false, home),
       detached: process.platform !== "win32",
       windowsHide: true,
       stdio: ["ignore", "pipe", "pipe"],
     });
   } catch (e) {
+    dropTestHome(home);
     return `failed: could not start program: ${(e as Error).message}`;
   }
 
@@ -395,6 +400,7 @@ async function startProgram(ctx: ProgramCtx, command: string, requestedName?: st
     if (entry.state === "exited") return;
     entry.state = "exited";
     entry.exitCode = code;
+    dropTestHome(home);
     void deleteSetting(entry.settingsKey).catch(() => {});
     notify(ctx.sessionId);
     settleWait();

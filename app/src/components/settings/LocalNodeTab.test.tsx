@@ -12,6 +12,7 @@ vi.mock("../../settings.js", () => ({
 vi.mock("../../api/projects.js", () => ({ projects: { list: async () => [] } }));
 vi.mock("./BrowserGrantsCard.js", () => ({ BrowserGrantsCard: () => null }));
 vi.mock("./ActorsCard.js", () => ({ ActorsCard: () => null }));
+vi.mock("./StorageSection.js", () => ({ StorageSection: () => null }));
 
 import { LocalNodeTab } from "./LocalNodeTab.js";
 import { queryClient } from "../../lib/queryClient.js";

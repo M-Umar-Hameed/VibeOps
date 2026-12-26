@@ -36,7 +36,7 @@ describe("forge SDK lane", () => {
 
     await runAgentSdk({ type: "sdk", roles: ["work"], cmd: [] }, "prompt", workdir);
     expect(seen[1].home).toContain("vibeops-worker-home-");
-    expect(seen[1].existed).toBe(true);
+    expect(seen[1].existed).toBe(false); // a name only; the folder is made by what writes there
     await vi.waitFor(() => expect(existsSync(seen[1].home)).toBe(false), { timeout: 10_000 });
     expect(existsSync(workdir)).toBe(true);
   });

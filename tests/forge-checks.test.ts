@@ -127,17 +127,15 @@ describe("forge checks", () => {
   });
 
   it.each([
-    ["passes", `node -e "require('fs').writeFileSync(process.env.VIBEOPS_HOME + '/db', 'x')"`, 0, undefined],
-    ["fails", `node -e "require('fs').writeFileSync(process.env.VIBEOPS_HOME + '/db', 'x'); process.exit(3)"`, 3, undefined],
+    ["passes", `node -e "const f=require('fs');f.mkdirSync(process.env.VIBEOPS_HOME,{recursive:true});f.writeFileSync(process.env.VIBEOPS_HOME + '/db', 'x')"`, 0, undefined],
+    ["fails", `node -e "const f=require('fs');f.mkdirSync(process.env.VIBEOPS_HOME,{recursive:true});f.writeFileSync(process.env.VIBEOPS_HOME + '/db', 'x'); process.exit(3)"`, 3, undefined],
     ["times out", `node "${join(__dirname, "fixtures", "check-hang.mjs")}"`, 1, 500],
   ])("runChecks removes the throwaway home of a check that %s", async (_name, command, code, timeoutMs) => {
     const tmp = mkdtempSync(join(tmpdir(), "forge-checks-home-"));
     const homes = () => readdirSync(tmp).filter((n) => n.startsWith("vibeops-check-home-"));
     for (const k of ["TEMP", "TMP", "TMPDIR"]) vi.stubEnv(k, tmp);
     try {
-      let during: string[] = [];
-      const [r] = await runChecks([command], tmp, timeoutMs, () => { during = homes(); });
-      expect(during).toHaveLength(1);
+      const [r] = await runChecks([command], tmp, timeoutMs);
       expect(r.code).toBe(code);
       await vi.waitFor(() => expect(homes()).toEqual([]), { timeout: 10_000 });
     } finally {

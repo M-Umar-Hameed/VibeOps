@@ -765,11 +765,49 @@ export async function promoteSandbox(workdir: string, ticketId: string, title: s
   if (discardAfter) await cleanup(workdir, ticketId);
 }
 
-export async function discardSandbox(workdir: string, ticketId: string): Promise<void> {
-  await cleanup(workdir, ticketId);
+export async function squashSandbox(workdir: string, ticketId: string, message: string): Promise<void> {
+  if ((await workdirDirtyFiles(workdir)).length) {
+    throw new ConflictError("workdir has uncommitted changes; commit or stash before promoting");
+  }
+  const markers = conflictMarkerFiles(await sandboxDiff(workdir, ticketId));
+  if (markers.length) {
+    throw new ConflictError(
+      `promote blocked: ${branchName(ticketId)} adds unresolved merge conflict markers in ${markers.length} file(s): ${markers.join(", ")}. ` +
+      `Rework the ticket or remove the markers before promoting.`,
+    );
+  }
+  rememberHooksUse(workdir, ticketId);
+  const disabled = hooksDisabledArgs(ticketId);
+  const merge = await git(workdir, ...disabled, "merge", "--squash", branchName(ticketId));
+  if (merge.code !== 0) {
+    const conflicts = await git(workdir, "diff", "--name-only", "--diff-filter=U");
+    // Squash merge writes no MERGE_HEAD, so reset --merge clears the conflicted index/tree.
+    await git(workdir, "reset", "--merge");
+    const files = conflicts.out.split("\n").map((l) => l.replace(/\r$/, "").trim()).filter(Boolean);
+    if (files.length) {
+      throw new ConflictError(
+        `squash blocked: ${branchName(ticketId)} conflicts with the base in ${files.length} file(s): ${files.join(", ")}. ` +
+        `The sandbox and branch are left intact; resolve the conflict before trying again.`,
+      );
+    }
+    throw new Error(`squash merge failed: ${redactSecrets(merge.out.trim())}`);
+  }
+  const commit = await git(workdir, ...disabled, ...(await forgeIdentity()), "commit", "-m", message);
+  if (commit.code !== 0) {
+    await git(workdir, "reset", "--merge");
+    throw new Error(`squash commit failed: ${redactSecrets(commit.out.trim())}`);
+  }
 }
 
-async function cleanup(workdir: string, ticketId: string): Promise<void> {
+export async function keepSandboxBranch(workdir: string, ticketId: string): Promise<void> {
+  await cleanup(workdir, ticketId, false);
+}
+
+export async function discardSandbox(workdir: string, ticketId: string): Promise<void> {
+  await cleanup(workdir, ticketId, true);
+}
+
+async function cleanup(workdir: string, ticketId: string, dropBranch = true): Promise<void> {
   // MUST run before worktree remove: if a linked node_modules survives as a junction
   // and `worktree remove --force` (or any recursive delete) traverses into it, it
   // destroys the BASE repo's real node_modules. Unlinking first makes that impossible.
@@ -788,7 +826,7 @@ async function cleanup(workdir: string, ticketId: string): Promise<void> {
     rmSync(path, { recursive: true, force: true });
   }
   rmSync(linksManifest(ticketId), { force: true });
-  await git(workdir, "branch", "-D", branchName(ticketId));
+  if (dropBranch) await git(workdir, "branch", "-D", branchName(ticketId));
   await git(workdir, "worktree", "prune");
   activityCache.delete(path);
   usageCache = null;

@@ -6,6 +6,7 @@ import { parseUnifiedDiff } from "../../lib/diff-parse.js";
 import type { CopyState } from "../../api/chat.js";
 import { ConfirmButton } from "../ConfirmButton.js";
 import { SandboxDiffViewer } from "../../routes/forge/SandboxDiffViewer.js";
+import { MoreMenu } from "./MoreMenu.js";
 
 export function ChangesView({ sessionId, pending }: { sessionId: string; pending: boolean }) {
   const queryClient = useQueryClient();
@@ -66,6 +67,7 @@ export function ChangesView({ sessionId, pending }: { sessionId: string; pending
         >
           Take over
         </button>
+        <MoreMenu sessionId={sessionId} pending={pending} disabled={busy} />
         <ConfirmButton
           className={BTN}
           disabled={busy || pending}

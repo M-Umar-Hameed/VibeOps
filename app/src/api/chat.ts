@@ -91,6 +91,31 @@ export type CopyState =
       checkpoints?: string[];
     };
 
+export type PrProposal = {
+  title: string;
+  body: string;
+  base: string;
+  branch: string;
+  remote: string;
+  remoteUrl: string;
+  sentence: string;
+};
+
+export type PublishInfo =
+  | { ok: true; remote: string; remoteUrl: string; squashMessage: string | null; pr: PrProposal | null }
+  | { ok: false; reason: string; squashMessage: string | null; pr: null };
+
+export type PrState = {
+  number?: number;
+  url?: string;
+  state: string | null;
+  checks: { passed: number; failed: number; total: number };
+  openComments?: number;
+  newerCommits: boolean;
+  remoteUrl: string;
+  error?: string;
+};
+
 export type FileTree = {
   root: "copy" | "project";
   branch: string | null;

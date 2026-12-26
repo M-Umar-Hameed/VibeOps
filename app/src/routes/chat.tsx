@@ -22,6 +22,7 @@ import { button, Card, done, ProposalCard } from "../components/chat/ProposalCar
 import { BuildResult } from "../components/chat/BuildLine.js";
 import { QuestionList } from "../components/chat/QuestionCard.js";
 import { AnswerChangedLine, WorkLine } from "../components/chat/WorkLine.js";
+import { PrLine } from "../components/chat/PrLine.js";
 import { ProgramLine } from "../components/chat/ProgramLine.js";
 import { FilePanel, getPanelState, setPanelState } from "../components/chat/FilePanel.js";
 import { TurnGraph } from "../components/chat/TurnGraph.js";
@@ -171,6 +172,9 @@ export function ChatScreen() {
   const { live, lost } = useTurn(sid, turn, async (id, ended) => {
     await refresh(id);
     patchDraft(id, (d) => (d.turn === ended || !d.turn ? { turn: undefined, stopping: false } : {}));
+    void queryClient.invalidateQueries({ queryKey: ["chat", "pr", id] });
+    void queryClient.invalidateQueries({ queryKey: ["chat", "copy", id] });
+    void queryClient.invalidateQueries({ queryKey: ["chat", "publish", id] });
     void refreshList();
   });
   const pending = !!draft.sending || !!turn;
@@ -620,6 +624,7 @@ export function ChatScreen() {
                     </div>
                   )}
                   {sid && <WorkLine sessionId={sid} pending={pending} changedAnswersCount={changedAnswersCount} />}
+                  {sid && <PrLine sessionId={sid} pending={pending} onBringComments={askAboutLines} />}
                   {notSent}
                   {sid && <QuestionList sessionId={sid} projectName={project} pending={pending} />}
                 </div>

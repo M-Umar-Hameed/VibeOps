@@ -6,6 +6,7 @@ import { isRunning, liveTurn } from "../chat/live.js";
 import { isWriting, runTurn, getChatOutput, stopTurn, lookupGateTurn } from "../chat/turns.js";
 import { compactChat, CompactError } from "../chat/compact.js";
 import { chatCopyState, chatCopyDiff, chatCopyHasUnmergedCommits, takeOver, updateFromBase, undoLast, discardChatCopy } from "../chat/workspace.js";
+import { deletePrRecord } from "../chat/publish.js";
 import { listPrograms, programOutput, stopProgram, stopSessionPrograms } from "../chat/program.js";
 import { answerQuestion, decide } from "../chat/gate.js";
 import { randomUUID } from "node:crypto";
@@ -401,6 +402,7 @@ export function registerChatRoutes(app: Hono<AppEnv>): void {
     await deleteSessionDocs(await store.sdkSessionIds(id));
     await stopSessionPrograms(id);
     await store.deleteSession(id);
+    await deletePrRecord(id);
     // An index update that ended between the two deletes above has written it again.
     await deleteChatDoc(store.chatRef(session.projectId, id));
     emitEvent("chat.changed", { id });

@@ -33,7 +33,9 @@ const REPEAT_HINT = "\n[Hint: you ran this exact call with the same result three
 export const NO_PROGRESS_HINT = "You have made 10 calls without a change. Make the next change now with edit_file or write_file, or say what blocks you.";
 export const NO_PROGRESS_STOP_TEXT = "Stopped: no progress in 20 calls";
 const READ_OR_CMD_TOOLS = new Set(["read_file", "list_files", "search", "run", "todo"]);
-const CHECK_REMINDER = "Check your work against the request: run the tests or the program, look for missed points. Report only corrections or gaps.";
+const CHECK_REMINDER = "Check your work against the request: run the tests or the program, look for missed points. Report only corrections or gaps. When nothing has to be corrected, answer only with OK.";
+const OK_ANSWER = /^\s*ok[.!]?\s*$/i;
+const OK_PREFIX = /^\s*(?:o(?:k[.!]?)?)?\s*$/i;
 const EMPTY_REPLY = "[the model returned an empty reply]";
 const NO_TEXT_REPLY = "[no text reply from the model; its tool calls are shown above]";
 
@@ -530,6 +532,17 @@ export async function runAgentLoop(p: AgentLoopParams): Promise<AgentLoopResult>
     if (p.signal?.aborted) return finish(false, "stopped");
 
     let wroteChunk = false;
+    // In the answer to the reminder, hold back text for as long as it can still turn out to be only "OK".
+    let held = "";
+    let released = !reminded;
+    const emit = (chunk: string) => {
+      if (!wroteChunk && textSoFar && !textSoFar.endsWith("\n")) {
+        textSoFar += "\n\n";
+        p.onData("\n\n");
+      }
+      wroteChunk = true;
+      say(chunk);
+    };
     const turn = await post(
       {
         model: p.model,
@@ -539,14 +552,16 @@ export async function runAgentLoop(p: AgentLoopParams): Promise<AgentLoopResult>
         ...(toolDefs.length ? { tools: toolDefs } : {}),
       },
       (chunk) => {
-        if (!wroteChunk && textSoFar && !textSoFar.endsWith("\n")) {
-          textSoFar += "\n\n";
-          p.onData("\n\n");
-        }
-        wroteChunk = true;
-        say(chunk);
+        if (released) return emit(chunk);
+        held += chunk;
+        if (OK_PREFIX.test(held)) return;
+        released = true;
+        emit(held);
+        held = "";
       },
     );
+    const silentOk = held && turn.ok && !turn.toolCalls.length && OK_ANSWER.test(held);
+    if (held && !silentOk) emit(held);
 
     if (p.signal?.aborted) return finish(false, "stopped");
     if (!turn.ok) return finish(false, "done", turn.error);

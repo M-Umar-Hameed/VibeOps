@@ -558,6 +558,46 @@ describe("chat agent loop", () => {
     expect(summarised).toBe(true);
   });
 
+  async function runWithEdit(reminderAnswer: string) {
+    handler = (r, _body, res) => {
+      if (r === 1) writeSse(res, { toolCalls: [{ id: "c1", name: "edit_file", args: "{}" }] });
+      else if (r === 2) writeSse(res, { content: "Done: changed a.txt." });
+      else writeSse(res, { content: reminderAnswer });
+    };
+    const streamed: string[] = [];
+    const out = await runAgentLoop({
+      baseUrl: base,
+      apiKey: FAKE_KEY,
+      model: "local-test",
+      system: "short",
+      messages: [{ role: "user", content: "change it" }],
+      tools: [{ name: "edit_file", description: "edit", parameters: {}, gated: false, run: async () => "edited a.txt" }],
+      extraTools: [],
+      contextTokens: 8000,
+      maxRounds: 6,
+      onData: (s) => streamed.push(s),
+    });
+    return { out, streamed };
+  }
+
+  it("an OK answer to the check reminder is neither streamed nor part of the text", async () => {
+    for (const answer of ["OK", "Ok.", "OK!", "OK\n"]) {
+      const { out, streamed } = await runWithEdit(answer);
+      expect(bodies.at(-1).messages.at(-1).content).toContain("answer only with OK");
+      expect(out.ok).toBe(true);
+      expect(out.text).toBe("Done: changed a.txt.");
+      expect(streamed.join("")).toBe("Done: changed a.txt.");
+      bodies = [];
+      round = 0;
+    }
+  });
+
+  it("any other answer to the check reminder is shown", async () => {
+    const { out, streamed } = await runWithEdit("OK, but the test for b.txt is missing.");
+    expect(out.text).toBe("Done: changed a.txt.\n\nOK, but the test for b.txt is missing.");
+    expect(streamed.join("")).toBe(out.text);
+  });
+
   it("acquires and releases the local engine across ok, error, and stop, and reports EngineUnavailable", async () => {
     const dir = track(makeTempProjectDir());
     const proj = await makeProject(dir);

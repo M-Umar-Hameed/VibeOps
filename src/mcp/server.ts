@@ -4,7 +4,7 @@ import { resolveActor } from "../services/actors.js";
 import { createTicket, updateTicket } from "../services/tickets.js";
 import { addComment } from "../services/comments.js";
 import { getTicket, getTicketHistory, searchTicketsPreview, withBlockedBy } from "../services/history.js";
-import { saveNote, updateNote, deleteNote, listNotes, similarActiveDecisions, getNote } from "../services/notes.js";
+import { acceptNote, saveNote, updateNote, deleteNote, listNotes, similarActiveDecisions, getNote } from "../services/notes.js";
 import { getKnowledgeSource, searchCaveat, searchKnowledge } from "../services/knowledge.js";
 import { handover, recentSessions } from "../services/handover.js";
 import { listProjects } from "../services/projects.js";
@@ -21,7 +21,7 @@ import { fenceUntrusted } from "../relay/prompts.js";
 import { runMarks, marksAsText } from "../browser/marks-run.js";
 import { snapshotText, formatActSnapshot, refusalText, withAsked } from "../browser/snapshot-text.js";
 import { randomUUID } from "node:crypto";
-import { ConflictError, NotFoundError, clientError, errorStack } from "../services/errors.js";
+import { ConflictError, ForbiddenError, NotFoundError, clientError, errorStack } from "../services/errors.js";
 import { redactSecrets } from "../forge/redact.js";
 import { getLaneKey } from "./autowire.js";
 import { STAGE_TOOLS, type StageScope } from "../relay/stage-tools.js";
@@ -69,6 +69,7 @@ export async function buildServer(apiKey: string, turn?: string, browserWaitMs =
   const inChat = (projectId?: string) => chatSink(turn, actor.id, projectId);
   const stepInChat = (name: string, input: unknown, summary: string) => inChat()?.step(name, input)({ state: "ok", summary });
   const binding = (k?: string | null) => k === "rule" || k === "decision";
+  const humanAdmin = actor.kind === "human" && actor.role === "admin";
 
   const refuseInChat = (name: string, input: unknown, why: string) => {
     const sink = inChat();
@@ -174,28 +175,50 @@ export async function buildServer(apiKey: string, turn?: string, browserWaitMs =
       return { content: [{ type: "text", text: JSON.stringify(similarActive.length ? { ...saved, similarActive } : saved) }] };
     });
 
+  const PROPOSED_RULE_TEXT = "Saved as a proposal. It counts when the owner accepts it in VibeOps, Knowledge.";
+
   server.registerTool("save_rule",
-    { description: "Record a standing rule for a domain; it fires in every matching context. domain is optional; a rule without a domain is stored with domain null and fires everywhere in its scope. A project-scoped rule fires in its project whatever its domain. Only for choices or constraints the owner stated. Never record a tool limitation, a failure, a missing permission, or your own inability - those are transient.",
+    { description: "Record a standing rule for a domain; it fires in every matching context once active. Rules saved by an agent or a member outside a chat are stored with status \"proposed\" and wait for the owner's acceptance in VibeOps, Knowledge; rules saved with a human admin's key count at once. domain is optional; a rule without a domain is stored with domain null and fires everywhere in its scope. A project-scoped rule fires in its project whatever its domain. Only for choices or constraints the owner stated. Never record a tool limitation, a failure, a missing permission, or your own inability - those are transient.",
       inputSchema: { text, domain: z.string().optional(), scope: z.enum(["global", "project", "ticket"]).optional(), refId: z.string().optional() } },
-    async ({ text, domain, scope, refId }) => ({
-      content: [{ type: "text", text: await proposeInChat({ kind: "rule", text, domain, scope, refId }, inChat)
-        ? "shown to the owner, not saved yet"
-        : JSON.stringify(await saveNote(actor.id, { body: text, domain, kind: "rule", scope: scope ?? "global", refId })) }],
-    }));
+    async ({ text, domain, scope, refId }) => {
+      if (await proposeInChat({ kind: "rule", text, domain, scope, refId }, inChat)) {
+        return { content: [{ type: "text", text: "shown to the owner, not saved yet" }] };
+      }
+      const saved = await saveNote(actor.id, { body: text, domain, kind: "rule", scope: scope ?? "global", refId, status: humanAdmin ? undefined : "proposed" });
+      return { content: [{ type: "text", text: humanAdmin ? JSON.stringify(saved) : PROPOSED_RULE_TEXT }] };
+    });
 
   server.registerTool("update_note",
-    { inputSchema: {
-      id: z.string(), expectedVersion: z.number(), title: z.string().optional(), body: z.string().optional(),
-      kind: z.enum(["note", "decision", "rule", "handoff"]).optional(),
-      domain: z.string().nullable().optional(), rationale: z.string().optional(),
-      status: z.enum(["active", "superseded"]).optional(),
-    } },
+    { description: "Update a note, decision, rule or handoff. Turning a note into a rule (or updating a proposed rule) without a human admin key keeps status \"proposed\" until the owner accepts it in VibeOps, Knowledge; only a human admin can activate a proposed rule.",
+      inputSchema: {
+        id: z.string(), expectedVersion: z.number(), title: z.string().optional(), body: z.string().optional(),
+        kind: z.enum(["note", "decision", "rule", "handoff"]).optional(),
+        domain: z.string().nullable().optional(), rationale: z.string().optional(),
+        status: z.enum(["active", "superseded"]).optional(),
+      } },
     async ({ id, expectedVersion, ...patch }) => {
       await chatWriteRefusal("update_note", { id });
-      if (inChat() && (binding(patch.kind) || binding((await getNote(id)).kind))) {
+      const current = await getNote(id);
+      if (inChat() && (binding(patch.kind) || binding(current.kind))) {
         refuseInChat("update_note", { id }, "rules and decisions are only proposed in chat (save_rule, save_decision)");
       }
-      const updated = await updateNote(actor.id, id, expectedVersion, patch);
+      const finalKind = patch.kind ?? current.kind;
+      if (actor.kind === "human" && current.kind === "rule" && current.status === "proposed" && finalKind === "rule" && patch.status === "active") {
+        if (!humanAdmin) throw new ForbiddenError("only the owner can accept a rule");
+        const { status: _s, ...rest } = patch;
+        const base = Object.values(rest).some((v) => v !== undefined)
+          ? await updateNote(actor.id, id, expectedVersion, rest)
+          : current;
+        const accepted = await acceptNote(actor.id, id, base.version);
+        stepInChat("update_note", { id }, "note updated");
+        return { content: [{ type: "text", text: JSON.stringify(accepted) }] };
+      }
+      const nextPatch = current.kind === "rule" && current.status === "proposed" && finalKind !== "rule" && patch.status === undefined
+        ? { ...patch, status: "active" as const }
+        : !humanAdmin && finalKind === "rule" && (current.kind !== "rule" || current.status === "proposed" || (patch.status === "active" && current.status !== "active"))
+          ? { ...patch, status: "proposed" as const }
+          : patch;
+      const updated = await updateNote(actor.id, id, expectedVersion, nextPatch);
       stepInChat("update_note", { id }, "note updated");
       return { content: [{ type: "text", text: JSON.stringify(updated) }] };
     });
@@ -211,7 +234,8 @@ export async function buildServer(apiKey: string, turn?: string, browserWaitMs =
     });
 
   server.registerTool("list_notes",
-    { inputSchema: { scope: z.enum(["global", "project", "ticket"]).optional(), refId: z.string().optional(), limit: z.number().optional() } },
+    { description: "List saved notes, decisions, rules and handoffs. Includes rules saved by agents that wait for the owner with status \"proposed\".",
+      inputSchema: { scope: z.enum(["global", "project", "ticket"]).optional(), refId: z.string().optional(), limit: z.number().optional() } },
     async (f) => {
       if (f.scope === "project") await knownProject(f.refId);
       return { content: [{ type: "text", text: JSON.stringify(await listNotes(f)) }] };
@@ -237,7 +261,7 @@ export async function buildServer(apiKey: string, turn?: string, browserWaitMs =
 
   server.registerTool("search_knowledge",
     {
-      description: "Semantic search over VibeOps knowledge (notes, rules, decisions, vault, repo docs, sessions, chats). Pass project = the projectId from list_projects to search that project plus global knowledge. Omitting project searches ALL projects.",
+      description: "Semantic search over VibeOps knowledge (notes, active rules, decisions, vault, repo docs, sessions, chats). Proposed rules are not indexed until the owner accepts them in VibeOps, Knowledge. Pass project = the projectId from list_projects to search that project plus global knowledge. Omitting project searches ALL projects.",
       inputSchema: { query: z.string(), limit: z.number().optional(), project: z.string().optional(), projectId: z.string().optional() },
     },
     async ({ query, limit, project, projectId }) => {

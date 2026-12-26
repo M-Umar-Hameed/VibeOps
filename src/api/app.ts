@@ -8,7 +8,7 @@ import { addComment, listComments } from "../services/comments.js";
 import { getTicket, getTicketHistory, listTickets, searchTickets, withBlockedBy } from "../services/history.js";
 import { hasWaitingStart, waitingTicketIds } from "../forge/waiting.js";
 import { assertTicketId, sandboxExists } from "../forge/sandbox.js";
-import { saveNote, updateNote, deleteNote, listNotes, getNote } from "../services/notes.js";
+import { acceptNote, saveNote, updateNote, deleteNote, listNotes, getNote, NOTE_KINDS, NOTE_STATUSES } from "../services/notes.js";
 import { searchKnowledge, getKnowledgeSource, upsertSourceDoc, listSessionDocs, listSources, similarSources, indexRepoDocs, titled, searchCaveat } from "../services/knowledge.js";
 import { newestDecisions, recallBlock, rulesFor, startBlock } from "../services/recall.js";
 import { listKnowledgeQueries } from "../services/usage.js";
@@ -475,6 +475,14 @@ app.get("/notes", async (c) => {
   if (scope && !["global", "project", "ticket"].includes(scope)) {
     return c.json({ error: "invalid scope" }, 400);
   }
+  const kind = c.req.query("kind");
+  if (kind && !(NOTE_KINDS as readonly string[]).includes(kind)) {
+    return c.json({ error: "invalid kind" }, 400);
+  }
+  const status = c.req.query("status");
+  if (status && !(NOTE_STATUSES as readonly string[]).includes(status)) {
+    return c.json({ error: "invalid status" }, 400);
+  }
   const beforeRaw = c.req.query("before");
   let before: Date | undefined;
   if (beforeRaw) {
@@ -485,9 +493,16 @@ app.get("/notes", async (c) => {
   const n = Number(c.req.query("limit"));
   return c.json(await listNotes({
     scope: scope as never, refId: c.req.query("refId"),
+    kind: kind as never, status: status as never,
     limit: Number.isFinite(n) && n > 0 ? Math.min(Math.floor(n), NOTES_LIST_MAX) : undefined,
     before,
   }));
+});
+app.post("/notes/:id/accept", requireAdmin, async (c) => {
+  const { expectedVersion } = await c.req.json().catch(() => ({}));
+  const v = Number(expectedVersion);
+  if (!Number.isInteger(v)) return c.json({ error: "expectedVersion required" }, 400);
+  return c.json(await acceptNote(c.get("actor").id, c.req.param("id"), v));
 });
 app.get("/notes/:id", async (c) => c.json(await getNote(c.req.param("id"))));
 app.patch("/notes/:id", async (c) => {

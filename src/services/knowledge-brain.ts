@@ -85,7 +85,7 @@ export type BrainDecisions = { total: number; domains: string[]; items: Decision
 export async function getDecisions(param: string, opts: { domain?: string; offset?: number } = {}): Promise<BrainDecisions> {
   const id = idOf(param);
   const base = id ? dsql`n.scope = 'project' and n.ref_id = ${id}` : dsql`n.scope = 'global'`;
-  const kindFilter = dsql`${base} and n.kind in ('decision', 'rule') and n.deleted_at is null`;
+  const kindFilter = dsql`${base} and n.kind in ('decision', 'rule') and n.deleted_at is null and n.status <> 'proposed'`;
   const domainRows = rowsOf(await db.execute(dsql`
     select distinct n.domain from notes n where ${kindFilter} and n.domain is not null order by n.domain`));
   const domains = domainRows.map((r) => r.domain as string);
@@ -309,7 +309,7 @@ async function resolveMeta(items: { kind: string; ref: string }[]): Promise<Map<
     const rows = rowsOf(await db.execute(dsql`
       select id::text as id, kind,
         left(split_part(left(case when kind in ('decision', 'rule') then body else coalesce(nullif(title, ''), body) end, 300), E'\n', 1), 90) as title
-      from notes where deleted_at is null and id in (${dsql.join(noteRefs.map((x) => dsql`${x}::uuid`), dsql`, `)})`));
+      from notes where deleted_at is null and status <> 'proposed' and id in (${dsql.join(noteRefs.map((x) => dsql`${x}::uuid`), dsql`, `)})`));
     for (const r of rows) {
       const k: MapKind = r.kind === "decision" || r.kind === "rule" || r.kind === "handoff" ? r.kind : "note";
       out.set(`note:${r.id}`, { kind: k, title: (r.title as string | null) ?? null });

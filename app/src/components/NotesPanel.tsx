@@ -2,7 +2,7 @@ import { statusLabel } from "../lib/status.js";
 import { BTN } from "../lib/ui.js";
 import { ConfirmButton } from "./ConfirmButton.js";
 import { useEffect, useRef, useState } from "react";
-import { useMutation, useInfiniteQuery, useQueryClient } from "@tanstack/react-query";
+import { useMutation, useInfiniteQuery, useQuery, useQueryClient } from "@tanstack/react-query";
 import { notes } from "../api/notes.js";
 import { StaleVersionError } from "../api/errors.js";
 import { useProject } from "../context/project.js";
@@ -20,6 +20,15 @@ export function NotesPanel({ seed }: { seed?: { text: string; n: number } | null
     getNextPageParam: (last) => (last.length === 50 ? last[49].createdAt : undefined),
   });
   const allNotes = listQ.data?.pages.flat() ?? [];
+  const proposedQ = useQuery({
+    queryKey: ["notes", "proposed"],
+    queryFn: () => notes.list({ kind: "rule", status: "proposed" }),
+  });
+  const proposed = (proposedQ.data ?? []).filter((n) => n.kind === "rule" && n.status === "proposed");
+  const [rulesOpen, setRulesOpen] = useState(false);
+  const [editRuleId, setEditRuleId] = useState<string | null>(null);
+  const [editRuleBody, setEditRuleBody] = useState("");
+  const [ruleError, setRuleError] = useState<{ id: string; msg: string } | null>(null);
   const { projects, activeProjectId } = useProject();
   const orderedProjects = activeProjectId
     ? [...projects].sort((a, b) => (a.id === activeProjectId ? -1 : b.id === activeProjectId ? 1 : 0))
@@ -105,6 +114,14 @@ export function NotesPanel({ seed }: { seed?: { text: string; n: number } | null
     onError: (e) => setCreateError(e instanceof Error ? e.message : "Failed to add note"),
   });
 
+  const ruleAction = useMutation({
+    mutationFn: ({ run }: { id: string; run: () => Promise<unknown>; fallback: string; onOk?: () => void }) => run(),
+    onMutate: () => setRuleError(null),
+    onSuccess: (_data, { onOk }) => onOk?.(),
+    onError: (e, { id, fallback }) => setRuleError({ id, msg: e instanceof Error ? e.message : fallback }),
+    onSettled: refresh,
+  });
+
   function saveDraft() {
     if (!current) { setActionError("note no longer exists"); return; }
     save.mutate();
@@ -115,8 +132,101 @@ export function NotesPanel({ seed }: { seed?: { text: string; n: number } | null
     remove.mutate();
   }
 
+  const waitingLabel = proposed.length === 1 ? "1 rule waits for you" : `${proposed.length} rules wait for you`;
+
   return (
     <div className="border-t border-white/10 pt-4 space-y-3">
+      {proposed.length > 0 && (
+        <div className="space-y-2 pb-3 border-b border-white/5">
+          <button
+            type="button"
+            aria-expanded={rulesOpen}
+            className="inline-flex items-center gap-1 text-xs text-on-surface-variant hover:text-on-surface transition-colors duration-150 cursor-pointer"
+            onClick={() => setRulesOpen((open) => !open)}
+          >
+            <span className={`material-symbols-outlined text-[16px] transition-transform duration-150 ${rulesOpen ? "rotate-180" : ""}`} aria-hidden="true">expand_more</span>
+            <span>{waitingLabel}</span>
+          </button>
+          {rulesOpen && (
+            <ul className="divide-y divide-white/5">
+              {proposed.map((r) => {
+                const editing = editRuleId === r.id;
+                const busy = ruleAction.isPending && ruleAction.variables?.id === r.id;
+                const err = ruleError?.id === r.id ? ruleError.msg : null;
+                return (
+                  <li key={r.id} className="py-3 space-y-2">
+                    {editing ? (
+                      <div className="space-y-2">
+                        <textarea
+                          className={`${inputClass} min-h-[80px] resize-y`}
+                          aria-label="Rule text"
+                          value={editRuleBody}
+                          onChange={(e) => setEditRuleBody(e.target.value)}
+                        />
+                        <div className="flex flex-wrap items-center gap-2">
+                          <button
+                            type="button"
+                            className={BTN}
+                            disabled={!editRuleBody.trim() || busy}
+                            onClick={() => ruleAction.mutate({
+                              id: r.id,
+                              run: () => notes.update(r.id, r.version, { body: editRuleBody }),
+                              fallback: "Failed to save rule",
+                              onOk: () => setEditRuleId(null),
+                            })}
+                          >
+                            {busy ? "Saving" : "Save"}
+                          </button>
+                          <button
+                            type="button"
+                            className="text-xs text-on-surface-variant hover:text-on-surface cursor-pointer"
+                            onClick={() => { setEditRuleId(null); setRuleError(null); }}
+                          >
+                            Cancel
+                          </button>
+                          {err && <span role="alert" className="text-error text-xs">{err}</span>}
+                        </div>
+                      </div>
+                    ) : (
+                      <>
+                        <p className="text-sm text-on-surface whitespace-pre-wrap break-words">{r.body}</p>
+                        <div className="flex flex-wrap items-center gap-2">
+                          <button
+                            type="button"
+                            className={BTN}
+                            disabled={busy}
+                            onClick={() => ruleAction.mutate({ id: r.id, run: () => notes.accept(r.id, r.version), fallback: "Failed to accept rule" })}
+                          >
+                            Accept
+                          </button>
+                          <button
+                            type="button"
+                            className={BTN}
+                            disabled={busy}
+                            onClick={() => { setEditRuleId(r.id); setEditRuleBody(r.body); setRuleError(null); }}
+                          >
+                            Edit
+                          </button>
+                          <ConfirmButton
+                            question="Discard this rule?"
+                            confirmLabel="Discard rule"
+                            disabled={busy}
+                            className={`${BTN} text-error`}
+                            onConfirm={() => ruleAction.mutate({ id: r.id, run: () => notes.remove(r.id, r.version), fallback: "Failed to discard rule" })}
+                          >
+                            Discard
+                          </ConfirmButton>
+                          {err && <span role="alert" className="text-error text-xs">{err}</span>}
+                        </div>
+                      </>
+                    )}
+                  </li>
+                );
+              })}
+            </ul>
+          )}
+        </div>
+      )}
       <div>
         <h3 className="text-[15px] font-semibold text-on-surface">Notes</h3>
       </div>

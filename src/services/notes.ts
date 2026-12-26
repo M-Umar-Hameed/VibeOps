@@ -1,16 +1,17 @@
 import { and, cosineDistance, desc, eq, gte, inArray, isNull, lt, ne, sql } from "drizzle-orm";
 import { db } from "../db/client.js";
 import { notes, events, tickets, projects, embeddings, actors, type Note } from "../db/schema.js";
-import { ForbiddenError, NotFoundError, StaleVersionError, ValidationError } from "./errors.js";
+import { ConflictError, ForbiddenError, NotFoundError, StaleVersionError, ValidationError } from "./errors.js";
 import { insertNoteEmbedding, type Provenance } from "./knowledge.js";
 import { getEmbedder, type Embedder } from "../knowledge/embedder.js";
 export { noteIndexText } from "./note-index-text.js";
 import { noteIndexText } from "./note-index-text.js";
 
-export type NoteKind = "note" | "decision" | "rule" | "handoff";
+export const NOTE_KINDS = ["note", "decision", "rule", "handoff"] as const;
+export const NOTE_STATUSES = ["active", "superseded", "rejected", "proposed"] as const;
+export type NoteKind = (typeof NOTE_KINDS)[number];
 export type NoteSource = "manual" | "auto";
-export type NoteStatus = "active" | "superseded" | "rejected";
-const NOTE_KINDS: readonly NoteKind[] = ["note", "decision", "rule", "handoff"];
+export type NoteStatus = (typeof NOTE_STATUSES)[number];
 // Bounded so a page of notes stays far below PGlite's 16 MiB result ceiling:
 // a few multi-MB bodies made every GET /notes fault the embedded database.
 export const NOTE_BODY_MAX = 64_000;
@@ -76,14 +77,9 @@ export async function saveNote(
     return n;
   });
 
-  return soon(note, async () => {
-    if (await insertNoteEmbedding(note.id, noteIndexText(note), embedder)) {
-      const [updated] = await db.update(notes)
-        .set({ indexed: true }).where(eq(notes.id, note.id)).returning();
-      return updated;
-    }
-    return note; // embedding skipped (stale/deleted); sweep will retry
-  });
+  if (note.status === "proposed") return note;
+
+  return indexSoon(note, embedder);
 }
 
 // A person or an agent waits for the saved note. While the model is downloaded or busy, the note is returned after this
@@ -96,6 +92,24 @@ function soon(note: Note, index: () => Promise<Note>): Promise<Note> {
     void index()
       .catch(() => note) // truth kept; sweep will re-index
       .then((n) => { clearTimeout(timer); resolve(n); });
+  });
+}
+
+function indexSoon(note: Note, embedder: Embedder): Promise<Note> {
+  return soon(note, async () => {
+    if (!await insertNoteEmbedding(note.id, noteIndexText(note), embedder)) {
+      return note; // embedding skipped (stale/deleted); sweep will retry
+    }
+    const [indexed] = await db.update(notes).set({ indexed: true })
+      .where(and(eq(notes.id, note.id), isNull(notes.deletedAt)))
+      .returning();
+    if (!indexed) {
+      // Deleted during the embed window — our chunks are stale, remove them.
+      await db.delete(embeddings)
+        .where(and(eq(embeddings.sourceKind, "note"), eq(embeddings.sourceRef, note.id)));
+      return note;
+    }
+    return indexed;
   });
 }
 
@@ -121,7 +135,7 @@ export async function similarActiveDecisions(note: Note, limit = 3): Promise<{ i
 
 export async function sweepUnindexedNotes(embedder: Embedder = getEmbedder()): Promise<number> {
   // The ids first: the bodies of many notes in one result pass embedded PGlite's ~16 MiB limit.
-  const pending = await db.select({ id: notes.id }).from(notes).where(and(eq(notes.indexed, false), isNull(notes.deletedAt)));
+  const pending = await db.select({ id: notes.id }).from(notes).where(and(eq(notes.indexed, false), ne(notes.status, "proposed"), isNull(notes.deletedAt)));
   let done = 0;
   for (const { id } of pending) {
     try {
@@ -173,26 +187,15 @@ export async function updateNote(
       .returning();
     if (!updated) throw new StaleVersionError(expectedVersion, current.version);
     await tx.insert(events).values({ actorId, noteId: id, action: "note.updated", changes });
+    if (updated.status === "proposed") {
+      await tx.delete(embeddings).where(and(eq(embeddings.sourceKind, "note"), eq(embeddings.sourceRef, id)));
+    }
     return updated;
   });
 
-  if (note.version === expectedVersion) return note; // no-op patch: nothing to re-embed
+  if (note.version === expectedVersion || note.status === "proposed") return note; // no-op patch or proposal: nothing to re-embed
 
-  return soon(note, async () => {
-    if (!await insertNoteEmbedding(note.id, noteIndexText(note), embedder)) {
-      return note; // embedding skipped (stale/deleted); sweep will retry
-    }
-    const [indexed] = await db.update(notes).set({ indexed: true })
-      .where(and(eq(notes.id, note.id), isNull(notes.deletedAt)))
-      .returning();
-    if (!indexed) {
-      // Deleted during the embed window — our chunks are stale, remove them.
-      await db.delete(embeddings)
-        .where(and(eq(embeddings.sourceKind, "note"), eq(embeddings.sourceRef, note.id)));
-      return note;
-    }
-    return indexed;
-  });
+  return indexSoon(note, embedder);
 }
 
 export async function deleteNote(actorId: string, id: string, expectedVersion: number): Promise<void> {
@@ -212,8 +215,38 @@ export async function deleteNote(actorId: string, id: string, expectedVersion: n
   });
 }
 
+export async function acceptNote(
+  actorId: string,
+  id: string,
+  expectedVersion: number,
+  embedder: Embedder = getEmbedder(),
+): Promise<Note> {
+  const note = await db.transaction(async (tx) => {
+    const [actor] = await tx.select({ kind: actors.kind, role: actors.role }).from(actors).where(eq(actors.id, actorId)).limit(1);
+    if (actor?.kind !== "human" || actor?.role !== "admin") throw new ForbiddenError("only the owner can accept a rule");
+    const [current] = await tx.select().from(notes).where(eq(notes.id, id)).limit(1);
+    if (!current || current.deletedAt) throw new NotFoundError(`note ${id}`);
+    if (current.kind !== "rule" || current.status !== "proposed") throw new ConflictError("only a proposed rule can be accepted");
+    if (current.version !== expectedVersion) throw new StaleVersionError(expectedVersion, current.version);
+    const [updated] = await tx.update(notes)
+      .set({ status: "active", provenance: "owner", version: current.version + 1, indexed: false })
+      .where(and(eq(notes.id, id), eq(notes.version, expectedVersion)))
+      .returning();
+    if (!updated) throw new StaleVersionError(expectedVersion, current.version);
+    await tx.insert(events).values({
+      actorId,
+      noteId: id,
+      action: "note.accepted",
+      changes: { status: { from: current.status, to: "active" }, provenance: { from: current.provenance, to: "owner" } },
+    });
+    return updated;
+  });
+
+  return indexSoon(note, embedder);
+}
+
 export async function listNotes(
-  filter: { scope?: "global" | "project" | "ticket"; refId?: string; title?: string; actorIds?: string[]; limit?: number; before?: Date } = {},
+  filter: { scope?: "global" | "project" | "ticket"; refId?: string; title?: string; actorIds?: string[]; kind?: NoteKind; status?: NoteStatus; limit?: number; before?: Date } = {},
 ): Promise<Note[]> {
   if (filter.actorIds && !filter.actorIds.length) return [];
   const conds = [isNull(notes.deletedAt)];
@@ -221,6 +254,8 @@ export async function listNotes(
   if (filter.refId) conds.push(eq(notes.refId, filter.refId));
   if (filter.title) conds.push(eq(notes.title, filter.title));
   if (filter.actorIds) conds.push(inArray(notes.actorId, filter.actorIds));
+  if (filter.kind) conds.push(eq(notes.kind, filter.kind));
+  if (filter.status) conds.push(eq(notes.status, filter.status));
   if (filter.before) conds.push(lt(notes.createdAt, filter.before));
   return db.select().from(notes).where(and(...conds))
     .orderBy(desc(notes.createdAt)).limit(filter.limit ?? 50);

@@ -422,12 +422,12 @@ async function putNoteParts(noteId: string, body: string, done?: { vecs: number[
   return db.transaction(async (tx) => {
     const [current] = await tx.select({
       title: notes.title, body: notes.body, kind: notes.kind, rationale: notes.rationale,
-      deletedAt: notes.deletedAt, scope: notes.scope, refId: notes.refId,
+      status: notes.status, deletedAt: notes.deletedAt, scope: notes.scope, refId: notes.refId,
     }).from(notes).where(eq(notes.id, noteId)).limit(1);
     // Compare against noteIndexText's output (decisions embed body+rationale),
     // not the raw body column, so a stale writer is detected correctly.
     const currentIndexText = current ? noteIndexText(current) : undefined;
-    if (!current || current.deletedAt || currentIndexText !== body) return false; // stale writer: no-op
+    if (!current || current.deletedAt || current.status === "proposed" || currentIndexText !== body) return false; // stale writer or proposal: no-op
     const mine = and(eq(embeddings.sourceKind, "note"), eq(embeddings.sourceRef, noteId));
     // Vectors of this same text stay until the new ones are there.
     if (!done && (await tx.select({ id: embeddings.id }).from(embeddings).where(and(mine, eq(embeddings.contentHash, hash))).limit(1)).length) return true;
@@ -954,7 +954,7 @@ export async function getKnowledgeSource(kind: string, ref: string): Promise<str
     }
   } else if (kind === "note") {
     if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(ref)) return `Error: Note ${ref} not found.`;
-    const [noteRow] = await db.select({ body: notes.body }).from(notes).where(and(eq(notes.id, ref), isNull(notes.deletedAt))).limit(1);
+    const [noteRow] = await db.select({ body: notes.body }).from(notes).where(and(eq(notes.id, ref), isNull(notes.deletedAt), ne(notes.status, "proposed"))).limit(1);
     return noteRow ? noteRow.body : `Error: Note ${ref} not found.`;
   } else if (kind === "session") {
     return (await indexedText("session", ref)) ?? `Error: Session ${ref} not found in the index.`;

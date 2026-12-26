@@ -8,7 +8,7 @@ import { listActors } from "./actors.js";
 import { db } from "../db/client.js";
 import { pageAll } from "../db/page-all.js";
 import { embeddings, projects, notes } from "../db/schema.js";
-import { and, eq, like, asc, isNull } from "drizzle-orm";
+import { and, eq, like, asc, isNull, ne } from "drizzle-orm";
 import { mkdirSync, readdirSync, unlinkSync, writeFileSync } from "node:fs";
 import { join, resolve, sep } from "node:path";
 import { vibeopsHome } from "../runtime/home.js";
@@ -76,6 +76,7 @@ export async function buildBriefParts(kind: "ticket" | "council" | "note" | "pro
     filename = `council-${id.slice(0, 8)}.md`;
   } else if (kind === "note") {
     const note = await getNote(id);
+    if (note.status === "proposed") throw new NotFoundError(`note ${id}`);
     markdown = `# ${note.title || "Note"}\n\n${note.body}\n`;
     filename = `note-${id.slice(0, 8)}.md`;
   } else if (kind === "project") {
@@ -102,7 +103,7 @@ export async function buildBriefParts(kind: "ticket" | "council" | "note" | "pro
 
     // No limit: listNotes caps at 50 and would silently drop notes.
     const projectNotes = await db.select().from(notes)
-      .where(and(eq(notes.scope, "project"), eq(notes.refId, id), isNull(notes.deletedAt)))
+      .where(and(eq(notes.scope, "project"), eq(notes.refId, id), isNull(notes.deletedAt), ne(notes.status, "proposed")))
       .orderBy(asc(notes.createdAt));
     const rank: Record<string, number> = { rule: 0, decision: 1, note: 2 };
     const labels: Record<string, string> = { rule: "Rule", decision: "Decision" };

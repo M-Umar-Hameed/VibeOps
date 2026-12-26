@@ -98,7 +98,7 @@ test("a stale version conflict keeps the draft and refetches the note", async ()
   fireEvent.click(screen.getByText("Save"));
   await waitFor(() => expect(screen.getByText(/changed elsewhere/)).toBeInTheDocument());
   expect((screen.getByDisplayValue("edited body") as HTMLTextAreaElement).value).toBe("edited body");
-  expect(notesList).toHaveBeenCalledTimes(2); // initial load + refetch after conflict
+  expect(notesList.mock.calls.filter((c) => !c[0]?.status)).toHaveLength(2); // initial load + refetch after conflict
 });
 
 test("delete asks for confirmation then removes the note", async () => {

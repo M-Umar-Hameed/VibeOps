@@ -110,8 +110,10 @@ describe("explicit memory tools", () => {
     expect(names).toEqual(expect.arrayContaining(["save_decision", "save_rule"]));
     const marker = uniq("mcp-rule");
     const res = await client.callTool({ name: "save_rule", arguments: { text: marker, domain: "Ops", scope: "global" } });
-    const saved = JSON.parse((res.content as any)[0].text);
+    expect((res.content as any)[0].text).toBe("Saved as a proposal. It counts when the owner accepts it in VibeOps, Knowledge.");
+    const [saved] = await db.select().from(notes).where(eq(notes.body, marker));
     expect(saved.kind).toBe("rule");
     expect(saved.domain).toBe("ops");
+    expect(saved.status).toBe("proposed");
   });
 });

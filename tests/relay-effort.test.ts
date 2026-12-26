@@ -15,7 +15,7 @@ import {
 } from "../src/relay/effort.js";
 import { resolveCmd, type RelayAgent, type RelayConfig } from "../src/relay/config.js";
 import { runHttpAgent } from "../src/relay/http-agent.js";
-import { runHttpTurn } from "../src/chat/http-lane.js";
+import { runAgentLoop } from "../src/chat/loop.js";
 import { buildRoster } from "../src/chat/roster.js";
 import { toOpenAI } from "../src/local-llm/translate.js";
 import { composite, parsePair, awaitRun, listRunsWithHistory } from "../src/forge/runs.js";
@@ -216,13 +216,17 @@ describe("relay effort module", () => {
       return new Response(sse, { status: 200, headers: { "content-type": "text/event-stream" } });
     }));
     let streamed = "";
-    const r1 = await runHttpTurn({
+    const r1 = await runAgentLoop({
       baseUrl: "https://openrouter.ai/api/v1",
       apiKey: HTTP_KEY,
       model: "some/model",
       effort: "high",
       system: "sys",
-      transcript: "hi",
+      messages: [{ role: "user", content: "hi" }],
+      tools: [],
+      extraTools: [],
+      contextTokens: 32_768,
+      maxRounds: 8,
       onData: (s) => { streamed += s; },
     });
     expect(seenStream).toHaveLength(2);
@@ -246,15 +250,18 @@ describe("relay effort module", () => {
         headers: { "content-type": "application/json" },
       });
     }));
-    const r2 = await runHttpTurn({
+    const r2 = await runAgentLoop({
       baseUrl: "https://api.example.com/v1",
       apiKey: HTTP_KEY,
       model: "m1",
       effort: "low",
       system: "sys",
-      transcript: "hi",
+      messages: [{ role: "user", content: "hi" }],
+      tools: [],
+      extraTools: [{ name: "t", description: "d", parameters: {}, run: async () => "ok" }],
+      contextTokens: 32_768,
+      maxRounds: 8,
       onData: () => {},
-      tools: [{ name: "t", description: "d", parameters: {}, run: async () => "ok" }],
     });
     expect(seenTool).toHaveLength(2);
     expect(seenTool[0].reasoning_effort).toBe("low");

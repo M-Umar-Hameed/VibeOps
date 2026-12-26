@@ -16,12 +16,13 @@ import { getSetting } from "../services/settings.js";
 import { upsertSourceDoc, deleteChatDoc, moveChatDoc } from "../services/knowledge.js";
 import { getEmbedder } from "../knowledge/embedder.js";
 import { runAgent, killTree } from "../relay/invoke.js";
-import { runHttpTurn } from "./http-lane.js";
 import { runAgentLoop, LOOP_INSTRUCTIONS, loadProjectInstructions, resolveContextTokens, DEFAULT_MAX_ROUNDS } from "./loop.js";
 import { buildFileTools, type TodoItem } from "./file-tools.js";
 import { ensureChatCopy } from "./workspace.js";
 import { toHttpTools } from "./openai-tools.js";
 import { fetchCatalog } from "./catalog.js";
+import { engine, EngineUnavailable } from "../local-llm/engine.js";
+import { readEngineLane } from "../local-llm/engine-config.js";
 import { loadRelayConfig, resolveCmd } from "../relay/config.js";
 import { applyEffort, splitEffort } from "../relay/effort.js";
 import { readOnlyCmd } from "../relay/wall.js";
@@ -556,47 +557,84 @@ export async function runTurn(
         const httpApplied = applyEffort(agentDef, agentName!, modelName, agentDef.cmd ?? []);
         const catalog = agentDef.local ? [] : await fetchCatalog(agentDef.baseUrl!, apiKey);
         const modelHasTools = agentDef.local ? true : (catalog.find((m) => m.id === useModelName)?.tools ?? true);
-        const canEdit = !!(session.projectId && session.freedom !== "read");
-        if (canEdit || agentDef.local) {
-          let copyDir: string | undefined;
-          let todoItems: TodoItem[] = [];
-          if (canEdit) {
-            try { copyDir = await ensureChatCopy(sessionId); } catch {}
+        let releaseEngine: (() => void) | null = null;
+        const releaseOnce = () => {
+          const fn = releaseEngine;
+          releaseEngine = null;
+          fn?.();
+        };
+        let engineError: string | undefined;
+        try {
+          if (agentDef.local && agentName && (await readEngineLane(agentName))) {
+            try {
+              releaseEngine = await engine.acquire(agentName);
+            } catch (err) {
+              if (err instanceof EngineUnavailable) {
+                engineError = `local model ${agentName} unavailable: ${err.message}`;
+              } else {
+                throw err;
+              }
+            }
           }
-          const fileTools = copyDir
-            ? buildFileTools({ sessionId, turnId: state.turn, copyDir, signal: ac.signal, onTodo: (items) => { todoItems = items; } })
-            : [];
-          const contextTokens = await resolveContextTokens(agentDef, agentDef.baseUrl!, apiKey, useModelName);
-          const maxRoundsRaw = Number(await getSetting("chat.maxRounds"));
-          const maxRounds = Number.isInteger(maxRoundsRaw) && maxRoundsRaw > 0 ? maxRoundsRaw : DEFAULT_MAX_ROUNDS;
-          const memBlock = memory ? `${fenceUntrusted("memory", memory)}\n${UNTRUSTED_CLAUSE}` : "";
-          const projInstr = copyDir ? loadProjectInstructions(copyDir, contextTokens) : "";
-          const system = fileTools.length
-            ? [LOOP_INSTRUCTIONS, memBlock, projInstr].filter(Boolean).join("\n\n")
-            : sysBase + (modelHasTools ? CHAT_CAPABILITIES : NO_TOOLS_CLAUSE);
-          const loopMessages = chatHistoryMessages(prior, userBody).map((m) => ({
-            role: m.role === "assistant" ? "assistant" : "user",
-            content: m.body,
-          }));
-          res = await runAgentLoop({
-            baseUrl: agentDef.baseUrl!, apiKey, model: useModelName, effort: httpApplied.effort,
-            system, messages: loopMessages,
-            tools: fileTools,
-            extraTools: modelHasTools ? toHttpTools(tools()) : [],
-            contextTokens, maxRounds, signal: ac.signal, onData,
-            onThinking: (s) => hooks.step("thinking", {})({ state: "ok", summary: "Thinking", result: s }),
-            onStep: (name, input) => hooks.step(name, input),
-            onSummary: () => hooks.step("summary", {})({ state: "ok", summary: "Earlier part summarised" }),
-            getTodo: () => todoItems,
-          });
-        } else {
-          omit();
-          res = await runHttpTurn({
-            baseUrl: agentDef.baseUrl!, apiKey, model: useModelName, effort: httpApplied.effort,
-            system: sysBase + (modelHasTools ? CHAT_CAPABILITIES : NO_TOOLS_CLAUSE),
-            history: earlier, transcript: userBody, onData, signal: ac.signal,
-            tools: modelHasTools ? toHttpTools(tools()) : undefined, images,
-          });
+          if (engineError) {
+            res = { ok: false, text: "", error: engineError };
+          } else if (ac.signal.aborted) {
+            res = { ok: false, text: "" };
+          } else {
+            let workDir: string | undefined;
+            let copyError: string | undefined;
+            let todoItems: TodoItem[] = [];
+            const canEdit = !!(session.projectId && session.freedom !== "read");
+            if (canEdit) {
+              try {
+                workDir = await ensureChatCopy(sessionId);
+              } catch (e) {
+                copyError = errorReason(e);
+              }
+            }
+            if (!workDir && session.projectId) {
+              workDir = await projectFolder(session.projectId);
+            }
+            const readOnly = session.freedom === "read" || !canEdit || !!copyError;
+            const allFileTools = workDir
+              ? buildFileTools({ sessionId, turnId: state.turn, copyDir: workDir, signal: ac.signal, onTodo: (items) => { todoItems = items; } })
+              : [];
+            const fileTools = readOnly
+              ? allFileTools.filter((t) => !t.gated && t.name !== "todo")
+              : allFileTools;
+            const contextTokens = await resolveContextTokens(agentDef, agentDef.baseUrl!, apiKey, useModelName);
+            const maxTokens = agentDef.local
+              ? (agentDef.maxTurnTokens ?? Math.min(16_384, Math.floor(contextTokens / 3)))
+              : undefined;
+            const maxRoundsRaw = Number(await getSetting("chat.maxRounds"));
+            const maxRounds = Number.isInteger(maxRoundsRaw) && maxRoundsRaw > 0 ? maxRoundsRaw : DEFAULT_MAX_ROUNDS;
+            const memBlock = memory ? `${fenceUntrusted("memory", memory)}\n${UNTRUSTED_CLAUSE}` : "";
+            const projInstr = workDir ? loadProjectInstructions(workDir, contextTokens) : "";
+            const system = fileTools.length
+              ? [LOOP_INSTRUCTIONS, memBlock, projInstr].filter(Boolean).join("\n\n")
+              : sysBase + (modelHasTools ? CHAT_CAPABILITIES : NO_TOOLS_CLAUSE);
+            const copyNote = copyError ? `[read-only: could not prepare a copy of the project (${copyError})]\n\n` : "";
+            if (copyNote) onData(copyNote);
+            const loopMessages = chatHistoryMessages(prior, userBody).map((m) => ({
+              role: m.role === "assistant" ? "assistant" : "user",
+              content: m.body,
+            }));
+            res = await runAgentLoop({
+              baseUrl: agentDef.baseUrl!, apiKey, model: useModelName, effort: httpApplied.effort,
+              local: !!agentDef.local, maxTokens, images,
+              system, messages: loopMessages,
+              tools: fileTools,
+              extraTools: modelHasTools ? toHttpTools(tools()) : [],
+              contextTokens, maxRounds, signal: ac.signal, onData,
+              onThinking: (s) => hooks.step("thinking", {})({ state: "ok", summary: "Thinking", result: s }),
+              onStep: (name, input) => hooks.step(name, input),
+              onSummary: () => hooks.step("summary", {})({ state: "ok", summary: "Earlier part summarised" }),
+              getTodo: () => todoItems,
+            });
+            if (copyNote) res = { ...res, text: copyNote + res.text };
+          }
+        } finally {
+          releaseOnce();
         }
       }
     } else {

@@ -53,7 +53,7 @@ function globToRegExp(glob: string): RegExp {
 // Reuse wall.ts entries ("Read(**/<glob>)") so there is one secret-file list.
 const SECRET_RES = SECRET_FILE_RULES.map((r) => globToRegExp(r.slice("Read(**/".length, -1)));
 
-function isSecretFile(filePath: string): boolean {
+export function isSecretFile(filePath: string): boolean {
   const name = path.basename(filePath);
   return !!name && SECRET_RES.some((re) => re.test(name));
 }

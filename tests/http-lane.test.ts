@@ -1,6 +1,34 @@
 import { afterAll, beforeEach, expect, test } from "vitest";
 import { createServer, type Server } from "node:http";
-import { runHttpTurn, type ToolDef } from "../src/chat/http-lane.js";
+import { runAgentLoop } from "../src/chat/loop.js";
+import type { ToolDef } from "../src/chat/http-lane.js";
+
+function runHttpTurn(p: {
+  baseUrl: string;
+  apiKey: string;
+  model: string;
+  system: string;
+  transcript: string;
+  onData: (s: string) => void;
+  signal?: AbortSignal;
+  tools?: ToolDef[];
+  images?: { mediaType: string; data: string }[];
+}) {
+  return runAgentLoop({
+    baseUrl: p.baseUrl,
+    apiKey: p.apiKey,
+    model: p.model,
+    system: p.system,
+    messages: [{ role: "user", content: p.transcript }],
+    images: p.images,
+    tools: [],
+    extraTools: p.tools ?? [],
+    contextTokens: 32_768,
+    maxRounds: 8,
+    signal: p.signal,
+    onData: p.onData,
+  });
+}
 
 // Mock OpenAI-compatible endpoint. Each test points baseUrl at it and controls
 // the response via the handler set below. requestCount lets multi-round tests
@@ -43,7 +71,7 @@ test("streams deltas to onData and returns the joined text", async () => {
     system: "be brief", transcript: "user: hi",
     onData: (s) => got.push(s),
   });
-  expect(res).toEqual({ ok: true, text: "Hello" });
+  expect(res).toMatchObject({ ok: true, text: "Hello" });
   expect(got.join("")).toBe("Hello");
   expect(seenAuth).toBe("Bearer sk-or-test");
   expect(seenBody.model).toBe("deepseek/deepseek-chat");
@@ -119,7 +147,7 @@ test("an SSE frame split across network chunks still parses", async () => {
     baseUrl: BASE, apiKey: "k", model: "m", system: "", transcript: "user: hi",
     onData: () => {},
   });
-  expect(res).toEqual({ ok: true, text: "whole" });
+  expect(res).toMatchObject({ ok: true, text: "whole" });
 });
 
 function json(res: any, status: number, body: unknown) {
@@ -153,7 +181,7 @@ test("tool round then answer: sends the tool result back and returns the final t
     baseUrl: BASE, apiKey: "k", model: "m", system: "", transcript: "user: snapshot",
     onData: (s) => got.push(s), tools: [snapshotTool],
   });
-  expect(res).toEqual({ ok: true, text: "done" });
+  expect(res).toMatchObject({ ok: true, text: "done" });
   expect(got.join("").endsWith("done")).toBe(true); // progress lines may precede
   const toolMsg = seenSecondBody.messages.find((m: any) => m.role === "tool");
   expect(toolMsg).toBeDefined();
@@ -216,7 +244,8 @@ test("bad JSON tool arguments resolve to an 'invalid arguments' result", async (
 });
 
 test("hitting the round cap stops after 8 requests and reports the overrun", async () => {
-  handler = (_req, res) => json(res, 200, toolCallMsg("browser_snapshot", "{}"));
+  // Vary arguments per round so the loop's repeat guard doesn't stop it at round 4.
+  handler = (_req, res) => json(res, 200, toolCallMsg("browser_snapshot", JSON.stringify({ n: requestCount })));
   const got: string[] = [];
   const res = await runHttpTurn({
     baseUrl: BASE, apiKey: "k", model: "m", system: "", transcript: "user: hi",
@@ -249,7 +278,7 @@ test("a tool whose run() throws yields a 'tool error:' result and the loop conti
     baseUrl: BASE, apiKey: "k", model: "m", system: "", transcript: "user: hi",
     onData: () => {}, tools: [throwingTool],
   });
-  expect(res).toEqual({ ok: true, text: "done" });
+  expect(res).toMatchObject({ ok: true, text: "done" });
   const toolMsg = seenSecondBody.messages.find((m: any) => m.role === "tool");
   expect(toolMsg.content).toMatch(/^tool error:/);
   expect(toolMsg.content).toContain("boom");
@@ -281,7 +310,7 @@ test("an empty final message after a tool round falls back to a readable placeho
     baseUrl: BASE, apiKey: "k", model: "m", system: "", transcript: "user: snapshot",
     onData: (s) => got.push(s), tools: [snapshotTool],
   });
-  expect(res).toEqual({ ok: true, text: "[no text reply from the model; its tool calls are shown above]" });
+  expect(res).toMatchObject({ ok: true, text: "[no text reply from the model; its tool calls are shown above]" });
   expect(got.join("").endsWith("[no text reply from the model; its tool calls are shown above]")).toBe(true); // progress lines may precede
 });
 
@@ -306,7 +335,7 @@ test("an empty final message with NO prior tool round gets the empty-reply place
     baseUrl: BASE, apiKey: "k", model: "m", system: "", transcript: "user: hi",
     onData: () => {}, tools: [snapshotTool],
   });
-  expect(res).toEqual({ ok: true, text: "[the model returned an empty reply]" });
+  expect(res).toMatchObject({ ok: true, text: "[the model returned an empty reply]" });
 });
 
 test("a completed streaming turn with zero characters falls back to the readable placeholder", async () => {
@@ -318,7 +347,7 @@ test("a completed streaming turn with zero characters falls back to the readable
   });
   // Streaming never has tools attached, so this uses its own wording -- there's
   // no "shown above" to point to, unlike the tool-loop's empty-reply fallback.
-  expect(res).toEqual({ ok: true, text: "[the model returned an empty reply]" });
+  expect(res).toMatchObject({ ok: true, text: "[the model returned an empty reply]" });
   expect(got.join("")).toBe("[the model returned an empty reply]");
 });
 
@@ -379,7 +408,7 @@ test("an aborted signal ends a stalled stream with the partial text and closes t
     onData: (s) => { if (s === "partial") ac.abort(); },
     signal: ac.signal,
   });
-  expect(await turn).toEqual({ ok: false, text: "partial" });
+  expect(await turn).toMatchObject({ ok: false, text: "partial" });
   await new Promise((r) => setTimeout(r, 50));
   expect(closed).toBe(true);
 });
@@ -391,7 +420,7 @@ test("streaming: a 200 JSON error body instead of SSE surfaces the provider erro
   };
   const got: string[] = [];
   const res = await runHttpTurn({ baseUrl: BASE, apiKey: "k", model: "m", system: "", transcript: "user: hi", onData: (s) => got.push(s) });
-  expect(res).toEqual({ ok: false, text: "", error: "provider returned an error: upstream overloaded" });
+  expect(res).toMatchObject({ ok: false, text: "", error: "provider returned an error: upstream overloaded" });
   expect(got.join("")).toBe("");
 });
 
@@ -401,5 +430,5 @@ test("streaming: a provider that ignores stream:true and answers JSON still yiel
     res.end(JSON.stringify({ choices: [{ message: { content: "whole reply" } }] }));
   };
   const res = await runHttpTurn({ baseUrl: BASE, apiKey: "k", model: "m", system: "", transcript: "user: hi", onData: () => {} });
-  expect(res).toEqual({ ok: true, text: "whole reply" });
+  expect(res).toMatchObject({ ok: true, text: "whole reply" });
 });

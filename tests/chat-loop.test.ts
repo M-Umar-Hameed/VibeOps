@@ -13,10 +13,15 @@ import * as configMod from "../src/relay/config.js";
 import * as store from "../src/chat/store.js";
 import { runTurn, stopTurn } from "../src/chat/turns.js";
 import { ensureChatCopy } from "../src/chat/workspace.js";
-import { answerQuestion } from "../src/chat/gate.js";
-import { buildFileTools } from "../src/chat/file-tools.js";
+import { answerQuestion, isSecretFile } from "../src/chat/gate.js";
+import { buildFileTools, cleanRunEnv, resolveRunShell } from "../src/chat/file-tools.js";
 import { LOOP_INSTRUCTIONS, loadProjectInstructions, cutResult, runAgentLoop } from "../src/chat/loop.js";
 import { CATALOG_CACHE } from "../src/chat/catalog.js";
+import { engine, EngineUnavailable } from "../src/local-llm/engine.js";
+import * as engineCfgMod from "../src/local-llm/engine-config.js";
+import * as workspaceMod from "../src/chat/workspace.js";
+import { LOCAL_REASONING_BUDGETS } from "../src/relay/effort.js";
+import { attachmentsDir } from "../src/api/forge-routes.js";
 
 process.env.EMBED_PROVIDER = "fake";
 
@@ -548,5 +553,381 @@ describe("chat agent loop", () => {
     expect(out.ok).toBe(true);
     expect(sawSummary).toBe(true);
     expect(summarised).toBe(true);
+  });
+
+  it("acquires and releases the local engine across ok, error, and stop, and reports EngineUnavailable", async () => {
+    const dir = track(makeTempProjectDir());
+    const proj = await makeProject(dir);
+    const { actor } = await createActor({ name: uniq("loop-engine"), kind: "human" });
+    mockLocalLane(8000);
+
+    vi.spyOn(engineCfgMod, "readEngineLane").mockResolvedValue({ modelPath: "fake.gguf", idleMinutes: 5 });
+
+    // Case 1: ok turn acquires and releases
+    let acquired = 0;
+    let released = 0;
+    vi.spyOn(engine, "acquire").mockImplementation(async () => {
+      acquired++;
+      return () => { released++; };
+    });
+    handler = (_r, _body, res) => writeSse(res, { content: "ok" });
+    const s1 = await store.createSession("eng ok", "loc::local-test", proj.id);
+    await runTurn(actor, s1.id, "hi");
+    expect(acquired).toBe(1);
+    expect(released).toBe(1);
+
+    // Case 2: model error still releases
+    handler = (_r, _body, res) => {
+      res.writeHead(500, { "Content-Type": "application/json", Connection: "close" });
+      res.end(JSON.stringify({ error: { message: "boom" } }));
+    };
+    const s2 = await store.createSession("eng err", "loc::local-test", proj.id);
+    await runTurn(actor, s2.id, "hi");
+    expect(acquired).toBe(2);
+    expect(released).toBe(2);
+
+    // Case 3: stop still releases
+    handler = (_r, _body, res) => {
+      res.writeHead(200, { "Content-Type": "text/event-stream" });
+      res.write(`data: ${JSON.stringify({ choices: [{ delta: { content: "wait" } }] })}\n\n`);
+    };
+    const s3 = await store.createSession("eng stop", "loc::local-test", proj.id);
+    const p3 = runTurn(actor, s3.id, "hi");
+    await new Promise((r) => setTimeout(r, 80));
+    stopTurn(s3.id);
+    await p3;
+    expect(acquired).toBe(3);
+    expect(released).toBe(3);
+
+    // Case 4: EngineUnavailable becomes the answer's error
+    vi.spyOn(engine, "acquire").mockRejectedValue(new EngineUnavailable("start_failed", "out of memory"));
+    const s4 = await store.createSession("eng fail", "loc::local-test", proj.id);
+    await runTurn(actor, s4.id, "hi");
+    const m4 = (await store.getMessages(s4.id)).find((m) => m.role === "assistant")!;
+    expect(m4.meta?.status).toBe("failed");
+    expect(m4.meta?.error).toContain("out of memory");
+  });
+
+  it("sends reasoning_budget_tokens and max_tokens for local lanes", async () => {
+    const dir = track(makeTempProjectDir());
+    const proj = await makeProject(dir);
+    const { actor } = await createActor({ name: uniq("loop-budget"), kind: "human" });
+
+    // Default max_tokens = min(16384, floor(contextTokens / 3))
+    vi.spyOn(configMod, "loadRelayConfig").mockReturnValue({
+      workdir: tmpdir(),
+      agents: {
+        loc: {
+          cmd: ["node"],
+          roles: ["work"],
+          local: true,
+          baseUrl: base,
+          contextTokens: 9000,
+          models: [{ name: "local-test", tier: "free", quality: 1 }],
+        },
+      },
+    });
+    handler = (_r, _body, res) => writeSse(res, { content: "done" });
+    const s1 = await store.createSession("budget default", "loc::local-test#medium", proj.id);
+    await runTurn(actor, s1.id, "think");
+    expect(bodies[0].reasoning_budget_tokens).toBe(LOCAL_REASONING_BUDGETS.medium);
+    expect(bodies[0].reasoning_effort).toBeUndefined();
+    expect(bodies[0].max_tokens).toBe(3000);
+
+    // Explicit maxTurnTokens overrides default; large context caps at 16384
+    bodies = [];
+    vi.spyOn(configMod, "loadRelayConfig").mockReturnValue({
+      workdir: tmpdir(),
+      agents: {
+        loc: {
+          cmd: ["node"],
+          roles: ["work"],
+          local: true,
+          baseUrl: base,
+          contextTokens: 100000,
+          maxTurnTokens: 2048,
+          models: [{ name: "local-test", tier: "free", quality: 1 }],
+        },
+      },
+    });
+    const s2 = await store.createSession("budget custom", "loc::local-test#high", proj.id);
+    await runTurn(actor, s2.id, "think");
+    expect(bodies[0].reasoning_budget_tokens).toBe(LOCAL_REASONING_BUDGETS.high);
+    expect(bodies[0].max_tokens).toBe(2048);
+
+    bodies = [];
+    vi.spyOn(configMod, "loadRelayConfig").mockReturnValue({
+      workdir: tmpdir(),
+      agents: {
+        loc: {
+          cmd: ["node"],
+          roles: ["work"],
+          local: true,
+          baseUrl: base,
+          contextTokens: 100000,
+          models: [{ name: "local-test", tier: "free", quality: 1 }],
+        },
+      },
+    });
+    const s3 = await store.createSession("budget cap", "loc::local-test#low", proj.id);
+    await runTurn(actor, s3.id, "think");
+    expect(bodies[0].reasoning_budget_tokens).toBe(LOCAL_REASONING_BUDGETS.low);
+    expect(bodies[0].max_tokens).toBe(16_384);
+  });
+
+  it("edit_file handles CRLF files when old and new use plain LF over three lines", async () => {
+    const dir = track(makeTempProjectDir());
+    const proj = await makeProject(dir);
+    const sess = await store.createSession("crlf edit", "loc::local-test", proj.id);
+    const copy = await ensureChatCopy(sess.id);
+    await store.updateSessionRuntime(sess.id, { freedom: "free" });
+
+    const file = path.join(copy, "win.txt");
+    writeFileSync(file, "line1\r\nline2\r\nline3\r\nline4\r\n");
+
+    const tools = buildFileTools({ sessionId: sess.id, turnId: "t-crlf", copyDir: copy });
+    const editTool = tools.find((t) => t.name === "edit_file")!;
+    const out = await editTool.run({
+      path: "win.txt",
+      edits: [{ old: "line1\nline2\nline3", new: "first\nsecond\nextra\nthird" }],
+    });
+    expect(out).toContain("edited win.txt");
+    expect(readFileSync(file, "utf8")).toBe("first\r\nsecond\r\nextra\r\nthird\r\nline4\r\n");
+  });
+
+  it("search and list_files use git, handle leading-dash patterns, respect depth, and hide secret files", async () => {
+    const dir = track(makeTempProjectDir());
+    writeFileSync(path.join(dir, ".gitignore"), "ignored.txt\n");
+    writeFileSync(path.join(dir, "ignored.txt"), "should not appear --dash-pat\n");
+    writeFileSync(path.join(dir, "flags.txt"), "use --dash-pat or -e here\n");
+    writeFileSync(path.join(dir, ".env"), "TOP_SECRET_LINE --dash-pat\n");
+    mkdirSync(path.join(dir, "a", "b", "c"), { recursive: true });
+    writeFileSync(path.join(dir, "a", "b", "c", "deep.txt"), "deep\n");
+    const git = (...a: string[]) =>
+      execFileSync("git", ["-c", "user.name=t", "-c", "user.email=t@example.com", ...a], { cwd: dir, stdio: "ignore" });
+    git("add", "-f", ".env");
+    git("add", ".");
+    git("commit", "-m", "more");
+
+    expect(isSecretFile(".env")).toBe(true);
+    const proj = await makeProject(dir);
+    const sess = await store.createSession("git search", "loc::local-test", proj.id);
+    const copy = await ensureChatCopy(sess.id);
+
+    const tools = buildFileTools({ sessionId: sess.id, turnId: "t-git", copyDir: copy });
+    const searchTool = tools.find((t) => t.name === "search")!;
+    const listTool = tools.find((t) => t.name === "list_files")!;
+
+    // Pattern beginning with -- is not treated as an option; .env is hidden even though tracked in git.
+    const hitDash = await searchTool.run({ pattern: "--dash-pat" });
+    expect(hitDash).toContain("flags.txt:1:");
+    expect(hitDash).not.toContain(".env");
+    expect(hitDash).not.toContain("TOP_SECRET_LINE");
+    expect(hitDash).not.toContain("ignored.txt");
+
+    // Pattern beginning with -e in regex mode is also safe.
+    const hitE = await searchTool.run({ pattern: "-e", regex: true });
+    expect(hitE).toContain("flags.txt:1:");
+
+    // list_files excludes gitignored files and respects depth.
+    const listed1 = await listTool.run({ path: ".", depth: 1 });
+    expect(listed1).toContain("a/");
+    expect(listed1).not.toContain("deep.txt");
+    expect(listed1).not.toContain("ignored.txt");
+    const listedDeep = await listTool.run({ path: ".", depth: 5 });
+    expect(listedDeep).toContain("a/b/c/deep.txt");
+  });
+
+  it("run uses the gate-matching shell and names it in the description", () => {
+    const shell = resolveRunShell();
+    const tools = buildFileTools({
+      sessionId: "00000000-0000-0000-0000-000000000000",
+      turnId: "t-shell",
+      copyDir: tmpdir(),
+    });
+    const runTool = tools.find((t) => t.name === "run")!;
+    expect(runTool.description.toLowerCase()).toContain(shell.label.toLowerCase());
+    if (process.platform === "win32") {
+      expect(shell.bin.toLowerCase()).not.toContain("cmd.exe");
+      if (shell.gateTool === "bash") {
+        expect(shell.bin.toLowerCase()).toContain("git");
+        expect(shell.bin.toLowerCase()).toContain("bash.exe");
+      } else {
+        expect(shell.bin.toLowerCase()).toContain("powershell");
+      }
+    } else {
+      expect(shell.bin).toBe("sh");
+      expect(shell.gateTool).toBe("bash");
+    }
+  });
+
+  it("run strips VibeOps and secret env vars and ends background processes left running", async () => {
+    const cleaned = cleanRunEnv({
+      PATH: "/bin",
+      VIBEOPS_HOME: "/secret",
+      MY_API_KEY: "1",
+      AUTH_TOKEN_EXTRA: "2",
+      APP_SECRET_VAL: "3",
+      DB_PASSWORD_X: "4",
+      DATABASE_URL: "postgres://x",
+      TEST_DATABASE_URL: "postgres://y",
+      SAFE_VAR: "keep",
+    });
+    expect(cleaned).toEqual({ PATH: "/bin", SAFE_VAR: "keep" });
+
+    const dir = track(makeTempProjectDir());
+    const proj = await makeProject(dir);
+    const sess = await store.createSession("run env bg", "loc::local-test", proj.id);
+    const copy = await ensureChatCopy(sess.id);
+    await store.updateSessionRuntime(sess.id, { freedom: "free" });
+    const tools = buildFileTools({ sessionId: sess.id, turnId: "t-run-env", copyDir: copy });
+    const runTool = tools.find((t) => t.name === "run")!;
+
+    // Verify env stripping in live child process.
+    const prevKey = process.env.MY_LOOP_TEST_KEY;
+    const prevVibe = process.env.VIBEOPS_LOOP_TEST;
+    process.env.MY_LOOP_TEST_KEY = "nope";
+    process.env.VIBEOPS_LOOP_TEST = "nope";
+    try {
+      const envOut = await runTool.run({
+        command: `node -e "console.log(JSON.stringify({k:process.env.MY_LOOP_TEST_KEY||'',v:process.env.VIBEOPS_LOOP_TEST||'',d:process.env.DATABASE_URL||''}))"`,
+      });
+      expect(envOut).toContain('"k":"","v":"","d":""');
+    } finally {
+      if (prevKey === undefined) delete process.env.MY_LOOP_TEST_KEY;
+      else process.env.MY_LOOP_TEST_KEY = prevKey;
+      if (prevVibe === undefined) delete process.env.VIBEOPS_LOOP_TEST;
+      else process.env.VIBEOPS_LOOP_TEST = prevVibe;
+    }
+
+    // Verify background process left running is ended and reported.
+    const shell = resolveRunShell();
+    if (shell.gateTool === "bash") {
+      const bgPidFile = path.join(copy, "bg.pid");
+      const bgOut = await runTool.run({
+        command: `node -e "require('fs').writeFileSync('bg.pid', String(process.pid)); setTimeout(()=>{}, 60000)" >/dev/null 2>&1 & sleep 0.25`,
+      });
+      expect(bgOut).toContain("background process ended");
+      expect(existsSync(bgPidFile)).toBe(true);
+      const bgPid = Number(readFileSync(bgPidFile, "utf8").trim());
+      const deadline = Date.now() + 3000;
+      while (isPidAlive(bgPid) && Date.now() < deadline) {
+        await new Promise((r) => setTimeout(r, 50));
+      }
+      expect(isPidAlive(bgPid)).toBe(false);
+    }
+  });
+
+  it("freedom read and failed copy both get the three reading tools, and failed copy begins with why", async () => {
+    const dir = track(makeTempProjectDir());
+    const proj = await makeProject(dir);
+    const { actor } = await createActor({ name: uniq("loop-readonly"), kind: "human" });
+    mockLocalLane(8000);
+
+    // Case 1: freedom = "read" gets read_file, list_files, search only
+    const sRead = await store.createSession("read only", "loc::local-test", proj.id);
+    await store.updateSessionRuntime(sRead.id, { freedom: "read" });
+    handler = (_r, _body, res) => writeSse(res, { content: "read ok" });
+    await runTurn(actor, sRead.id, "inspect");
+    const toolNamesRead = (bodies[0].tools ?? []).map((t: any) => t.function.name);
+    expect(toolNamesRead).toContain("read_file");
+    expect(toolNamesRead).toContain("list_files");
+    expect(toolNamesRead).toContain("search");
+    expect(toolNamesRead).not.toContain("edit_file");
+    expect(toolNamesRead).not.toContain("write_file");
+    expect(toolNamesRead).not.toContain("run");
+
+    // Case 2: copy failure gets the three reading tools AND begins answer with reason
+    bodies = [];
+    vi.spyOn(workspaceMod, "ensureChatCopy").mockRejectedValue(new Error("disk is full"));
+    const sFail = await store.createSession("copy fail", "loc::local-test", proj.id);
+    await store.updateSessionRuntime(sFail.id, { freedom: "free" });
+    handler = (_r, _body, res) => writeSse(res, { content: "still answered" });
+    await runTurn(actor, sFail.id, "inspect");
+    const toolNamesFail = (bodies[0].tools ?? []).map((t: any) => t.function.name);
+    expect(toolNamesFail).toContain("read_file");
+    expect(toolNamesFail).toContain("list_files");
+    expect(toolNamesFail).toContain("search");
+    expect(toolNamesFail).not.toContain("edit_file");
+    expect(toolNamesFail).not.toContain("write_file");
+    expect(toolNamesFail).not.toContain("run");
+    const assistant = (await store.getMessages(sFail.id)).find((m) => m.role === "assistant")!;
+    expect(assistant.body.split("\n")[0]).toContain("disk is full");
+  });
+
+  it("forwards message images and routes API chats without a project through the loop with summary", async () => {
+    const { actor } = await createActor({ name: uniq("loop-api"), kind: "human" });
+    await setSetting("openrouterApiKey", FAKE_KEY);
+    vi.spyOn(configMod, "loadRelayConfig").mockReturnValue({
+      workdir: tmpdir(),
+      agents: {
+        openrouter: { cmd: [], type: "http", baseUrl: base, keySetting: "openrouterApiKey", roles: [] },
+      },
+    });
+    modelsPayload = { data: [{ id: "m-api", context_length: 1000, supported_parameters: ["tools"] }] };
+    let sawSummary = false;
+    handler = (_r, body, res) => {
+      if (body.stream === false) {
+        sawSummary = true;
+        res.writeHead(200, { "Content-Type": "application/json", Connection: "close" });
+        res.end(JSON.stringify({ choices: [{ message: { content: "- Goal: api chat" } }] }));
+        return;
+      }
+      writeSse(res, {
+        content: "saw it",
+        usage: { prompt_tokens: 900, completion_tokens: 10, total_tokens: 910 },
+      });
+    };
+
+    const sess = await store.createSession("api talk", "openrouter::m-api");
+    for (let i = 0; i < 8; i++) {
+      await store.appendMessage({ sessionId: sess.id, role: i % 2 ? "assistant" : "user", body: `turn ${i}` });
+    }
+    const attDir = attachmentsDir();
+    mkdirSync(attDir, { recursive: true });
+    const imgName = `${uniq("pic")}.png`;
+    const imgFile = path.join(attDir, imgName);
+    const imgBytes = Buffer.from("fake-png-bytes");
+    writeFileSync(imgFile, imgBytes);
+    try {
+      await runTurn(actor, sess.id, `look ![pic](${imgName})`);
+    } finally {
+      rmSync(imgFile, { force: true });
+    }
+
+    const expectedUrl = `data:image/png;base64,${imgBytes.toString("base64")}`;
+    const userMsg = bodies[0].messages.findLast((m: any) => m.role === "user");
+    expect(Array.isArray(userMsg.content)).toBe(true);
+    expect(userMsg.content.some((p: any) => p.type === "image_url" && p.image_url?.url === expectedUrl)).toBe(true);
+    expect(sawSummary).toBe(true);
+  });
+
+  it("LOOP_INSTRUCTIONS includes owner language and ticket/take-over rules", () => {
+    expect(LOOP_INSTRUCTIONS).toMatch(/language of the owner/i);
+    expect(LOOP_INSTRUCTIONS).toMatch(/plan.*worker.*reviewer.*ticket/i);
+    expect(LOOP_INSTRUCTIONS).toMatch(/taken it over/i);
+  });
+
+  it("local lane posts have no per-request timeout of their own", async () => {
+    const fetchSpy = vi.spyOn(globalThis, "fetch");
+    handler = (_r, _body, res) => {
+      setTimeout(() => writeSse(res, { content: "slow ok" }), 60);
+    };
+    const out = await runAgentLoop({
+      baseUrl: base,
+      apiKey: "",
+      model: "local-test",
+      local: true,
+      system: "",
+      messages: [{ role: "user", content: "hi" }],
+      tools: [],
+      extraTools: [],
+      contextTokens: 8000,
+      maxRounds: 2,
+      onData: () => {},
+    });
+    expect(out.ok).toBe(true);
+    expect(out.text).toBe("slow ok");
+    expect(fetchSpy).not.toHaveBeenCalled();
   });
 });

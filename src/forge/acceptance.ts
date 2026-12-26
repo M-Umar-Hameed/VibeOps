@@ -289,7 +289,7 @@ export function countsAgainstTicket(title: string, baseSource: string | undefine
   return baseSource === undefined || !baseSource.includes(title) || passesOnBase;
 }
 
-// Runs whole test files. `why` is set when the run gave no usable result (timeout, crash, environment).
+// Runs whole test files, one after the other: tests that share one database fail side by side. `why` is set when the run gave no usable result (timeout, crash, environment).
 export async function failingTests(
   cwd: string,
   paths: string[],
@@ -301,7 +301,7 @@ export async function failingTests(
   try {
     const report = join(dir, "report.json");
     const [r] = await runChecks(
-      [`npx vitest run ${paths.map((p) => `"${p}"`).join(" ")} --reporter=json --outputFile="${report.replace(/\\/g, "/")}"`],
+      [`npx vitest run ${paths.map((p) => `"${p}"`).join(" ")} --no-file-parallelism --reporter=json --outputFile="${report.replace(/\\/g, "/")}"`],
       cwd,
       CHECK_TIMEOUT_MS,
       onSpawn,

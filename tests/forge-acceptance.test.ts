@@ -487,6 +487,19 @@ describe("failingTests", () => {
     }
   }, 120_000);
 
+  it("runs the files one after the other: tests that share one thing do not meet", async () => {
+    const alone = [
+      'import { it, expect } from "vitest";', 'import { mkdirSync, rmdirSync } from "node:fs";',
+      'it("has the database alone", async () => {', '  mkdirSync("in-use");', "  await new Promise((r) => setTimeout(r, 1500));", '  rmdirSync("in-use");', "});", "",
+    ].join("\n");
+    const dir = mk({ "a.test.mjs": alone, "b.test.mjs": alone, "c.test.mjs": alone });
+    try {
+      expect(await failingTests(dir, ["a.test.mjs", "b.test.mjs", "c.test.mjs"])).toEqual({ failed: [], passed: 3 });
+    } finally {
+      rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
+    }
+  }, 120_000);
+
   it("reports nothing for green files", async () => {
     const dir = mk({ "green.test.mjs": green, "other.test.mjs": green });
     try {

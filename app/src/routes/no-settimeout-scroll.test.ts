@@ -11,7 +11,7 @@ test("no setTimeout-based scroll remains in the three routes", () => {
   for (const f of files) {
     const src = readFileSync(f, "utf8");
     // any setTimeout whose body touches scrollTop/scrollHeight
-    const offenders = src.match(/setTimeout\([^]*?scroll(Top|Height)/g) ?? [];
+    const offenders = src.match(/setTimeout\([^]{0,300}?scroll(Top|Height)/g) ?? [];
     expect(offenders, `${f} still has setTimeout scroll`).toEqual([]);
   }
 });

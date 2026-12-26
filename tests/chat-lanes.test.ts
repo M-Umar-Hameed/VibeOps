@@ -14,7 +14,8 @@ it("says per lane what a chat turn can do with files", () => {
   expect(laneFiles(lane(["codex", "exec", "{prompt}"]))).toBe("read");
   expect(laneFiles(lane(["claude", "{prompt}", "--dangerously-skip-permissions"]))).toBe("read");
   expect(laneFiles(lane(["codex", "exec", "--sandbox", "read-only", "{prompt}"]))).toBe("read");
-  expect(laneFiles(lane(["agy", "{prompt}"]))).toBe("write");
+  expect(laneFiles(lane(["agy", "{prompt}"]))).toBe("read");
+  expect(laneFiles(lane(["kimi", "{prompt}"]))).toBe("write");
 });
 
 it("does not promise a command line lane the run log", () => {

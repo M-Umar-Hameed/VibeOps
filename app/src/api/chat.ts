@@ -125,9 +125,26 @@ export type SessionList = { sessions: ListedSession[]; more: boolean };
 export type SessionDetail = { session: ChatSession; messages: ChatMessage[]; more?: boolean; running?: boolean; turn?: string | null };
 export type Output = { turn: string | null; status: "running" | "idle"; next: number; events: ChatEvent[] };
 export type Files = "read" | "write" | "none";
-export type RosterEntry = { agent: string; files?: Files; secrets?: boolean; toolCapable: boolean; models: { name: string; toolCapable?: boolean; efforts?: string[] }[] };
+export type RosterEntry = {
+  agent: string;
+  files?: Files;
+  secrets?: boolean;
+  levels?: Freedom[];
+  levelReasons?: Partial<Record<Freedom, string>>;
+  toolCapable: boolean;
+  models: { name: string; toolCapable?: boolean; efforts?: string[] }[];
+};
 
-export type ModelOption = { value: string; label: string; tools: boolean; files?: Files; secrets?: boolean; efforts?: string[] };
+export type ModelOption = {
+  value: string;
+  label: string;
+  tools: boolean;
+  files?: Files;
+  secrets?: boolean;
+  levels?: Freedom[];
+  levelReasons?: Partial<Record<Freedom, string>>;
+  efforts?: string[];
+};
 
 export const MESSAGE_MAX = 200_000; // the server's limit per message
 export const MODEL_KEY = "vibeops.chat.model";
@@ -151,6 +168,8 @@ export function modelOptions(roster: RosterEntry[]): ModelOption[] {
       tools: m.toolCapable ?? r.toolCapable,
       files: r.files,
       secrets: r.secrets,
+      levels: r.levels,
+      levelReasons: r.levelReasons,
       efforts: m.efforts ?? [],
     }));
   });

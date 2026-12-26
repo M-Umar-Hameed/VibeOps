@@ -28,6 +28,8 @@ function purgeExpired(now: number): void {
 }
 
 export const auth = createMiddleware<{ Variables: { actor: Actor } }>(async (c, next) => {
+  // POST /chat/gate authenticates with the short-lived random key of a running turn.
+  if (c.req.method === "POST" && c.req.path === "/chat/gate") return next();
   const header = c.req.header("Authorization") ?? "";
   const key = header.replace(/^Bearer\s+/i, "")
     || (c.req.path === "/events" ? (c.req.query("access_token") ?? "") : "");

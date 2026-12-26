@@ -229,7 +229,7 @@ describe("chat turns CLI lane prompt capability composition", () => {
     }
     it(`template ${name} runs in the project folder only with a read-only mode`, async () => {
       const { repo, agent, cwd } = await inRepo(name, `${name}::m`);
-      const readsFolder = name === "codex";
+      const readsFolder = name === "codex" || name === "agy" || name === "agy_local";
       expect(cwd).toBe(readsFolder ? repo : join(tmpdir(), "vibeops-chat-turns-cli-test"));
       for (const argv of [wallCmd(agent.cmd, DEFAULT_ALLOWED_COMMANDS, false), denyOnlyCmd(agent.cmd)]) {
         if (name === "codex") {

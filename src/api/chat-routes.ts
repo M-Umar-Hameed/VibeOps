@@ -2,10 +2,10 @@ import type { Hono } from "hono";
 import type { Actor } from "../db/schema.js";
 import { requireAdmin } from "./auth.js";
 import * as store from "../chat/store.js";
-import { isRunning, isWriting, runTurn, getChatOutput, stopTurn, liveTurn } from "../chat/turns.js";
+import { isRunning, isWriting, runTurn, getChatOutput, stopTurn, liveTurn, lookupGateTurn } from "../chat/turns.js";
 import { compactChat, CompactError } from "../chat/compact.js";
 import { chatCopyState, chatCopyDiff, chatCopyHasUnmergedCommits, takeOver, updateFromBase, undoLast, discardChatCopy } from "../chat/workspace.js";
-import { answerQuestion } from "../chat/gate.js";
+import { answerQuestion, decide } from "../chat/gate.js";
 import { randomUUID } from "node:crypto";
 import { statSync } from "node:fs";
 import { eq } from "drizzle-orm";
@@ -17,7 +17,7 @@ import { linkedUploads, removeUnlinkedUploads } from "../chat/attachments.js";
 import { clientError } from "../services/errors.js";
 import { loadRelayConfig } from "../relay/config.js";
 import { applyEffort, effortLevels, EffortError, splitEffort } from "../relay/effort.js";
-import { buildRoster, laneFiles, laneReadsSecrets, parseModelRef } from "../chat/roster.js";
+import { buildRoster, laneFiles, laneLevelReasons, laneLevels, laneReadsSecrets, parseModelRef } from "../chat/roster.js";
 import { fetchCatalog } from "../chat/catalog.js";
 import { getSetting } from "../services/settings.js";
 import { deleteChatDoc, deleteSessionDocs, moveChatDoc } from "../services/knowledge.js";
@@ -27,6 +27,7 @@ type AppEnv = { Variables: { actor: Actor } };
 
 const TITLE_MAX = 1000;
 const MESSAGE_MAX = 200_000;
+const GATE_BODY_MAX = 1_000_000;
 const TITLE_TOO_LONG = `title must be at most ${TITLE_MAX} characters`;
 
 const int = (v: string | undefined, fallback: number, max: number) => Math.min(max, Math.max(1, Math.floor(Number(v)) || fallback));
@@ -86,9 +87,61 @@ export function registerChatRoutes(app: Hono<AppEnv>): void {
             })
           : catalog.map((m) => ({ name: m.id, toolCapable: m.tools, efforts: effortLevels(def, m.id, entry.agent) }));
       }
-      return c.json(roster.map((r) => ({ ...r, files: laneFiles(config.agents[r.agent]), secrets: laneReadsSecrets(config.agents[r.agent]) })));
+      return c.json(roster.map((r) => {
+        const def = config.agents[r.agent];
+        const levels = laneLevels(def);
+        const levelReasons = laneLevelReasons(def);
+        return {
+          ...r,
+          files: laneFiles(def),
+          secrets: laneReadsSecrets(def),
+          levels,
+          ...(Object.keys(levelReasons).length ? { levelReasons } : {}),
+        };
+      }));
     } catch (e) {
       return c.json({ error: (e as Error).message }, 500);
+    }
+  });
+
+  // Called by the agy PreToolUse hook; authenticated by the per-turn random key.
+  app.post("/chat/gate", async (c) => {
+    const contentLength = Number(c.req.header("content-length") ?? "0");
+    if (Number.isFinite(contentLength) && contentLength > GATE_BODY_MAX) {
+      return c.json({ decision: "deny", reason: "request body too large" }, 413);
+    }
+    let raw: string;
+    try {
+      raw = await c.req.text();
+    } catch {
+      return c.json({ decision: "deny", reason: "could not read request body" }, 400);
+    }
+    if (Buffer.byteLength(raw, "utf8") > GATE_BODY_MAX) {
+      return c.json({ decision: "deny", reason: "request body too large" }, 413);
+    }
+    let body: unknown;
+    try {
+      body = JSON.parse(raw);
+    } catch {
+      return c.json({ decision: "deny", reason: "invalid JSON body" }, 400);
+    }
+    if (!body || typeof body !== "object" || Array.isArray(body)) {
+      return c.json({ decision: "deny", reason: "request body must be an object" }, 400);
+    }
+    const { turn, key, tool, args } = body as { turn?: unknown; key?: unknown; tool?: unknown; args?: unknown };
+    if (typeof turn !== "string" || !turn || typeof key !== "string" || !key || typeof tool !== "string" || !tool.trim()) {
+      return c.json({ decision: "deny", reason: "missing turn, key, or tool" }, 400);
+    }
+    const sessionId = lookupGateTurn(turn, key);
+    if (!sessionId) {
+      return c.json({ decision: "deny", reason: "invalid or expired turn key" }, 403);
+    }
+    try {
+      const decision = await decide({ sessionId, turnId: turn, tool, input: args ?? {} });
+      if (decision?.kind === "allow") return c.json({ decision: "allow" });
+      return c.json({ decision: "deny", reason: decision?.kind === "refuse" && decision.text ? decision.text : "denied" });
+    } catch {
+      return c.json({ decision: "deny", reason: "gate error" }, 500);
     }
   });
 

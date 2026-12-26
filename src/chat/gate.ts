@@ -33,7 +33,7 @@ const READ_TOOLS = new Set([
 ]);
 const PATH_KEYS = [
   "file_path", "path", "filePath", "file", "target", "notebook_path",
-  "filename", "cwd", "dir", "directory", "Path", "TargetFile", "DirectoryPath", "SearchPath",
+  "filename", "cwd", "dir", "directory", "Path", "AbsolutePath", "TargetFile", "DirectoryPath", "SearchPath",
 ];
 // Anything that can put a second command or another target behind the first one.
 const SHELL_CHAIN = /[&|;<>`\r\n]|\$\(/;

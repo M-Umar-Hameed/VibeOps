@@ -10,7 +10,7 @@ import { pidAlive } from "../db/lifecycle.js";
 import { winCommand } from "./win-bin.js";
 import { workRoleRefusal } from "./doctor.js";
 import { loadWall, wallCmd, denyOnlyCmd, agyDenyCmd, agyFirewallHookCommand, ALLOW_COMMAND_ENV } from "./wall.js";
-import { withAgyHook, needsAgyHook } from "../forge/agy-hook.js";
+import { withAgyHook, needsAgyHook, type AgyHookOptions } from "../forge/agy-hook.js";
 import { registerEnvSecrets } from "../forge/redact.js";
 import { chooseAccount, allExhaustedResult, settleAccountResult, laneKind } from "./accounts.js";
 import { parseUsageJson } from "./usage-json.js";
@@ -152,15 +152,28 @@ export function buildLocalBaseEnv(base: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
   return out;
 }
 
+export type ChatRunOptions = {
+  env: Record<string, string>;
+  hook?: AgyHookOptions;
+  hookCommand?: () => string;
+};
+
 // Every agy run gets the firewall hook here, so no caller can skip it. The existsSync guard keeps the install from creating a missing workdir; runAgentInner still reports that case.
 export async function runAgent(
   agent: RelayAgent, prompt: string, workdir: string,
   onData?: (chunk: string) => void,
   onSpawn?: (child: ChildProcess) => void,
   logPath?: string,
+  chat?: ChatRunOptions,
 ): Promise<AgentResult> {
-  if (!needsAgyHook(agent.cmd) || !existsSync(workdir)) return runAgentInner(agent, prompt, workdir, onData, onSpawn, logPath);
-  return withAgyHook(agent.cmd, workdir, agyFirewallHookCommand, () => runAgentInner(agent, prompt, workdir, onData, onSpawn, logPath));
+  if (!needsAgyHook(agent.cmd) || !existsSync(workdir)) return runAgentInner(agent, prompt, workdir, onData, onSpawn, logPath, chat);
+  return withAgyHook(
+    agent.cmd,
+    workdir,
+    chat?.hookCommand ?? agyFirewallHookCommand,
+    () => runAgentInner(agent, prompt, workdir, onData, onSpawn, logPath, chat),
+    chat?.hook,
+  );
 }
 
 async function runAgentInner(
@@ -168,6 +181,7 @@ async function runAgentInner(
   onData?: (chunk: string) => void,
   onSpawn?: (child: ChildProcess) => void,
   logPath?: string,
+  chat?: ChatRunOptions,
 ): Promise<AgentResult> {
   // Windows reports a missing cwd as "spawn <exe> ENOENT", which blames the binary
   // (incident: council 118ebebf). Name the real cause instead.
@@ -226,8 +240,8 @@ async function runAgentInner(
   // in env unsupported here — model isn't in scope; thread it via resolveCmd if a
   // provider ever needs model-dependent env tokens.
   const isLocal = agent.local === true;
-  const baseEnv = isLocal ? buildLocalBaseEnv(process.env) : process.env;
-  let childEnv: NodeJS.ProcessEnv | undefined = isLocal ? { ...baseEnv } : undefined;
+  const baseEnv = chat ? chat.env : isLocal ? buildLocalBaseEnv(process.env) : process.env;
+  let childEnv: NodeJS.ProcessEnv | undefined = chat || isLocal ? { ...baseEnv } : undefined;
   if (agent.env) {
     const keys = Object.keys(agent.env);
     const vals = substituteCmd(Object.values(agent.env), { workdir });
@@ -246,20 +260,27 @@ async function runAgentInner(
   // forge stages routinely idle >5 min between plan and work, so the 1h cache
   // window is the one that matters. Only meaningful under API-key auth; a no-op
   // noise var under subscription auth, so set it only when ANTHROPIC_API_KEY is set.
-  if (!isLocal && process.env.ANTHROPIC_API_KEY) {
+  if (!chat && !isLocal && process.env.ANTHROPIC_API_KEY) {
     childEnv = { ...(childEnv ?? baseEnv), ENABLE_PROMPT_CACHING_1H: "1" };
   }
   const workerTestHome = join(tmpdir(), `vibeops-worker-home-${randomUUID()}`);
-  const guarded = guard();
-  childEnv = {
-    ...(childEnv ?? baseEnv),
-    [ALLOW_COMMAND_ENV]: (agent.liftedRules ?? []).join(","),
-    VIBEOPS_TEST_EMBEDDED: childEnv?.VIBEOPS_TEST_EMBEDDED ?? process.env.VIBEOPS_TEST_EMBEDDED ?? "1",
-    // Only the lane's own env may point a worker at a real home, database or port; the server's must never leak in.
-    VIBEOPS_HOME: (agent.env?.VIBEOPS_HOME ? childEnv?.VIBEOPS_HOME : undefined) ?? workerTestHome,
-    VIBEOPS_GUARD_HOME: guarded.dirs.join(delimiter),
-    VIBEOPS_GUARD_PORT: guarded.port,
-  };
+  if (chat) {
+    childEnv = {
+      ...(childEnv ?? baseEnv),
+      VIBEOPS_HOME: (agent.env?.VIBEOPS_HOME ? childEnv?.VIBEOPS_HOME : undefined) ?? workerTestHome,
+    };
+  } else {
+    const guarded = guard();
+    childEnv = {
+      ...(childEnv ?? baseEnv),
+      [ALLOW_COMMAND_ENV]: (agent.liftedRules ?? []).join(","),
+      VIBEOPS_TEST_EMBEDDED: childEnv?.VIBEOPS_TEST_EMBEDDED ?? process.env.VIBEOPS_TEST_EMBEDDED ?? "1",
+      // Only the lane's own env may point a worker at a real home, database or port; the server's must never leak in.
+      VIBEOPS_HOME: (agent.env?.VIBEOPS_HOME ? childEnv?.VIBEOPS_HOME : undefined) ?? workerTestHome,
+      VIBEOPS_GUARD_HOME: guarded.dirs.join(delimiter),
+      VIBEOPS_GUARD_PORT: guarded.port,
+    };
+  }
   if (!agent.env?.DATABASE_URL) delete childEnv.DATABASE_URL;
   if (!agent.env?.PORT) delete childEnv.PORT;
 

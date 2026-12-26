@@ -114,6 +114,16 @@ export function readOnlyCmd(cmd: string[]): string[] | null {
   return i === -1 ? null : [...cmd.slice(0, i + 1), "--ephemeral", "--skip-git-repo-check", "--sandbox", "read-only", ...cmd.slice(i + 1)];
 }
 
+// The argv of a writing codex chat turn in the chat's copy, or null if the template carries its own permission/sandbox flags.
+export function chatCodexCmd(cmd: string[]): string[] | null {
+  const bin = binBasename(cmd[0] ?? "").toLowerCase();
+  if (bin !== "codex") return null;
+  if (cmd.some((p) => OWN_FLAGS.test(p))) return null;
+  const i = cmd.indexOf("exec");
+  if (i === -1) return null;
+  return codexConfineCmd([...cmd.slice(0, i + 1), "--ephemeral", "--skip-git-repo-check", ...cmd.slice(i + 1)]);
+}
+
 export function denyOnlyCmd(cmd: string[], lifted: readonly string[] = []): string[] {
   if (binBasename(cmd[0]).toLowerCase() === "codex") return codexConfineCmd(cmd);
   if (binBasename(cmd[0]).toLowerCase() !== "claude" || cmd.includes("--settings")) return cmd;

@@ -149,8 +149,12 @@ export function ChatScreen() {
 
   const lastUsed = localStorage.getItem(MODEL_KEY);
   const model = resolveModel(options, draft.model, session?.model, lastUsed)?.value ?? "";
+  const chosenOpt = options.find((o) => o.value === (splitEffort(model).model ?? model));
+  const chosenLevels = chosenOpt?.levels;
+  const pickAllowedLevel = (f: Freedom, levels?: Freedom[]): Freedom =>
+    levels?.length && !levels.includes(f) ? levels[levels.length - 1] : f;
   const newProject = draft.project ?? activeProjectId ?? "";
-  const newFreedom: Freedom = newProject ? (draft.freedom ?? "ask") : "read";
+  const newFreedom: Freedom = newProject ? pickAllowedLevel(draft.freedom ?? "ask", chosenLevels) : "read";
 
   const latestNotSent = draft.notSent.at(-1);
   useEffect(() => {
@@ -171,9 +175,10 @@ export function ChatScreen() {
   const pending = !!draft.sending || !!turn;
 
   const create = async (out: Outgoing) => {
-    const chosen = resolveModel(options, getDraft("new").model, lastUsed)?.value ?? "";
+    const chosenOptForCreate = resolveModel(options, getDraft("new").model, lastUsed);
+    const chosen = chosenOptForCreate?.value ?? "";
     const projectId = getDraft("new").project ?? activeProjectId ?? "";
-    const freedom = projectId ? getDraft("new").freedom ?? "ask" : undefined; // what the select shows
+    const freedom = projectId ? pickAllowedLevel(getDraft("new").freedom ?? "ask", chosenOptForCreate?.levels) : undefined; // what the select shows
     patchDraft("new", { sending: out });
     let made: ChatSession;
     try {
@@ -411,7 +416,6 @@ export function ChatScreen() {
     }
   };
 
-  const chosenOpt = options.find((o) => o.value === (splitEffort(model).model ?? model));
   const onModel = (v: string) => { setEffortError(""); patchDraft(key, { model: v }); };
   const newestUse = [...server]
     .reverse()
@@ -430,6 +434,8 @@ export function ChatScreen() {
         <FreedomSelect
           value={session?.freedom ?? "read"}
           hasProject={!!session?.projectId}
+          levels={chosenLevels}
+          levelReasons={chosenOpt?.levelReasons}
           onChange={(f) => void changeFreedom(f)}
           error={freedomError || undefined}
         />
@@ -438,6 +444,8 @@ export function ChatScreen() {
           <FreedomSelect
             value={newFreedom}
             hasProject={!!newProject}
+            levels={chosenLevels}
+            levelReasons={chosenOpt?.levelReasons}
             onChange={(f) => patchDraft("new", { freedom: f })}
           />
           <select aria-label="Project" value={newProject} onChange={(e) => patchDraft("new", { project: e.target.value })}

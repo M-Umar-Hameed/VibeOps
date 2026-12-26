@@ -1,10 +1,10 @@
 import { mkdirSync, statSync } from "node:fs";
 import path from "node:path";
-import { randomUUID } from "node:crypto";
+import { randomBytes, randomUUID, timingSafeEqual } from "node:crypto";
 import { eq, sql } from "drizzle-orm";
 import { db } from "../db/client.js";
 import { projects, type Meta, type Step, type Proposal } from "../db/schema.js";
-import { runChatTurn, type ChatTurnResult } from "./agent.js";
+import { programEnv, runChatTurn, type ChatTurnResult } from "./agent.js";
 import { extractImageAttachments } from "./attachments.js";
 import { buildChatTools, type ToolCall, type ToolHooks } from "./tools.js";
 import { cliSinks } from "./proposals.js";
@@ -26,10 +26,11 @@ import { readEngineLane } from "../local-llm/engine-config.js";
 import { loadRelayConfig, resolveCmd } from "../relay/config.js";
 import { chooseAccount, allExhaustedResult, settleAccountResult } from "../relay/accounts.js";
 import { applyEffort, splitEffort, EFFORTS, type EffortLevel } from "../relay/effort.js";
-import { readOnlyCmd } from "../relay/wall.js";
+import { chatCodexCmd, readOnlyCmd } from "../relay/wall.js";
 import { redactSecrets } from "../forge/redact.js";
 import { mcpRegistration } from "../relay/doctor.js";
-import { parseModelRef, history, historyText, isSdkLane, takesEntry } from "./roster.js";
+import { parseModelRef, history, historyText, isSdkLane, isCodexLane, isAgyLane, takesEntry, CODEX_NO_ASK_REASON } from "./roster.js";
+import { DEFAULT_PORT } from "../runtime/port.js";
 import { recallBlock } from "../services/recall.js";
 import { fenceUntrusted, UNTRUSTED_CLAUSE } from "../relay/prompts.js";
 import { captureMemory } from "../services/memory-capture.js";
@@ -37,7 +38,7 @@ import { HANDOFF_RE, saveHandoff } from "../services/handoff.js";
 import { drainBrowserCalls } from "../browser/pending-grants.js";
 import { errorReason } from "../services/errors.js";
 import { emitEvent } from "../api/events.js";
-import { closeOpenQuestions, decide } from "./gate.js";
+import { closeOpenQuestions, decide, QUESTION_TIMEOUT_MS } from "./gate.js";
 import { projectInstructions } from "./instructions.js";
 import { autoCompact } from "./compact.js";
 import { chatSkillBlock, chatSkillIndex, chatSkills, inlineSkills, skillReadTool } from "./skills.js";
@@ -114,6 +115,26 @@ type Live = { turn: string; events: ChatEvent[]; status: "running" | "idle"; ser
 const running = new Set<string>();
 const stops = new Map<string, AbortController>();
 const limitControls = new Map<string, { pause: () => void; resume: () => void; clear: () => void }>();
+// Per-turn random keys authorizing POST /chat/gate for running agy chat turns.
+const gateKeys = new Map<string, { sessionId: string; key: string }>();
+const CHAT_HOOK_TIMEOUT_SEC = Math.ceil(QUESTION_TIMEOUT_MS / 1000) + 60;
+
+export function registerGateTurn(turnId: string, sessionId: string, key: string): void {
+  gateKeys.set(turnId, { sessionId, key });
+}
+
+export function unregisterGateTurn(turnId: string): void {
+  gateKeys.delete(turnId);
+}
+
+export function lookupGateTurn(turnId: string, presentedKey: string): string | null {
+  const entry = gateKeys.get(turnId);
+  if (!entry) return null;
+  const a = Buffer.from(entry.key, "utf8");
+  const b = Buffer.from(presentedKey, "utf8");
+  if (a.length !== b.length || !timingSafeEqual(a, b)) return null;
+  return entry.sessionId;
+}
 // answer rows a running turn still writes
 const writing = new Set<string>();
 export const isWriting = (messageId: string) => writing.has(messageId);
@@ -492,7 +513,12 @@ export async function runTurn(
     const lane = !agentName || (agentDef && isSdkLane(agentDef)) ? "sdk" as const : agentDef?.type === "http" || (agentDef?.local && agentDef?.baseUrl) ? "http" as const : agentDef ? "cli" as const : undefined;
     meta.lane = lane;
 
-    const writes = (lane === "sdk" || lane === "http") && session.freedom !== "read" && !!session.projectId;
+    const cliWrites = lane === "cli" && !!agentDef && !!session.projectId && !session.foreignRead && (
+      isAgyLane(agentDef)
+        ? session.freedom !== "read"
+        : isCodexLane(agentDef) && (session.freedom === "edit" || session.freedom === "free") && !!chatCodexCmd(agentDef.cmd ?? [])
+    );
+    const writes = ((lane === "sdk" || lane === "http") && session.freedom !== "read" && !!session.projectId) || cliWrites;
     const limitMs = agentDef?.timeoutMs ?? (writes ? await workLimitMs() : TURN_LIMIT_MS);
     let remainingMs = limitMs;
     let limitStartedAt = Date.now();
@@ -766,40 +792,112 @@ export async function runTurn(
       // An explicit mcp:false is an opt-out: no CHAT_CAPABILITIES, no notice,
       // ever -- the user has already told us not to wire or nag this lane.
       const own = takesEntry(agentDef);
+      const isCodex = isCodexLane(agentDef);
+      const isAgy = isAgyLane(agentDef);
       const reg = own ? undefined : await mcpRegistration(config!, agentName!);
       const optedOut = agentDef.mcp === false;
       const unregistered = !optedOut && reg?.registered === false;
       const wired = !optedOut && (own || (reg ? reg.registered : agentDef.mcp === true));
-      // Never write. The project's folder only for a program with a read-only mode of its own; every other lane stays in the relay workdir.
       let cmd = resolveCmd(agentDef, agentDef.cmd.some((p) => p.includes("{model}")) ? modelName || undefined : undefined);
       const cliApplied = applyEffort(agentDef, agentName!, modelName, cmd);
       cmd = cliApplied.cmd;
       const folder = await projectFolder(session.projectId);
-      const readOnly = readOnlyCmd(cmd);
-      if (readOnly) cmd = readOnly;
+      const freedom = session.freedom ?? "read";
+      const marked = !!session.foreignRead;
+      let notice: string | undefined;
+      let readOnly: string[] | null = null;
+      let workDir = config!.workdir;
+
+      if (isCodex && marked) {
+        const origins = session.foreignRead!.origins.length ? session.foreignRead!.origins.join(", ") : "foreign text";
+        notice = `This chat has read ${origins}. Codex only reads until you trust the chat again.`;
+        readOnly = readOnlyCmd(cmd);
+        if (readOnly) cmd = readOnly;
+        if (readOnly && folder) workDir = folder;
+      } else if (isCodex && freedom === "ask") {
+        notice = CODEX_NO_ASK_REASON;
+        readOnly = readOnlyCmd(cmd);
+        if (readOnly) cmd = readOnly;
+        if (readOnly && folder) workDir = folder;
+      } else if (isCodex && (freedom === "edit" || freedom === "free") && session.projectId) {
+        const writeCmd = chatCodexCmd(cmd);
+        if (writeCmd) {
+          work = await beginWork(sessionId, session.projectId);
+          cmd = writeCmd;
+          workDir = work.copy;
+        } else {
+          readOnly = readOnlyCmd(cmd);
+          if (readOnly) cmd = readOnly;
+          if (readOnly && folder) workDir = folder;
+        }
+      } else if (isAgy) {
+        if (freedom !== "read" && session.projectId) {
+          work = await beginWork(sessionId, session.projectId);
+          workDir = work.copy;
+        } else if (folder) {
+          workDir = folder;
+        }
+      } else {
+        // Never write. The project's folder only for a program with a read-only mode of its own; every other lane stays in the relay workdir.
+        readOnly = readOnlyCmd(cmd);
+        if (readOnly) cmd = readOnly;
+        if (readOnly && folder) workDir = folder;
+      }
+
+      const gateEnv: Record<string, string> = {};
+      if (isAgy) {
+        const gateKey = randomBytes(32).toString("hex");
+        registerGateTurn(state.turn, sessionId, gateKey);
+        gateEnv.VIBEOPS_CHAT_GATE_URL = `http://127.0.0.1:${process.env.PORT ?? DEFAULT_PORT}/chat/gate`;
+        gateEnv.VIBEOPS_CHAT_GATE_KEY = gateKey;
+        gateEnv.VIBEOPS_CHAT_GATE_TURN = state.turn;
+      }
       const turnId = randomUUID();
       const entry = wired ? await chatEntry(cmd, turnId) : undefined;
-      const mergedEnv = (cliApplied.env || entry) ? { ...agentDef.env, ...cliApplied.env, ...entry?.env } : agentDef.env;
+      const mergedEnv = (cliApplied.env || entry || isAgy)
+        ? { ...agentDef.env, ...cliApplied.env, ...entry?.env, ...gateEnv }
+        : agentDef.env;
       const cliAgent = { ...agentDef, cmd: entry?.cmd ?? cmd, ...(mergedEnv ? { env: mergedEnv } : {}), write: false, projectId, timeoutMs: limitMs + 5_000 };
       const actorId = !entry && (wired || reg?.registered) ? await laneActor(cmd[0]) : undefined;
       omit();
       const cliSkillBodies = inlineSkills(userBody, chatSkills(folder, agentDef?.skillAllowlist));
       const transcript = historyText(all);
-      const sys = (wired ? `${sysBase}${CLI_CAPABILITIES}` : `${sysBase}${NO_TOOLS_CLAUSE}`) + (cliSkillBodies ? `\n\n${cliSkillBodies}` : "");
+      const projInstr = work ? projectInstructions(work.copy) : "";
+      const baseCaps = wired ? CLI_CAPABILITIES : NO_TOOLS_CLAUSE;
+      const sys = (work
+        ? `${sysBase}${wired ? CLI_CAPABILITIES.replace(BUILD_GUIDANCE, WORK_CAPABILITIES) : `\n${WORK_CAPABILITIES}`}${projInstr ? `\n\n${projInstr}` : ""}`
+        : `${sysBase}${baseCaps}`) + (cliSkillBodies ? `\n\n${cliSkillBodies}` : "");
       const prompt = sys ? `${sys}\n\n${transcript}` : transcript;
       if (unregistered) {
         hooks.step("mcp", {})({ state: "failed", summary: `lane "${agentName}" has no vibeops MCP server registered for its CLI, so this model has no tools. Register it with the command below.`, result: reg!.addCommand });
       }
       mkdirSync(config!.workdir, { recursive: true });
       if (entry || actorId) cliSinks.set(turnId, { sessionId, actorId, projectId, ...hooks });
+      let noticeSent = false;
+      const onCliData = notice
+        ? (s: string) => {
+            if (!noticeSent) {
+              noticeSent = true;
+              onData(`${notice}\n\n`);
+            }
+            onData(s);
+          }
+        : onData;
+      const chatOpts = (isCodex || isAgy)
+        ? {
+            env: programEnv(workDir, mergedEnv ?? {}),
+            ...(isAgy ? { hook: { matcher: ".*", timeoutSec: CHAT_HOOK_TIMEOUT_SEC } } : {}),
+          }
+        : undefined;
       let out;
       try {
-        out = await runAgent(cliAgent, prompt, readOnly && folder ? folder : config!.workdir, onData, (child) => {
+        out = await runAgent(cliAgent, prompt, workDir, onCliData, (child) => {
           // Noted on the answer: the next start ends what a crash of the server leaves running.
           if (child.pid) { meta.proc = { pid: child.pid, at: Date.now() }; void save(); }
           onStop(() => void killTree(child));
-        });
+        }, undefined, chatOpts);
       } finally {
+        if (isAgy) unregisterGateTurn(state.turn);
         cliSinks.delete(turnId);
         await entry?.done();
       }
@@ -807,8 +905,11 @@ export async function runTurn(
       const said = !out.ok && out.stderrTail ? out.output.split(out.stderrTail).join("") : out.output;
       const reply = withoutRelayLines(said);
       const forge = out.output.split("\n").filter((l) => l.startsWith("[forge:")).join("\n");
+      const rawText = out.ok ? out.output : reply.trim() ? reply : "";
       res = {
-        ok: out.ok, text: out.ok ? out.output : reply.trim() ? reply : "", usage: out.usage,
+        ok: out.ok,
+        text: notice ? (rawText ? `${notice}\n\n${rawText}` : notice) : rawText,
+        usage: out.usage,
         ...(out.ok ? {} : { error: [forge, out.exitCode != null ? `exit code ${out.exitCode}` : "", (out.stderrTail ?? (forge ? "" : out.output)).slice(-1000)].filter(Boolean).join("\n") }),
       };
 
@@ -860,6 +961,7 @@ export async function runTurn(
     clearTimeout(timer);
     limitControls.get(sessionId)?.clear();
     limitControls.delete(sessionId);
+    unregisterGateTurn(state.turn);
     await closeOpenQuestions(state.turn, "stopped").catch(() => {});
     if (work) {
       const r = await finishWork(sessionId, work, turnLabel(turnNumber, userBody));

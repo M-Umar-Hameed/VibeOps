@@ -8,25 +8,43 @@ import { SkillMenu, filterSkills, slashMatch, type SkillItem } from "./SkillMenu
 
 const NO_PROJECT_REASON = "Pick a project to let the agent change files";
 
-export function FreedomSelect({ value, hasProject, onChange, error }: {
+export function FreedomSelect({ value, hasProject, levels, levelReasons, onChange, error }: {
   value: Freedom;
   hasProject: boolean;
+  levels?: Freedom[];
+  levelReasons?: Partial<Record<Freedom, string>>;
   onChange?: (f: Freedom) => void;
   error?: string;
 }) {
-  const effective: Freedom = hasProject ? value : "read";
-  const currentTitle = hasProject ? FREEDOM.find(([v]) => v === effective)?.[2] : NO_PROJECT_REASON;
+  const allowed = levels?.length ? FREEDOM.filter(([v]) => levels.includes(v)) : FREEDOM;
+  const allowedValues = allowed.map(([v]) => v);
+  const fallback: Freedom = allowedValues.at(-1) ?? "read";
+  const effective: Freedom = !hasProject
+    ? (allowedValues.includes("read") ? "read" : fallback)
+    : allowedValues.includes(value) ? value : fallback;
+  const missingReasons = levels?.length
+    ? FREEDOM
+        .filter(([v]) => !levels.includes(v))
+        .map(([v, label]) => levelReasons?.[v] ?? `${label} is not available for this agent.`)
+    : [];
+  const currentDesc = FREEDOM.find(([v]) => v === effective)?.[2];
+  const currentTitle = !hasProject
+    ? NO_PROJECT_REASON
+    : missingReasons.length
+      ? [currentDesc, ...missingReasons].filter(Boolean).join(" ")
+      : currentDesc;
+  const onlyRead = allowedValues.length === 1 && allowedValues[0] === "read";
   return (
     <>
       <select
         aria-label="Freedom"
         value={effective}
-        disabled={!hasProject || !onChange}
+        disabled={!hasProject || !onChange || onlyRead}
         title={currentTitle}
         onChange={(e) => onChange?.(e.target.value as Freedom)}
         className={QUIET_SELECT}
       >
-        {FREEDOM.map(([v, label, title]) => (
+        {allowed.map(([v, label, title]) => (
           <option key={v} value={v} title={title}>{label}</option>
         ))}
       </select>

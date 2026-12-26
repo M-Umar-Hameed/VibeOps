@@ -4,6 +4,7 @@ import { dirname, join, resolve } from "node:path";
 import * as store from "./store.js";
 import { projectWorkdir } from "../services/projects.js";
 import { ConflictError, ValidationError } from "../services/errors.js";
+import { restoreAgyHook } from "../forge/agy-hook.js";
 import {
   COMMIT_EXCLUDES,
   branchName,
@@ -131,6 +132,7 @@ export async function chatCopyHasUnmergedCommits(sessionId: string): Promise<boo
 export async function checkpoint(sessionId: string, message: string): Promise<boolean> {
   const key = chatKey(sessionId);
   if (!sandboxExists(key)) throw new ConflictError("chat copy does not exist");
+  restoreAgyHook(sandboxPath(key));
   return commitAll(key, `${CHAT_COMMIT_PREFIX}${message}`, CHECKPOINT_GIT_ARGS);
 }
 

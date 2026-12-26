@@ -2,13 +2,60 @@ import { commandRisk } from "./risk.js";
 import type { Dialect } from "./firewall.js";
 
 const DIALECT: Dialect = process.platform === "win32" ? "powershell" : "posix";
+// Longer than QUESTION_TIMEOUT_MS (10 min) so the hook never aborts while a card waits.
+const CHAT_GATE_TIMEOUT_MS = 11 * 60_000;
 const out = (d: { decision: "allow" | "deny"; reason?: string }) => process.stdout.write(JSON.stringify(d) + "\n");
+
+async function askChatGate(
+  gateUrl: string,
+  gateKey: string,
+  turn: string,
+  toolCall: { name?: unknown; args?: unknown } | undefined,
+): Promise<{ decision: "allow" | "deny"; reason?: string }> {
+  if (!gateUrl || !gateKey || !turn) {
+    return { decision: "deny", reason: "chat gate not configured" };
+  }
+  const tool = toolCall?.name;
+  if (typeof tool !== "string" || !tool.trim()) {
+    return { decision: "deny", reason: "chat gate hook error: toolCall.name is missing" };
+  }
+  const res = await fetch(gateUrl, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ turn, key: gateKey, tool, args: toolCall?.args ?? {} }),
+    signal: AbortSignal.timeout(CHAT_GATE_TIMEOUT_MS),
+  });
+  let data: unknown;
+  try {
+    data = await res.json();
+  } catch {
+    return { decision: "deny", reason: res.ok ? "chat gate returned invalid JSON" : `chat gate returned HTTP ${res.status}` };
+  }
+  if (!res.ok) {
+    const reason = data && typeof data === "object" && !Array.isArray(data) && typeof (data as { reason?: unknown }).reason === "string"
+      ? (data as { reason: string }).reason
+      : `chat gate returned HTTP ${res.status}`;
+    return { decision: "deny", reason };
+  }
+  if (data && typeof data === "object" && !Array.isArray(data) && (data as { decision?: unknown }).decision === "allow") {
+    return { decision: "allow" };
+  }
+  const reason = data && typeof data === "object" && !Array.isArray(data) && typeof (data as { reason?: unknown }).reason === "string" && (data as { reason: string }).reason
+    ? (data as { reason: string }).reason
+    : "chat gate denied";
+  return { decision: "deny", reason };
+}
 
 try {
   const chunks: Buffer[] = [];
   for await (const c of process.stdin) chunks.push(c as Buffer);
   const input = JSON.parse(Buffer.concat(chunks).toString("utf8")) as { toolCall?: { name?: unknown; args?: { CommandLine?: unknown } }; cwd?: unknown; workspacePaths?: unknown };
-  if (input.toolCall?.name !== "run_command") {
+  const gateUrl = process.env.VIBEOPS_CHAT_GATE_URL ?? "";
+  const gateKey = process.env.VIBEOPS_CHAT_GATE_KEY ?? "";
+  const gateTurn = process.env.VIBEOPS_CHAT_GATE_TURN ?? "";
+  if (gateUrl || gateKey || gateTurn) {
+    out(await askChatGate(gateUrl, gateKey, gateTurn, input.toolCall));
+  } else if (input.toolCall?.name !== "run_command") {
     out({ decision: "allow" });
   } else {
     const cmd = input.toolCall.args?.CommandLine;

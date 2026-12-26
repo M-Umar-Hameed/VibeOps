@@ -24,7 +24,7 @@ import { fetchCatalog } from "./catalog.js";
 import { engine, EngineUnavailable } from "../local-llm/engine.js";
 import { readEngineLane } from "../local-llm/engine-config.js";
 import { loadRelayConfig, resolveCmd } from "../relay/config.js";
-import { chooseAccount, allExhaustedResult } from "../relay/accounts.js";
+import { chooseAccount, allExhaustedResult, settleAccountResult } from "../relay/accounts.js";
 import { applyEffort, splitEffort, EFFORTS, type EffortLevel } from "../relay/effort.js";
 import { readOnlyCmd } from "../relay/wall.js";
 import { redactSecrets } from "../forge/redact.js";
@@ -568,6 +568,15 @@ export async function runTurn(
         // C3: a stale resume gives nothing -> one fresh retry
         if (!out || (resume && !out.ok && !out.text && !text && !ac.signal.aborted)) {
           out = await agentImpl({ ...base, userBody: withHistory() });
+        }
+        // The limit of one account: remember it, and go on with the next one when nothing was done yet.
+        for (let used = acct; agentDef && used?.account && !out.ok && !ac.signal.aborted;) {
+          const settled = await settleAccountResult(agentDef, { ok: false, output: `${out.text}\n${out.error ?? ""}` }, used.account);
+          const next = settled.limit && !steps.length ? await chooseAccount(agentDef) : undefined;
+          if (!next?.account || next.allExhaustedUntil || next.account === used.account) break;
+          used = next;
+          text = "";
+          out = await agentImpl({ ...base, accountEnv: used.env, userBody: withHistory() });
         }
         if (out.sessionId) {
           base.onSession(out.sessionId);

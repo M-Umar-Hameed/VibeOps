@@ -326,6 +326,45 @@ describe("chat Claude Code CLI lane on SDK path", () => {
     expect(assistant?.meta?.error).toContain(resetAt.toISOString());
   });
 
+  it("goes on with the next account when the limit of one is hit, and does not repeat work that was begun", async () => {
+    const { exePath } = makeFakeClaudeBin(track);
+    let [one, two] = [makeCredDir(track, "lim-a"), makeCredDir(track, "lim-b")];
+    const lane = (tag: string) => writeRelay({
+      "claude-cli": {
+        cmd: [exePath, "-p"], roles: ["work"],
+        accounts: [{ id: `one-${tag}`, label: "One", configDir: one, priority: 1 }, { id: `two-${tag}`, label: "Two", configDir: two, priority: 2 }],
+      },
+    });
+    const limit = "Claude usage limit reached. Your limit resets 3pm";
+    const used: string[] = [];
+    const answer = (withStep: boolean) => async function* (options: any) {
+      used.push(options.env.CLAUDE_CONFIG_DIR);
+      if (withStep) yield { type: "assistant", parent_tool_use_id: null, message: { content: [{ type: "tool_use", id: "t1", name: "Read", input: { file_path: "a" } }] } };
+      const hit = options.env.CLAUDE_CONFIG_DIR === one;
+      yield { type: "assistant", parent_tool_use_id: null, message: { content: [{ type: "text", text: hit ? limit : "done by two" }] } };
+      yield { ...resultMsg(), is_error: hit };
+    };
+    const actor = await makeAdmin();
+
+    lane("a");
+    const s1 = await store.createSession("limit", "claude-cli::");
+    makeStream(answer(false)); makeStream(answer(false));
+    await runTurn(actor, s1.id, "hi");
+    expect(used).toEqual([one, two]);
+    const first = (await store.getMessages(s1.id)).find((m) => m.role === "assistant");
+    expect(first?.body).toBe("done by two");
+    expect(first?.meta?.status).toBe("ok");
+
+    [one, two] = [makeCredDir(track, "lim-c"), makeCredDir(track, "lim-d")];
+    lane("b");
+    used.length = 0;
+    const s2 = await store.createSession("limit in the middle", "claude-cli::");
+    makeStream(answer(true));
+    await runTurn(actor, s2.id, "hi");
+    expect(used).toEqual([one]);
+    expect((await store.getMessages(s2.id)).find((m) => m.role === "assistant")?.meta?.status).toBe("failed");
+  });
+
   it("fails with a clear message when the program is not found", async () => {
     const missing = path.join(relayWorkdir, "missing", process.platform === "win32" ? "claude.exe" : "claude");
     writeRelay({

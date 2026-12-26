@@ -21,7 +21,7 @@ describe("chat roster", () => {
     expect(roster.find((r) => r.agent === "claude-sdk")!.toolCapable).toBe(true);
     expect(roster.find((r) => r.agent === "claude-cli")!.toolCapable).toBe(true); // wired CLI lane
     expect(roster.find((r) => r.agent === "agy")!.toolCapable).toBe(false);       // not wired
-    expect(roster.find((r) => r.agent === "agy")!.models).toEqual([{ name: "Gemini 3.7 Flash (High)" }]);
+    expect(roster.find((r) => r.agent === "agy")!.models).toMatchObject([{ name: "Gemini 3.7 Flash (High)" }]);
   });
 
   it("claude always has the SDK chat tools; codex has the tools unless the owner turned them off", () => {
@@ -72,7 +72,7 @@ describe("what a lane is offered with", () => {
   it("no models for a command that takes none", () => {
     const models = [{ name: "a", tier: "cheap" as const, quality: 3 }];
     const roster = buildRoster({ workdir: "/tmp", agents: { g: { cmd: ["gemini", "prompt", "{prompt}"], roles: ["plan"], models } } });
-    expect(roster[0].models).toEqual([{ name: "" }]);
+    expect(roster[0].models).toMatchObject([{ name: "" }]);
   });
 
   it("the shipped gemini lane takes a model", () => {

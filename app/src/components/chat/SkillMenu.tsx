@@ -13,14 +13,7 @@ export function slashMatch(text: string, caret: number): SlashMatch | null {
 export function filterSkills(skills: readonly SkillItem[], query: string): SkillItem[] {
   const q = query.trim().toLowerCase();
   if (!q) return [...skills];
-  const starts: SkillItem[] = [];
-  const contains: SkillItem[] = [];
-  for (const s of skills) {
-    const name = s.name.toLowerCase();
-    if (name.startsWith(q)) starts.push(s);
-    else if (name.includes(q) || s.description.toLowerCase().includes(q)) contains.push(s);
-  }
-  return [...starts, ...contains];
+  return skills.filter((s) => s.name.toLowerCase().startsWith(q));
 }
 
 export function SkillMenu({

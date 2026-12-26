@@ -138,13 +138,25 @@ function MarksPicture({ chat, file }: { chat: string; file: string }) {
 const show = (v: unknown) => (typeof v === "string" ? v : JSON.stringify(v, null, 2));
 const monoClass = "max-h-[240px] overflow-auto rounded-lg bg-surface-container-lowest p-3 font-mono text-xs whitespace-pre-wrap [overflow-wrap:anywhere]";
 
-export function Steps({ steps, live, openId, copy }: { steps: Step[]; live?: boolean; openId?: number | null; copy?: string }) {
-  const [open, setOpen] = useState(false);
-  const [detail, setDetail] = useState<number | null>(null);
+export type StepsState = { open: boolean; detail: number | null };
+
+export function Steps({ steps, live, openId, copy, initial, onState }: {
+  steps: Step[];
+  live?: boolean;
+  openId?: number | null;
+  copy?: string;
+  initial?: StepsState;
+  onState?: (s: StepsState) => void;
+}) {
+  const [open, setOpen] = useState(initial?.open ?? false);
+  const [detail, setDetail] = useState<number | null>(
+    initial?.detail != null && steps.some((s) => s.id === initial.detail) ? initial.detail : null,
+  );
   useEffect(() => {
     if (openId != null && steps.some((s) => s.id === openId)) {
       setOpen(true);
       setDetail(openId);
+      onState?.({ open: true, detail: openId });
     }
   }, [openId]);
   if (!steps.length) return null;
@@ -154,7 +166,7 @@ export function Steps({ steps, live, openId, copy }: { steps: Step[]; live?: boo
   const current = live ? ([...steps].reverse().find((s) => s.state === "running") ?? steps[steps.length - 1]) : undefined;
   return (
     <div data-testid="tool-trace" className="text-xs">
-      <button type="button" aria-expanded={open} onClick={() => setOpen(!open)}
+      <button type="button" aria-expanded={open} onClick={() => { const next = !open; setOpen(next); onState?.({ open: next, detail }); }}
         className="flex items-center gap-1 h-6 text-on-surface-variant hover:text-on-surface">
         <span aria-hidden="true" className="material-symbols-outlined text-[18px] text-outline">{open ? "expand_more" : "chevron_right"}</span>
         {current ? (
@@ -167,7 +179,7 @@ export function Steps({ steps, live, openId, copy }: { steps: Step[]; live?: boo
             const extra = stepSummary(s);
             return (
             <li key={s.id} data-testid="tool-trace-entry">
-              <button type="button" aria-expanded={detail === s.id} onClick={() => setDetail(detail === s.id ? null : s.id)}
+              <button type="button" aria-expanded={detail === s.id} onClick={() => { const next = detail === s.id ? null : s.id; setDetail(next); onState?.({ open, detail: next }); }}
                 className={`flex w-full items-center gap-2 min-h-6 ${s.parent !== undefined ? "pl-10" : "pl-[22px]"} text-left text-on-surface-variant hover:text-on-surface`}>
                 <span className="[overflow-wrap:anywhere]">{stepWords(s, copy)}</span>
                 {extra && <span className="text-outline truncate min-w-0">{extra}</span>}

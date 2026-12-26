@@ -1,7 +1,7 @@
-import { useState, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import { attachmentFile, Markdown } from "../Markdown.js";
 import { AttachmentImage } from "../AttachmentImage.js";
-import { Steps } from "./Steps.js";
+import { Steps, type StepsState } from "./Steps.js";
 import { InfoLine } from "./InfoLine.js";
 import { button } from "./ProposalCard.js";
 import type { ChatMessage, ModelOption, Step } from "../../api/chat.js";
@@ -22,11 +22,22 @@ export function splitImages(body: string) {
 const action = "text-xs text-on-surface-variant hover:text-on-surface disabled:opacity-50";
 
 export function CopyButton({ text }: { text: string }) {
-  const [copied, setCopied] = useState(false);
+  const [label, setLabel] = useState<"Copy" | "Copied" | "Copy failed">("Copy");
+  const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  useEffect(() => () => { clearTimeout(timer.current); }, []);
+  const flash = (next: "Copied" | "Copy failed") => {
+    setLabel(next);
+    clearTimeout(timer.current);
+    timer.current = setTimeout(() => setLabel("Copy"), 2000);
+  };
   return (
     <button type="button" className={action}
-      onClick={() => { void navigator.clipboard?.writeText(text).then(() => setCopied(true), () => {}); }}>
-      {copied ? "Copied" : "Copy"}
+      onClick={() => {
+        const clip = navigator.clipboard;
+        if (!clip?.writeText) { flash("Copy failed"); return; }
+        void clip.writeText(text).then(() => flash("Copied"), () => flash("Copy failed"));
+      }}>
+      {label}
     </button>
   );
 }
@@ -55,7 +66,7 @@ export function stepsOf(m: ChatMessage): Step[] {
 
 const ENDED = { timeout: "ran out of time.", stopped: "Stopped.", interrupted: "Interrupted." };
 
-export function AgentMessage({ message: m, onRetry, onContinue, onTicket, onOtherAgent, options, openId, copy, children }: {
+export function AgentMessage({ message: m, onRetry, onContinue, onTicket, onOtherAgent, options, openId, stepsInitial, copy, children }: {
   message: ChatMessage;
   onRetry?: () => void;
   onContinue?: () => void;
@@ -63,6 +74,7 @@ export function AgentMessage({ message: m, onRetry, onContinue, onTicket, onOthe
   onOtherAgent?: (model: string) => void;
   options: ModelOption[];
   openId?: number | null;
+  stepsInitial?: StepsState;
   copy?: string;
   children?: ReactNode;
 }) {
@@ -74,7 +86,7 @@ export function AgentMessage({ message: m, onRetry, onContinue, onTicket, onOthe
   const retry = onRetry && <button type="button" className={button} onClick={onRetry}>Try again</button>;
   return (
     <div data-message-id={m.id} className="space-y-2">
-      <Steps steps={stepList} openId={openId} copy={copy} />
+      <Steps steps={stepList} openId={openId} initial={stepsInitial} copy={copy} />
       {m.body && <Markdown text={m.body} />}
       {children}
       {meta?.status === "failed" && (
@@ -106,7 +118,7 @@ export function AgentMessage({ message: m, onRetry, onContinue, onTicket, onOthe
       {meta && meta.status !== "ok" && meta.status !== "failed" && (
         <div className="flex items-center gap-3 text-on-surface-variant">
           <span>{meta.status === "timeout" ? `${agent} ${ENDED.timeout}` : ENDED[meta.status]}</span>
-          {onContinue && (meta.status === "stopped" || meta.status === "timeout") && (
+          {onContinue && (meta.status === "stopped" || meta.status === "timeout" || meta.status === "interrupted") && (
             <button type="button" className={action} onClick={onContinue}>Continue</button>
           )}
           {onRetry && <button type="button" className={action} onClick={onRetry}>Try again</button>}

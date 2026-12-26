@@ -1,5 +1,7 @@
-import { expect, test, vi } from "vitest";
-import { render, screen, waitFor } from "@testing-library/react";
+import { expect, test, vi, afterEach } from "vitest";
+import { render, screen, waitFor, fireEvent, act } from "@testing-library/react";
+
+afterEach(() => { vi.useRealTimers(); });
 
 vi.mock("../api/client.js", () => ({
   apiFetchBlob: vi.fn(async () => new Blob(["fake"], { type: "image/png" })),
@@ -114,4 +116,22 @@ test("a link to a file of this computer opens the file here, or stays a plain na
   expect(screen.queryByRole("button", { name: "other" })).toBeNull();
   expect(screen.queryByRole("link")).toBeNull();
   expect(document.body.textContent).toContain("cart.js, mine and other.");
+});
+
+test("code block Copy resets after two seconds and shows Copy failed on rejection", async () => {
+  vi.useFakeTimers({ shouldAdvanceTime: true });
+  const writeText = vi.fn().mockResolvedValue(undefined);
+  Object.defineProperty(navigator, "clipboard", { value: { writeText }, configurable: true });
+  render(<Markdown text={"```ts\nconst a = 1;\n```"} />);
+  const btn = screen.getByRole("button", { name: "Copy" });
+  await act(async () => { fireEvent.click(btn); });
+  expect(btn).toHaveTextContent("Copied");
+  await act(async () => { vi.advanceTimersByTime(2000); });
+  expect(btn).toHaveTextContent("Copy");
+
+  writeText.mockRejectedValueOnce(new Error("denied"));
+  await act(async () => { fireEvent.click(btn); });
+  expect(btn).toHaveTextContent("Copy failed");
+  await act(async () => { vi.advanceTimersByTime(2000); });
+  expect(btn).toHaveTextContent("Copy");
 });

@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, type RefObject } from "react";
 import { keepPreviousData, useInfiniteQuery } from "@tanstack/react-query";
 import { ContextMenu } from "../ContextMenu.js";
 import { listSessions, splitEffort, type ListedSession, type ModelOption } from "../../api/chat.js";
@@ -29,7 +29,7 @@ const dayLabel = (d: Date) => {
 const stampMs = (s: ListedSession) => Date.parse(stamp(s)) || 0;
 const stateRank = (s: ListedSession) => (s.state === "needs" ? 0 : s.state === "works" || s.running ? 1 : 2);
 
-export function ChatList({ openId, activeProjectId, projects, options, actions, onOpen, open, onClose }: {
+export function ChatList({ openId, activeProjectId, projects, options, actions, onOpen, open, onClose, searchRef }: {
   openId: string | null;
   activeProjectId: string | null;
   projects: Project[];
@@ -38,13 +38,17 @@ export function ChatList({ openId, activeProjectId, projects, options, actions, 
   onOpen: (id: string | null) => void;
   open: boolean;
   onClose: () => void;
+  searchRef?: RefObject<HTMLInputElement | null>;
 }) {
   const [search, setSearch] = useState("");
   const [q, setQ] = useState("");
+  const [wide, setWide] = useState(false);
   const [editing, setEditing] = useState<Editing>(null);
   const [menu, setMenu] = useState<{ s: ListedSession; x: number; y: number } | null>(null);
   const [folded, setFolded] = useState<Record<string, boolean>>({});
   const nav = useRef<HTMLElement>(null);
+
+  useEffect(() => { setWide(false); }, [activeProjectId]);
 
   useEffect(() => {
     const t = setTimeout(() => setQ(search.trim().length >= 2 ? search.trim() : ""), 250);
@@ -58,9 +62,10 @@ export function ChatList({ openId, activeProjectId, projects, options, actions, 
     return () => window.removeEventListener("keydown", key);
   }, [open, onClose]);
 
+  const scope = wide ? null : activeProjectId;
   const query = useInfiniteQuery({
-    queryKey: ["chat", "sessions", q, activeProjectId],
-    queryFn: ({ pageParam }) => listSessions(q, pageParam, activeProjectId),
+    queryKey: ["chat", "sessions", q, scope],
+    queryFn: ({ pageParam }) => listSessions(q, pageParam, scope),
     initialPageParam: undefined as string | undefined,
     getNextPageParam: (last) => (last.more && last.sessions.length ? stamp(last.sessions[last.sessions.length - 1]) : undefined),
     placeholderData: keepPreviousData,
@@ -68,7 +73,7 @@ export function ChatList({ openId, activeProjectId, projects, options, actions, 
   });
 
   const all = query.data?.pages.flatMap((p) => p.sessions ?? []) ?? [];
-  const sessions = all.filter((s) => !activeProjectId || !s.projectId || s.projectId === activeProjectId || s.id === openId);
+  const sessions = all.filter((s) => !scope || !s.projectId || s.projectId === scope || s.id === openId);
   for (const s of all) {
     if (s.id === openId) seen.set(s.id, stamp(s));
     else if (!seen.has(s.id)) seen.set(s.id, s.running ? "" : stamp(s));
@@ -157,13 +162,26 @@ export function ChatList({ openId, activeProjectId, projects, options, actions, 
         className={`${open ? "flex absolute inset-y-0 left-0 z-40" : "hidden"} min-[1100px]:flex min-[1100px]:static w-[280px] shrink-0 flex-col border-r border-white/10 bg-background`}>
         <div className="p-3 space-y-2">
           <button type="button" onClick={() => onOpen(null)} className="w-full h-9 rounded-lg bg-surface-container-high border border-white/10 text-sm">New chat</button>
-          <input type="search" aria-label="Search chats" placeholder="Search chats" value={search} onChange={(e) => setSearch(e.target.value)}
+          <input ref={searchRef} type="search" aria-label="Search chats" placeholder="Search chats" value={search} onChange={(e) => setSearch(e.target.value)}
             className="w-full h-9 rounded-lg bg-surface-container border border-white/10 px-3 text-sm" />
         </div>
         <div className="flex-1 overflow-y-auto px-2 pb-2">
           {query.isPending && <p className="px-2 text-xs text-outline">Loading...</p>}
           {query.isError && !all.length && <p className="px-2 text-xs text-error">{(query.error as Error).message}</p>}
-          {query.data && !sessions.length && <p className="px-2 text-xs text-outline">{q ? "No chat found" : "No chats yet"}</p>}
+          {query.data && !sessions.length && (
+            <div className="px-2 space-y-1">
+              <p className="text-xs text-outline">
+                {scope
+                  ? `${q ? "No chat found" : "No chats yet"} in ${projectName(scope)}`
+                  : (q ? "No chat found" : "No chats yet")}
+              </p>
+              {activeProjectId && !wide && (
+                <button type="button" onClick={() => setWide(true)} className="text-xs text-on-surface-variant underline hover:text-on-surface">
+                  Search in all projects
+                </button>
+              )}
+            </div>
+          )}
           {q ? sessions.map((s) => renderRow(s, true)) : grouped.map((g) => {
             const isFolded = !!folded[g.pid];
             return (

@@ -12,7 +12,7 @@ import { ChatList } from "../components/chat/ChatList.js";
 import { ChatHeader, ModelSelect, type ChatActions } from "../components/chat/ChatHeader.js";
 import { AgentMessage, UserMessage, splitImages, stepsOf } from "../components/chat/Message.js";
 import { Steps } from "../components/chat/Steps.js";
-import { Composer, FreedomSelect } from "../components/chat/Composer.js";
+import { Composer, FreedomSelect, takenBack } from "../components/chat/Composer.js";
 import { NewChat } from "../components/chat/NewChat.js";
 import { EffortSelect, isEffortError, QUIET_SELECT } from "../components/EffortSelect.js";
 import { ContextRing } from "../components/chat/ContextRing.js";
@@ -67,18 +67,22 @@ export function ChatScreen() {
   const [panelView, setPanelView] = useState<"files" | "changes" | "graph">("files");
   const [openFile, setOpenFile] = useState<{ path: string; line?: number } | null>(null);
   const [openStep, setOpenStep] = useState<{ messageId: string; stepId: number } | null>(null);
-  const [deleteAsk, setDeleteAsk] = useState<{ session: ChatSession; files: number; busy: boolean; error: string } | null>(null);
+  const [deleteAsk, setDeleteAsk] = useState<{ session: ChatSession; files: number; running: boolean; busy: boolean; error: string } | null>(null);
+  const [retryAsk, setRetryAsk] = useState<{ from: string; body: string; files: number } | null>(null);
   const [scheduleOpen, setScheduleOpen] = useState(false);
   const sendLaterRef = useRef<HTMLButtonElement>(null);
   const deleteOpenerRef = useRef<HTMLElement | null>(null);
   const filesBtnRef = useRef<HTMLButtonElement>(null);
   const searchRef = useRef<HTMLInputElement>(null);
+  const chatSearchRef = useRef<HTMLInputElement>(null);
+  const liveSteps = useRef<{ sid: string | null; open: boolean; detail: number | null } | null>(null);
 
   useEffect(() => {
     setPanel(sid ? getPanelState(sid) : { open: false, wide: false });
     setPanelView("files");
     setOpenFile(null);
     setOpenStep(null);
+    liveSteps.current = null;
   }, [sid]);
 
   const updatePanel = useCallback((patch: Partial<{ open: boolean; wide: boolean }>) => {
@@ -143,6 +147,32 @@ export function ChatScreen() {
     return () => window.removeEventListener("keydown", onKey);
   }, [deleteAsk]);
 
+  useEffect(() => {
+    if (!retryAsk) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setRetryAsk(null);
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [retryAsk]);
+
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (!(e.ctrlKey || e.metaKey) || !e.shiftKey || e.altKey) return;
+      const k = e.key.toLowerCase();
+      if (k === "o") {
+        e.preventDefault();
+        openChat(null);
+      } else if (k === "f") {
+        e.preventDefault();
+        setDrawer(true);
+        requestAnimationFrame(() => chatSearchRef.current?.focus());
+      }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, []);
+
   const hasProject = !!sid && !!session?.projectId;
   const treeQuery = useQuery<FileTree>({
     queryKey: ["chat", "copy", sid, "tree"],
@@ -196,7 +226,7 @@ export function ChatScreen() {
   useEffect(() => {
     if (latestNotSent && isEffortError(latestNotSent.error)) setEffortError(latestNotSent.error);
   }, [latestNotSent?.key]);
-  useEffect(() => { setEffortError(""); setFreedomError(""); setScheduleOpen(false); }, [key]);
+  useEffect(() => { setEffortError(""); setFreedomError(""); setScheduleOpen(false); setRetryAsk(null); }, [key]);
 
   const refresh = (id: string) =>
     queryClient.invalidateQueries({ queryKey: ["chat", "session", id], refetchType: "all" }, { throwOnError: true });
@@ -212,6 +242,9 @@ export function ChatScreen() {
     void refreshList();
   });
   const pending = !!draft.sending || !!turn;
+  const prevPending = useRef(false);
+  if (pending && !prevPending.current) liveSteps.current = null;
+  prevPending.current = pending;
 
   const create = async (out: Outgoing) => {
     const chosenOptForCreate = resolveModel(options, getDraft("new").model, lastUsed);
@@ -426,22 +459,37 @@ export function ChatScreen() {
     remove: async (s) => {
       deleteOpenerRef.current = document.activeElement as HTMLElement | null;
       let files = 0;
+      let running = false;
       try {
-        const state = (await api.get(`/chat/sessions/${s.id}/copy`)) as CopyState;
+        const [state, info] = await Promise.all([
+          api.get(`/chat/sessions/${s.id}/copy`) as Promise<CopyState>,
+          api.get(`/chat/sessions/${s.id}`) as Promise<SessionDetail>,
+        ]);
         if (state?.exists) files = state.files.length;
+        running = !!info?.running;
       } catch (e: any) {
         patchDraft(key, { error: e?.message || "Failed to check chat copy" });
         return;
       }
-      setDeleteAsk({ session: s, files, busy: false, error: "" });
+      setDeleteAsk({ session: s, files, running, busy: false, error: "" });
     },
   };
 
   const confirmDelete = async () => {
     if (!deleteAsk) return;
-    const { session: s, files } = deleteAsk;
+    const { session: s, files, running } = deleteAsk;
     setDeleteAsk((d) => (d ? { ...d, busy: true, error: "" } : null));
     try {
+      if (running) {
+        await api.post(`/chat/sessions/${s.id}/stop`);
+        const deadline = Date.now() + 15_000;
+        while (true) {
+          const info = (await api.get(`/chat/sessions/${s.id}`)) as SessionDetail;
+          if (!info?.running) break;
+          if (Date.now() >= deadline) throw new Error("The answer did not stop in time");
+          await new Promise((r) => setTimeout(r, 500));
+        }
+      }
       await api.del(files > 0 ? `/chat/sessions/${s.id}?discardCopy=1` : `/chat/sessions/${s.id}`);
       dropDraft(s.id);
       setDeleteAsk(null);
@@ -450,6 +498,26 @@ export function ChatScreen() {
     } catch (e: any) {
       setDeleteAsk((d) => (d ? { ...d, busy: false, error: e?.message || "Failed to delete chat" } : null));
     }
+  };
+
+  const askRetry = async (asked: ChatMessage) => {
+    if (!sid || copyQuery.data?.exists === false) {
+      send(asked.body, asked.id);
+      return;
+    }
+    try {
+      const rw = await queryClient.fetchQuery<{ files: number; restorable: boolean }>({
+        queryKey: ["chat", "copy-rewind", sid, asked.id],
+        queryFn: () => api.get(`/chat/sessions/${sid}/copy/rewind?from=${encodeURIComponent(asked.id)}`) as Promise<{ files: number; restorable: boolean }>,
+      });
+      if (rw?.restorable && rw.files > 0) {
+        setRetryAsk({ from: asked.id, body: asked.body, files: rw.files });
+        return;
+      }
+    } catch {
+      // No rewind info available: resend immediately.
+    }
+    send(asked.body, asked.id);
   };
 
   const drop = (k: number) => patchDraft(key, (d) => ({ notSent: d.notSent.filter((x) => x.key !== k) }));
@@ -659,7 +727,7 @@ export function ChatScreen() {
   return (
     <div className="absolute inset-0 !m-0 flex">
       <ChatList openId={sid} activeProjectId={activeProjectId} projects={projects} options={options} actions={actions}
-        open={drawer} onClose={closeDrawer} onOpen={(id) => { setDrawer(false); openChat(id); }} />
+        open={drawer} onClose={closeDrawer} searchRef={chatSearchRef} onOpen={(id) => { setDrawer(false); openChat(id); }} />
       <section className="flex-1 min-w-0 flex flex-col text-sm">
         <ChatHeader
           session={session}
@@ -707,11 +775,18 @@ export function ChatScreen() {
                     }
                     const isLast = i === messages.length - 1;
                     const asked = messages.slice(0, i).reverse().find((x) => x.role === "user");
-                    const retry = isLast && !pending && asked ? () => send(asked.body, asked.id) : undefined;
+                    const isOkChanged = !!m.meta?.changed && (!m.meta.status || m.meta.status === "ok");
+                    const retry = isLast && !pending && asked
+                      ? (isOkChanged ? () => void askRetry(asked) : () => send(asked.body, asked.id))
+                      : undefined;
                     const cont = isLast && !pending && asked ? () => send("Continue where you stopped.") : undefined;
+                    const stepsInitial = isLast && !pending && liveSteps.current?.sid === sid
+                      ? { open: liveSteps.current.open, detail: liveSteps.current.detail }
+                      : undefined;
                     return (
                       <AgentMessage key={m.id} message={m} options={options} onRetry={retry} onContinue={cont} onTicket={() => makeTicket(m)}
                         openId={openStep?.messageId === m.id ? openStep.stepId : undefined}
+                        stepsInitial={stepsInitial}
                         copy={sid}
                         onOtherAgent={asked ? (v) => { patchDraft(key, { model: v }); send(asked.body, asked.id, v); } : undefined}>
                         {sid && m.meta?.changed && (
@@ -733,7 +808,15 @@ export function ChatScreen() {
                   })}
                   {pending && (
                     <div data-message-id="live" className="space-y-2">
-                      {live && <Steps steps={live.steps} live openId={openStep?.messageId === "live" ? openStep.stepId : undefined} copy={sid} />}
+                      {live && (
+                        <Steps
+                          steps={live.steps}
+                          live
+                          openId={openStep?.messageId === "live" ? openStep.stepId : undefined}
+                          copy={sid}
+                          onState={(s) => { liveSteps.current = { sid, ...s }; }}
+                        />
+                      )}
                       {live?.text && <Markdown text={live.text} />}
                       {live?.proposals.map((p, n) => <ProposalCard key={n} proposal={p} project={scope} />)}
                       <p data-testid="chat-pending" className="flex items-center gap-2 text-xs text-on-surface-variant">
@@ -760,6 +843,15 @@ export function ChatScreen() {
             <div className="shrink-0 px-4 pb-4 pt-2">
               <div className="max-w-[760px] mx-auto space-y-2">
                 {sid && <ProgramLine sessionId={sid} />}
+                {retryAsk && (
+                  <div className="flex items-center gap-2 text-xs text-on-surface-variant">
+                    <span className="flex-1">Send again from here{takenBack(0, retryAsk.files)}</span>
+                    <button type="button" className="hover:text-on-surface"
+                      onClick={() => { const r = retryAsk; setRetryAsk(null); send(r.body, r.from); }}>Try again</button>
+                    <button type="button" className="hover:text-on-surface"
+                      onClick={() => setRetryAsk(null)}>Cancel</button>
+                  </div>
+                )}
                 {composer}
               </div>
             </div>
@@ -786,47 +878,55 @@ export function ChatScreen() {
           onAskLines={askAboutLines}
         />
       )}
-      {deleteAsk && (
-        <div className="fixed inset-0 z-[70] flex items-center justify-center bg-black/50 p-4">
-          <div
-            role="dialog"
-            aria-modal="true"
-            aria-label={deleteAsk.files > 0 ? `Delete this chat and its changes to ${deleteAsk.files} ${deleteAsk.files === 1 ? "file" : "files"}?` : "Delete this chat?"}
-            className="w-full max-w-sm rounded-xl border border-white/10 bg-surface-container p-4 space-y-3"
-          >
-            <h3 className="text-[15px] font-semibold text-on-surface">
-              {deleteAsk.files > 0
-                ? `Delete this chat and its changes to ${deleteAsk.files} ${deleteAsk.files === 1 ? "file" : "files"}?`
-                : "Delete this chat?"}
-            </h3>
-            {deleteAsk.files === 0 && (
-              <p className="text-xs text-on-surface-variant leading-snug">
-                Permanently removes the conversation and its indexed transcript. This cannot be undone.
-              </p>
-            )}
-            {deleteAsk.error && <p role="alert" className="text-xs text-error">{deleteAsk.error}</p>}
-            <div className="flex items-center justify-end gap-2 pt-1">
-              <button
-                type="button"
-                autoFocus
-                disabled={deleteAsk.busy}
-                onClick={() => setDeleteAsk(null)}
-                className={BTN}
-              >
-                Cancel
-              </button>
-              <button
-                type="button"
-                disabled={deleteAsk.busy}
-                onClick={() => void confirmDelete()}
-                className={`${BTN} !text-error`}
-              >
-                {deleteAsk.files > 0 ? "Delete and throw away" : "Delete chat"}
-              </button>
+      {deleteAsk && (() => {
+        const title = deleteAsk.running
+          ? "This answer is still running"
+          : deleteAsk.files > 0
+            ? `Delete this chat and its changes to ${deleteAsk.files} ${deleteAsk.files === 1 ? "file" : "files"}?`
+            : "Delete this chat?";
+        return (
+          <div className="fixed inset-0 z-[70] flex items-center justify-center bg-black/50 p-4">
+            <div
+              role="dialog"
+              aria-modal="true"
+              aria-label={title}
+              className="w-full max-w-sm rounded-xl border border-white/10 bg-surface-container p-4 space-y-3"
+            >
+              <h3 className="text-[15px] font-semibold text-on-surface">{title}</h3>
+              {deleteAsk.running ? (
+                <p className="text-xs text-on-surface-variant leading-snug">
+                  Stop the running answer and delete this chat
+                  {deleteAsk.files > 0 ? ` and its changes to ${deleteAsk.files} ${deleteAsk.files === 1 ? "file" : "files"}` : ""}?
+                </p>
+              ) : deleteAsk.files === 0 && (
+                <p className="text-xs text-on-surface-variant leading-snug">
+                  Permanently removes the conversation and its indexed transcript. This cannot be undone.
+                </p>
+              )}
+              {deleteAsk.error && <p role="alert" className="text-xs text-error">{deleteAsk.error}</p>}
+              <div className="flex items-center justify-end gap-2 pt-1">
+                <button
+                  type="button"
+                  autoFocus
+                  disabled={deleteAsk.busy}
+                  onClick={() => setDeleteAsk(null)}
+                  className={BTN}
+                >
+                  Cancel
+                </button>
+                <button
+                  type="button"
+                  disabled={deleteAsk.busy}
+                  onClick={() => void confirmDelete()}
+                  className={`${BTN} !text-error`}
+                >
+                  {deleteAsk.running ? "Stop and delete" : deleteAsk.files > 0 ? "Delete and throw away" : "Delete chat"}
+                </button>
+              </div>
             </div>
           </div>
-        </div>
-      )}
+        );
+      })()}
     </div>
   );
 }

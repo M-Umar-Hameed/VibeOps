@@ -151,6 +151,8 @@ test("after a stopped turn nothing queued is sent and it returns to the field", 
   openS1();
   await screen.findByRole("button", { name: "Stop" });
   type("later"); enter();
+  // Esc stops only at the second press (ticket point 1).
+  fireEvent.keyDown(box(), { key: "Escape" });
   fireEvent.keyDown(box(), { key: "Escape" });
   await waitFor(() => expect(calls("/chat/sessions/s1/stop")).toHaveLength(1));
   detail = { ...detail, messages: [user, reply({ status: "stopped" })], running: false, turn: null };

@@ -1,4 +1,4 @@
-import React, { useContext, useState } from "react";
+import React, { useContext, useEffect, useRef, useState } from "react";
 import { AttachmentImage } from "./AttachmentImage.js";
 import { parseFileRef, splitFilePaths } from "./chat/fileFind.js";
 
@@ -249,7 +249,14 @@ const toolClass = "text-xs text-on-surface-variant hover:text-on-surface";
 function CodeBlock({ lang, code }: { lang: string; code: string }) {
   const [wrap, setWrap] = useState(false);
   const [all, setAll] = useState(false);
-  const [copied, setCopied] = useState(false);
+  const [label, setLabel] = useState<"Copy" | "Copied" | "Copy failed">("Copy");
+  const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  useEffect(() => () => { clearTimeout(timer.current); }, []);
+  const flash = (next: "Copied" | "Copy failed") => {
+    setLabel(next);
+    clearTimeout(timer.current);
+    timer.current = setTimeout(() => setLabel("Copy"), 2000);
+  };
   const lines = code.split("\n");
   const shown = all ? lines : lines.slice(0, CODE_LINES);
   return (
@@ -258,8 +265,12 @@ function CodeBlock({ lang, code }: { lang: string; code: string }) {
         <span className="text-xs text-outline flex-1 truncate">{lang}</span>
         <button type="button" className={toolClass} aria-pressed={wrap} onClick={() => setWrap(!wrap)}>Wrap</button>
         <button type="button" className={toolClass}
-          onClick={() => { void navigator.clipboard?.writeText(code).then(() => setCopied(true), () => {}); }}>
-          {copied ? "Copied" : "Copy"}
+          onClick={() => {
+            const clip = navigator.clipboard;
+            if (!clip?.writeText) { flash("Copy failed"); return; }
+            void clip.writeText(code).then(() => flash("Copied"), () => flash("Copy failed"));
+          }}>
+          {label}
         </button>
       </div>
       <pre className={`p-3 overflow-x-auto font-mono text-[13px] leading-5 ${wrap ? "whitespace-pre-wrap [overflow-wrap:anywhere]" : ""}`}>

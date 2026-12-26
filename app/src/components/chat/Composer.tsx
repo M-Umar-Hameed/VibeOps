@@ -92,6 +92,13 @@ async function attach(chat: string, files: File[]) {
   }
 }
 
+export function takenBack(later: number, files: number): string {
+  if (later) {
+    return `, ${later} later ${later === 1 ? "message" : "messages"} will be deleted${files ? `, and their changes to ${files} ${files === 1 ? "file" : "files"} are taken back.` : ""}`;
+  }
+  return files ? `, and changes to ${files} ${files === 1 ? "file" : "files"} are taken back.` : "";
+}
+
 export function Composer({ chat, later, files, pending, onSend, onStop, onEditLast, onSendLater, sendLaterRef, placeholder, row }: {
   chat: string;
   later?: number;
@@ -117,7 +124,19 @@ export function Composer({ chat, later, files, pending, onSend, onStop, onEditLa
   const held = heldFor === chat;
   const [caret, setCaret] = useState<number>(draft.text.length);
   const [activeIdx, setActiveIdx] = useState(0);
+  const [moved, setMoved] = useState(false);
   const [dismissed, setDismissed] = useState<string>();
+  const [armed, setArmed] = useState(false);
+  const armTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+
+  useEffect(() => () => { clearTimeout(armTimer.current); }, []);
+  useEffect(() => {
+    if (!pending || !empty) {
+      clearTimeout(armTimer.current);
+      armTimer.current = undefined;
+      setArmed(false);
+    }
+  }, [pending, empty, chat]);
 
   const skillsQuery = useQuery<SkillItem[]>({
     queryKey: ["chat", "skills", chat],
@@ -131,7 +150,7 @@ export function Composer({ chat, later, files, pending, onSend, onStop, onEditLa
   const menuOpen = !!match && filteredSkills.length > 0 && dismissed !== matchKey;
   const safeActive = filteredSkills.length ? Math.min(activeIdx, filteredSkills.length - 1) : 0;
 
-  useEffect(() => { setActiveIdx(0); }, [matchKey]);
+  useEffect(() => { setActiveIdx(0); setMoved(false); }, [matchKey]);
   useEffect(() => { setDismissed(undefined); setCaret(getDraft(chat).text.length); }, [chat]);
 
   const pickSkill = (skill: SkillItem) => {
@@ -198,12 +217,7 @@ export function Composer({ chat, later, files, pending, onSend, onStop, onEditLa
       {draft.replaceFrom && (
         <div className="flex items-center gap-2 text-xs text-on-surface-variant">
           <span className="flex-1">
-            Send again from here
-            {later
-              ? `, ${later} later ${later === 1 ? "message" : "messages"} will be deleted${files ? `, and their changes to ${files} ${files === 1 ? "file" : "files"} are taken back.` : ""}`
-              : files
-                ? `, and changes to ${files} ${files === 1 ? "file" : "files"} are taken back.`
-                : ""}
+            Send again from here{takenBack(later ?? 0, files ?? 0)}
           </span>
           <button type="button" className="hover:text-on-surface"
             onClick={() => endEdit(chat)}>Cancel</button>
@@ -256,15 +270,17 @@ export function Composer({ chat, later, files, pending, onSend, onStop, onEditLa
             if (menuOpen) {
               if (e.key === "ArrowDown") {
                 e.preventDefault();
+                setMoved(true);
                 setActiveIdx((safeActive + 1) % filteredSkills.length);
                 return;
               }
               if (e.key === "ArrowUp") {
                 e.preventDefault();
+                setMoved(true);
                 setActiveIdx((safeActive - 1 + filteredSkills.length) % filteredSkills.length);
                 return;
               }
-              if ((e.key === "Enter" && !e.shiftKey) || e.key === "Tab") {
+              if (e.key === "Tab" || (e.key === "Enter" && !e.shiftKey && (match!.start === 0 || moved))) {
                 e.preventDefault();
                 pickSkill(filteredSkills[safeActive]);
                 return;
@@ -276,7 +292,20 @@ export function Composer({ chat, later, files, pending, onSend, onStop, onEditLa
               }
             }
             if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); send(); }
-            else if (e.key === "Escape" && pending) { e.preventDefault(); onStop?.(); }
+            else if (e.key === "Escape" && draft.replaceFrom) { e.preventDefault(); endEdit(chat); }
+            else if (e.key === "Escape" && pending && empty && !draft.stopping && onStop) {
+              e.preventDefault();
+              if (armed) {
+                clearTimeout(armTimer.current);
+                armTimer.current = undefined;
+                setArmed(false);
+                onStop();
+              } else {
+                setArmed(true);
+                clearTimeout(armTimer.current);
+                armTimer.current = setTimeout(() => { setArmed(false); armTimer.current = undefined; }, 2000);
+              }
+            }
             else if (e.key === "ArrowUp" && !getDraft(chat).text && onEditLast) { e.preventDefault(); onEditLast(); }
           }}
           onPaste={(e) => {
@@ -310,16 +339,19 @@ export function Composer({ chat, later, files, pending, onSend, onStop, onEditLa
           {row}
           <div className="flex-1 min-w-0" />
           {pending && onStop ? (
-            <button
-              key="stop"
-              type="button"
-              disabled={draft.stopping}
-              onClick={onStop}
-              title={draft.stopping ? "Stopping the reply" : "Stop the reply"}
-              className="h-7 px-3 shrink-0 rounded-lg bg-surface-container-highest text-on-surface text-xs font-medium hover:brightness-110 disabled:opacity-50 disabled:cursor-not-allowed"
-            >
-              Stop
-            </button>
+            <>
+              {armed && <span className="text-xs text-on-surface-variant">Press Esc again to stop</span>}
+              <button
+                key="stop"
+                type="button"
+                disabled={draft.stopping}
+                onClick={onStop}
+                title={draft.stopping ? "Stopping the reply" : "Stop the reply"}
+                className="h-7 px-3 shrink-0 rounded-lg bg-surface-container-highest text-on-surface text-xs font-medium hover:brightness-110 disabled:opacity-50 disabled:cursor-not-allowed"
+              >
+                Stop
+              </button>
+            </>
           ) : (
             <button
               key="send"

@@ -25,8 +25,12 @@ export function ShortcutsPopup() {
 
   const shortcuts = [
     { key: "Ctrl + K", desc: "Search tickets" },
+    { key: "Ctrl + Shift + O", desc: "New chat" },
+    { key: "Ctrl + Shift + F", desc: "Search chats" },
+    { key: "Ctrl + P", desc: "Find a file in the chat" },
+    { key: "ArrowUp", desc: "Edit the last message" },
     { key: "F4", desc: "Show or hide this list" },
-    { key: "Esc", desc: "Close a window or menu" },
+    { key: "Esc", desc: "Leave an edit, close a menu, press twice to stop an answer" },
   ];
 
   return (

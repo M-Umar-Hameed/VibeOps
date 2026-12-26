@@ -7,6 +7,9 @@ describe("accounts-admin", () => {
     expect(loginCommand("claude-sdk", "/h/a", "linux")).toEqual({ command: 'CLAUDE_CONFIG_DIR="/h/a" claude', then: "type /login" });
     expect(loginCommand("codex", "/h/c", "linux")).toEqual({ command: 'CODEX_HOME="/h/c" codex login' });
     expect(loginCommand("gemini", "/h/g", "linux")).toBeUndefined();
+    const agy = loginCommand("agy", "C:\\a", "win32")!;
+    expect(agy.command).toContain('$env:USERPROFILE="C:\\a"; ');
+    expect(agy.command).toMatch(/\$env:AGY_CLI_FORCE_FILE_TOKEN_STORAGE="1"; agy login$/);
   });
 
   it("accountRunStats counts stages per agent and account, newest first", () => {

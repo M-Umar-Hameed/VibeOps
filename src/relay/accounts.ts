@@ -1,3 +1,4 @@
+import { existsSync } from "node:fs";
 import { join } from "node:path";
 import type { RelayAgent, RelayAccount } from "./config.js";
 import { binBasename } from "./doctor.js";
@@ -6,13 +7,19 @@ import { detectLimit } from "./limits.js";
 import { readAccountState, markExhausted, markUsed } from "./account-state.js";
 
 // How each subscription CLI is pointed at one logged-in account folder.
-// agy: no config-dir switch was verified, so the account folder stands in for the
-// user profile (home + roaming/local app data). See docs/AGENT_CLIS.md "Accounts".
-export const ACCOUNT_ENV: Record<string, (dir: string) => Record<string, string>> = {
+// agy: the account folder stands in for the user profile (home + roaming/local app data).
+// Its login goes to one keyring entry for the whole computer, so a second sign-in replaces the
+// first; the file switch keeps each login in its own folder. An account that never signed in that
+// way goes on with the shared entry. `login` is true for sign-in and check. See docs/AGENT_CLIS.md "Accounts".
+const AGY_LOGIN_FILE = join(".gemini", "antigravity-cli", "antigravity-oauth-token");
+export const ACCOUNT_ENV: Record<string, (dir: string, login?: boolean) => Record<string, string>> = {
   claude: (dir) => ({ CLAUDE_CONFIG_DIR: dir }),
   "claude-sdk": (dir) => ({ CLAUDE_CONFIG_DIR: dir }),
   codex: (dir) => ({ CODEX_HOME: dir }),
-  agy: (dir) => ({ USERPROFILE: dir, HOME: dir, APPDATA: join(dir, "AppData", "Roaming"), LOCALAPPDATA: join(dir, "AppData", "Local") }),
+  agy: (dir, login) => ({
+    USERPROFILE: dir, HOME: dir, APPDATA: join(dir, "AppData", "Roaming"), LOCALAPPDATA: join(dir, "AppData", "Local"),
+    ...(login || existsSync(join(dir, AGY_LOGIN_FILE)) ? { AGY_CLI_FORCE_FILE_TOKEN_STORAGE: "1" } : {}),
+  }),
 };
 
 export function laneKind(agent: Pick<RelayAgent, "type" | "cmd">): string | undefined {

@@ -4,7 +4,7 @@ import { loadRelayConfig } from "../relay/config.js";
 import { writeRelayConfig } from "../relay/bootstrap-config.js";
 import { mcpRegistration, binBasename, PROBE_TIMEOUT_MS } from "../relay/doctor.js";
 import { winCommand } from "../relay/win-bin.js";
-import { installClientConfig, clientEntryCurrent, clientEntryKey, clientEntryUrl } from "./clients.js";
+import { installClientConfig, clientEntryCurrent, clientEntryKey, clientEntryUrl, type InstallableClient } from "./clients.js";
 import { createActor, resolveActor } from "../services/actors.js";
 import { getSetting, setSetting } from "../services/settings.js";
 import { DEFAULT_PORT, OLD_PORT } from "../runtime/port.js";
@@ -82,6 +82,13 @@ export async function ensureMcpWiring(opts: { homeDir?: string } = {}): Promise<
   let key: Promise<string> | undefined;
   const laneKey = (): Promise<string> => (key ??= getLaneKey());
 
+  // The origin of another server that an entry points at and that still answers.
+  const foreignServer = async (bin: InstallableClient, homeDir?: string): Promise<string | undefined> => {
+    const existing = clientEntryUrl(bin, homeDir);
+    const foreign = existing && existing !== url && !(await isOldOwnEntry(existing, url, clientEntryKey(bin, homeDir)));
+    return foreign ? serverIsLive(existing) : undefined;
+  };
+
   for (const [name, agent] of Object.entries(config.agents)) {
     if (agent.mcp === false) continue; // explicit opt-out -- never wire, never flag
     if (agent.type === "sdk" || agent.type === "http") continue;
@@ -104,12 +111,18 @@ export async function ensureMcpWiring(opts: { homeDir?: string } = {}): Promise<
       // `mcp list` spawn times out, etc.); never overwrite an entry that
       // points at a different server that is still answering.
       if (needsInstall && (bin === "agy" || bin === "gemini" || bin === "claude")) {
-        const existing = clientEntryUrl(bin, opts.homeDir);
-        const foreign = existing && existing !== url && !(await isOldOwnEntry(existing, url, clientEntryKey(bin, opts.homeDir)));
-        const liveOrigin = foreign ? await serverIsLive(existing) : undefined;
+        const liveOrigin = await foreignServer(bin, opts.homeDir);
         if (liveOrigin) {
           failed.push({ name, error: `entry points at another running VibeOps server (${liveOrigin}); left unchanged` });
           continue;
+        }
+      }
+
+      // An account folder is a home of its own to agy.
+      if (bin === "agy") {
+        for (const { configDir } of agent.accounts ?? []) {
+          if (clientEntryCurrent(bin, url, await laneKey(), configDir) || await foreignServer(bin, configDir)) continue;
+          installClientConfig(bin, url, await laneKey(), configDir);
         }
       }
 

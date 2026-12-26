@@ -31,7 +31,7 @@ const LOGIN_STEP: Record<string, { args: string; then?: string }> = {
   claude: { args: "", then: "type /login" },
   "claude-sdk": { args: "", then: "type /login" },
   codex: { args: " login" },
-  agy: { args: "", then: "sign in when asked" },
+  agy: { args: " login" },
 };
 
 // The exact shell line that logs a CLI into one account folder (PowerShell on win32).
@@ -39,7 +39,7 @@ export function loginCommand(kind: string, dir: string, platform: NodeJS.Platfor
   const toEnv = ACCOUNT_ENV[kind];
   const step = LOGIN_STEP[kind];
   if (!toEnv || !step) return undefined;
-  const env = Object.entries(toEnv(dir));
+  const env = Object.entries(toEnv(dir, true));
   const prefix = platform === "win32"
     ? env.map(([k, v]) => `$env:${k}="${v}"; `).join("")
     : env.map(([k, v]) => `${k}="${v}" `).join("");
@@ -47,11 +47,12 @@ export function loginCommand(kind: string, dir: string, platform: NodeJS.Platfor
   return { command: `${prefix}${bin}${step.args}`, ...(step.then ? { then: step.then } : {}) };
 }
 
-// No-cost probes: one haiku turn for claude, the stored login for codex. agy has no verified probe.
+// No-cost probes: one haiku turn for claude, the stored login for codex and agy.
 const LOGIN_PROBE: Record<string, string[]> = {
   claude: ["--model", "haiku", "-p", "reply ok"],
   "claude-sdk": ["--model", "haiku", "-p", "reply ok"],
   codex: ["login", "status"],
+  agy: ["login", "--status"],
 };
 
 export function canCheckLogin(kind?: string): boolean {
@@ -69,7 +70,7 @@ export async function checkLogin(agent: RelayAgent, acct: RelayAccount, now = ne
     const { file, args, verbatim } = winCommand(kind === "claude-sdk" ? "claude" : agent.cmd[0], probe);
     await execFileAsync(file, args, {
       timeout: LOGIN_PROBE_TIMEOUT_MS, windowsHide: true, windowsVerbatimArguments: verbatim,
-      env: { ...process.env, ...agent.env, ...toEnv(acct.configDir) },
+      env: { ...process.env, ...agent.env, ...toEnv(acct.configDir, true) },
     });
     res = { ok: true };
   } catch (e) {

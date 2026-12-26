@@ -1,5 +1,5 @@
 import { beforeAll, describe, expect, test } from "vitest";
-import { mkdtempSync, chmodSync, copyFileSync, rmdirSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, chmodSync, copyFileSync, rmdirSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { loadRelayConfig, validateRelayConfig } from "../src/relay/config.js";
@@ -254,6 +254,15 @@ describe("relay-accounts", () => {
           LOCALAPPDATA: join("/D", "AppData", "Local"),
         },
       });
+    });
+
+    test("an agy account that signed in for itself uses its own login file, another one the shared entry", () => {
+      const own = join(acctRoot, "agy-own");
+      mkdirSync(join(own, ".gemini", "antigravity-cli"), { recursive: true });
+      writeFileSync(join(own, ".gemini", "antigravity-cli", "antigravity-oauth-token"), "{}");
+      const env = (configDir: string) => accountEnv({ cmd: ["agy"], accounts: [{ id: "a", label: "A", configDir, priority: 1 }] } as unknown as RelayAgent).env;
+      expect(env(own).AGY_CLI_FORCE_FILE_TOKEN_STORAGE).toBe("1");
+      expect(env(join(acctRoot, "agy-shared"))).not.toHaveProperty("AGY_CLI_FORCE_FILE_TOKEN_STORAGE");
     });
   });
 

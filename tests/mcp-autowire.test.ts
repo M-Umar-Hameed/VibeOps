@@ -123,6 +123,21 @@ test("a lane with an uncheckable CLI basename is left alone", async () => {
   expect(existsSync(join(home, ".cursor", "mcp.json"))).toBe(false);
 });
 
+test("the account folders of an agy lane get the tools too", async () => {
+  const home = mkTmp("autowire-home-");
+  const [first, second] = [mkTmp("autowire-acct-"), mkTmp("autowire-acct-")];
+  const account = (configDir: string, priority: number) => ({ id: `a${priority}`, label: `A${priority}`, configDir, priority });
+  process.env.VIBEOPS_RELAY_CONFIG = writeRelay({
+    workdir: join(home, "work"), agents: { [uniq("agy")]: { cmd: ["agy"], roles: ["work"], accounts: [account(first, 1), account(second, 2)] } },
+  });
+  const { failed } = await ensureMcpWiring({ homeDir: home });
+  expect(failed).toEqual([]);
+  for (const dir of [home, first, second]) {
+    const settings = JSON.parse(readFileSync(join(dir, ".gemini", "antigravity-cli", "settings.json"), "utf-8"));
+    expect(settings.mcpServers.vibeops.httpUrl, dir).toMatch(/\/mcp$/);
+  }
+});
+
 test("an already-registered agy lane without the mcp flag gets flagged, not reinstalled", async () => {
   const home = mkTmp("autowire-home-");
   const name = uniq("agy");

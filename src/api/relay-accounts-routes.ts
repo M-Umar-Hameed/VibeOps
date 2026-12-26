@@ -10,6 +10,9 @@ import { loadRelayConfig, validateRelayConfig } from "../relay/config.js";
 import type { RelayAccount } from "../relay/config.js";
 import { relayConfigPath, writeRelayConfig } from "../relay/bootstrap-config.js";
 import { ACCOUNT_ENV, laneKind } from "../relay/accounts.js";
+import { getLaneKey } from "../mcp/autowire.js";
+import { installClientConfig } from "../mcp/clients.js";
+import { localServerUrl } from "../runtime/port.js";
 import { readAccountState } from "../relay/account-state.js";
 import { accountRunStats, canCheckLogin, checkLogin, copyClaudeSettings, defaultAccountDir, insideAccountsRoot, loginCommand } from "../relay/accounts-admin.js";
 import { hasAnyActiveRun } from "../forge/runs.js";
@@ -80,6 +83,9 @@ export function registerRelayAccountsRoutes(app: Hono<AppEnv>): void {
     const copied = copySettings === true && claudeKind(kind) ? copyClaudeSettings(account.configDir) : [];
     const err = save(r.cfg);
     if (err) return c.json({ error: err }, 400);
+    if (kind === "agy" && lane.mcp !== false) {
+      try { installClientConfig("agy", `${localServerUrl()}/mcp`, await getLaneKey(), account.configDir); } catch { /* a folder with settings nobody can read keeps them */ }
+    }
     return c.json({ account, copied, login: loginCommand(kind, account.configDir) }, 201);
   });
 

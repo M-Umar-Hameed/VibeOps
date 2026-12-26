@@ -2,7 +2,7 @@ import { existsSync, mkdirSync, readFileSync, rmSync } from "node:fs";
 import { randomUUID } from "node:crypto";
 import { isAbsolute } from "node:path";
 import type { Hono } from "hono";
-import { desc, isNotNull } from "drizzle-orm";
+import { desc, isNotNull, sql } from "drizzle-orm";
 import { db } from "../db/client.js";
 import { forgeRuns } from "../db/schema.js";
 import type { Actor } from "../db/schema.js";
@@ -20,8 +20,35 @@ import { requireAdmin } from "./auth.js";
 
 type AppEnv = { Variables: { actor: Actor } };
 const RUNS_ACTIVE = "wait until runs finish";
-// ponytail: stats cover the newest 500 runs; a per-account counter table is the upgrade path.
+// ponytail: recent list covers the newest 500 runs; per-account counts aggregate all rows in SQL.
 const STATS_ROW_LIMIT = 500;
+const ROLE_COUNTS_SQL = [
+  sql.raw(`select split_part(plan_agent, ':', 1) as agent, accounts->>'plan' as id, count(*)::integer as runs, max(started_at) as last_at from forge_runs where accounts->>'plan' is not null group by 1, 2`),
+  sql.raw(`select split_part(work_agent, ':', 1) as agent, accounts->>'work' as id, count(*)::integer as runs, max(started_at) as last_at from forge_runs where accounts->>'work' is not null group by 1, 2`),
+  sql.raw(`select split_part(review_agent, ':', 1) as agent, accounts->>'review' as id, count(*)::integer as runs, max(started_at) as last_at from forge_runs where accounts->>'review' is not null group by 1, 2`),
+];
+
+export async function accountRunCounts(): Promise<Map<string, { runs: number; lastRunAt: string }>> {
+  const perAccount = new Map<string, { runs: number; lastRunAt: string }>();
+  for (const query of ROLE_COUNTS_SQL) {
+    const res = await db.execute(query);
+    const rows = (Array.isArray(res) ? res : (res as { rows: unknown[] }).rows) as {
+      agent: string; id: string; runs: number; last_at: string | Date | null;
+    }[];
+    for (const r of rows) {
+      const key = `${r.agent}\u0000${r.id}`;
+      const lastRunAt = r.last_at == null ? "" : new Date(r.last_at).toISOString();
+      const prev = perAccount.get(key);
+      if (prev) {
+        prev.runs += Number(r.runs);
+        if (lastRunAt > prev.lastRunAt) prev.lastRunAt = lastRunAt;
+      } else {
+        perAccount.set(key, { runs: Number(r.runs), lastRunAt });
+      }
+    }
+  }
+  return perAccount;
+}
 const own = (o: unknown, k: string) => !!o && typeof o === "object" && Object.prototype.hasOwnProperty.call(o, k);
 const claudeKind = (k: string) => k === "claude" || k === "claude-sdk";
 
@@ -45,7 +72,10 @@ export function registerRelayAccountsRoutes(app: Hono<AppEnv>): void {
       id: forgeRuns.id, startedAt: forgeRuns.startedAt, planAgent: forgeRuns.planAgent,
       workAgent: forgeRuns.workAgent, reviewAgent: forgeRuns.reviewAgent, accounts: forgeRuns.accounts,
     }).from(forgeRuns).where(isNotNull(forgeRuns.accounts)).orderBy(desc(forgeRuns.startedAt)).limit(STATS_ROW_LIMIT);
-    const { perAccount, recent } = accountRunStats(rows);
+    const [{ recent }, perAccount] = await Promise.all([
+      Promise.resolve(accountRunStats(rows)),
+      accountRunCounts(),
+    ]);
     const lanes = [];
     for (const [name, agent] of Object.entries(config.agents)) {
       const kind = laneKind(agent);

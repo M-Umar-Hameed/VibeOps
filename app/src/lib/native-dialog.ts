@@ -12,20 +12,12 @@ export async function dialogAvailable(): Promise<boolean> {
 }
 
 export async function pickFolder(): Promise<string | null> {
-  try {
-    const { open } = await import("@tauri-apps/plugin-dialog");
-    const result = await open({ directory: true });
-    return typeof result === "string" ? result : null;
-  } catch {
-    return null;
-  }
+  const { open } = await import("@tauri-apps/plugin-dialog");
+  const result = await open({ directory: true });
+  return typeof result === "string" ? result : null;
 }
 
 export async function openRepoFolder(path: string): Promise<void> {
-  try {
-    const { revealItemInDir } = await import("@tauri-apps/plugin-opener");
-    await revealItemInDir(path);
-  } catch {
-    // Non-tauri context (browser/test) or plugin missing — no-op.
-  }
+  const { revealItemInDir } = await import("@tauri-apps/plugin-opener");
+  await revealItemInDir(path);
 }

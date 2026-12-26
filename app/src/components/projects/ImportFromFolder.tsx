@@ -47,8 +47,13 @@ export function ImportFromFolder() {
   };
 
   const handleBrowse = async () => {
-    const dir = await pickFolder();
-    if (dir) { setFolderPath(dir); await scan(dir); }
+    setError("");
+    try {
+      const dir = await pickFolder();
+      if (dir) { setFolderPath(dir); await scan(dir); }
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "Could not open folder picker");
+    }
   };
 
   const handleScanSubmit = async (e: FormEvent) => {

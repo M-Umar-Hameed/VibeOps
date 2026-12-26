@@ -42,6 +42,7 @@ export function AIUsageTab() {
   });
   const counting = !!agentsData?.counting;
   const agents: AgentInfo[] = agentsData?.agents ?? [];
+  const failed: string[] = agentsData?.failed ?? [];
   const sinceDays = agentsData?.sinceDays ?? 7;
 
   const { data: accountsData } = useQuery({ queryKey: ACCOUNTS_KEY, queryFn: fetchAccounts });
@@ -50,15 +51,18 @@ export function AIUsageTab() {
   const usageLogs = realUsageData?.usage ?? [];
   const observedTotal = agents.reduce((s, a) => s + (a.tokens?.totalTokens ?? 0), 0);
 
-  const agentSessions = realUsageData?.agents ?? [];
-  const agentData = agentSessions.length
-    ? {
-        activeSessions: agentSessions.find((a: any) => a.status === 'active')?.count || 0,
-        totalSessions7d: agentSessions.reduce((acc: number, a: any) => acc + Number(a.count), 0),
-        autonomouslyResolved: agentSessions.find((a: any) => a.status === 'resolved')?.count || 0,
-        humanHandoffs: agentSessions.find((a: any) => a.status === 'handoff')?.count || 0,
-      }
-    : null;
+  const agentSessions: { agentName: string; status: string; count: number }[] = realUsageData?.agents ?? [];
+  const sessionCounts = agentSessions.reduce(
+    (acc, a) => {
+      const n = Number(a.count) || 0;
+      acc.total += n;
+      if (a.status === "running") acc.running += n;
+      else if (a.status === "passed") acc.passed += n;
+      else if (a.status === "failed") acc.failed += n;
+      return acc;
+    },
+    { total: 0, running: 0, passed: 0, failed: 0 },
+  );
 
   if (isLoading) {
     return <div className="text-on-surface-variant text-sm">Loading usage</div>;
@@ -85,16 +89,16 @@ export function AIUsageTab() {
       
       <div className="flex items-baseline gap-3">
         <span className="text-xs text-outline">Tokens observed ({sinceDays}d)</span>
-        <span className="text-[20px] font-semibold text-on-surface tabular-nums">{formatTokens(observedTotal)}</span>
+        <span className="text-[20px] font-semibold text-on-surface tabular-nums">{counting ? "Counting" : formatTokens(observedTotal)}</span>
       </div>
 
-      <h3 className="text-[15px] font-semibold text-on-surface pt-4 border-t border-white/10">Agent sessions</h3>
-      {agentData ? (
-        <p className="text-sm text-on-surface-variant tabular-nums">
-          {agentData.totalSessions7d} in 7 days, {agentData.activeSessions} active now, {agentData.autonomouslyResolved} resolved, {agentData.humanHandoffs} handed to you
-        </p>
-      ) : (
-        <p className="text-sm text-outline">No agent sessions recorded yet</p>
+      {sessionCounts.total > 0 && (
+        <>
+          <h3 className="text-[15px] font-semibold text-on-surface pt-4 border-t border-white/10">Agent sessions</h3>
+          <p className="text-sm text-on-surface-variant tabular-nums">
+            {sessionCounts.total} in 7 days, {sessionCounts.running} running now, {sessionCounts.passed} passed, {sessionCounts.failed} failed
+          </p>
+        </>
       )}
 
       <h3 className="text-[15px] font-semibold text-on-surface pt-4 border-t border-white/10">Coding agents</h3>
@@ -151,6 +155,10 @@ export function AIUsageTab() {
         )}
       </div>
 
+      {failed.map((agent) => (
+        <p key={agent} className="text-error text-xs">Could not read the logs of {agent}</p>
+      ))}
+
       <p className="text-xs text-outline mt-3">
         Usage observed by VibeOps from local session logs, across all projects. Provider quotas and reset times are not visible here
       </p>
@@ -173,7 +181,7 @@ export function AIUsageTab() {
 
       {realUsageData?.perTicket && realUsageData.perTicket.length > 0 && (
         <div className="mb-6">
-          <h4 className="text-on-surface-variant text-xs mb-2">By ticket</h4>
+          <h4 className="text-on-surface-variant text-xs mb-2">By ticket (Top 10 by tokens)</h4>
           <div className="divide-y divide-white/5">
             {realUsageData.perTicket.map((row: any) => (
               <div key={row.ticketId} className="py-2 flex justify-between items-center text-sm">
@@ -195,7 +203,7 @@ export function AIUsageTab() {
           usageLogs.map((row: any, i: number) => (
             <div key={`${row.provider}-${row.model}-${i}`} className="py-2 flex justify-between items-center text-sm">
               <span className="text-on-surface">{row.provider} / {shownModel(row.model)}</span>
-              <span className="font-code-sm text-on-surface-variant">{formatTokens(Number(row.tokens) || 0)} tokens</span>
+              <span className="font-code-sm text-on-surface-variant">{formatTokens(Number(row.tokens) || 0)} tokens{Number(row.estimatedTokens) > 0 ? " (estimated)" : ""}</span>
             </div>
           ))
         )}

@@ -95,7 +95,7 @@ export function Wizard({ onComplete }: { onComplete: () => void }) {
             <input required aria-label="Project name" placeholder="Project name" value={name} onChange={e => setName(e.target.value)} className={FIELD} />
             <div className="flex gap-2">
               <input aria-label="Project folder" placeholder="Folder (optional)" value={path} onChange={e => setPath(e.target.value)} className={`${FIELD} flex-1 min-w-0`} />
-              {canBrowse && <button type="button" onClick={async () => { const dir = await pickFolder(); if (dir) setPath(dir); }} className={BTN}>Browse</button>}
+              {canBrowse && <button type="button" onClick={async () => { setCreateErr(""); try { const dir = await pickFolder(); if (dir) setPath(dir); } catch (e) { setCreateErr(e instanceof Error ? e.message : "Could not open folder picker"); } }} className={BTN}>Browse</button>}
             </div>
             {createErr && <p className="text-error">{createErr}</p>}
             <button type="submit" disabled={!name || isSubmitting} className={BTN_MAIN}>Create project</button>

@@ -33,7 +33,7 @@ export function ProjectContextMenu({ project, x, y, onClose }: {
     {
       key: "open-folder", label: "Open repo folder",
       disabled: !project.repoPath, disabledReason: !project.repoPath ? "no repo folder configured" : undefined,
-      onSelect: () => { if (project.repoPath) void openRepoFolder(project.repoPath); },
+      onSelect: async () => { if (project.repoPath) await openRepoFolder(project.repoPath); },
     },
     {
       key: "clear", label: "Clear knowledge", danger: true,

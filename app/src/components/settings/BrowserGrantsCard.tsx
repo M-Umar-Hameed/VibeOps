@@ -8,6 +8,7 @@ type Grant = { origin: string; mode: "read" | "act" };
 export function BrowserGrantsCard() {
   const qc = useQueryClient();
   const [origin, setOrigin] = useState("");
+  const [formError, setFormError] = useState("");
 
   const { data } = useQuery({
     queryKey: ["settings", "browserGrants"],
@@ -23,10 +24,22 @@ export function BrowserGrantsCard() {
   });
 
   const add = () => {
-    const o = origin.trim().toLowerCase();
-    if (!o) return;
-    save.mutate([...grants.filter((g) => g.origin.toLowerCase() !== o), { origin: o, mode: "act" }]);
-    setOrigin("");
+    const raw = origin.trim();
+    if (!raw) return;
+    let normalized: string;
+    try {
+      const parsed = new URL(raw).origin;
+      if (!parsed || parsed === "null") throw new Error("invalid");
+      normalized = parsed.toLowerCase();
+    } catch {
+      setFormError("Enter a full address like https://github.com");
+      return;
+    }
+    setFormError("");
+    save.mutate(
+      [...grants.filter((g) => g.origin.toLowerCase() !== normalized), { origin: normalized, mode: "act" }],
+      { onSuccess: () => setOrigin("") },
+    );
   };
   const remove = (o: string) => save.mutate(grants.filter((g) => g.origin !== o));
 
@@ -43,7 +56,7 @@ export function BrowserGrantsCard() {
           aria-label="Origin"
           placeholder="https://github.com"
           value={origin}
-          onChange={(e) => setOrigin(e.target.value)}
+          onChange={(e) => { setOrigin(e.target.value); setFormError(""); }}
         />
         <button
           onClick={add}
@@ -53,6 +66,9 @@ export function BrowserGrantsCard() {
           Allow
         </button>
       </div>
+      {(formError || save.error) && (
+        <p className="text-error text-xs mb-3">{formError || (save.error as Error).message}</p>
+      )}
       {grants.length === 0 ? (
         <p className="text-xs text-outline">No sites yet</p>
       ) : (

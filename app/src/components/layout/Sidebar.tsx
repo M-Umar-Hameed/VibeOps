@@ -41,6 +41,7 @@ export function Sidebar({ setIsOpen = (_v: boolean) => {} }) {
   const [needsGitInitFor, setNeedsGitInitFor] = useState<string | null>(null);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [canBrowse, setCanBrowse] = useState(false);
+  const [restartError, setRestartError] = useState("");
   const [menu, setMenu] = useState<{ project: Project; x: number; y: number } | null>(null);
 
   useEffect(() => {
@@ -195,8 +196,13 @@ export function Sidebar({ setIsOpen = (_v: boolean) => {} }) {
                     <button
                       type="button"
                       onClick={async () => {
-                        const dir = await pickFolder();
-                        if (dir) setAddPath(dir);
+                        setAddError("");
+                        try {
+                          const dir = await pickFolder();
+                          if (dir) setAddPath(dir);
+                        } catch (e) {
+                          setAddError(e instanceof Error ? e.message : "Could not open folder picker");
+                        }
                       }}
                       disabled={isSubmitting || !!needsGitInitFor}
                       className={`${BTN} shrink-0`}
@@ -255,12 +261,20 @@ export function Sidebar({ setIsOpen = (_v: boolean) => {} }) {
         <ConfirmButton
           question="Restart the server? Running Forge runs are interrupted."
           confirmLabel="Restart"
-          onConfirm={async () => { try { await api.post("/system/shutdown", { restart: true }); } catch {} }}
+          onConfirm={async () => {
+            setRestartError("");
+            try {
+              await api.post("/system/shutdown", { restart: true });
+            } catch (e) {
+              setRestartError(e instanceof Error ? e.message : "Restart failed");
+            }
+          }}
           className={`w-full ${row(false)}`}
         >
           <span className={ICON}>restart_alt</span>
           Restart server
         </ConfirmButton>
+        {restartError && <div className="px-3 pt-1 text-xs text-error">{restartError}</div>}
       </div>
       {menu && (
         <ProjectContextMenu

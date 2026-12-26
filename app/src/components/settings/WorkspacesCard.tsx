@@ -142,8 +142,13 @@ export function ProjectWorkspaceRow({ project }: { project: Project }) {
           <button
             type="button"
             onClick={async () => {
-              const dir = await pickFolder();
-              if (dir) setEditValue(dir);
+              setError("");
+              try {
+                const dir = await pickFolder();
+                if (dir) setEditValue(dir);
+              } catch (e) {
+                setError(e instanceof Error ? e.message : "Could not open folder picker");
+              }
             }}
             className={`${BTN} shrink-0`}
           >

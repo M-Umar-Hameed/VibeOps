@@ -67,10 +67,10 @@ export function LocalNodeTab({ rejected }: { rejected: boolean }) {
     });
   }, []);
 
-  async function test() {
+  async function test(s = { baseUrl, apiKey }) {
     setTesting(true);
     setStatus(null);
-    await saveSettings({ baseUrl, apiKey });
+    await saveSettings(s);
     refetchFailed();
     try {
       await projects.list();
@@ -112,7 +112,7 @@ export function LocalNodeTab({ rejected }: { rejected: boolean }) {
       setBaseUrl(found.baseUrl);
       setApiKey(found.apiKey);
       await saveSettings(found);
-      await test();
+      await test(found);
     } else {
       setStatus("bad");
     }
@@ -161,7 +161,7 @@ export function LocalNodeTab({ rejected }: { rejected: boolean }) {
             <button type="button" className={BTN_MAIN} onClick={save} disabled={saving}>
               {saving ? "Saving..." : saved ? "Saved" : "Save"}
             </button>
-            <button type="button" className={BTN} onClick={test} disabled={testing}>
+            <button type="button" className={BTN} onClick={() => test()} disabled={testing}>
               {testing && <span className="material-symbols-outlined text-[18px] animate-spin">progress_activity</span>}
               Test connection
             </button>

@@ -43,6 +43,7 @@ import { registerSkillsRoutes } from "./skills-routes.js";
 import { registerKnowledgeMapRoutes } from "./knowledge-map-routes.js";
 import { registerKnowledgeBrainRoutes } from "./knowledge-brain-routes.js";
 import { registerCouncilRoutes } from "./council-routes.js";
+import { countFailures } from "../system/agent-tokens.js";
 import { registerExportRoutes } from "./export-routes.js";
 import { registerBrowserRoutes } from "./browser-routes.js";
 import { registerRelayAccountsRoutes } from "./relay-accounts-routes.js";
@@ -708,7 +709,8 @@ app.post("/system/shutdown", requireAdmin, async (c) => {
 app.get("/system/agents", requireAdmin, async (c) => {
   const { getAgents } = await import("../system/agents.js");
   const n = Number(c.req.query("sinceDays"));
-  return c.json(await getAgents(Number.isFinite(n) && n >= 0 ? n : 7));
+  const result = await getAgents(Number.isFinite(n) && n >= 0 ? n : 7);
+  return c.json({ ...result, failed: countFailures() });
 });
 
 app.get("/system/first-run", async (c) => {

@@ -163,29 +163,46 @@ export type HomeTokens = { kind: AgentKind; label: string; tokens: AgentTokens }
 
 let running: Promise<HomeTokens[]> | undefined;
 let latest: { key: string; at: number; homes: HomeTokens[] } | undefined;
+const failed = new Set<AgentKind>();
 const FRESH_MS = 30_000;
+const zeroTokens = (): AgentTokens => ({ inputTokens: 0, outputTokens: 0, totalTokens: 0, sessions: 0, freshTokens: 0, cacheReadTokens: 0, today: 0 });
+
+export function countFailures(): AgentKind[] {
+  return [...failed];
+}
 
 // One count at a time. A folder that two homes share counts for the first one.
 async function countAll(homes: AgentHome[], sinceDays: number): Promise<HomeTokens[]> {
   await load();
-  const seen = new Set<string>(), out: HomeTokens[] = [];
+  const seen = new Set<string>(), out: HomeTokens[] = [], failedNow = new Set<AgentKind>();
   for (const h of homes) {
     const dirs: string[] = [];
     for (const d of h.dirs) {
       const real = await realpath(d).catch(() => null);
       if (real && !seen.has(real)) { seen.add(real); dirs.push(real); }
     }
-    out.push({ kind: h.kind, label: h.label, tokens: await countHome(h.kind, dirs, Date.now() - sinceDays * 86_400_000) });
+    try {
+      out.push({ kind: h.kind, label: h.label, tokens: await countHome(h.kind, dirs, Date.now() - sinceDays * 86_400_000) });
+    } catch (e) {
+      console.warn(`usage: ${h.kind} counting failed: ${errorReason(e)}`);
+      failedNow.add(h.kind);
+      out.push({ kind: h.kind, label: h.label, tokens: zeroTokens() });
+    }
   }
+  for (const h of homes) failed.delete(h.kind);
+  for (const k of failedNow) failed.add(k);
   await save();
   return out;
 }
 
-export async function homeTokens(homes: AgentHome[], sinceDays: number, waitMs = 1_000): Promise<{ homes: HomeTokens[]; counting: boolean }> {
+export async function homeTokens(homes: AgentHome[], sinceDays: number, waitMs = 1_000): Promise<{ homes: HomeTokens[]; counting: boolean; failed: AgentKind[] }> {
   const key = JSON.stringify([homes, sinceDays]);
-  if (latest?.key === key && Date.now() - latest.at < FRESH_MS) return { homes: latest.homes, counting: false };
+  if (latest?.key === key && Date.now() - latest.at < FRESH_MS) return { homes: latest.homes, counting: false, failed: countFailures() };
   const mine = (running ??= countAll(homes, sinceDays).then((r) => { latest = { key, at: Date.now(), homes: r }; return r; }).finally(() => { running = undefined; }));
-  mine.catch((e) => console.warn(`usage: counting failed: ${errorReason(e)}`));
+  mine.catch((e) => {
+    for (const h of homes) failed.add(h.kind);
+    console.warn(`usage: counting failed: ${errorReason(e)}`);
+  });
   const done = await Promise.race([mine.then(() => true, () => true), new Promise<false>((r) => setTimeout(() => r(false), waitMs))]);
-  return { homes: latest?.key === key ? latest.homes : [], counting: !done };
+  return { homes: latest?.key === key ? latest.homes : [], counting: !done, failed: countFailures() };
 }

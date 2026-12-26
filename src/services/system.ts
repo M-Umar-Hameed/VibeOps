@@ -1,7 +1,7 @@
 import os from "os";
 import { db } from "../db/client.js";
 import { aiUsageLogs, agentSessions, tickets, knowledgeQueryLogs, embeddings } from "../db/schema.js";
-import { sql, eq, isNotNull, desc } from "drizzle-orm";
+import { sql, eq, gt, isNotNull, desc } from "drizzle-orm";
 
 import { embedderTitle, getEmbedder, VOYAGE_4 } from "../knowledge/embedder.js";
 import { nanoState } from "../knowledge/nano.js";
@@ -136,7 +136,7 @@ export async function getAiUsage(perTicketLimit = 10) {
     agentName: agentSessions.agentName,
     status: agentSessions.status,
     count: sql<number>`cast(count(*) as integer)`
-  }).from(agentSessions).groupBy(agentSessions.agentName, agentSessions.status);
+  }).from(agentSessions).where(gt(agentSessions.createdAt, sql`now() - interval '7 days'`)).groupBy(agentSessions.agentName, agentSessions.status);
   
   const perTicket = await db.select({
     ticketId: aiUsageLogs.ticketId,

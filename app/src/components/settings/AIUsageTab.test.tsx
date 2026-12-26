@@ -89,13 +89,11 @@ test("Overview shows the real sum of observed agent tokens, not a fake total", a
   expect(screen.queryByText(/Cost-Optimized/)).not.toBeInTheDocument();
 });
 
-test("shows an honest empty state for agent sessions instead of mock 42/Top Agent Engines", async () => {
+test("hides agent sessions line when there are no sessions in 7 days", async () => {
   render(wrap(<AIUsageTab />));
-  await waitFor(() =>
-    expect(
-      screen.getByText(/No agent sessions recorded yet/),
-    ).toBeInTheDocument(),
-  );
+  await waitFor(() => expect(screen.getByText("Tokens observed (7d)")).toBeInTheDocument());
+  expect(screen.queryByText(/in 7 days/)).not.toBeInTheDocument();
+  expect(screen.queryByText(/No agent sessions recorded yet/)).not.toBeInTheDocument();
   expect(screen.queryByText("42")).not.toBeInTheDocument();
   expect(screen.queryByText(/Top Agent Engines/)).not.toBeInTheDocument();
   expect(screen.queryByText(/Antigravity \(Gemini\)/)).not.toBeInTheDocument();
@@ -150,7 +148,7 @@ test("renders By Ticket list when perTicket data is present", async () => {
   });
 
   render(wrap(<AIUsageTab />));
-  await waitFor(() => expect(screen.getByText("By ticket")).toBeInTheDocument());
+  await waitFor(() => expect(screen.getByText("By ticket (Top 10 by tokens)")).toBeInTheDocument());
   expect(screen.getByText("Implement Auth")).toBeInTheDocument();
   expect(screen.getByText("12.0K tokens")).toBeInTheDocument();
   expect(screen.getByText("5 calls")).toBeInTheDocument();
@@ -186,7 +184,7 @@ test("says that it counts, asks again, and then shows every account and today", 
     ? { sinceDays: 7, counting: true, agents: [agy] }
     : { sinceDays: 7, counting: false, agents: [{ ...agy, tokens: tokens(5_000_000, 2_000_000), accounts: [{ label: "Work", tokens: tokens(4_000_000, 2_000_000) }, { label: "Home", tokens: tokens(1_000_000) }] }] }));
   render(wrap(<AIUsageTab />));
-  expect(await screen.findByText("Counting")).toBeInTheDocument();
+  expect((await screen.findAllByText("Counting")).length).toBe(2);
   expect(await screen.findByText("Work: 4.0M, today 2.0M", undefined, { timeout: 4000 })).toBeInTheDocument();
   expect(screen.getByText("Home: 1.0M")).toBeInTheDocument();
   expect(screen.getByText("today 2.0M")).toBeInTheDocument();

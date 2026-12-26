@@ -1,5 +1,5 @@
 import { BTN, FIELD } from "../../lib/ui.js";
-import { useState } from "react";
+import { useState, useEffect } from "react";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { api } from "../../lib/api.js";
 
@@ -7,19 +7,29 @@ export function ProjectVaultCard({ projectId, projectName }: { projectId: string
   const queryClient = useQueryClient();
   const [vaultPath, setVaultPath] = useState("");
   const [editingPath, setEditingPath] = useState(false);
+  const [pending, setPending] = useState<string | null>(null);
+  const [pendingSince, setPendingSince] = useState(0);
 
-  const { data: status, isLoading } = useQuery({
+  const { data: status, isLoading, dataUpdatedAt } = useQuery({
     queryKey: ["project-vault", projectId],
     queryFn: async () => await api.get(`/projects/${projectId}/vault`),
-    refetchInterval: 30_000,
+    refetchInterval: () => (pending !== null ? 2000 : 30_000),
   });
+
+  useEffect(() => {
+    if (pending === null) return;
+    const done = pending === "" ? dataUpdatedAt > pendingSince : status?.vaultPath === pending;
+    if (done) setPending(null);
+  }, [pending, pendingSince, dataUpdatedAt, status?.vaultPath]);
 
   const savePath = useMutation({
     mutationFn: async (path: string) => {
       await api.put(`/projects/${projectId}/settings/vault.path`, { value: path });
     },
-    onSuccess: () => {
+    onSuccess: (_data, path) => {
       setEditingPath(false);
+      setPending(path);
+      setPendingSince(dataUpdatedAt);
       queryClient.invalidateQueries({ queryKey: ["project-vault", projectId] });
     },
   });
@@ -62,15 +72,22 @@ export function ProjectVaultCard({ projectId, projectName }: { projectId: string
                   />
                   <button
                     onClick={() => savePath.mutate(vaultPath)}
+                    disabled={savePath.isPending}
                     className={BTN}
                   >
                     Save
                   </button>
                 </div>
               )}
+              {savePath.error && (
+                <div className="text-xs text-error mt-1">{(savePath.error as Error).message}</div>
+              )}
             </div>
 
             <div className="flex flex-col gap-2 border-t border-white/10 pt-4">
+              {pending !== null && (
+                <div className="text-xs text-on-surface-variant">Indexing the new folder...</div>
+              )}
               <div className="flex justify-between items-center">
                 <span className="text-xs text-on-surface-variant">Status</span>
                 <span className="inline-flex items-center gap-1.5 text-xs text-on-surface">

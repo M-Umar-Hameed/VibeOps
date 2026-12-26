@@ -21,6 +21,7 @@ import {
   LOOP_INSTRUCTIONS,
   NO_PROGRESS_HINT,
   NO_PROGRESS_STOP_TEXT,
+  WRITTEN_TOOL_NOTE,
   cutResult,
   runAgentLoop,
 } from "../src/chat/loop.js";
@@ -180,6 +181,44 @@ describe("chat agent loop", () => {
       },
     });
   }
+
+  const plainLoop = (over: Partial<Parameters<typeof runAgentLoop>[0]> = {}) => runAgentLoop({
+    baseUrl: base, apiKey: "", model: "local-test", local: true, system: "You are a helper.", messages: [{ role: "user", content: "explain" }],
+    tools: [], extraTools: [], contextTokens: 8000, maxRounds: 5, onData: () => {}, ...over,
+  });
+
+  it("a tool run that the model only writes is marked as invented and asked again, once", async () => {
+    const invented = "I check it.\n\n**Tool Use: bash**\ngit --version\n\n**Tool Result: bash**\ngit version 2.39.2\n";
+    handler = (n, _b, res) => writeSse(res, { content: n === 1 ? invented : "I know no such option and did not check it." });
+    const res = await plainLoop();
+    expect(bodies[0].messages[0].content).toContain("You have no tools here");
+    expect(bodies[0].tools).toBeUndefined();
+    expect(bodies).toHaveLength(2);
+    expect(bodies[1].messages.at(-1).content).toContain("did not run");
+    expect(res.text).toContain(WRITTEN_TOOL_NOTE);
+    expect(res.text.endsWith("I know no such option and did not check it.")).toBe(true);
+
+    bodies = []; round = 0;
+    handler = (_n, _b, res2) => writeSse(res2, { content: '[{ "id": "toolu_014YH2", "name": "grep" }]' });
+    await plainLoop();
+    expect(bodies).toHaveLength(2); // not for ever
+
+    bodies = []; round = 0;
+    handler = (_n, _b, res2) => writeSse(res2, { content: "The tool result shows that the use of a tool call: is fine." });
+    await plainLoop();
+    expect(bodies).toHaveLength(1);
+  });
+
+  it("search takes a|b for a regular expression when the plain text is not there", async () => {
+    const dir = track(makeTempProjectDir());
+    const search = buildFileTools({ allow: async () => ({ kind: "allow" }), copyDir: dir }).find((t) => t.name === "search")!;
+    const both = await search.run({ pattern: "sub|add" });
+    expect(both).toMatch(/^\[read as a regular expression\]\n/);
+    expect(both).toContain("src/math.mjs:1:");
+    expect(await search.run({ pattern: "PASS\\d|\\d\\) !== \\d", regex: true })).toContain("src/check.mjs:2:");
+    expect(await search.run({ pattern: "nothing|nowhere" })).toBe("no matches");
+    expect(await search.run({ pattern: "a - b" })).toBe("src/math.mjs:2:   return a - b;");
+  });
 
   it("chat loop solves a task with a failed edit and a failed test run", async () => {
     const dir = track(makeTempProjectDir());

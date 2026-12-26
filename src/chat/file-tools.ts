@@ -23,6 +23,7 @@ const GIT_OUTPUT_CAP = 5_000_000;
 const RUN_TAIL_CAP = 20_000;
 const MAX_LIST_ENTRIES = 500;
 const MAX_SEARCH_HITS = 200;
+const LOOKS_LIKE_REGEX = /\||\\[bdsw]|\.[*+]|\[[^\]]+\]|^\^|\$$/i;
 const EXIT_DRAIN_MS = 500;
 const BG_ENDED_MARKER = "__VIBEOPS_BG_ENDED_7c4f2a__";
 // Trap kills direct background jobs of Git Bash (via Windows PID tree when available) on shell exit.
@@ -245,7 +246,7 @@ export async function gitGrep(
   const gitArgs = [
     "-c", "core.quotepath=false",
     "grep", "-n", "-I", "--untracked",
-    opts.regex ? "-E" : "-F",
+    !opts.regex ? "-F" : /\\d|\(\?/.test(opts.pattern) ? "-P" : "-E",
     "-e", opts.pattern,
     "--", opts.target,
   ];
@@ -384,7 +385,7 @@ export function buildFileTools(opts: FileToolsOpts): LoopTool[] {
 
   const search: LoopTool = {
     name: "search",
-    description: "Search text or regex in files.",
+    description: "Search files for a text, or with regex: true for a regular expression (a|b, \\bword\\b).",
     gated: false,
     parameters: {
       type: "object",
@@ -412,7 +413,14 @@ export function buildFileTools(opts: FileToolsOpts): LoopTool[] {
       const gitCwd = outside ? (st.isDirectory() ? abs : path.dirname(abs)) : copyDir;
       const relTarget = outside ? (st.isDirectory() ? "." : path.basename(abs)) : (!rel ? "." : toPosix(rel));
 
-      const res = await gitGrep(gitCwd, { pattern: args.pattern, regex: args.regex === true, target: relTarget }, signal);
+      const find = (regex: boolean) => gitGrep(gitCwd, { pattern: args.pattern as string, regex, target: relTarget }, signal);
+      let res = await find(args.regex === true);
+      let note = "";
+      // Models write "a|b" and forget the flag; "no matches" would be taken for a fact about the project.
+      if (res.kind === "none" && args.regex !== true && LOOKS_LIKE_REGEX.test(args.pattern)) {
+        const again = await find(true);
+        if (again.kind === "ok") { res = again; note = "[read as a regular expression]\n"; }
+      }
       if (res.kind === "stopped") return "[stopped]";
       if (res.kind === "timeout") return `[timed out after ${GIT_TIMEOUT_MS / 1000}s]`;
       if (res.kind === "none") return "no matches";
@@ -427,7 +435,7 @@ export function buildFileTools(opts: FileToolsOpts): LoopTool[] {
         if (hits.length >= MAX_SEARCH_HITS) break;
       }
       if (!hits.length) return "no matches";
-      return hits.length >= MAX_SEARCH_HITS ? `${hits.join("\n")}\n[stopped at ${MAX_SEARCH_HITS} matches]` : hits.join("\n");
+      return note + (hits.length >= MAX_SEARCH_HITS ? `${hits.join("\n")}\n[stopped at ${MAX_SEARCH_HITS} matches]` : hits.join("\n"));
     },
   };
 

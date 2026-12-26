@@ -34,6 +34,11 @@ export const NO_PROGRESS_HINT = "You have made 10 calls without a change. Make t
 export const NO_PROGRESS_STOP_TEXT = "Stopped: no progress in 20 calls";
 const READ_OR_CMD_TOOLS = new Set(["read_file", "list_files", "search", "run", "todo"]);
 const CHECK_REMINDER = "Check your work against the request: run the tests or the program, look for missed points. Report only corrections or gaps. When nothing has to be corrected, answer only with OK.";
+const NO_TOOLS = "\nYou have no tools here. Answer from what you know and what is written in this conversation, and say what you did not check.";
+// A tool run that a model writes as text, often with an invented result.
+const WRITTEN_TOOL = /^\s*\*{0,2}Tool (?:use|call|result)\b[^\n]{0,40}$|"id"\s*:\s*"(?:toolu|call)_\w+"|<tool_call>|<function=\w+>/im;
+export const WRITTEN_TOOL_NOTE = "[The tool run above was only written by the model. Nothing of it ran, and its results are invented.]";
+const WRITTEN_TOOL_REMINDER = "What you wrote as a tool call did not run, and the results in it are invented. Answer again without them";
 const OK_ANSWER = /^\s*ok[.!]?\s*$/i;
 const OK_PREFIX = /^\s*(?:o(?:k[.!]?)?)?\s*$/i;
 const EMPTY_REPLY = "[the model returned an empty reply]";
@@ -381,7 +386,7 @@ export async function runAgentLoop(p: AgentLoopParams): Promise<AgentLoopResult>
   }));
 
   const messages: ChatMessage[] = [
-    ...(p.system ? [{ role: "system", content: p.system }] : []),
+    ...(p.system || !allTools.length ? [{ role: "system", content: `${p.system}${allTools.length ? "" : NO_TOOLS}`.trim() }] : []),
     ...p.messages.map((m) => ({ ...m })),
   ];
   if (p.images?.length) {
@@ -414,6 +419,7 @@ export async function runAgentLoop(p: AgentLoopParams): Promise<AgentLoopResult>
   let notedNoEffort = false;
   let changedFiles = false;
   let reminded = false;
+  let correctedWritten = false;
   let ranToolRound = false;
   let lastPromptTokens = 0;
   const repeatCounts = new Map<string, number>();
@@ -574,6 +580,14 @@ export async function runAgentLoop(p: AgentLoopParams): Promise<AgentLoopResult>
 
     if (!turn.toolCalls.length) {
       await summariseIfNeeded();
+      if (!correctedWritten && WRITTEN_TOOL.test(turn.content) && round + 1 < maxRounds) {
+        correctedWritten = true;
+        sep();
+        say(WRITTEN_TOOL_NOTE);
+        messages.push({ role: "assistant", content: turn.content });
+        messages.push({ role: "user", content: `${WRITTEN_TOOL_REMINDER}${allTools.length ? ", or call the tool itself." : ": you have no tools here, so say what you know and what you did not check."}` });
+        continue;
+      }
       if (changedFiles && !reminded && !p.signal?.aborted && round + 1 < maxRounds) {
         reminded = true;
         messages.push({ role: "assistant", content: turn.content || "" });

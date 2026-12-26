@@ -17,6 +17,9 @@ import { upsertSourceDoc, deleteChatDoc, moveChatDoc } from "../services/knowled
 import { getEmbedder } from "../knowledge/embedder.js";
 import { runAgent, killTree } from "../relay/invoke.js";
 import { runHttpTurn } from "./http-lane.js";
+import { runAgentLoop, LOOP_INSTRUCTIONS, loadProjectInstructions, resolveContextTokens, DEFAULT_MAX_ROUNDS } from "./loop.js";
+import { buildFileTools, type TodoItem } from "./file-tools.js";
+import { ensureChatCopy } from "./workspace.js";
 import { toHttpTools } from "./openai-tools.js";
 import { fetchCatalog } from "./catalog.js";
 import { loadRelayConfig, resolveCmd } from "../relay/config.js";
@@ -446,7 +449,7 @@ export async function runTurn(
 
     const config = agentName ? loadRelayConfig(process.env.VIBEOPS_RELAY_CONFIG) : undefined;
     const agentDef = agentName ? config!.agents[agentName] : undefined;
-    const lane = !agentName || agentDef?.type === "sdk" ? "sdk" as const : agentDef?.type === "http" ? "http" as const : agentDef ? "cli" as const : undefined;
+    const lane = !agentName || agentDef?.type === "sdk" ? "sdk" as const : agentDef?.type === "http" || (agentDef?.local && agentDef?.baseUrl) ? "http" as const : agentDef ? "cli" as const : undefined;
     meta.lane = lane;
 
     const writes = lane === "sdk" && session.freedom !== "read" && !!session.projectId;
@@ -541,28 +544,60 @@ export async function runTurn(
     } else if (!agentDef) {
       res = { ok: false, text: "", error: `unknown agent "${agentName}" in relay config` };
     } else if (lane === "http") {
-      // HTTP lane (OpenRouter): chat-only, the sent history is the context.
+      // HTTP lane (OpenRouter) and local OpenAI-compatible servers.
       const key = agentDef.keySetting ? await getSetting(agentDef.keySetting) : null;
-      if (!key) {
+      const useModelName = cleanModel || (agentDef.local ? agentDef.models?.[0]?.name ?? "" : "");
+      if (agentDef.keySetting && !key) {
         res = { ok: false, text: "", error: `no API key saved for "${agentName}". Add it in Settings (${agentDef.keySetting}).` };
-      } else if (!cleanModel) {
+      } else if (!useModelName) {
         res = { ok: false, text: "", error: `pick a model for "${agentName}" - it has no default.` };
       } else {
+        const apiKey = key ?? "";
         const httpApplied = applyEffort(agentDef, agentName!, modelName, agentDef.cmd ?? []);
-        // Gate tools per model: a provider entry explicitly marked tools:false
-        // gets NO tools (streaming path, NO_TOOLS_CLAUSE) so it never narrates
-        // actions it silently can't take. Anything else - the entry says
-        // tools:true, or the model isn't in the catalog (catalog down/unknown
-        // id) - gets the real tools + CHAT_CAPABILITIES, same as the sdk lane.
-        const catalog = await fetchCatalog(agentDef.baseUrl!, key);
-        const modelHasTools = catalog.find((m) => m.id === cleanModel)?.tools ?? true;
-        omit();
-        res = await runHttpTurn({
-          baseUrl: agentDef.baseUrl!, apiKey: key, model: cleanModel, effort: httpApplied.effort,
-          system: sysBase + (modelHasTools ? CHAT_CAPABILITIES : NO_TOOLS_CLAUSE),
-          history: earlier, transcript: userBody, onData, signal: ac.signal,
-          tools: modelHasTools ? toHttpTools(tools()) : undefined, images,
-        });
+        const catalog = agentDef.local ? [] : await fetchCatalog(agentDef.baseUrl!, apiKey);
+        const modelHasTools = agentDef.local ? true : (catalog.find((m) => m.id === useModelName)?.tools ?? true);
+        const canEdit = !!(session.projectId && session.freedom !== "read");
+        if (canEdit || agentDef.local) {
+          let copyDir: string | undefined;
+          let todoItems: TodoItem[] = [];
+          if (canEdit) {
+            try { copyDir = await ensureChatCopy(sessionId); } catch {}
+          }
+          const fileTools = copyDir
+            ? buildFileTools({ sessionId, turnId: state.turn, copyDir, signal: ac.signal, onTodo: (items) => { todoItems = items; } })
+            : [];
+          const contextTokens = await resolveContextTokens(agentDef, agentDef.baseUrl!, apiKey, useModelName);
+          const maxRoundsRaw = Number(await getSetting("chat.maxRounds"));
+          const maxRounds = Number.isInteger(maxRoundsRaw) && maxRoundsRaw > 0 ? maxRoundsRaw : DEFAULT_MAX_ROUNDS;
+          const memBlock = memory ? `${fenceUntrusted("memory", memory)}\n${UNTRUSTED_CLAUSE}` : "";
+          const projInstr = copyDir ? loadProjectInstructions(copyDir, contextTokens) : "";
+          const system = fileTools.length
+            ? [LOOP_INSTRUCTIONS, memBlock, projInstr].filter(Boolean).join("\n\n")
+            : sysBase + (modelHasTools ? CHAT_CAPABILITIES : NO_TOOLS_CLAUSE);
+          const loopMessages = chatHistoryMessages(prior, userBody).map((m) => ({
+            role: m.role === "assistant" ? "assistant" : "user",
+            content: m.body,
+          }));
+          res = await runAgentLoop({
+            baseUrl: agentDef.baseUrl!, apiKey, model: useModelName, effort: httpApplied.effort,
+            system, messages: loopMessages,
+            tools: fileTools,
+            extraTools: modelHasTools ? toHttpTools(tools()) : [],
+            contextTokens, maxRounds, signal: ac.signal, onData,
+            onThinking: (s) => hooks.step("thinking", {})({ state: "ok", summary: "Thinking", result: s }),
+            onStep: (name, input) => hooks.step(name, input),
+            onSummary: () => hooks.step("summary", {})({ state: "ok", summary: "Earlier part summarised" }),
+            getTodo: () => todoItems,
+          });
+        } else {
+          omit();
+          res = await runHttpTurn({
+            baseUrl: agentDef.baseUrl!, apiKey, model: useModelName, effort: httpApplied.effort,
+            system: sysBase + (modelHasTools ? CHAT_CAPABILITIES : NO_TOOLS_CLAUSE),
+            history: earlier, transcript: userBody, onData, signal: ac.signal,
+            tools: modelHasTools ? toHttpTools(tools()) : undefined, images,
+          });
+        }
       }
     } else {
       // CLI lane: one-shot process. claude and codex get the shared MCP tools from

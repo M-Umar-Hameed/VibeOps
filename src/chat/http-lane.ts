@@ -36,18 +36,18 @@ export type HttpTurnResult = { ok: boolean; text: string; error?: string; usage?
 const MAX_TOOL_ROUNDS = 8;
 
 // The caller's signal carries the time limit of the whole turn.
-const requestSignal = (p: HttpTurnParams) => {
+export const requestSignal = (p: Pick<HttpTurnParams, "signal" | "timeoutMs">) => {
   if (p.signal && !p.timeoutMs) return p.signal;
   const timeout = AbortSignal.timeout(p.timeoutMs ?? 900_000);
   return p.signal ? AbortSignal.any([p.signal, timeout]) : timeout;
 };
 
-const failedRequest = (p: HttpTurnParams, e: unknown) => {
+export const failedRequest = (p: Pick<HttpTurnParams, "baseUrl">, e: unknown) => {
   const cause = (e as Error & { cause?: Error }).cause?.message;
   return `request to ${p.baseUrl} failed: ${(e as Error).message}${cause ? ` (${cause})` : ""}`;
 };
 
-function formatRefusal(status: number, body: string): string {
+export function formatRefusal(status: number, body: string): string {
   let detail = body;
   try { detail = JSON.parse(body)?.error?.message ?? body; } catch {}
   return `provider returned ${status}: ${detail}`;
@@ -57,12 +57,12 @@ async function refused(res: Response): Promise<string> {
   return formatRefusal(res.status, await res.text().catch(() => ""));
 }
 
-const providerError = (data: any) => {
+export const providerError = (data: any) => {
   const err = data?.error;
   return `provider returned an error: ${typeof err === "string" ? err : err?.message ?? JSON.stringify(err ?? data)}`;
 };
 
-function addUsage(sum: HttpTurnResult["usage"], u: any): HttpTurnResult["usage"] {
+export function addUsage(sum: HttpTurnResult["usage"], u: any): HttpTurnResult["usage"] {
   if (!u) return sum;
   return {
     tokens: (sum?.tokens ?? 0) + (u.total_tokens ?? (u.prompt_tokens ?? 0) + (u.completion_tokens ?? 0)),

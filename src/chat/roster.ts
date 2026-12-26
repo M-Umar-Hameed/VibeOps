@@ -86,3 +86,6 @@ export function historyText(h: { messages: HistoryMessage[]; omitted: number }):
   if (h.omitted) lines.splice(1, 0, `[${h.omitted} older messages left out]`);
   return lines.join("\n\n");
 }
+
+export const needsSummary = (usedTokens: number, contextTokens: number): boolean =>
+  contextTokens > 0 && usedTokens > 0.8 * contextTokens;

@@ -126,6 +126,7 @@ export function buildLocalLane(
   return {
     local: true,
     baseUrl: input.baseUrl,
+    contextTokens: input.contextTokens ?? DEFAULT_LOCAL_CONTEXT_TOKENS,
     ...(keySetting ? { keySetting } : {}),
     roles: ["work"],
     promptDelivery: "stdin",

@@ -5,6 +5,7 @@ import { pathToFileURL } from "node:url";
 import { vibeopsHome } from "../runtime/home.js";
 import { redactSecrets } from "./redact.js";
 import type { ReviewReport } from "./review-command.js";
+import { formatReport } from "./review-report.js";
 
 export type ParsedArgs = {
   path?: string;
@@ -88,32 +89,6 @@ function safeText(text: string, apiKey: string): string {
   return redactSecrets(masked);
 }
 
-// Local copy of review-command's formatReport so server mode never imports db/client.ts.
-function formatReviewReport(r: ReviewReport, json: boolean, clean: (s: string) => string): string {
-  if (json) {
-    return JSON.stringify({
-      verdict: r.verdict,
-      exit: r.exit,
-      base: r.base,
-      head: r.head,
-      findings: r.findings.map((f) => ({ ...f, text: clean(f.text) })),
-      checks: r.checks.map((c) => ({ ...c, tail: clean(c.tail) })),
-      model: r.model,
-      notes: r.notes.map(clean),
-      ...(r.error ? { error: clean(r.error) } : {}),
-    }, null, 2);
-  }
-  const lines: string[] = [];
-  for (const f of r.findings) lines.push(`${f.file}:${f.line}  ${f.severity}  ${f.text}`);
-  for (const c of r.checks) {
-    if (c.code !== 0 || c.timedOut) lines.push(`check:${c.command}  critical  exit ${c.code}${c.timedOut ? " (timed out)" : ""}`);
-  }
-  for (const n of r.notes) lines.push(n);
-  if (r.error) lines.push(`ERROR: ${r.error}`);
-  else if (r.verdict) lines.push(`VERDICT: ${r.verdict}`);
-  return lines.map(clean).join("\n");
-}
-
 function printReport(
   report: ReviewReport,
   json: boolean,
@@ -122,7 +97,7 @@ function printReport(
   apiKey: string,
 ): void {
   const clean = (s: string) => safeText(s, apiKey);
-  const out = formatReviewReport(report, json, clean);
+  const out = formatReport(report, json, clean);
   if (json) stdout(out);
   else if (report.error) {
     const body = out.split("\n").filter((l) => !l.startsWith("ERROR: ")).join("\n");
@@ -320,7 +295,7 @@ async function main() {
     process.exit(2);
   }
 
-  const { runReview, formatReport } = await import("./review-command.js");
+  const { runReview } = await import("./review-command.js");
   const controller = new AbortController();
   const onSignal = () => controller.abort();
   process.on("SIGINT", onSignal);

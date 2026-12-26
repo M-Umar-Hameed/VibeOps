@@ -431,28 +431,3 @@ export async function runReview(o: ReviewOptions): Promise<ReviewReport> {
     return failReport((e as Error).message, { base, head, findings, checks, model: modelName, notes });
   }
 }
-
-export function formatReport(r: ReviewReport, json: boolean): string {
-  if (json) {
-    return JSON.stringify({
-      verdict: r.verdict,
-      exit: r.exit,
-      base: r.base,
-      head: r.head,
-      findings: r.findings.map((f) => ({ ...f, text: redactSecrets(f.text) })),
-      checks: r.checks.map((c) => ({ ...c, tail: redactSecrets(c.tail) })),
-      model: r.model,
-      notes: r.notes.map(redactSecrets),
-      ...(r.error ? { error: redactSecrets(r.error) } : {}),
-    }, null, 2);
-  }
-  const lines: string[] = [];
-  for (const f of r.findings) lines.push(`${f.file}:${f.line}  ${f.severity}  ${f.text}`);
-  for (const c of r.checks) {
-    if (c.code !== 0 || c.timedOut) lines.push(`check:${c.command}  critical  exit ${c.code}${c.timedOut ? " (timed out)" : ""}`);
-  }
-  for (const n of r.notes) lines.push(n);
-  if (r.error) lines.push(`ERROR: ${r.error}`);
-  else if (r.verdict) lines.push(`VERDICT: ${r.verdict}`);
-  return lines.map(redactSecrets).join("\n");
-}

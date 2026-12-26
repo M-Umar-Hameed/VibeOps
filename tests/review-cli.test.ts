@@ -6,7 +6,8 @@ import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { findServer, reviewViaServer } from "../src/forge/review-cli.js";
-import { formatReport, type ReviewReport } from "../src/forge/review-command.js";
+import type { ReviewReport } from "../src/forge/review-command.js";
+import { formatReport } from "../src/forge/review-report.js";
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const ROOT = join(__dirname, "..");

@@ -23,6 +23,7 @@ try {
   const params = new URLSearchParams();
   if (process.argv[2]) params.set("q", process.argv[2]);
   if (typeof input.cwd === "string" && input.cwd) params.set("cwd", input.cwd);
+  if (typeof input.session_id === "string" && input.session_id) params.set("session", input.session_id);
   if (process.env.VIBEOPS_PROJECT) params.set("project", process.env.VIBEOPS_PROJECT);
   const res = await fetch(`${baseUrl}/prime?${params}`, {
     headers: { Authorization: `Bearer ${apiKey}` },

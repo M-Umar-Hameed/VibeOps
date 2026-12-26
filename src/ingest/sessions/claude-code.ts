@@ -50,7 +50,7 @@ function extractText(raw: string): string {
 
 // What the person wrote in one line: not a tool result, not meta, not a command, a reminder or the carry-over of an earlier session.
 const NOT_SAID = /^(<(command-|local-command)|\[Request interrupted|This session is being continued)/;
-function saidBy(d: any): string[] {
+export function saidBy(d: any): string[] {
   if (d?.type !== "user" || d.isMeta) return [];
   const c = d.message?.content;
   const blocks: any[] = typeof c === "string" ? [c] : Array.isArray(c) ? c : [];

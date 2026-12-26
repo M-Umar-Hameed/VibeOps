@@ -14,6 +14,7 @@ import { newestDecisions, recallBlock, rulesFor, startBlock } from "../services/
 import { listKnowledgeQueries } from "../services/usage.js";
 import { fenceUntrusted, UNTRUSTED_CLAUSE } from "../relay/prompts.js";
 import { latestHandoff } from "../services/handoff.js";
+import { recentSessions, STOPPED_LABEL, type SessionHead } from "../services/handover.js";
 import { ConflictError, ForbiddenError, NotFoundError, clientError, publicMessage, errorReason, errorStack, databaseDown } from "../services/errors.js";
 import { listProjects, addProject, updateProjectRepo, gitInitProject, getProjectSettings, setProjectSetting, scanFolder, importProjects, deleteProject, normalizePath } from "../services/projects.js";
 import { clearProjectKnowledge } from "../services/knowledge.js";
@@ -604,6 +605,33 @@ async function resolveHookProject(c: { req: { query(k: string): string | undefin
   return best?.id ?? null;
 }
 
+const THREE_DAYS_MS = 3 * 24 * 60 * 60 * 1000;
+let primeSessionsSource: (opts: { projectId?: string; limit?: number }) => Promise<SessionHead[]> = recentSessions;
+let primeSessionsTimeoutMs = 800;
+export function setPrimeSessionsHook(fn?: typeof primeSessionsSource, timeoutMs?: number): void {
+  primeSessionsSource = fn ?? recentSessions;
+  primeSessionsTimeoutMs = timeoutMs ?? 800;
+}
+
+async function stoppedSessionLine(projectId: string | undefined, session: string | undefined): Promise<string> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    const list = await Promise.race([
+      primeSessionsSource({ projectId, limit: 2 }),
+      new Promise<null>((resolve) => { timer = setTimeout(() => resolve(null), primeSessionsTimeoutMs); }),
+    ]);
+    if (!list) return "";
+    const other = list.find((s) => s.ref !== session);
+    if (!other?.stopped || Date.now() - Date.parse(other.endedAt) >= THREE_DAYS_MS) return "";
+    const title = other.title.replace(/[\r\n]+/g, " ").replace(/[<>]/g, "").trim().slice(0, 80);
+    return `The last session here ("${title}", ${other.program}) stopped: ${STOPPED_LABEL[other.stopped]}. To go on with it call continue_session with ref "${other.ref}".\n`;
+  } catch {
+    return "";
+  } finally {
+    if (timer) clearTimeout(timer);
+  }
+}
+
 // Session-start primer: a compact plain-text digest for agent hooks to inject
 // as context. Member-level (just `auth`, no requireAdmin) — every agent primes.
 app.get("/prime", async (c) => {
@@ -617,8 +645,9 @@ app.get("/prime", async (c) => {
     : "";
   // A session start has no question yet: a search for nothing, or for a folder name, would only add noise.
   if (!q.trim()) {
+    const stoppedLine = await stoppedSessionLine(projectId, c.req.query("session") || undefined);
     const { rules, rulesLeftOut } = await rulesFor("", { projectId });
-    return c.text(startBlock({ lead, rules, rulesLeftOut, decisions: await newestDecisions(projectId) }));
+    return c.text(startBlock({ lead: `${stoppedLine}${lead}`, rules, rulesLeftOut, decisions: await newestDecisions(projectId) }));
   }
   const hits = await searchKnowledge(q, { limit, projectId, caller: "route:prime", waitMs: 1_500 });
   const caveat = searchCaveat(hits) ? `\n${searchCaveat(hits)}` : "";

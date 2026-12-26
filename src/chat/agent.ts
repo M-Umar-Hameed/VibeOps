@@ -6,7 +6,7 @@ import { guard } from "../relay/risk.js";
 import { DENY_RULES, SECRET_FILE_RULES } from "../relay/wall.js";
 import { denyBackground, sdkEnv } from "../relay/invoke-sdk.js";
 import type { EffortLevel } from "../relay/effort.js";
-import type { ChatFreedom } from "../db/schema.js";
+import type { ChatFreedom, Meta } from "../db/schema.js";
 
 const OUTPUT_CAP = 300_000;
 const MAX_TURNS = 40;
@@ -87,6 +87,8 @@ export type ChatTurnResult = {
   error?: string;
   sessionId?: string;
   usage?: { tokens: number; cost: number };
+  use?: Meta["use"];
+  windowReported?: number;
 };
 
 export type ToolDone = (done: { state: "ok" | "failed"; summary: string; result?: string }) => void;
@@ -109,6 +111,7 @@ export async function runChatTurn(params: {
   onAbort?: (abort: () => void) => void;
   onSession?: (id: string) => void;
   ephemeral?: boolean; // no transcript on disk
+  turnStart?: number;
 }): Promise<ChatTurnResult> {
   if (!hasCredentials()) {
     return { ok: false, text: "", error: "SDK lane has no Claude credentials on this machine. Run `claude setup-token` (or `claude login`) and retry." };
@@ -159,10 +162,17 @@ export async function runChatTurn(params: {
   let error: string | undefined;
   let sessionId: string | undefined;
   let usage: { tokens: number; cost: number } | undefined;
+  let windowReported: number | undefined;
   let ok = false;
   let streamed = false;
   let gap = false;
   const open = new Map<string, ToolDone>();
+  const turnStart = params.turnStart ?? Date.now();
+  let firstMs: number | undefined;
+  let genMs: number | undefined;
+  const callFirst = new Map<string, number>();
+  const callUsage: { in: number; out: number; cached?: number; own: boolean }[] = [];
+  const callIndex = new Map<string, number>();
 
   const append = (s: string) => {
     if (gap) s = `\n\n${s}`;
@@ -210,13 +220,46 @@ export async function runChatTurn(params: {
       if (message.type === "system" && message.subtype === "init") params.onSession?.(message.session_id);
       if (message.type === "stream_event") {
         const e = message.event as any;
-        if (e.type === "message_start") gap = !!text;
-        else if (e.type === "content_block_delta" && e.delta?.type === "text_delta") {
-          streamed = true;
-          append(e.delta.text);
+        const key = message.parent_tool_use_id ?? "";
+        if (e.type === "message_start") {
+          gap = !!text;
+          callFirst.delete(key);
+        } else if (e.type === "content_block_delta") {
+          const isText = e.delta?.type === "text_delta" && !!e.delta.text;
+          const isThinking = e.delta?.type === "thinking_delta" && !!e.delta.thinking;
+          if (isText || isThinking) {
+            const now = Date.now();
+            if (key === "" && firstMs === undefined) firstMs = Math.max(0, now - turnStart);
+            if (!callFirst.has(key)) callFirst.set(key, now);
+          }
+          if (e.delta?.type === "text_delta") {
+            streamed = true;
+            append(e.delta.text);
+          }
+        } else if (e.type === "message_delta" || e.type === "message_stop") {
+          const startedAt = callFirst.get(key);
+          if (startedAt !== undefined) {
+            callFirst.delete(key);
+            const dt = Date.now() - startedAt;
+            if (dt > 0) genMs = (genMs ?? 0) + dt;
+          }
         }
       } else if (message.type === "assistant") {
         const parentId = message.parent_tool_use_id ?? null;
+        const u = (message.message as { usage?: { input_tokens?: number; output_tokens?: number; cache_read_input_tokens?: number; cache_creation_input_tokens?: number } })?.usage;
+        if (u) {
+          const callIn = (u.input_tokens ?? 0) + (u.cache_creation_input_tokens ?? 0);
+          const callOut = u.output_tokens ?? 0;
+          const callCached = typeof u.cache_read_input_tokens === "number" && u.cache_read_input_tokens > 0 ? u.cache_read_input_tokens : undefined;
+          const entry = { in: callIn, out: callOut, cached: callCached, own: parentId === null };
+          const id = typeof message.message?.id === "string" && message.message.id ? message.message.id : undefined;
+          if (id !== undefined && callIndex.has(id)) {
+            callUsage[callIndex.get(id)!] = entry;
+          } else {
+            if (id !== undefined) callIndex.set(id, callUsage.length);
+            callUsage.push(entry);
+          }
+        }
         for (const block of message.message.content) {
           if (block.type === "text" && !streamed) {
             gap = !!text;
@@ -246,6 +289,16 @@ export async function runChatTurn(params: {
           (u?.cache_creation_input_tokens ?? 0) +
           (u?.cache_read_input_tokens ?? 0);
         usage = { tokens, cost: Math.round((message.total_cost_usd ?? 0) * 1e6) };
+        const mu = (message as { modelUsage?: Record<string, { contextWindow?: unknown }> }).modelUsage;
+        if (mu && typeof mu === "object") {
+          for (const entry of Object.values(mu)) {
+            const cw = Number(entry?.contextWindow);
+            if (Number.isFinite(cw) && cw > 0) {
+              windowReported = Math.floor(cw);
+              break;
+            }
+          }
+        }
         if (message.subtype !== "success") error = `sdk result ${message.subtype}`;
       }
     }
@@ -254,5 +307,27 @@ export async function runChatTurn(params: {
     ok = false;
   }
 
-  return { ok, text, error, sessionId, usage };
+  let use: Meta["use"];
+  if (callUsage.length) {
+    let totalIn = 0;
+    let totalOut = 0;
+    let totalCached: number | undefined;
+    let context: number | undefined;
+    for (const c of callUsage) {
+      totalIn += c.in;
+      totalOut += c.out;
+      if (c.cached !== undefined) totalCached = (totalCached ?? 0) + c.cached;
+      if (c.own) context = c.in + (c.cached ?? 0) + c.out;
+    }
+    use = {
+      in: totalIn,
+      out: totalOut,
+      ...(totalCached !== undefined ? { cached: totalCached } : {}),
+      ...(firstMs !== undefined ? { firstMs } : {}),
+      ...(genMs !== undefined ? { genMs } : {}),
+      ...(context !== undefined ? { context } : {}),
+    };
+  }
+
+  return { ok, text, error, sessionId, usage, ...(use ? { use } : {}), ...(windowReported !== undefined ? { windowReported } : {}) };
 }

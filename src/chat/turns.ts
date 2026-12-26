@@ -16,7 +16,8 @@ import { getSetting } from "../services/settings.js";
 import { upsertSourceDoc, deleteChatDoc, moveChatDoc } from "../services/knowledge.js";
 import { getEmbedder } from "../knowledge/embedder.js";
 import { runAgent, killTree } from "../relay/invoke.js";
-import { runAgentLoop, LOOP_INSTRUCTIONS, resolveContextTokens, DEFAULT_MAX_ROUNDS } from "./loop.js";
+import { runAgentLoop, LOOP_INSTRUCTIONS, findContextWindow, DEFAULT_CONTEXT_TOKENS, DEFAULT_MAX_ROUNDS } from "./loop.js";
+import { contextWindow } from "./context-window.js";
 import { buildFileTools, type TodoItem } from "./file-tools.js";
 import { toHttpTools } from "./openai-tools.js";
 import { fetchCatalog } from "./catalog.js";
@@ -303,7 +304,7 @@ const capInput = (input: unknown) => {
   return s.length > FIELD_CAP ? s.slice(0, FIELD_CAP) : input;
 };
 
-type LaneResult = { ok: boolean; text: string; error?: string; usage?: { tokens: number; cost: number } };
+type LaneResult = { ok: boolean; text: string; error?: string; usage?: { tokens: number; cost: number }; use?: Meta["use"]; windowReported?: number };
 
 export async function runTurn(
   actor: Actor,
@@ -336,6 +337,7 @@ export async function runTurn(
   let work: ChatWork | undefined;
   let turnNumber = 1;
   let finished = false;
+  let waitedMs = 0;
 
   const snapshot = () => {
     if (steps.length) meta.steps = steps;
@@ -457,25 +459,39 @@ export async function runTurn(
     let remainingMs = limitMs;
     let limitStartedAt = Date.now();
     let pauseCount = 0;
+    let pausedAt: number | undefined;
+    const closePause = () => {
+      if (pausedAt !== undefined) {
+        waitedMs += Date.now() - pausedAt;
+        pausedAt = undefined;
+      }
+    };
     let limitTimer: NodeJS.Timeout | undefined = setTimeout(() => ac.abort("timeout"), remainingMs);
     limitControls.set(sessionId, {
       pause() {
         pauseCount++;
-        if (pauseCount === 1 && limitTimer) {
-          clearTimeout(limitTimer);
-          limitTimer = undefined;
-          remainingMs = Math.max(0, remainingMs - (Date.now() - limitStartedAt));
+        if (pauseCount === 1) {
+          pausedAt = Date.now();
+          if (limitTimer) {
+            clearTimeout(limitTimer);
+            limitTimer = undefined;
+            remainingMs = Math.max(0, remainingMs - (Date.now() - limitStartedAt));
+          }
         }
       },
       resume() {
         if (pauseCount === 0) return;
         pauseCount--;
-        if (pauseCount === 0 && !finished && !ac.signal.aborted) {
-          limitStartedAt = Date.now();
-          limitTimer = setTimeout(() => ac.abort("timeout"), remainingMs);
+        if (pauseCount === 0) {
+          closePause();
+          if (!finished && !ac.signal.aborted) {
+            limitStartedAt = Date.now();
+            limitTimer = setTimeout(() => ac.abort("timeout"), remainingMs);
+          }
         }
       },
       clear() {
+        closePause();
         if (limitTimer) {
           clearTimeout(limitTimer);
           limitTimer = undefined;
@@ -514,7 +530,7 @@ export async function runTurn(
         systemPrompt: sysBase + caps, images, folder,
         level: session.freedom,
         decide: (tool: string, input: unknown) => decide({ sessionId, turnId: state.turn, tool, input }),
-        onData, onAbort: onStop,
+        onData, onAbort: onStop, turnStart: started,
         onTool: (name: string, input: unknown, parentToolUseId?: string | null, toolUseId?: string) => {
           const parent = parentToolUseId ? stepIds.get(parentToolUseId) : undefined;
           const rec = recordStep(name, input, parent);
@@ -594,7 +610,9 @@ export async function runTurn(
               ? buildFileTools({ sessionId, turnId: state.turn, copyDir: workDir, signal: ac.signal, onTodo: (items) => { todoItems = items; } })
               : [];
             const fileTools = work ? allFileTools : allFileTools.filter((t) => !t.gated && t.name !== "todo");
-            const contextTokens = await resolveContextTokens(agentDef, agentDef.baseUrl!, apiKey, useModelName);
+            const catalogLen = catalog.find((m) => m.id === useModelName)?.context;
+            const knownWindow = await findContextWindow(agentDef, agentDef.baseUrl!, apiKey, useModelName, catalogLen);
+            const contextTokens = knownWindow ?? DEFAULT_CONTEXT_TOKENS;
             const maxTokens = agentDef.local
               ? (agentDef.maxTurnTokens ?? Math.min(16_384, Math.floor(contextTokens / 3)))
               : undefined;
@@ -612,13 +630,13 @@ export async function runTurn(
               role: m.role === "assistant" ? "assistant" : "user",
               content: m.body,
             }));
-            res = await runAgentLoop({
+            const loopRes = await runAgentLoop({
               baseUrl: agentDef.baseUrl!, apiKey, model: useModelName, effort: httpApplied.effort,
               local: !!agentDef.local, maxTokens, images,
               system, messages: loopMessages,
               tools: fileTools,
               extraTools: modelHasTools ? toHttpTools(tools()) : [],
-              contextTokens, maxRounds, signal: ac.signal, onData,
+              contextTokens, maxRounds, signal: ac.signal, onData, turnStart: started,
               onThinking: (s) => hooks.step("thinking", {})({ state: "ok", summary: "Thinking", result: s }),
               onStep: (name, input) => {
                 const done = hooks.step(name, input);
@@ -627,6 +645,7 @@ export async function runTurn(
               onSummary: () => hooks.step("summary", {})({ state: "ok", summary: "Earlier part summarised" }),
               getTodo: () => todoItems,
             });
+            res = { ...loopRes, ...(knownWindow !== undefined ? { windowReported: knownWindow } : {}) };
             if (copyNote) res = { ...res, text: copyNote + res.text };
           }
         } finally {
@@ -729,6 +748,10 @@ export async function runTurn(
     meta.status = res.ok ? "ok" : "failed";
     if (error) meta.error = error.slice(0, FIELD_CAP);
     if (res.usage) Object.assign(meta, { tokens: res.usage.tokens, cost: res.usage.cost });
+    if (res.use) {
+      const win = lane === "sdk" || lane === "http" ? contextWindow(agentDef, cleanModel, res.windowReported) : undefined;
+      meta.use = { ...res.use, ...(win !== undefined ? { window: win } : {}) };
+    }
   } catch (e) {
     // The route calls runTurn fire-and-forget, so an exception here would
     // otherwise vanish: no assistant message, chat just sits there looking
@@ -751,6 +774,7 @@ export async function runTurn(
       meta.status = ac.signal.reason === "timeout" ? "timeout" : ac.signal.reason === "shutdown" ? "interrupted" : "stopped";
     }
     meta.ms = Date.now() - started;
+    if (waitedMs > 0) meta.use = { ...(meta.use ?? {}), waitMs: waitedMs };
     delete meta.proc;
     for (const step of steps) if (step.state === "running") Object.assign(step, { state: "failed", summary: "did not finish" });
     await save();

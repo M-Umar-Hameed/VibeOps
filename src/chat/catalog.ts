@@ -4,7 +4,7 @@
 // ponytail: module-map cache with a 1h TTL; no invalidation UI - restart or
 // wait if the provider adds a model mid-session.
 
-export type CatalogModel = { id: string; tools: boolean; vision: boolean };
+export type CatalogModel = { id: string; tools: boolean; vision: boolean; context?: number };
 
 const TTL_MS = 60 * 60 * 1000;
 export const CATALOG_CACHE = new Map<string, { at: number; models: CatalogModel[] }>();
@@ -19,15 +19,19 @@ export async function fetchCatalog(baseUrl: string, apiKey: string): Promise<Cat
     });
     if (!res.ok) return [];
     const body = (await res.json()) as {
-      data?: { id?: unknown; supported_parameters?: unknown; architecture?: { input_modalities?: unknown } }[];
+      data?: { id?: unknown; supported_parameters?: unknown; architecture?: { input_modalities?: unknown }; context_length?: unknown }[];
     };
     const models = (body.data ?? [])
-      .filter((m): m is { id: string; supported_parameters?: unknown; architecture?: { input_modalities?: unknown } } => typeof m.id === "string")
-      .map((m) => ({
-        id: m.id,
-        tools: Array.isArray(m.supported_parameters) && m.supported_parameters.includes("tools"),
-        vision: Array.isArray(m.architecture?.input_modalities) && m.architecture!.input_modalities!.includes("image"),
-      }));
+      .filter((m): m is { id: string; supported_parameters?: unknown; architecture?: { input_modalities?: unknown }; context_length?: unknown } => typeof m.id === "string")
+      .map((m) => {
+        const ctx = Number(m.context_length);
+        return {
+          id: m.id,
+          tools: Array.isArray(m.supported_parameters) && m.supported_parameters.includes("tools"),
+          vision: Array.isArray(m.architecture?.input_modalities) && m.architecture!.input_modalities!.includes("image"),
+          ...(Number.isFinite(ctx) && ctx > 0 ? { context: Math.floor(ctx) } : {}),
+        };
+      });
     if (models.length) CATALOG_CACHE.set(baseUrl, { at: Date.now(), models });
     return models;
   } catch {

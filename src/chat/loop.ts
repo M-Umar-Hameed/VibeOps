@@ -5,7 +5,8 @@ import type { RelayAgent } from "../relay/config.js";
 import { effortField, isEffortRefusal, LOCAL_REASONING_BUDGETS, NO_EFFORT_NOTE, type EffortLevel } from "../relay/effort.js";
 import { errorReason } from "../services/errors.js";
 import { formatTodo, type LoopTool, type TodoItem } from "./file-tools.js";
-import { addUsage, failedRequest, formatRefusal, providerError, requestSignal, type HttpTurnResult, type ToolDef } from "./http-lane.js";
+import { addUsage, addUse, failedRequest, formatRefusal, providerError, requestSignal, type HttpTurnResult, type ToolDef } from "./http-lane.js";
+import { contextWindow } from "./context-window.js";
 import { needsSummary } from "./roster.js";
 
 export const DEFAULT_CONTEXT_TOKENS = 32_768;
@@ -42,15 +43,15 @@ export function cutResult(text: string, contextTokens: number): string {
   return `${text.slice(0, headLen)}\n[${omitted} characters left out]\n${text.slice(text.length - tailLen)}`;
 }
 
-export async function resolveContextTokens(
+export async function findContextWindow(
   agent: Pick<RelayAgent, "contextTokens" | "env">,
   baseUrl: string,
   apiKey: string,
   model: string,
-): Promise<number> {
-  if (agent.contextTokens && agent.contextTokens > 0) return agent.contextTokens;
-  const envVal = Number(agent.env?.CLAUDE_CODE_MAX_CONTEXT_TOKENS);
-  if (Number.isFinite(envVal) && envVal > 0) return Math.floor(envVal);
+  catalogLen?: number,
+): Promise<number | undefined> {
+  const known = contextWindow(agent, model, undefined, catalogLen);
+  if (known !== undefined) return known;
   try {
     const res = await fetch(`${baseUrl}/models`, {
       headers: apiKey ? { Authorization: `Bearer ${apiKey}` } : {},
@@ -60,10 +61,19 @@ export async function resolveContextTokens(
       const body = (await res.json()) as { data?: Record<string, any>[] };
       const entry = (body.data ?? []).find((m) => m?.id === model) ?? body.data?.[0];
       const len = Number(entry?.context_length ?? entry?.max_model_len ?? entry?.context_window);
-      if (Number.isFinite(len) && len > 0) return Math.floor(len);
+      return contextWindow(agent, model, undefined, len);
     }
   } catch {}
-  return DEFAULT_CONTEXT_TOKENS;
+  return undefined;
+}
+
+export async function resolveContextTokens(
+  agent: Pick<RelayAgent, "contextTokens" | "env">,
+  baseUrl: string,
+  apiKey: string,
+  model: string,
+): Promise<number> {
+  return (await findContextWindow(agent, baseUrl, apiKey, model)) ?? DEFAULT_CONTEXT_TOKENS;
 }
 
 export type ChatMessage = { role: string; content: any; tool_calls?: any[]; tool_call_id?: string };
@@ -89,6 +99,7 @@ export type AgentLoopParams = {
   onStep?: (name: string, input: unknown) => (done: { state: "ok" | "failed"; summary: string; result?: string }) => void;
   onSummary?: () => void;
   getTodo?: () => TodoItem[];
+  turnStart?: number;
 };
 
 export type AgentLoopResult = HttpTurnResult & { ended: "done" | "stopped" | "rounds" | "repeat" };
@@ -102,6 +113,8 @@ type ParsedTurn = {
   toolCalls: ParsedToolCall[];
   usage?: any;
   promptTokens?: number;
+  firstAt?: number;
+  genMs?: number;
 };
 
 function toolShapeHint(tool: ToolDef): string {
@@ -163,12 +176,16 @@ async function readModelResponse(
         }))
       : [];
     const promptTokens = typeof data?.usage?.prompt_tokens === "number" ? data.usage.prompt_tokens : undefined;
-    return { ok: true, content, thinking, toolCalls, usage: data?.usage, promptTokens };
+    const predicted = Number(data?.timings?.predicted_ms);
+    const genMs = Number.isFinite(predicted) && predicted > 0 ? predicted : undefined;
+    return { ok: true, content, thinking, toolCalls, usage: data?.usage, promptTokens, ...(genMs !== undefined ? { genMs } : {}) };
   }
 
   let content = "";
   let thinking = "";
   let usage: any;
+  let timings: any;
+  let firstAt: number | undefined;
   let promptTokens: number | undefined;
   let sawDone = false;
   let sawFinish = false;
@@ -190,6 +207,7 @@ async function readModelResponse(
         usage = json.usage;
         if (typeof json.usage.prompt_tokens === "number") promptTokens = json.usage.prompt_tokens;
       }
+      if (json?.timings) timings = json.timings;
       const choice = json?.choices?.[0];
       if (!choice) continue;
       if (choice.finish_reason) sawFinish = true;
@@ -197,8 +215,12 @@ async function readModelResponse(
       const reason = typeof delta.reasoning_content === "string"
         ? delta.reasoning_content
         : typeof delta.reasoning === "string" ? delta.reasoning : "";
-      if (reason) thinking += reason;
+      if (reason) {
+        if (firstAt === undefined) firstAt = Date.now();
+        thinking += reason;
+      }
       if (typeof delta.content === "string" && delta.content) {
+        if (firstAt === undefined) firstAt = Date.now();
         content += delta.content;
         streamTo?.(delta.content);
       }
@@ -241,7 +263,14 @@ async function readModelResponse(
   if (!sawDone && !sawFinish) {
     return { ok: false, error: "stream ended before completion", content, thinking, toolCalls, usage, promptTokens };
   }
-  return { ok: true, content, thinking, toolCalls, usage, promptTokens };
+  const predicted = Number(timings?.predicted_ms);
+  const measured = firstAt !== undefined ? Date.now() - firstAt : 0;
+  const genMs = Number.isFinite(predicted) && predicted > 0 ? predicted : measured > 0 ? measured : undefined;
+  return {
+    ok: true, content, thinking, toolCalls, usage, promptTokens,
+    ...(firstAt !== undefined ? { firstAt } : {}),
+    ...(genMs !== undefined ? { genMs } : {}),
+  };
 }
 
 function splitForSummary(messages: ChatMessage[]): { head: ChatMessage[]; middle: ChatMessage[]; tail: ChatMessage[] } | null {
@@ -339,8 +368,10 @@ export async function runAgentLoop(p: AgentLoopParams): Promise<AgentLoopResult>
 
   const maxTokens = p.maxTokens ?? (p.local ? Math.min(16_384, Math.floor(p.contextTokens / 3)) : undefined);
 
+  const turnStart = p.turnStart ?? Date.now();
   let textSoFar = "";
   let usage: HttpTurnResult["usage"];
+  let use: HttpTurnResult["use"];
   let useEffort = p.effort;
   let notedNoEffort = false;
   let changedFiles = false;
@@ -355,6 +386,7 @@ export async function runAgentLoop(p: AgentLoopParams): Promise<AgentLoopResult>
     ended,
     ...(error ? { error } : {}),
     ...(usage ? { usage } : {}),
+    ...(use ? { use } : {}),
   });
 
   const say = (s: string) => {
@@ -444,6 +476,7 @@ export async function runAgentLoop(p: AgentLoopParams): Promise<AgentLoopResult>
     });
     if (!res.ok || !res.content.trim()) return;
     usage = addUsage(usage, res.usage);
+    use = addUse(use, { usage: res.usage, firstAt: res.firstAt, genMs: res.genMs, turnStart, setContext: false });
     const todo = p.getTodo?.() ?? [];
     const replacement: ChatMessage[] = [
       { role: "user", content: `Summary of the earlier part:\n${res.content.trim()}` },
@@ -484,6 +517,7 @@ export async function runAgentLoop(p: AgentLoopParams): Promise<AgentLoopResult>
     if (!turn.ok) return finish(false, "done", turn.error);
 
     usage = addUsage(usage, turn.usage);
+    use = addUse(use, { usage: turn.usage, firstAt: turn.firstAt, genMs: turn.genMs, turnStart, setContext: true });
     if (turn.promptTokens !== undefined) lastPromptTokens = turn.promptTokens;
     // Thinking is shown folded via onThinking and is never sent back in later rounds.
     if (turn.thinking.trim()) p.onThinking?.(turn.thinking.trim());

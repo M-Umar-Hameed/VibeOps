@@ -254,6 +254,7 @@ export type Proposal = { kind: "rule" | "decision" | "ticket"; text: string; tit
   // where an MCP call wants it stored; project names it when that is not the chat's
   scope?: "global" | "project" | "ticket"; refId?: string; supersedesId?: string; project?: string };
 export type Meta = { status: "ok" | "failed" | "stopped" | "timeout" | "interrupted"; agent?: string; model?: string; ms?: number; tokens?: number; cost?: number;
+  use?: { in?: number; out?: number; cached?: number; firstMs?: number; genMs?: number; waitMs?: number; context?: number; window?: number };
   error?: string; omitted?: number; memory?: number; steps?: Step[]; proposals?: Proposal[];
   changed?: { files: number; additions: number; deletions: number }; checkpoint?: string; // the commit in the chat's copy
   build?: { ticketId: string; runId: string; status: string };

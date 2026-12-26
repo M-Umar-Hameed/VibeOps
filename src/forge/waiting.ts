@@ -118,11 +118,9 @@ export function watchWaiting(start: WaitingStarter = defaultStarter): void {
       }
     })();
   };
-  events.on("event", (e: { type: string; payload?: unknown }) => {
-    if (e.type === "run.settled") { trigger(); return; }
-    if (e.type === "ticket.changed" && (e.payload as { status?: string } | undefined)?.status === "closed") {
-      trigger();
-    }
+  // Every change of a ticket counts: a blocker can be removed by hand, or close while the start is being written down.
+  events.on("event", (e: { type: string }) => {
+    if (e.type === "run.settled" || e.type === "ticket.changed") trigger();
   });
   trigger();
 }

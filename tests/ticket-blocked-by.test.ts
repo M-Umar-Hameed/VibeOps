@@ -6,7 +6,7 @@ import { db } from "../src/db/client.js";
 import * as schema from "../src/db/schema.js";
 import { projects, actors, tickets } from "../src/db/schema.js";
 import { createActor } from "../src/services/actors.js";
-import { createTicket, updateTicket } from "../src/services/tickets.js";
+import { addBlocker, createTicket, removeBlocker, updateTicket } from "../src/services/tickets.js";
 import { dumpDurable, restoreDurable, countDump, countTables } from "../src/services/backup.js";
 import { ConflictError } from "../src/services/errors.js";
 import { app } from "../src/api/app.js";
@@ -278,6 +278,40 @@ test("runAnyway bypasses open blockers and does not return 202 waiting", async (
   expect(res.status).not.toBe(202);
   const detail = await (await app.request(`/tickets/${target.id}`, { headers: adminH })).json();
   expect(detail.waitingStart).toBe(false);
+});
+
+test("the running server starts a waiting ticket by itself, whatever ends the wait", async () => {
+  const { admin, p1 } = await setup();
+  const { queueStart, watchWaiting } = await import("../src/forge/waiting.js");
+  const started: string[] = [];
+  watchWaiting(async (_actor, id) => { started.push(id); });
+  const pair = async (n: string) => {
+    const blocker = await createTicket(admin.actor.id, { projectId: p1.id, title: `blocker ${n}` });
+    const waiter = await createTicket(admin.actor.id, { projectId: p1.id, title: `waiter ${n}` });
+    await addBlocker(admin.actor.id, waiter.id, blocker.id);
+    return { blocker, waiter };
+  };
+  const opts = { planAgent: "auto", workAgent: "auto", reviewAgent: "auto" };
+  const starts = (id: string) => vi.waitFor(() => expect(started).toContain(id), { timeout: 10_000 });
+
+  const a = await pair("closed");
+  await queueStart(admin.actor.id, a.waiter.id, opts);
+  await new Promise((r) => setTimeout(r, 200));
+  expect(started).toEqual([]);
+  await updateTicket(admin.actor.id, a.blocker.id, a.blocker.version, { status: "closed" });
+  await starts(a.waiter.id);
+
+  const b = await pair("removed by hand");
+  await queueStart(admin.actor.id, b.waiter.id, opts);
+  await removeBlocker(admin.actor.id, b.waiter.id, b.blocker.id);
+  await starts(b.waiter.id);
+
+  // The blocker closes between the check of the route and the moment the start is written down.
+  const c = await pair("closed too early");
+  await updateTicket(admin.actor.id, c.blocker.id, c.blocker.version, { status: "closed" });
+  await queueStart(admin.actor.id, c.waiter.id, opts);
+  await starts(c.waiter.id);
+  expect(started).toHaveLength(3);
 });
 
 test("a refused blocker keeps the waiting ticket paused", async () => {

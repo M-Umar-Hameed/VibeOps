@@ -1,6 +1,7 @@
 import type { ChildProcess } from "node:child_process";
-import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join, relative } from "node:path";
 import { CHECK_TIMEOUT_MS, isDatabaseCrash, isEnvironmentFailure, runChecks, type CheckResult } from "./checks.js";
 import { isTestPath } from "./gate.js";
 import { sandboxBaseCommit, sandboxCheckout, sandboxDeletePaths, sandboxDiffNameStatus, sandboxPath } from "./sandbox.js";
@@ -267,6 +268,72 @@ export async function runAcceptanceTest(
     code: 1,
     tail: `${r.tail}\n[forge: acceptance test matched no passing test: no test that ran in ${spec.path} has exactly the title "${spec.name}"]`.trimStart(),
   };
+}
+
+export type FailingTest = { path: string; title: string; fullName: string; message: string };
+
+const MAX_EXTRA_FILES = 12;
+const RUNNABLE_TEST_RE = /\.(test|spec)\.[cm]?[jt]sx?$/;
+
+// Added or changed vitest files in the acceptance folder `dir` ("" for the root), relative to that folder.
+export function extraTestPaths(diff: { status: string; path: string }[], acceptancePath: string, dir: string): string[] {
+  const prefix = dir ? `${dir}/` : "";
+  return diff
+    .filter((d) => d.status !== "D" && RUNNABLE_TEST_RE.test(d.path) && d.path.startsWith(prefix) && d.path !== acceptancePath && PATH_RE.test(d.path))
+    .map((d) => d.path.slice(prefix.length))
+    .slice(0, MAX_EXTRA_FILES);
+}
+
+// A red test counts when the worker wrote it (its title is not in the base file) or the change broke it.
+export function countsAgainstTicket(title: string, baseSource: string | undefined, passesOnBase: boolean): boolean {
+  return baseSource === undefined || !baseSource.includes(title) || passesOnBase;
+}
+
+// Runs whole test files. `why` is set when the run gave no usable result (timeout, crash, environment).
+export async function failingTests(
+  cwd: string,
+  paths: string[],
+  onSpawn?: (child: ChildProcess) => void,
+): Promise<{ failed: FailingTest[]; passed: number; why?: string }> {
+  paths = paths.filter((p) => existsSync(join(cwd, p)));
+  if (paths.length === 0) throw new AcceptanceReportMissing("no test file to run");
+  const dir = mkdtempSync(join(tmpdir(), "forge-report-"));
+  try {
+    const report = join(dir, "report.json");
+    const [r] = await runChecks(
+      [`npx vitest run ${paths.map((p) => `"${p}"`).join(" ")} --reporter=json --outputFile="${report.replace(/\\/g, "/")}"`],
+      cwd,
+      CHECK_TIMEOUT_MS,
+      onSpawn,
+    );
+    const none = { failed: [], passed: 0 };
+    if (r.timedOut) return { ...none, why: "timed out" };
+    if (isDatabaseCrash(r)) return { ...none, why: "database crash" };
+    if (r.code !== 0 && r.code !== 1) return { ...none, why: `runner exited with code ${r.code}` };
+    let data: { numPassedTests?: unknown; testResults?: unknown };
+    try {
+      data = JSON.parse(readFileSync(report, "utf8"));
+    } catch {
+      throw new AcceptanceReportMissing(r.tail);
+    }
+    const failed: FailingTest[] = [];
+    for (const file of Array.isArray(data.testResults) ? data.testResults : []) {
+      const { name, status, message, assertionResults } = file as { name?: string; status?: string; message?: string; assertionResults?: unknown };
+      const path = relative(cwd, String(name ?? "")).replace(/\\/g, "/");
+      const asserts = (Array.isArray(assertionResults) ? assertionResults : []) as { status?: string; title?: string; fullName?: string; failureMessages?: unknown }[];
+      const bad = asserts.filter((a) => a.status === "failed");
+      for (const a of bad) {
+        const msgs = Array.isArray(a.failureMessages) ? a.failureMessages.filter((m): m is string => typeof m === "string") : [];
+        failed.push({ path, title: a.title ?? "", fullName: a.fullName ?? a.title ?? "", message: msgs.join("\n").replace(ANSI_RE, "").slice(0, FAILURE_DETAIL_CAP) });
+      }
+      if (status === "failed" && bad.length === 0) {
+        failed.push({ path, title: path, fullName: path, message: String(message ?? "").replace(ANSI_RE, "").slice(0, FAILURE_DETAIL_CAP) });
+      }
+    }
+    return { failed, passed: typeof data.numPassedTests === "number" ? data.numPassedTests : 0 };
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
 }
 
 export type AcceptanceOutcome =

@@ -8,6 +8,9 @@ import {
   acceptanceCommandNode,
   acceptanceTarget,
   checkAcceptance,
+  countsAgainstTicket,
+  extraTestPaths,
+  failingTests,
   failureDetailFromReport,
   failureDetailFromTap,
   healBaseSource,
@@ -452,6 +455,86 @@ describe("runAcceptanceTest", () => {
       vi.restoreAllMocks();
       rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
     }
+  });
+});
+
+describe("failingTests", () => {
+  const mk = (files: Record<string, string>) => {
+    const dir = mkdtempSync(join(tmpdir(), "forge-acc-whole-"));
+    symlinkSync(join(process.cwd(), "node_modules"), join(dir, "node_modules"), "junction");
+    writeFileSync(join(dir, "vitest.config.mjs"), "export default {};\n");
+    for (const [name, body] of Object.entries(files)) writeFileSync(join(dir, name), body);
+    return dir;
+  };
+  const red = 'import { it, expect } from "vitest";\nit("is green", () => { expect(1).toBe(1); });\nit("is red", () => { expect(1).toBe(2); });\n';
+  const green = 'import { it, expect } from "vitest";\nit("also green", () => { expect(1).toBe(1); });\n';
+  const broken = 'import { it } from "vitest";\nimport "./does-not-exist.js";\nit("never runs", () => {});\n';
+
+  it("reports a red test and a file that does not load", async () => {
+    const dir = mk({ "red.test.mjs": red, "broken.test.mjs": broken });
+    try {
+      const r = await failingTests(dir, ["red.test.mjs", "broken.test.mjs"]);
+      expect(r.why).toBeUndefined();
+      expect(r.passed).toBe(1);
+      expect(r.failed).toHaveLength(2);
+      expect(r.failed.find((f) => f.path === "red.test.mjs")).toMatchObject({ title: "is red", fullName: "is red" });
+      expect(r.failed.find((f) => f.path === "red.test.mjs")!.message).toContain("expected 1 to be 2");
+      const load = r.failed.find((f) => f.path === "broken.test.mjs")!;
+      expect(load.title).toBe("broken.test.mjs");
+      expect(load.message).toContain("does-not-exist");
+    } finally {
+      rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
+    }
+  }, 120_000);
+
+  it("reports nothing for green files", async () => {
+    const dir = mk({ "green.test.mjs": green, "other.test.mjs": green });
+    try {
+      expect(await failingTests(dir, ["green.test.mjs", "other.test.mjs"])).toEqual({ failed: [], passed: 2 });
+    } finally {
+      rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
+    }
+  }, 120_000);
+
+  it("gives a reason for a timed-out run and throws without a report", async () => {
+    const dir = mk({ "green.test.mjs": green });
+    try {
+      vi.spyOn(checks, "runChecks").mockResolvedValueOnce([{ command: "vitest", code: 124, tail: "", timedOut: true }]);
+      expect(await failingTests(dir, ["green.test.mjs"])).toMatchObject({ failed: [], why: "timed out" });
+      vi.spyOn(checks, "runChecks").mockResolvedValueOnce([{ command: "vitest", code: 1, tail: "", timedOut: false }]);
+      await expect(failingTests(dir, ["green.test.mjs"])).rejects.toBeInstanceOf(AcceptanceReportMissing);
+      await expect(failingTests(dir, ["missing.test.mjs"])).rejects.toBeInstanceOf(AcceptanceReportMissing);
+    } finally {
+      vi.restoreAllMocks();
+      rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
+    }
+  });
+});
+
+describe("countsAgainstTicket", () => {
+  it("counts a title the worker wrote or a test the change broke, not one red before", () => {
+    expect(countsAgainstTicket("new one", "it('old one', () => {})", false)).toBe(true);
+    expect(countsAgainstTicket("new one", undefined, false)).toBe(true);
+    expect(countsAgainstTicket("old one", "it('old one', () => {})", true)).toBe(true);
+    expect(countsAgainstTicket("old one", "it('old one', () => {})", false)).toBe(false);
+  });
+});
+
+describe("extraTestPaths", () => {
+  it("keeps added and changed test files of the folder, without the acceptance file, at most 12", () => {
+    const diff = [
+      { status: "A", path: "pkg/a.test.ts" },
+      { status: "M", path: "pkg/b.spec.ts" },
+      { status: "D", path: "pkg/c.test.ts" },
+      { status: "M", path: "pkg/src/x.ts" },
+      { status: "M", path: "other/d.test.ts" },
+      { status: "M", path: "pkg/acc.test.ts" },
+      ...Array.from({ length: 20 }, (_, i) => ({ status: "A", path: `pkg/n${i}.test.ts` })),
+    ];
+    const got = extraTestPaths(diff, "pkg/acc.test.ts", "pkg");
+    expect(got.slice(0, 2)).toEqual(["a.test.ts", "b.spec.ts"]);
+    expect(got).toHaveLength(12);
+    expect(extraTestPaths(diff.slice(0, 1), "x.test.ts", "")).toEqual(["pkg/a.test.ts"]);
   });
 });
 

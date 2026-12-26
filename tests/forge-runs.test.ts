@@ -29,6 +29,7 @@ import { engine } from "../src/local-llm/engine.js";
 import { bounce, type Run } from "../src/forge/run-state.js";
 import * as checksMod from "../src/forge/checks.js";
 import * as acceptanceMod from "../src/forge/acceptance.js";
+import * as sandboxMod from "../src/forge/sandbox.js";
 import * as reviewChunksMod from "../src/forge/review-chunks.js";
 import { lastVerdict } from "../src/api/forge-routes.js";
 import { sandboxPath, sandboxExists, branchName, promoteSandbox, sandboxDiff, hasCommitsToPromote, ensureSandbox, forgeCommit, diskSpaceReader } from "../src/forge/sandbox.js";
@@ -3799,6 +3800,99 @@ describe("protected paths named in the plan", () => {
     expect(persisted.cause).toBe("protected_paths");
     expect(persisted.causeDetail).toBe("tsconfig.json");
     expect(modes()).not.toContain("work");
+  });
+
+  describe("whole acceptance file", () => {
+    const fail = (title: string, path = "tests/a.test.ts") => ({ path, title, fullName: title, message: `${title} broke` });
+    const three = { failed: [fail("first"), fail("second"), fail("third")], passed: 8 };
+    const plan = "1. do the thing\nTouches: forge-made.txt\nACCEPTANCE-TEST: tests/a.test.ts::does the thing";
+    const start = async (name: string) => {
+      const { actorId, ticket } = await seedTicket(name);
+      await addComment(actorId, ticket.id, plan, "plan");
+      await updateTicket(actorId, ticket.id, ticket.version, { status: "planned" });
+      return { actorId, ticket };
+    };
+
+    it("one repair with the failing names, then passes", async () => {
+      const { actorId, ticket } = await start("Whole file repaired");
+      const acc = vi.spyOn(acceptanceMod, "runAcceptanceTest")
+        .mockResolvedValueOnce(red).mockResolvedValueOnce(green).mockResolvedValueOnce(red).mockResolvedValueOnce(green);
+      const whole = vi.spyOn(acceptanceMod, "failingTests")
+        .mockResolvedValueOnce(three).mockResolvedValueOnce({ failed: [], passed: 11 });
+      setScript("work,echo-prompt,review-pass", true);
+      try {
+        const { runId } = await startPipeline(actorId, relayConfig(), { ticketId: ticket.id, ...picks });
+        const persisted = await waitForPersistedRun(runId);
+        expect(persisted.status).toBe("passed");
+        expect(modes()).toEqual(["work", "echo-prompt", "review-pass"]);
+        const chunk = getRunOutput(runId, 0)?.chunk ?? "";
+        expect(chunk).toContain("3 other tests fail on the work branch: first and 2 more");
+        expect(chunk).toContain("whole file: 11 passed");
+      } finally {
+        whole.mockRestore();
+        acc.mockRestore();
+      }
+    });
+
+    it("still red after the repair is rejected with cause acceptance_test", async () => {
+      const { actorId, ticket } = await start("Whole file still red");
+      const acc = vi.spyOn(acceptanceMod, "runAcceptanceTest")
+        .mockResolvedValueOnce(red).mockResolvedValueOnce(green).mockResolvedValueOnce(red).mockResolvedValueOnce(green);
+      const whole = vi.spyOn(acceptanceMod, "failingTests").mockResolvedValue(three);
+      setScript("work,work,review-pass", true);
+      try {
+        const { runId } = await startPipeline(actorId, relayConfig(), { ticketId: ticket.id, ...picks });
+        const persisted = await waitForPersistedRun(runId);
+        expect(persisted.status).toBe("rejected");
+        expect(persisted.cause).toBe("acceptance_test");
+        expect(persisted.causeDetail).toBe("3 other tests fail on the work branch: first and 2 more");
+        expect(modes()).toEqual(["work", "work"]);
+        const reviews = (await listComments(ticket.id)).filter((c) => c.kind === "review");
+        expect(reviews).toHaveLength(1);
+        expect(reviews[0].body).toMatch(/VERDICT: FAIL$/);
+      } finally {
+        whole.mockRestore();
+        acc.mockRestore();
+      }
+    });
+
+    it("a test that was red before is only logged", async () => {
+      const { actorId, ticket } = await start("Whole file red before");
+      const acc = vi.spyOn(acceptanceMod, "runAcceptanceTest").mockResolvedValueOnce(red).mockResolvedValueOnce(green);
+      const old = { failed: [fail("old red", "tests/b.test.ts")], passed: 3 };
+      const whole = vi.spyOn(acceptanceMod, "failingTests").mockResolvedValue(old);
+      const original = sandboxMod.git;
+      const show = vi.spyOn(sandboxMod, "git").mockImplementation(async (cwd, ...args) =>
+        args[0] === "show" ? { code: 0, out: 'it("old red", () => {});' } : original(cwd, ...args));
+      setScript("work,review-pass", true);
+      try {
+        const { runId } = await startPipeline(actorId, relayConfig(), { ticketId: ticket.id, ...picks });
+        const persisted = await waitForPersistedRun(runId);
+        expect(persisted.status).toBe("passed");
+        expect(modes()).toEqual(["work", "review-pass"]);
+        expect(getRunOutput(runId, 0)?.chunk ?? "").toContain("already red before: old red");
+      } finally {
+        show.mockRestore();
+        whole.mockRestore();
+        acc.mockRestore();
+      }
+    });
+
+    it("a time out of the extra run never rejects", async () => {
+      const { actorId, ticket } = await start("Whole file timed out");
+      const acc = vi.spyOn(acceptanceMod, "runAcceptanceTest").mockResolvedValueOnce(red).mockResolvedValueOnce(green);
+      const whole = vi.spyOn(acceptanceMod, "failingTests").mockResolvedValue({ failed: [], passed: 0, why: "timed out" });
+      setScript("work,review-pass", true);
+      try {
+        const { runId } = await startPipeline(actorId, relayConfig(), { ticketId: ticket.id, ...picks });
+        const persisted = await waitForPersistedRun(runId);
+        expect(persisted.status).toBe("passed");
+        expect(getRunOutput(runId, 0)?.chunk ?? "").toContain("whole file: not run (timed out)");
+      } finally {
+        whole.mockRestore();
+        acc.mockRestore();
+      }
+    });
   });
 });
 

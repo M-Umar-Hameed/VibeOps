@@ -348,6 +348,7 @@ describe("Prompt Injection Defenses - Pipeline Level", () => {
     expect(p).toContain("do not write helper scripts");
     expect(p).toContain("The pipeline runs these checks after you finish: npm run typecheck.");
     expect(p).toContain("never run the full suite");
+    expect(p).toContain("The whole test file of the acceptance test and every test file you change or add must pass.");
     expect(NARRATION).toContain(".forge/tmp/");
     expect(composeWorkPrompt({ ticket: { title: "T", body: "B" }, plan: "P", knowledge: [], workdir: "/sandbox" })).not.toContain("Shell commands you may run");
   });

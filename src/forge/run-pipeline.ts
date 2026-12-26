@@ -13,7 +13,7 @@ import { worktreeFingerprintReader } from "./stall-sweep.js";
 import { runAgent } from "../relay/dispatch.js";
 import { abortLoopAgent } from "../relay/loop-agent.js";
 import { redactSecrets } from "./redact.js";
-import { ensureSandbox, forgeCommit, forgeIdentity, sandboxDiff, sandboxDiffNamesNoRenames, sandboxExists, snapshotDeps, emptyDepsDirs, detectDepsLeak, withReadOnlyView, resolveDepsDirs, resolveFrontendDeps, listExportOutputs, attachmentsDir, EVIDENCE_MAX_BYTES, stageOperatorEvidence, mirrorOperatorEvidence, OPERATOR_EVIDENCE_MAX_FILES, OPERATOR_EVIDENCE_MAX_TOTAL, sandboxHeadHash, sandboxHeadCommitTime, hasCommitsToPromote, syncSandboxWithBase, conflictMarkerFiles, sandboxDiffNames, sandboxHeadFiles, git, sandboxBaseBranch, branchName } from "./sandbox.js";
+import { git as sandboxGit, sandboxDiffNameStatus, sandboxBaseCommit, ensureSandbox, forgeCommit, forgeIdentity, sandboxDiff, sandboxDiffNamesNoRenames, sandboxExists, snapshotDeps, emptyDepsDirs, detectDepsLeak, withReadOnlyView, resolveDepsDirs, resolveFrontendDeps, listExportOutputs, attachmentsDir, EVIDENCE_MAX_BYTES, stageOperatorEvidence, mirrorOperatorEvidence, OPERATOR_EVIDENCE_MAX_FILES, OPERATOR_EVIDENCE_MAX_TOTAL, sandboxHeadHash, sandboxHeadCommitTime, hasCommitsToPromote, syncSandboxWithBase, conflictMarkerFiles, sandboxDiffNames, sandboxHeadFiles, git, sandboxBaseBranch, branchName } from "./sandbox.js";
 import { resolveSensitivePaths, snapshotSensitive, detectAndRestore, snapshotGitControl, detectGitControlChange, rememberHooksUse, hooksDisabledArgs, type GitControl, type Snapshot } from "./sentinel.js";
 import { stripGateDirectives, parseExportTo, parseEvidence, parseAllowCommand, resolveProtectedPaths, parseAllowProtected, evaluateProtectedPaths } from "./policy.js";
 import { RISK_IDS } from "../relay/risk.js";
@@ -32,7 +32,7 @@ import { eq } from "drizzle-orm";
 import { resolveChecks, runChecks, formatChecks, selectChecks, filterCheckOutputToChanged, environmentFailure, resolveRequiredTools, missingRequiredTools, resolveCheckTimeoutMs, type CheckResult } from "./checks.js";
 import { declaredFullPaths, overlappingDeclared, plannedFiles, missingPlannedFiles, filesOutsidePlan } from "./gate.js";
 import { isImpactOn, buildImpactBlock } from "./impact-list.js";
-import { parseAcceptanceTest, withTicketAcceptance, checkAcceptance, runAcceptanceTest, resolveAcceptanceRunner, titleInFile, withBaseSource, healBaseSource, type AcceptanceSpec, type AcceptanceOutcome } from "./acceptance.js";
+import { parseAcceptanceTest, withTicketAcceptance, checkAcceptance, runAcceptanceTest, resolveAcceptanceRunner, titleInFile, acceptanceTarget, extraTestPaths, countsAgainstTicket, failingTests, type FailingTest,withBaseSource, healBaseSource, type AcceptanceSpec, type AcceptanceOutcome } from "./acceptance.js";
 import { type Run, type Stage, append, enterStage, recordSpawn, recordChecksSpawn, setCause, settle, bounce, setStatus, activeRuns } from "./run-state.js";
 import { track, noteAccount, modelOf, applyVerification, plannerFailure, withFailureLine } from "./run-agents.js";
 import { knowledgeQuery, getKnowledgeSafe, getMemorySafe } from "./run-knowledge.js";
@@ -1039,6 +1039,44 @@ export async function pipeline(
   await captureOnPass(run, actorId, ticket, workReport, onClaudeLogin(agents.work));
 }
 
+// The acceptance file and every other changed test file run whole on the branch. Never throws a rejection:
+// whatever stops the run only becomes a line.
+async function wholeFile(
+  run: Run, ticket: Ticket, workdir: string, sandbox: string, spec: { path: string; name: string },
+): Promise<{ line: string; counting: FailingTest[] }> {
+  const notRun = (why: string) => ({ line: `whole file: not run (${why})`, counting: [] as FailingTest[] });
+  if (resolveAcceptanceRunner(await getSetting(`forge.acceptanceRunner.${ticket.projectId}`)) === "node") return notRun("runner node");
+  const onSpawn = (c: Parameters<typeof recordSpawn>[1]) => recordSpawn(run, c);
+  const target = acceptanceTarget(sandbox, spec.path);
+  const dir = spec.path.slice(0, spec.path.length - target.path.length).replace(/\/$/, "");
+  const diff = await sandboxDiffNameStatus(workdir, ticket.id);
+  const paths = [target.path, ...extraTestPaths(diff, spec.path, dir)];
+  const res = await failingTests(target.cwd, paths, onSpawn);
+  if (res.why) return notRun(res.why);
+  if (!res.failed.length) return { line: `whole file: ${res.passed} passed`, counting: [] };
+
+  const base = await sandboxBaseCommit(workdir, ticket.id);
+  const prefix = dir ? `${dir}/` : "";
+  const sources = new Map<string, string | undefined>();
+  for (const p of new Set(res.failed.map((f) => f.path))) {
+    const shown = await sandboxGit(workdir, "show", `${base}:${prefix}${p}`);
+    sources.set(p, shown.code === 0 ? shown.out : undefined);
+  }
+  const inBase = res.failed.filter((f) => sources.get(f.path)?.includes(f.title));
+  // Only tests that already stood in the base file need the base-source run.
+  const onBase = inBase.length
+    ? await withBaseSource(workdir, ticket.id, () => failingTests(target.cwd, [...new Set(inBase.map((f) => f.path))], onSpawn)).catch(() => undefined)
+    : undefined;
+  const counting: FailingTest[] = [];
+  for (const f of res.failed) {
+    const redBefore = !!onBase && !onBase.why && onBase.failed.some((b) => b.path === f.path && b.fullName === f.fullName);
+    if (countsAgainstTicket(f.title, sources.get(f.path), !redBefore && !!onBase && !onBase.why)) counting.push(f);
+    else append(run, `\nalready red before: ${f.fullName}\n`);
+  }
+  if (!counting.length) return { line: `whole file: ${res.passed} passed, ${res.failed.length} already red before`, counting };
+  return { line: `whole file: ${counting.length} failed: ${counting.map((f) => f.fullName).join("; ")}`, counting };
+}
+
 async function acceptanceGate(
   run: Run, actorId: string, ticket: Ticket, plan: string, workdir: string, sandbox: string,
   interrupted: () => Promise<boolean>,
@@ -1073,7 +1111,32 @@ async function acceptanceGate(
     return { ended: false, text: redactSecrets(`ACCEPTANCE-TEST: not run (${why})`) };
   }
   if (await interrupted()) return { ended: true };
-  if (out.ok) return { ended: false, text: out.text };
+  if (out.ok) {
+    const whole = await wholeFile(run, ticket, workdir, sandbox, accSpec).catch((e: unknown) => ({
+      line: `whole file: not run (${e instanceof Error ? e.message : String(e)})`, counting: [] as FailingTest[],
+    }));
+    run.child = undefined;
+    append(run, `\n${whole.line}\n`);
+    if (await interrupted()) return { ended: true };
+    const text = `${out.text}\n${whole.line}`;
+    if (!whole.counting.length) return { ended: false, text };
+    const n = whole.counting.length;
+    const reason = n === 1
+      ? `1 other test fails on the work branch: ${whole.counting[0].title}`
+      : `${n} other tests fail on the work branch: ${whole.counting[0].title} and ${n - 1} more`;
+    const findings = whole.counting.map((f) => `${f.path}: ${f.fullName}\n${f.message}`).join("\n\n");
+    if (repair) {
+      append(run, `\n[forge: ${reason}; running one local repair before the verdict]\n`);
+      await repair(`${text}\n\n${findings}\n\nThese tests fail with your change. Repair the source or the tests; the acceptance test must still fail on the old code.`);
+      if (await interrupted()) return { ended: true };
+      return acceptanceGate(run, actorId, ticket, plan, workdir, sandbox, interrupted);
+    }
+    await addComment(actorId, ticket.id, redactSecrets(`forge: ${reason}\n\n${text}\n\n${findings}\nVERDICT: FAIL`), "review");
+    await setStatus(actorId, ticket.id, "planned");
+    setCause(run, "acceptance_test", reason);
+    settle(run, "rejected");
+    return { ended: true };
+  }
   append(run, out.text);
   if (out.cause === "environment") {
     await bounce(run, actorId, out.reason, `environment failure - not a code failure; fix the sandbox, then Resume. No rework started\n\n${out.text}`);

@@ -19,6 +19,7 @@ import { runAgent, killTree } from "../relay/invoke.js";
 import { runAgentLoop, LOOP_INSTRUCTIONS, findContextWindow, DEFAULT_CONTEXT_TOKENS, DEFAULT_MAX_ROUNDS } from "./loop.js";
 import { contextWindow } from "./context-window.js";
 import { buildFileTools, type TodoItem } from "./file-tools.js";
+import { buildProgramTool, touchPrograms } from "./program.js";
 import { toHttpTools } from "./openai-tools.js";
 import { fetchCatalog } from "./catalog.js";
 import { engine, EngineUnavailable } from "../local-llm/engine.js";
@@ -444,6 +445,7 @@ export async function runTurn(
   try {
     let session = await store.getSession(sessionId);
     if (!session) throw new Error("session not found");
+    touchPrograms(sessionId);
     projectId = session.projectId ?? undefined;
 
     if (model && model !== session.model) {
@@ -566,7 +568,8 @@ export async function runTurn(
     const all = history(chatHistoryMessages(prior, userBody));
     const earlier = all.messages.slice(0, -1);
     const omit = () => { if (all.omitted) meta.omitted = all.omitted; };
-    const tools = (skills?: ReturnType<typeof chatSkills>) => buildChatTools(actor, calls, projectId, sessionId, hooks, skills);
+    const tools = (skills?: ReturnType<typeof chatSkills>, program?: { copyDir: string }) =>
+      buildChatTools(actor, calls, projectId, sessionId, hooks, skills, program);
 
     let res: LaneResult;
 
@@ -597,7 +600,7 @@ export async function runTurn(
         const sdkApplied = applyEffort(agentDef ?? { cmd: [], roles: ["work"], type: "sdk" }, agentName ?? "sdk", modelName, agentDef?.cmd ?? []);
         const effort = sdkApplied.effort ?? (agentDef && agentDef.type !== "sdk" ? cmdEffort(agentDef.cmd) : undefined);
         const base = {
-          tools: tools(skills), model: cleanModel, ...(effort ? { effort } : {}),
+          tools: tools(skills, work ? { copyDir: work.copy } : undefined), model: cleanModel, ...(effort ? { effort } : {}),
           ...(agentDef ? { agent: agentDef } : {}),
           ...(acct ? { accountEnv: acct.env } : {}),
           systemPrompt: sysBase + caps + (skillBlock ? `\n\n${skillBlock}` : ""), images, folder,
@@ -690,7 +693,10 @@ export async function runTurn(
             }
             const workDir = modelHasTools ? work?.copy ?? (await projectFolder(session.projectId)) : undefined;
             const allFileTools = workDir
-              ? buildFileTools({ sessionId, turnId: state.turn, copyDir: workDir, signal: ac.signal, onTodo: (items) => { todoItems = items; } })
+              ? [
+                  ...buildFileTools({ sessionId, turnId: state.turn, copyDir: workDir, signal: ac.signal, onTodo: (items) => { todoItems = items; } }),
+                  buildProgramTool({ sessionId, turnId: state.turn, copyDir: workDir }),
+                ]
               : [];
             const fileTools = work ? allFileTools : allFileTools.filter((t) => !t.gated && t.name !== "todo");
             const catalogLen = catalog.find((m) => m.id === useModelName)?.context;
@@ -983,6 +989,7 @@ export async function runTurn(
     state.status = "idle";
     running.delete(sessionId);
     stops.delete(sessionId);
+    touchPrograms(sessionId);
     wake(state);
     emitEvent("chat.changed", { id: sessionId });
     setTimeout(() => { if (live.get(sessionId) === state) live.delete(sessionId); }, KEEP_LIVE_MS).unref();

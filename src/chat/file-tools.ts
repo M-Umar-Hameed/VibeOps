@@ -274,7 +274,7 @@ export function formatTodo(items: TodoItem[]): string {
     .join("\n");
 }
 
-async function killProcessTree(child: ChildProcess): Promise<boolean> {
+export async function killProcessTree(child: ChildProcess): Promise<boolean> {
   if (!child.pid) return false;
   let killedGroup = false;
   // On POSIX, spawn uses detached:true so -pid kills the whole process group (incl. shell children).

@@ -142,7 +142,7 @@ export function go(path: string) {
   window.dispatchEvent(new PopStateEvent("popstate"));
 }
 
-async function openOutside(url: string) {
+export async function openOutside(url: string) {
   try {
     const { openUrl } = await import("@tauri-apps/plugin-opener");
     await openUrl(url);

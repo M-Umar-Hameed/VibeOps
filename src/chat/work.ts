@@ -15,7 +15,8 @@ export const WORK_CAPABILITIES =
   "under the suggestion the owner has a Build button that creates the ticket and starts the Forge. " +
   "Never say that a change is in the project before the owner has taken it over from this chat's copy. " +
   "Never say that a build is running or finished unless a message of this chat says so. " +
-  "If an action is refused, do not try to achieve it another way.";
+  "If an action is refused, do not try to achieve it another way. " +
+  "Start long-running programs (dev server, watcher) with the program tool, never with & or a detached command.";
 
 export type ChatWork = { copy: string; deps: DepsBaseline };
 

@@ -2,6 +2,7 @@ import { existsSync } from "node:fs";
 import { devNull } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import * as store from "./store.js";
+import { stopSessionPrograms } from "./program.js";
 import { projectWorkdir } from "../services/projects.js";
 import { ConflictError, ValidationError } from "../services/errors.js";
 import { restoreAgyHook } from "../forge/agy-hook.js";
@@ -169,6 +170,7 @@ export async function takeOver(sessionId: string): Promise<void> {
     throw new ConflictError(`the project is on branch ${base}, the copy was cut from ${cutFrom}; switch back first`);
   }
   await checkpoint(sessionId, "before take over");
+  await stopSessionPrograms(sessionId);
   await promoteSandbox(workdir, key, session.title, false);
 }
 
@@ -190,6 +192,7 @@ export async function updateFromBase(sessionId: string): Promise<ChatCopyState> 
 }
 
 export async function discardChatCopy(sessionId: string): Promise<void> {
+  await stopSessionPrograms(sessionId);
   // The copy knows its repository itself, so this works although the project folder was moved or is gone.
   if (sandboxExists(chatKey(sessionId))) await discardOrphanChatCopy(sessionId);
 }

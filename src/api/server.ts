@@ -11,6 +11,7 @@ import { reapStaleTickets } from "../services/reaper.js";
 import { markInterruptedRuns, reconcileMergedTickets, reopenLostPromotes, sweepStalledRunsWithConfig } from "../forge/runs.js";
 import { restoreCouncilSessions } from "../council/runs.js";
 import { markInterruptedChats } from "../chat/store.js";
+import { endLeftOverPrograms } from "../chat/program.js";
 import { startBuildListener } from "../chat/build.js";
 import { configureExport } from "../services/export-debounce.js";
 import { timing } from "../services/metrics.js";
@@ -55,6 +56,7 @@ async function bootNormally() {
   }
   await applyEnvSettings();
   await markInterruptedChats().catch((e) => console.warn(`chat: marking interrupted turns failed: ${(e as Error).message}`));
+  await endLeftOverPrograms().catch((e) => console.warn(`chat: ending left over programs failed: ${(e as Error).message}`));
   startBuildListener();
   await restoreCouncilSessions();
   // Vault indexing is on by default; never blocks or crashes boot.
@@ -179,6 +181,7 @@ async function bootNormally() {
     const { promotesIdle } = await import("./forge-routes.js");
     await Promise.race([promotesIdle(), new Promise((r) => setTimeout(r, 15_000).unref())]);
     (await import("../chat/turns.js")).stopAllTurns();
+    await (await import("../chat/program.js")).stopAllPrograms().catch((e) => console.warn(`chat: stopping programs failed: ${(e as Error).message}`));
     oldServer?.close();
     (oldServer as import("node:http").Server | undefined)?.closeAllConnections();
     const { stopEngine } = await import("../local-llm/engine.js");

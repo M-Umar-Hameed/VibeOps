@@ -5,6 +5,7 @@ import * as store from "../chat/store.js";
 import { isRunning, isWriting, runTurn, getChatOutput, stopTurn, liveTurn, lookupGateTurn } from "../chat/turns.js";
 import { compactChat, CompactError } from "../chat/compact.js";
 import { chatCopyState, chatCopyDiff, chatCopyHasUnmergedCommits, takeOver, updateFromBase, undoLast, discardChatCopy } from "../chat/workspace.js";
+import { listPrograms, programOutput, stopProgram, stopSessionPrograms } from "../chat/program.js";
 import { answerQuestion, decide } from "../chat/gate.js";
 import { randomUUID } from "node:crypto";
 import { statSync } from "node:fs";
@@ -397,11 +398,34 @@ export function registerChatRoutes(app: Hono<AppEnv>): void {
     // idempotent), never an orphaned transcript still searchable after the session is gone.
     await deleteChatDoc(store.chatRef(session.projectId, id));
     await deleteSessionDocs(await store.sdkSessionIds(id));
+    await stopSessionPrograms(id);
     await store.deleteSession(id);
     // An index update that ended between the two deletes above has written it again.
     await deleteChatDoc(store.chatRef(session.projectId, id));
     emitEvent("chat.changed", { id });
     await removeUnlinkedUploads(uploads);
+    return c.json({ ok: true });
+  });
+
+  app.get("/chat/sessions/:id/programs", requireAdmin, async (c) => {
+    const id = c.req.param("id");
+    if (!(await store.getSession(id))) return c.json({ error: "session not found" }, 404);
+    return c.json({ programs: listPrograms(id) });
+  });
+
+  app.get("/chat/sessions/:id/programs/:name/output", requireAdmin, async (c) => {
+    const id = c.req.param("id");
+    if (!(await store.getSession(id))) return c.json({ error: "session not found" }, 404);
+    const out = programOutput(id, c.req.param("name"));
+    if (out === undefined) return c.json({ error: "program not found" }, 404);
+    return c.json({ output: out });
+  });
+
+  app.post("/chat/sessions/:id/programs/:name/stop", requireAdmin, async (c) => {
+    const id = c.req.param("id");
+    if (!(await store.getSession(id))) return c.json({ error: "session not found" }, 404);
+    const ok = await stopProgram(id, c.req.param("name"));
+    if (!ok) return c.json({ error: "program not found" }, 404);
     return c.json({ ok: true });
   });
 

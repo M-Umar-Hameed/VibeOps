@@ -108,6 +108,14 @@ export type FileContent = {
 };
 export type FileHit = { path: string; line: number; text: string };
 export type FileSearch = { hits: FileHit[]; more: boolean };
+export type ChatProgram = {
+  name: string;
+  command: string;
+  state: "running" | "exited";
+  startedAt: number;
+  exitCode?: number | null;
+  address?: string;
+};
 
 export type ChatSession = {
   id: string; title: string; model: string; projectId?: string | null;

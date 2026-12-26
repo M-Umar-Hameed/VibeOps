@@ -19,6 +19,7 @@ import { AsyncLocalStorage } from "node:async_hooks";
 import type { SkillMeta } from "../forge/skills.js";
 import type { NewProposal } from "./proposals.js";
 import { readChatSkill } from "./skills.js";
+import { runProgram } from "./program.js";
 import * as store from "./store.js";
 
 export type ToolCall = { name: string; input: unknown; summary: string; grantOrigin?: string };
@@ -123,6 +124,7 @@ export function buildChatTools(
   sessionId?: string,
   hooks?: ToolHooks,
   skills?: SkillMeta[],
+  program?: { copyDir: string },
 ) {
   const current = new AsyncLocalStorage<{ summary?: string; grantOrigin?: string }>();
   const rec = (name: string, input: unknown, summary: string, grantOrigin?: string) => {
@@ -316,6 +318,31 @@ export function buildChatTools(
               const r = readChatSkill(skills, name);
               rec("skill_read", { name }, r.ok ? `read ${name}` : `failed: unknown skill`);
               return text(r.text);
+            },
+          ),
+        ]
+      : []),
+    ...(program && sessionId
+      ? [
+          tool(
+            "program",
+            "Start, read output of, list, or stop a long-running program (dev server, watcher) in the chat's copy.",
+            {
+              action: z.enum(["start", "output", "stop", "list"]),
+              command: z.string().optional(),
+              name: z.string().optional(),
+            },
+            async ({ action, command, name }) => {
+              const out = await runProgram(
+                { sessionId, turnId: hooks?.turnId ?? "", copyDir: program.copyDir },
+                { action, command, name },
+              );
+              const failed = /^(refused|failed|invalid|no program|program (needs|start|output|stop))/.test(out);
+              const summary = failed
+                ? (out.startsWith("refused") ? out.slice(0, 120) : `failed: ${out.slice(0, 110)}`)
+                : `${action}${name ? ` ${name}` : ""}`;
+              rec("program", { action, ...(command ? { command } : {}), ...(name ? { name } : {}) }, summary);
+              return text(out);
             },
           ),
         ]

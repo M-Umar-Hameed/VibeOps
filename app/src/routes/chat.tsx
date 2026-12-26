@@ -22,6 +22,7 @@ import { button, Card, done, ProposalCard } from "../components/chat/ProposalCar
 import { BuildResult } from "../components/chat/BuildLine.js";
 import { QuestionList } from "../components/chat/QuestionCard.js";
 import { AnswerChangedLine, WorkLine } from "../components/chat/WorkLine.js";
+import { ProgramLine } from "../components/chat/ProgramLine.js";
 import { FilePanel, getPanelState, setPanelState } from "../components/chat/FilePanel.js";
 import { TurnGraph } from "../components/chat/TurnGraph.js";
 import { waitingStepIds, type GraphNode, type GraphRun } from "../components/chat/layoutGraph.js";
@@ -630,7 +631,10 @@ export function ChatScreen() {
               )}
             </div>
             <div className="shrink-0 px-4 pb-4 pt-2">
-              <div className="max-w-[760px] mx-auto">{composer}</div>
+              <div className="max-w-[760px] mx-auto space-y-2">
+                {sid && <ProgramLine sessionId={sid} />}
+                {composer}
+              </div>
             </div>
           </>
         )}

@@ -38,11 +38,16 @@ const baseSession = {
 };
 
 let session: any;
+let messages: any[];
+let running: boolean;
+let turn: string | null;
 let sessionsList: any[];
 let questions: any[];
 let copyState: any;
 let copyDiff: string;
+let commitDiffs: Record<string, string>;
 let takeOverError: string | null;
+let outputResponse: any;
 
 beforeEach(() => {
   resetChatStore();
@@ -50,23 +55,40 @@ beforeEach(() => {
   sessionStorage.clear();
   window.history.replaceState({}, "", "/chat?s=s1");
   session = { ...baseSession };
+  messages = [{ id: "u1", role: "user", body: "do it", createdAt: at }];
+  running = false;
+  turn = null;
   sessionsList = [{ ...session, running: false, last: null, state: null }];
   questions = [];
   copyState = { exists: false };
   copyDiff = "diff --git a/src/a.ts b/src/a.ts\n--- a/src/a.ts\n+++ b/src/a.ts\n@@ -1,1 +1,1 @@\n-old\n+new\n";
+  commitDiffs = {};
   takeOverError = null;
+  outputResponse = { turn: null, status: "idle", next: 0, events: [] };
   apiFetch.mockReset();
   apiFetch.mockImplementation(async (path: string, opts: any) => {
     if (path === "/chat/models") return roster;
     if (path.replace("?projectId=p1", "") === "/chat/sessions" && opts.method === "GET") {
       return { sessions: sessionsList, more: false };
     }
+    if (path === "/chat/sessions" && opts.method === "POST") {
+      return { ...baseSession, id: "s2", ...opts.body };
+    }
     if (path === "/chat/sessions/s1" && opts.method === "GET") {
-      return { session, messages: [{ id: "u1", role: "user", body: "do it", createdAt: at }], more: false, running: false, turn: null };
+      return { session, messages, more: false, running, turn };
+    }
+    if (path === "/chat/sessions/s2" && opts.method === "GET") {
+      return { session: { ...baseSession, id: "s2" }, messages: [], more: false, running: false, turn: null };
     }
     if (path === "/chat/sessions/s1" && opts.method === "PATCH") {
       session = { ...session, ...opts.body };
       return session;
+    }
+    if (path.endsWith("/messages") && opts.method === "POST") {
+      return { turn: "t-new" };
+    }
+    if (path.includes("/output") && opts.method === "GET") {
+      return outputResponse;
     }
     if (path === "/chat/sessions/s1/questions" && opts.method === "GET") {
       return { questions };
@@ -82,9 +104,14 @@ beforeEach(() => {
       return session;
     }
     if (path === "/chat/sessions/s1/copy" && opts.method === "GET") return copyState;
+    if (path.startsWith("/chat/sessions/s1/copy/diff?commit=") && opts.method === "GET") {
+      const hash = decodeURIComponent(path.split("?commit=")[1]);
+      return { diff: commitDiffs[hash] ?? copyDiff };
+    }
     if (path === "/chat/sessions/s1/copy/diff" && opts.method === "GET") return { diff: copyDiff };
     if (path === "/chat/sessions/s1/copy/undo" && opts.method === "POST") {
-      copyState = { ...copyState, commits: Math.max(0, (copyState.commits ?? 1) - 1) };
+      const next = (copyState.checkpoints ?? []).slice(1);
+      copyState = { ...copyState, commits: next.length, checkpoints: next };
       return copyState;
     }
     if (path === "/chat/sessions/s1/copy/take-over" && opts.method === "POST") {
@@ -129,36 +156,123 @@ test("Freedom select is disabled with the reason when there is no project", asyn
   expect(select.title).toBe("Pick a project to let the agent change files");
 });
 
-test("each kind of question card renders and answers with exact bodies", async () => {
+test("new chat enables Freedom when a project is chosen, keeps draft value, and sends it with the first message", async () => {
+  window.history.replaceState({}, "", "/chat");
+  renderChat();
+  const select = (await screen.findByLabelText("Freedom")) as HTMLSelectElement;
+  expect(select).not.toBeDisabled();
+  expect(select.value).toBe("ask");
+
+  fireEvent.change(select, { target: { value: "edit" } });
+  expect(select.value).toBe("edit");
+
+  // Switching to No project disables at read, switching back restores the draft value.
+  const projSelect = screen.getByLabelText("Project") as HTMLSelectElement;
+  fireEvent.change(projSelect, { target: { value: "" } });
+  expect(select).toBeDisabled();
+  expect(select.value).toBe("read");
+  fireEvent.change(projSelect, { target: { value: "p1" } });
+  expect(select).not.toBeDisabled();
+  expect(select.value).toBe("edit");
+
+  const box = screen.getByRole("textbox", { name: "Message" });
+  fireEvent.change(box, { target: { value: "start editing" } });
+  fireEvent.keyDown(box, { key: "Enter" });
+  await waitFor(() => expect(calls("/chat/sessions", "POST")).toHaveLength(1));
+  expect(calls("/chat/sessions", "POST")[0][1].body).toEqual({
+    model: "agent-a::model-a",
+    projectId: "p1",
+    freedom: "edit",
+  });
+});
+
+test("each kind of question card renders detail and answers with exact bodies", async () => {
+  const head25 = Array.from({ length: 25 }, (_, i) => `line ${i + 1}`).join("\n");
   questions = [
     {
       id: "q-edit", sessionId: "s1", turnId: "t1", tool: "edit_file",
-      summary: "edit_file src/app.ts", lastSentence: "Updating entry point", origins: [], status: "open", answerText: null,
+      summary: "edit_file src/app.ts",
+      detail: {
+        kind: "edit",
+        path: "src/app.ts",
+        edits: [{ old: "const a = 1;", new: "const a = 2;" }],
+        more: 2,
+        always: "all file changes",
+      },
+      lastSentence: "Updating entry point", origins: [], status: "open", answerText: null,
     },
     {
       id: "q-new", sessionId: "s1", turnId: "t1", tool: "write_file",
-      summary: "write_file src/new.ts", lastSentence: "Creating helper file", origins: [], status: "open", answerText: null,
+      summary: "write_file src/new.ts",
+      detail: {
+        kind: "write",
+        path: "src/new.ts",
+        exists: false,
+        size: 120,
+        head: head25,
+        always: "all file changes",
+      },
+      lastSentence: "Creating helper file", origins: [], status: "open", answerText: null,
     },
     {
       id: "q-cmd", sessionId: "s1", turnId: "t1", tool: "bash",
-      summary: "npm test -- --run", lastSentence: "Running the suite", origins: [], status: "open", answerText: null,
+      summary: "npm test -- --run",
+      detail: {
+        kind: "command",
+        command: "npm test -- --run",
+        always: "commands that begin with npm test",
+      },
+      lastSentence: "Running the suite", origins: [], status: "open", answerText: null,
+    },
+    {
+      id: "q-chain", sessionId: "s1", turnId: "t1", tool: "bash",
+      summary: "npm test && echo done",
+      detail: { kind: "command", command: "npm test && echo done" },
+      lastSentence: "Chained", origins: [], status: "open", answerText: null,
+    },
+    {
+      id: "q-other", sessionId: "s1", turnId: "t1", tool: "custom",
+      summary: "custom {}",
+      detail: { kind: "other", input: "{\"target\":\"stage\"}" },
+      lastSentence: null, origins: [], status: "open", answerText: null,
+    },
+    {
+      id: "q-legacy", sessionId: "s1", turnId: "t1", tool: "edit_file",
+      summary: "edit_file legacy.ts",
+      lastSentence: null, origins: [], status: "open", answerText: null,
     },
   ];
   renderChat();
   const cards = await screen.findAllByRole("group", { name: "Question from the agent" });
-  expect(cards).toHaveLength(3);
+  expect(cards).toHaveLength(6);
 
+  // Edit card: diff lines + more + always text in button
   expect(within(cards[0]).getByText("src/app.ts")).toBeInTheDocument();
+  expect(within(cards[0]).getByText("-const a = 1;")).toBeInTheDocument();
+  expect(within(cards[0]).getByText("+const a = 2;")).toBeInTheDocument();
+  expect(within(cards[0]).getByText("and 2 more edits")).toBeInTheDocument();
   expect(within(cards[0]).getByText("Updating entry point")).toBeInTheDocument();
-  expect(within(cards[0]).getByRole("button", { name: "Always in this chat" })).toHaveAttribute("title", "all file changes");
+  expect(within(cards[0]).getByRole("button", { name: "Always: all file changes" })).toBeInTheDocument();
 
+  // Write card: new file, size, capped at 20 lines
   expect(within(cards[1]).getByText("src/new.ts")).toBeInTheDocument();
-  expect(within(cards[1]).getByText("Creating helper file")).toBeInTheDocument();
+  expect(within(cards[1]).getByText("new file")).toBeInTheDocument();
+  expect(within(cards[1]).getByText("120 B")).toBeInTheDocument();
+  expect(within(cards[1]).getByText(/line 20/)).toBeInTheDocument();
+  expect(within(cards[1]).queryByText(/line 21/)).toBeNull();
 
+  // Command card: whole command, folder line, always text in button
   const cmdEl = within(cards[2]).getByText("npm test -- --run");
   expect(cmdEl.className).toContain("font-mono");
-  expect(within(cards[2]).getByText("Running the suite")).toBeInTheDocument();
-  expect(within(cards[2]).getByRole("button", { name: "Always in this chat" })).toHaveAttribute("title", "commands that begin with npm test");
+  expect(within(cards[2]).getByText("in the chat's copy of Shop")).toBeInTheDocument();
+  expect(within(cards[2]).getByRole("button", { name: "Always: commands that begin with npm test" })).toBeInTheDocument();
+
+  // Chained command, other, and legacy card without detail.always have no Always button
+  expect(within(cards[3]).queryByRole("button", { name: /^Always:/ })).toBeNull();
+  expect(within(cards[4]).getByText("{\"target\":\"stage\"}")).toBeInTheDocument();
+  expect(within(cards[4]).queryByRole("button", { name: /^Always:/ })).toBeNull();
+  expect(within(cards[5]).getByText("edit_file legacy.ts")).toBeInTheDocument();
+  expect(within(cards[5]).queryByRole("button", { name: /^Always:/ })).toBeNull();
 
   // Allow once
   fireEvent.click(within(cards[0]).getByRole("button", { name: "Allow once" }));
@@ -174,9 +288,9 @@ test("each kind of question card renders and answers with exact bodies", async (
   fireEvent.click(answeredBtn);
   expect(screen.queryByText("Updating entry point")).toBeNull();
 
-  // Always in this chat
+  // Always
   const cmdCard = screen.getAllByRole("group", { name: "Question from the agent" }).find((c) => c.textContent?.includes("npm test -- --run"))!;
-  fireEvent.click(within(cmdCard).getByRole("button", { name: "Always in this chat" }));
+  fireEvent.click(within(cmdCard).getByRole("button", { name: "Always: commands that begin with npm test" }));
   await waitFor(() => expect(calls("/chat/questions/q-cmd", "POST")[0]?.[1].body).toEqual({ answer: "always" }));
 
   // No with reason
@@ -188,10 +302,25 @@ test("each kind of question card renders and answers with exact bodies", async (
   await waitFor(() => expect(calls("/chat/questions/q-new", "POST")[0]?.[1].body).toEqual({ answer: "no", text: "not needed" }));
 });
 
+test("write card shows replaces the file when exists is true", async () => {
+  questions = [{
+    id: "q-rep", sessionId: "s1", turnId: "t1", tool: "write_file",
+    summary: "write_file src/old.ts",
+    detail: { kind: "write", path: "src/old.ts", exists: true, size: 2048, head: "export {};", always: "all file changes" },
+    lastSentence: null, origins: [], status: "open", answerText: null,
+  }];
+  renderChat();
+  const card = await screen.findByRole("group", { name: "Question from the agent" });
+  expect(within(card).getByText("replaces the file")).toBeInTheDocument();
+  expect(within(card).getByText("2.0 KB")).toBeInTheDocument();
+});
+
 test("No without a reason sends answer no with no text field", async () => {
   questions = [{
     id: "q-no", sessionId: "s1", turnId: "t1", tool: "bash",
-    summary: "npm run lint", lastSentence: null, origins: [], status: "open", answerText: null,
+    summary: "npm run lint",
+    detail: { kind: "command", command: "npm run lint", always: "commands that begin with npm run" },
+    lastSentence: null, origins: [], status: "open", answerText: null,
   }];
   renderChat();
   const card = await screen.findByRole("group", { name: "Question from the agent" });
@@ -204,12 +333,14 @@ test("marked chat shows Read from the web, origins, no Always, and lifting trust
   session = { ...baseSession, foreignRead: { origins: ["https://example.com"], at } };
   questions = [{
     id: "q-web", sessionId: "s1", turnId: "t1", tool: "bash",
-    summary: "npm test", lastSentence: "Testing after read", origins: ["https://example.com"], status: "open", answerText: null,
+    summary: "npm test",
+    detail: { kind: "command", command: "npm test", always: "commands that begin with npm test" },
+    lastSentence: "Testing after read", origins: ["https://example.com"], status: "open", answerText: null,
   }];
   renderChat();
   const card = await screen.findByRole("group", { name: "Question from the agent" });
   expect(within(card).getByText(/https:\/\/example\.com/)).toBeInTheDocument();
-  expect(within(card).queryByRole("button", { name: "Always in this chat" })).toBeNull();
+  expect(within(card).queryByRole("button", { name: /^Always:/ })).toBeNull();
 
   const webBtn = screen.getByRole("button", { name: "Read from the web" });
   fireEvent.click(webBtn);
@@ -220,7 +351,43 @@ test("marked chat shows Read from the web, origins, no Always, and lifting trust
   await waitFor(() => expect(screen.queryByRole("button", { name: "Read from the web" })).toBeNull());
 });
 
-test("changed files line opens diff, Undo, Take over with refusal, and Throw away confirmation", async () => {
+test("question card stands after running steps and running answer text", async () => {
+  running = true;
+  turn = "t1";
+  outputResponse = {
+    turn: "t1",
+    status: "running",
+    next: 2,
+    events: [
+      { t: "step", step: { id: 1, name: "Read", input: { file_path: "a.ts" }, state: "ok", summary: "" } },
+      { t: "text", s: "Live reply text" },
+    ],
+  };
+  questions = [{
+    id: "q-last", sessionId: "s1", turnId: "t1", tool: "bash",
+    summary: "npm test",
+    detail: { kind: "command", command: "npm test", always: "commands that begin with npm test" },
+    lastSentence: "Wait", origins: [], status: "open", answerText: null,
+  }];
+  renderChat();
+  const liveText = await screen.findByText("Live reply text");
+  const card = await screen.findByRole("group", { name: "Question from the agent" });
+  expect(liveText.compareDocumentPosition(card) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+});
+
+test("changes attach to each answer, Undo only on newest checkpoint, plain text when absent, total only for multiple answers", async () => {
+  const hash1 = "1111111111111111111111111111111111111111";
+  const hash2 = "2222222222222222222222222222222222222222";
+  const goneHash = "0000000000000000000000000000000000000000";
+
+  messages = [
+    { id: "u0", role: "user", body: "old", createdAt: at },
+    { id: "a0", role: "assistant", body: "reverted", createdAt: at, meta: { status: "ok", changed: { files: 1, additions: 1, deletions: 0 }, checkpoint: goneHash } },
+    { id: "u1", role: "user", body: "first", createdAt: at },
+    { id: "a1", role: "assistant", body: "done 1", createdAt: at, meta: { status: "ok", changed: { files: 1, additions: 10, deletions: 2 }, checkpoint: hash1 } },
+    { id: "u2", role: "user", body: "second", createdAt: at },
+    { id: "a2", role: "assistant", body: "done 2", createdAt: at, meta: { status: "ok", changed: { files: 2, additions: 30, deletions: 10 }, checkpoint: hash2 } },
+  ];
   copyState = {
     exists: true,
     branch: "vibeops/chat-s1",
@@ -233,26 +400,66 @@ test("changed files line opens diff, Undo, Take over with refusal, and Throw awa
     additions: 40,
     deletions: 12,
     commits: 2,
+    checkpoints: [hash2, hash1],
   };
+  commitDiffs[hash2] = "diff --git a/src/b.ts b/src/b.ts\n--- a/src/b.ts\n+++ b/src/b.ts\n@@ -1,1 +1,1 @@\n-b1\n+b2\n";
   takeOverError = "the project is on branch other, the copy was cut from main; switch back first";
 
   renderChat();
-  const summaryBtn = await screen.findByRole("button", { name: "3 files changed, +40 -12" });
-  fireEvent.click(summaryBtn);
-  expect(await screen.findByText("Unified")).toBeInTheDocument();
-  expect(calls("/chat/sessions/s1/copy/diff", "GET")).toHaveLength(1);
-  expect(screen.queryByRole("button", { name: "Explain" })).toBeNull();
 
-  fireEvent.click(screen.getByRole("button", { name: "Undo" }));
+  // Gone checkpoint is plain text, no button
+  const goneEl = await screen.findByText("1 file changed, +1 -0");
+  expect(goneEl.tagName).toBe("P");
+
+  // Only one Undo button exists (on the newest checkpoint, a2)
+  const undoButtons = await screen.findAllByRole("button", { name: "Undo" });
+  expect(undoButtons).toHaveLength(1);
+
+  // Clicking newest answer line opens commit diff in place
+  const newestBtn = screen.getByRole("button", { name: "2 files changed, +30 -10" });
+  fireEvent.click(newestBtn);
+  expect(await screen.findByText("Unified")).toBeInTheDocument();
+  expect(calls(`/chat/sessions/s1/copy/diff?commit=${hash2}`, "GET")).toHaveLength(1);
+
+  // Multiple answers changed files -> total line appears above Take over / Throw away
+  expect(screen.getByRole("button", { name: "3 files changed, +40 -12" })).toBeInTheDocument();
+
+  // Undo posts /copy/undo
+  fireEvent.click(undoButtons[0]);
   await waitFor(() => expect(calls("/chat/sessions/s1/copy/undo", "POST")).toHaveLength(1));
 
+  // Take over refusal shows as its text
   fireEvent.click(screen.getByRole("button", { name: "Take over" }));
   expect(await screen.findByText(takeOverError)).toBeInTheDocument();
 
+  // Throw away confirms naming file count
   fireEvent.click(screen.getByRole("button", { name: "Throw away" }));
   const confirmGroup = screen.getByRole("group", { name: "Throw away 3 files?" });
   fireEvent.click(within(confirmGroup).getByRole("button", { name: "Throw away" }));
   await waitFor(() => expect(calls("/chat/sessions/s1/copy", "DELETE")).toHaveLength(1));
+});
+
+test("total line is hidden when only one answer changed files", async () => {
+  const hash1 = "1111111111111111111111111111111111111111";
+  messages = [
+    { id: "u1", role: "user", body: "first", createdAt: at },
+    { id: "a1", role: "assistant", body: "done 1", createdAt: at, meta: { status: "ok", changed: { files: 1, additions: 4, deletions: 1 }, checkpoint: hash1 } },
+  ];
+  copyState = {
+    exists: true,
+    branch: "vibeops/chat-s1",
+    base: "main",
+    files: [{ path: "src/a.ts", status: "M", additions: 4, deletions: 1 }],
+    additions: 4,
+    deletions: 1,
+    commits: 1,
+    checkpoints: [hash1],
+  };
+  renderChat();
+  const lines = await screen.findAllByRole("button", { name: "1 file changed, +4 -1" });
+  expect(lines).toHaveLength(1);
+  expect(screen.getByRole("button", { name: "Take over" })).toBeInTheDocument();
+  expect(screen.getByRole("button", { name: "Throw away" })).toBeInTheDocument();
 });
 
 test("list rows show state for needs and works without extra requests", async () => {
@@ -278,7 +485,9 @@ test("a new question arriving does not steal focus from the message box", async 
 
   questions = [{
     id: "q-focus", sessionId: "s1", turnId: "t1", tool: "bash",
-    summary: "npm test", lastSentence: "Ready", origins: [], status: "open", answerText: null,
+    summary: "npm test",
+    detail: { kind: "command", command: "npm test", always: "commands that begin with npm test" },
+    lastSentence: "Ready", origins: [], status: "open", answerText: null,
   }];
   await qc.invalidateQueries({ queryKey: ["chat", "questions", "s1"] });
   expect(await screen.findByRole("group", { name: "Question from the agent" })).toBeInTheDocument();

@@ -112,6 +112,35 @@ describe("chat API", () => {
     expect(body.model).toBe("opus");
   });
 
+  it("POST /chat/sessions validates freedom like PATCH", async () => {
+    const h = await adminHeaders();
+    const bad = await app.request("/chat/sessions", {
+      method: "POST", headers: h, body: JSON.stringify({ freedom: "yolo" }),
+    });
+    expect(bad.status).toBe(400);
+    expect((await bad.json()).error).toBe("invalid freedom level");
+
+    const noProj = await app.request("/chat/sessions", {
+      method: "POST", headers: h, body: JSON.stringify({ freedom: "edit" }),
+    });
+    expect(noProj.status).toBe(400);
+    expect((await noProj.json()).error).toBe("a chat without a project must stay at read");
+
+    const readOk = await app.request("/chat/sessions", {
+      method: "POST", headers: h, body: JSON.stringify({ freedom: "read" }),
+    });
+    expect(readOk.status).toBe(201);
+    expect((await readOk.json()).freedom).toBe("read");
+
+    const { createProject } = await import("../src/services/projects.js");
+    const proj = await createProject({ key: `cfr-${Math.random().toString(36).slice(2, 8)}`.toLowerCase(), name: "Freedom proj" });
+    const withProj = await app.request("/chat/sessions", {
+      method: "POST", headers: h, body: JSON.stringify({ projectId: proj.id, freedom: "edit" }),
+    });
+    expect(withProj.status).toBe(201);
+    expect((await withProj.json()).freedom).toBe("edit");
+  });
+
   it("GET /chat/sessions lists sessions", async () => {
     const h = await adminHeaders();
     // Create one

@@ -283,11 +283,12 @@ export const chatSessions = pgTable("chat_sessions", {
 }, (t) => ({ updatedIdx: index("chat_sessions_updated_idx").on(t.updatedAt) }));
 
 // What the card shows, so that the owner judges the change itself and not only its name.
-export type QuestionDetail =
+export type QuestionDetail = (
   | { kind: "edit"; path: string; edits: { old: string; new: string }[]; more?: number }
   | { kind: "write"; path: string; exists: boolean; size: number; head: string }
   | { kind: "command"; command: string }
-  | { kind: "other"; input: string };
+  | { kind: "other"; input: string }
+) & { always?: string };
 
 export const chatQuestions = pgTable("chat_questions", {
   id: uuid("id").primaryKey().defaultRandom(),

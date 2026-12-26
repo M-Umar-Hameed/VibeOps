@@ -7,7 +7,107 @@ import type { CopyState } from "../../api/chat.js";
 import { ConfirmButton } from "../ConfirmButton.js";
 import { SandboxDiffViewer } from "../../routes/forge/SandboxDiffViewer.js";
 
-export function WorkLine({ sessionId, pending }: { sessionId: string; pending: boolean }) {
+function changedLabel(files: number, additions: number, deletions: number): string {
+  const fileWord = files === 1 ? "file" : "files";
+  return `${files} ${fileWord} changed, +${additions} -${deletions}`;
+}
+
+export function AnswerChangedLine({ sessionId, changed, checkpoint, copy, pending }: {
+  sessionId: string;
+  changed: { files: number; additions: number; deletions: number };
+  checkpoint?: string;
+  copy?: CopyState;
+  pending: boolean;
+}) {
+  const queryClient = useQueryClient();
+  const [openDiff, setOpenDiff] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+
+  const checkpoints = copy?.exists ? (copy.checkpoints ?? []) : [];
+  const inList = !!checkpoint && checkpoints.includes(checkpoint);
+  const isNewest = inList && checkpoints[0] === checkpoint;
+
+  useEffect(() => {
+    if (!inList) setOpenDiff(false);
+  }, [inList]);
+
+  useEffect(() => {
+    setOpenDiff(false);
+    setError("");
+  }, [sessionId]);
+
+  const diffQuery = useQuery<{ diff: string }>({
+    queryKey: ["chat", "copy", sessionId, "diff", checkpoint],
+    queryFn: () => api.get(`/chat/sessions/${sessionId}/copy/diff?commit=${encodeURIComponent(checkpoint!)}`) as Promise<{ diff: string }>,
+    enabled: openDiff && inList,
+  });
+
+  const label = changedLabel(changed.files, changed.additions, changed.deletions);
+
+  if (!inList) {
+    return <p className="text-xs text-outline">{label}</p>;
+  }
+
+  const undo = async () => {
+    setBusy(true);
+    setError("");
+    try {
+      await api.post(`/chat/sessions/${sessionId}/copy/undo`);
+      await queryClient.invalidateQueries({ queryKey: ["chat", "copy", sessionId] });
+      void queryClient.invalidateQueries({ queryKey: ["chat", "sessions"] });
+    } catch (e: any) {
+      setError(e?.message || "Action failed");
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const diffText = diffQuery.data?.diff ?? "";
+  const parsed = parseUnifiedDiff(diffText);
+
+  return (
+    <div className="space-y-2">
+      <div className="flex flex-wrap items-center gap-3">
+        <button
+          type="button"
+          aria-expanded={openDiff}
+          onClick={() => setOpenDiff((v) => !v)}
+          className="flex items-center gap-1 h-6 text-xs text-on-surface-variant hover:text-on-surface"
+        >
+          <span aria-hidden="true" className={`material-symbols-outlined text-[16px] text-outline transition-transform ${openDiff ? "rotate-180" : ""}`}>expand_more</span>
+          {label}
+        </button>
+        {isNewest && !pending && (
+          <button
+            type="button"
+            className="text-xs text-on-surface-variant hover:text-on-surface disabled:opacity-50 disabled:cursor-not-allowed"
+            disabled={busy}
+            onClick={() => void undo()}
+          >
+            Undo
+          </button>
+        )}
+        {error && <span role="alert" className="text-error text-xs">{error}</span>}
+      </div>
+      {openDiff && (
+        diffQuery.isError ? (
+          <p role="alert" className="text-error text-xs">{(diffQuery.error as Error).message}</p>
+        ) : diffQuery.isPending ? (
+          <p className="text-xs text-outline">Loading diff...</p>
+        ) : (
+          <SandboxDiffViewer diff={diffText} diffParsed={parsed.files} onError={setError} />
+        )
+      )}
+    </div>
+  );
+}
+
+export function WorkLine({ sessionId, pending, changedAnswersCount }: {
+  sessionId: string;
+  pending: boolean;
+  changedAnswersCount: number;
+}) {
   const queryClient = useQueryClient();
   const [openDiff, setOpenDiff] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -25,17 +125,18 @@ export function WorkLine({ sessionId, pending }: { sessionId: string; pending: b
 
   const data = copyQuery.data;
   const count = data?.exists ? data.files.length : 0;
+  const showTotal = changedAnswersCount > 1;
 
   const diffQuery = useQuery<{ diff: string }>({
     queryKey: ["chat", "copy", sessionId, "diff"],
     queryFn: () => api.get(`/chat/sessions/${sessionId}/copy/diff`) as Promise<{ diff: string }>,
-    enabled: openDiff && count > 0,
+    enabled: openDiff && showTotal && count > 0,
   });
 
   if (!data?.exists || count === 0) return null;
 
   const fileWord = count === 1 ? "file" : "files";
-  const line = `${count} ${fileWord} changed, +${data.additions} -${data.deletions}`;
+  const line = changedLabel(count, data.additions, data.deletions);
 
   const runAction = async (fn: () => Promise<unknown>) => {
     setBusy(true);
@@ -56,35 +157,29 @@ export function WorkLine({ sessionId, pending }: { sessionId: string; pending: b
 
   return (
     <div className="space-y-2 border-t border-white/10 pt-3">
-      <div className="flex flex-wrap items-center gap-3">
-        <button
-          type="button"
-          aria-expanded={openDiff}
-          onClick={() => setOpenDiff((v) => !v)}
-          className="flex items-center gap-1 h-6 text-xs text-on-surface-variant hover:text-on-surface"
-        >
-          <span aria-hidden="true" className={`material-symbols-outlined text-[16px] text-outline transition-transform ${openDiff ? "rotate-180" : ""}`}>expand_more</span>
-          {line}
-        </button>
-        {data.commits > 0 && !pending && (
-          <button
-            type="button"
-            className="text-xs text-on-surface-variant hover:text-on-surface disabled:opacity-50 disabled:cursor-not-allowed"
-            disabled={busy}
-            onClick={() => void runAction(() => api.post(`/chat/sessions/${sessionId}/copy/undo`))}
-          >
-            Undo
-          </button>
-        )}
-      </div>
-      {openDiff && (
-        diffQuery.isError ? (
-          <p role="alert" className="text-error text-xs">{(diffQuery.error as Error).message}</p>
-        ) : diffQuery.isPending ? (
-          <p className="text-xs text-outline">Loading diff...</p>
-        ) : (
-          <SandboxDiffViewer diff={diffText} diffParsed={parsed.files} onError={setError} />
-        )
+      {showTotal && (
+        <>
+          <div className="flex flex-wrap items-center gap-3">
+            <button
+              type="button"
+              aria-expanded={openDiff}
+              onClick={() => setOpenDiff((v) => !v)}
+              className="flex items-center gap-1 h-6 text-xs text-on-surface-variant hover:text-on-surface"
+            >
+              <span aria-hidden="true" className={`material-symbols-outlined text-[16px] text-outline transition-transform ${openDiff ? "rotate-180" : ""}`}>expand_more</span>
+              {line}
+            </button>
+          </div>
+          {openDiff && (
+            diffQuery.isError ? (
+              <p role="alert" className="text-error text-xs">{(diffQuery.error as Error).message}</p>
+            ) : diffQuery.isPending ? (
+              <p className="text-xs text-outline">Loading diff...</p>
+            ) : (
+              <SandboxDiffViewer diff={diffText} diffParsed={parsed.files} onError={setError} />
+            )
+          )}
+        </>
       )}
       <div className="flex flex-wrap items-center gap-2">
         <button

@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { api } from "../../lib/api.js";
 import type { QueryClient } from "@tanstack/react-query";
-import { MODEL_KEY, type Output, type Proposal, type Step } from "../../api/chat.js";
+import { MODEL_KEY, type Freedom, type Output, type Proposal, type Step } from "../../api/chat.js";
 
 export type Attached = { id: string; name: string; markdown: string; previewUrl?: string; loading?: boolean };
 export type Outgoing = { key: number; body: string; replaceFrom?: string; model?: string };
@@ -16,6 +16,7 @@ export type Draft = {
   kept?: { text: string; files: Attached[] };
   model?: string;
   project?: string;
+  freedom?: Freedom;
   queue: Outgoing[];
   notSent: (Outgoing & { error: string })[];
   sending?: Outgoing;

@@ -237,16 +237,22 @@ describe("chat gate", () => {
     };
     const app = path.join(copy, "src", "app.ts");
     expect(await detail("Edit", { file_path: app, old_string: "x = 1", new_string: "x = 2" }))
-      .toEqual({ kind: "edit", path: "src/app.ts", edits: [{ old: "x = 1", new: "x = 2" }] });
+      .toEqual({ kind: "edit", path: "src/app.ts", edits: [{ old: "x = 1", new: "x = 2" }], always: "all file changes" });
     expect(await detail("edit_file", { path: "src/app.ts", edits: Array.from({ length: 12 }, (_, i) => ({ old: `a${i}`, new: `b${i}` })) }))
-      .toMatchObject({ kind: "edit", path: "src/app.ts", more: 2 });
+      .toMatchObject({ kind: "edit", path: "src/app.ts", more: 2, always: "all file changes" });
     const text = Array.from({ length: 30 }, (_, i) => `line ${i}`).join("\n");
     expect(await detail("Write", { file_path: path.join(copy, "new.txt"), content: text }))
-      .toEqual({ kind: "write", path: "new.txt", exists: false, size: Buffer.byteLength(text), head: text.split("\n").slice(0, 20).join("\n") });
-    expect(await detail("Write", { file_path: app, content: "y" })).toMatchObject({ kind: "write", path: "src/app.ts", exists: true });
-    expect(await detail("Bash", { command: "npm run build" })).toEqual({ kind: "command", command: "npm run build" });
+      .toEqual({ kind: "write", path: "new.txt", exists: false, size: Buffer.byteLength(text), head: text.split("\n").slice(0, 20).join("\n"), always: "all file changes" });
+    expect(await detail("Write", { file_path: app, content: "y" })).toMatchObject({ kind: "write", path: "src/app.ts", exists: true, always: "all file changes" });
+    expect(await detail("Bash", { command: "npm run build" })).toEqual({ kind: "command", command: "npm run build", always: "commands that begin with npm run" });
+    expect((await detail("Bash", { command: "npm test && echo hi" }))?.always).toBeUndefined();
+    expect((await detail("DeployEverything", { target: "staging" }))?.always).toBeUndefined();
     const secret = "sk-" + "abcdefghij0123456789";
     expect(JSON.stringify(await detail("Write", { file_path: path.join(copy, "k.txt"), content: secret }))).not.toContain(secret);
+
+    await store.markForeign(sess.id, "https://foreign.example");
+    expect((await detail("Bash", { command: "npm test" }))?.always).toBeUndefined();
+    expect((await detail("Edit", { file_path: app, old_string: "x = 1", new_string: "x = 2" }))?.always).toBeUndefined();
   });
 
   it("a restart closes questions that nobody waits for", async () => {

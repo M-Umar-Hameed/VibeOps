@@ -3,7 +3,7 @@ import { devNull } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import * as store from "./store.js";
 import { projectWorkdir } from "../services/projects.js";
-import { ConflictError } from "../services/errors.js";
+import { ConflictError, ValidationError } from "../services/errors.js";
 import {
   COMMIT_EXCLUDES,
   branchName,
@@ -38,6 +38,7 @@ export type ChatCopyState =
       additions: number;
       deletions: number;
       commits: number;
+      checkpoints: string[];
     };
 
 const CHAT_COMMIT_PREFIX = "chat: ";
@@ -88,7 +89,8 @@ export async function chatCopyState(sessionId: string): Promise<ChatCopyState> {
     sandboxActivity(workdir, key, true),
     sandboxBaseCommit(workdir, key),
   ]);
-  const { out } = await git(path, "rev-list", "--count", `${mb}..HEAD`);
+  const { out } = await git(path, "rev-list", `${mb}..HEAD`);
+  const checkpoints = out.split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
   return {
     exists: true,
     branch: branchName(key),
@@ -96,14 +98,26 @@ export async function chatCopyState(sessionId: string): Promise<ChatCopyState> {
     files: activity.files,
     additions: activity.totalAdditions,
     deletions: activity.totalDeletions,
-    commits: parseInt(out.trim(), 10) || 0,
+    commits: checkpoints.length,
+    checkpoints,
   };
 }
 
-export async function chatCopyDiff(sessionId: string): Promise<string | null> {
+export async function chatCopyDiff(sessionId: string, commit?: string): Promise<string | null> {
   const key = chatKey(sessionId);
   if (!sandboxExists(key)) return null;
   const { workdir } = await copyContext(sessionId);
+  if (commit !== undefined) {
+    const path = sandboxPath(key);
+    const mb = await sandboxBaseCommit(workdir, key);
+    const { out: listOut } = await git(path, "rev-list", `${mb}..HEAD`);
+    const checkpoints = listOut.split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
+    if (!checkpoints.includes(commit)) {
+      throw new ValidationError("commit is not a checkpoint of this chat");
+    }
+    const { out } = await git(path, "diff", "--no-color", "--no-renames", `${commit}~1`, commit);
+    return out;
+  }
   return sandboxWorkingDiff(workdir, key);
 }
 

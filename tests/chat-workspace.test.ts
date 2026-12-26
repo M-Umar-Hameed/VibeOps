@@ -166,6 +166,11 @@ describe("chat workspace", () => {
     expect(existsSync(hookMarker)).toBe(false);
     const state = await chatCopyState(sess.id);
     expect(state.exists && state.commits).toBe(2);
+    if (state.exists) {
+      expect(state.checkpoints).toHaveLength(2);
+      expect(git(dir, "log", "-1", "--format=%s", state.checkpoints[0]).trim()).toBe("chat: two");
+      expect(git(dir, "log", "-1", "--format=%s", state.checkpoints[1]).trim()).toBe("chat: one");
+    }
     const author = git(dir, "log", "-1", "--format=%an <%ae>").trim();
     expect(author).toContain("VibeOps <");
     const subj = git(dir, "log", "-1", "--format=%s").trim();
@@ -316,28 +321,52 @@ describe("chat workspace", () => {
     expect(await missing.json()).toEqual({ exists: false });
     expect((await app.request(`/chat/sessions/${sess.id}/copy/diff`, { headers: h })).status).toBe(404);
 
-    // Create copy and write a change.
+    // Create copy and write two checkpointed changes.
     const dir = await ensureChatCopy(sess.id);
     writeFileSync(join(dir, "route.txt"), "route change\n");
     await checkpoint(sess.id, "route change");
+    writeFileSync(join(dir, "second.txt"), "second change\n");
+    await checkpoint(sess.id, "second change");
 
     const stateRes = await app.request(`/chat/sessions/${sess.id}/copy`, { headers: h });
     expect(stateRes.status).toBe(200);
     const state = await stateRes.json();
     expect(state.exists).toBe(true);
-    expect(state.commits).toBe(1);
+    expect(state.commits).toBe(2);
+    expect(state.checkpoints).toHaveLength(2);
 
     const diffRes = await app.request(`/chat/sessions/${sess.id}/copy/diff`, { headers: h });
     expect(diffRes.status).toBe(200);
     const { diff } = await diffRes.json();
     expect(diff).toContain("route.txt");
     expect(diff).toContain("+route change");
+    expect(diff).toContain("second.txt");
+
+    // Per-checkpoint diff returns only that commit's changes.
+    const firstDiffRes = await app.request(`/chat/sessions/${sess.id}/copy/diff?commit=${state.checkpoints[1]}`, { headers: h });
+    expect(firstDiffRes.status).toBe(200);
+    const firstDiff = (await firstDiffRes.json()).diff;
+    expect(firstDiff).toContain("route.txt");
+    expect(firstDiff).not.toContain("second.txt");
+
+    const secondDiffRes = await app.request(`/chat/sessions/${sess.id}/copy/diff?commit=${state.checkpoints[0]}`, { headers: h });
+    expect(secondDiffRes.status).toBe(200);
+    const secondDiff = (await secondDiffRes.json()).diff;
+    expect(secondDiff).toContain("second.txt");
+    expect(secondDiff).not.toContain("route.txt");
+
+    // Any commit not in checkpoints list is a 400 (base commit, short hash, garbage, empty).
+    const baseHash = git(workdir, "rev-parse", "HEAD").trim();
+    for (const bad of [baseHash, state.checkpoints[0].slice(0, 8), "HEAD", ""]) {
+      const badRes = await app.request(`/chat/sessions/${sess.id}/copy/diff?commit=${encodeURIComponent(bad)}`, { headers: h });
+      expect(badRes.status, `commit=${bad}`).toBe(400);
+    }
 
     // DELETE session without discardCopy refuses with changedFiles.
     const blockedDel = await app.request(`/chat/sessions/${sess.id}`, { method: "DELETE", headers: h });
     expect(blockedDel.status).toBe(409);
     const blockedBody = await blockedDel.json();
-    expect(blockedBody.changedFiles).toBe(1);
+    expect(blockedBody.changedFiles).toBe(2);
 
     // Hold a turn open: every POST and DELETE on /copy answers 409.
     let release!: () => void;

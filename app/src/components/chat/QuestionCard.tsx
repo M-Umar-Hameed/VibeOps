@@ -2,30 +2,8 @@ import { useEffect, useRef, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { api } from "../../lib/api.js";
 import { FIELD } from "../../lib/ui.js";
-import type { Question } from "../../api/chat.js";
+import type { Question, QuestionDetail } from "../../api/chat.js";
 import { button, done } from "./ProposalCard.js";
-
-const COMMAND_TOOLS = new Set(["bash", "powershell", "shell", "run_command", "exec", "terminal"]);
-const EDIT_TOOLS = new Set([
-  "edit", "write", "multiedit", "notebookedit",
-  "write_file", "edit_file", "create_file", "delete_file", "patch", "apply_patch",
-  "write_to_file", "replace_file_content", "multi_replace_file_content", "save_file",
-]);
-
-function toolKind(tool: string): "command" | "edit" | "other" {
-  const lower = tool.trim().toLowerCase();
-  if (COMMAND_TOOLS.has(lower)) return "command";
-  if (EDIT_TOOLS.has(lower)) return "edit";
-  return "other";
-}
-
-function commandPrefix(cmd: string): string {
-  return cmd.trim().split(/\s+/).filter(Boolean).slice(0, 2).join(" ");
-}
-
-function editPath(q: Question): string {
-  return q.summary.startsWith(`${q.tool} `) ? q.summary.slice(q.tool.length + 1) : q.summary;
-}
 
 const ANSWERED: Record<string, string> = {
   once: "Allowed once",
@@ -35,7 +13,69 @@ const ANSWERED: Record<string, string> = {
   stopped: "Stopped",
 };
 
-function QuestionItem({ question: q, onAnswered }: { question: Question; onAnswered: (updated: Question) => void }) {
+function formatSize(bytes: number): string {
+  return bytes < 1024 ? `${bytes} B` : `${(bytes / 1024).toFixed(1)} KB`;
+}
+
+function QuestionBody({ detail, summary, projectName }: {
+  detail?: QuestionDetail | null;
+  summary: string;
+  projectName?: string;
+}) {
+  if (!detail) {
+    return <p className="font-mono text-xs text-on-surface [overflow-wrap:anywhere]">{summary}</p>;
+  }
+  if (detail.kind === "edit") {
+    return (
+      <div className="space-y-2">
+        <p className="font-mono text-xs text-on-surface [overflow-wrap:anywhere]">{detail.path}</p>
+        {detail.edits.map((e, i) => (
+          <div key={i} className="rounded-lg border border-white/10 bg-surface-container-lowest overflow-x-auto font-mono text-xs">
+            {e.old.length > 0 && e.old.split(/\r?\n/).map((line, j) => (
+              <div key={`o-${j}`} className="bg-red-500/10 text-red-300 px-2 whitespace-pre">-{line}</div>
+            ))}
+            {e.new.length > 0 && e.new.split(/\r?\n/).map((line, j) => (
+              <div key={`n-${j}`} className="bg-green-500/10 text-green-300 px-2 whitespace-pre">+{line}</div>
+            ))}
+          </div>
+        ))}
+        {detail.more && detail.more > 0 && (
+          <p className="text-xs text-outline">and {detail.more} more {detail.more === 1 ? "edit" : "edits"}</p>
+        )}
+      </div>
+    );
+  }
+  if (detail.kind === "write") {
+    const head = detail.head.split(/\r?\n/).slice(0, 20).join("\n");
+    return (
+      <div className="space-y-2">
+        <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1 text-xs">
+          <span className="font-mono text-on-surface [overflow-wrap:anywhere]">{detail.path}</span>
+          <span className="text-on-surface-variant">{detail.exists ? "replaces the file" : "new file"}</span>
+          <span className="text-outline font-mono">{formatSize(detail.size)}</span>
+        </div>
+        <pre className="max-h-[240px] overflow-auto rounded-lg border border-white/10 bg-surface-container-lowest p-2 font-mono text-xs text-on-surface whitespace-pre">{head}</pre>
+      </div>
+    );
+  }
+  if (detail.kind === "command") {
+    return (
+      <div className="space-y-1">
+        <pre className="font-mono text-xs text-on-surface whitespace-pre-wrap [overflow-wrap:anywhere]">{detail.command}</pre>
+        <p className="text-xs text-outline">{projectName ? `in the chat's copy of ${projectName}` : "in the chat's copy"}</p>
+      </div>
+    );
+  }
+  return (
+    <pre className="max-h-[240px] overflow-auto rounded-lg border border-white/10 bg-surface-container-lowest p-2 font-mono text-xs text-on-surface whitespace-pre-wrap [overflow-wrap:anywhere]">{detail.input}</pre>
+  );
+}
+
+function QuestionItem({ question: q, projectName, onAnswered }: {
+  question: Question;
+  projectName?: string;
+  onAnswered: (updated: Question) => void;
+}) {
   const [askingNo, setAskingNo] = useState(false);
   const [reason, setReason] = useState("");
   const [busy, setBusy] = useState(false);
@@ -50,11 +90,8 @@ function QuestionItem({ question: q, onAnswered }: { question: Question; onAnswe
     wasAskingNo.current = askingNo;
   }, [askingNo]);
 
-  const kind = toolKind(q.tool);
   const marked = q.origins.length > 0;
-  const prefix = kind === "command" ? commandPrefix(q.summary) : "";
-  const canAlways = !marked && kind !== "other" && (kind === "edit" || !!prefix);
-  const alwaysWhat = kind === "edit" ? "all file changes" : `commands that begin with ${prefix}`;
+  const alwaysWhat = !marked ? q.detail?.always : undefined;
 
   const submit = async (answer: "once" | "always" | "no", text?: string) => {
     setBusy(true);
@@ -74,16 +111,7 @@ function QuestionItem({ question: q, onAnswered }: { question: Question; onAnswe
   return (
     <section role="group" aria-label="Question from the agent" className="rounded-xl border border-white/10 bg-surface-container p-3 space-y-2">
       <span role="status" className="sr-only">Question from the agent waiting for your answer</span>
-      {kind === "command" ? (
-        <pre className="font-mono text-xs text-on-surface whitespace-pre-wrap [overflow-wrap:anywhere]">{q.summary}</pre>
-      ) : kind === "edit" ? (
-        <p className="text-sm text-on-surface">
-          <span>{q.tool} </span>
-          <span className="font-mono text-xs [overflow-wrap:anywhere]">{editPath(q)}</span>
-        </p>
-      ) : (
-        <p className="font-mono text-xs text-on-surface [overflow-wrap:anywhere]">{q.summary}</p>
-      )}
+      <QuestionBody detail={q.detail} summary={q.summary} projectName={projectName} />
       {q.lastSentence && <p className="text-xs text-on-surface-variant">{q.lastSentence}</p>}
       {marked && (
         <p className="text-xs text-on-surface-variant">Read from the web: {q.origins.join(", ")}</p>
@@ -93,15 +121,14 @@ function QuestionItem({ question: q, onAnswered }: { question: Question; onAnswe
           <button type="button" className={button} disabled={busy} onClick={() => void submit("once")}>
             Allow once
           </button>
-          {canAlways && (
+          {alwaysWhat && (
             <button
               type="button"
               className={button}
               disabled={busy}
-              title={alwaysWhat}
               onClick={() => void submit("always")}
             >
-              Always in this chat
+              Always: {alwaysWhat}
             </button>
           )}
           <button ref={noBtnRef} type="button" className={button} disabled={busy} onClick={() => { setAskingNo(true); setError(""); }}>
@@ -147,7 +174,7 @@ function QuestionItem({ question: q, onAnswered }: { question: Question; onAnswe
   );
 }
 
-function AnsweredItem({ question: q }: { question: Question }) {
+function AnsweredItem({ question: q, projectName }: { question: Question; projectName?: string }) {
   const [open, setOpen] = useState(false);
   const label = ANSWERED[q.status] ?? q.status;
   return (
@@ -163,7 +190,7 @@ function AnsweredItem({ question: q }: { question: Question }) {
       </button>
       {open && (
         <div className="pl-5 space-y-1 text-xs text-on-surface-variant">
-          <p className="font-mono [overflow-wrap:anywhere]">{q.summary}</p>
+          <QuestionBody detail={q.detail} summary={q.summary} projectName={projectName} />
           {q.lastSentence && <p>{q.lastSentence}</p>}
           {q.answerText && <p>Why: {q.answerText}</p>}
         </div>
@@ -172,7 +199,7 @@ function AnsweredItem({ question: q }: { question: Question }) {
   );
 }
 
-export function QuestionList({ sessionId }: { sessionId: string }) {
+export function QuestionList({ sessionId, projectName }: { sessionId: string; projectName?: string }) {
   const queryClient = useQueryClient();
   const [answered, setAnswered] = useState<Question[]>([]);
 
@@ -194,8 +221,8 @@ export function QuestionList({ sessionId }: { sessionId: string }) {
 
   return (
     <div className="space-y-2">
-      {answered.map((q) => <AnsweredItem key={q.id} question={q} />)}
-      {openQuestions.map((q) => <QuestionItem key={q.id} question={q} onAnswered={handleAnswered} />)}
+      {answered.map((q) => <AnsweredItem key={q.id} question={q} projectName={projectName} />)}
+      {openQuestions.map((q) => <QuestionItem key={q.id} question={q} projectName={projectName} onAnswered={handleAnswered} />)}
     </div>
   );
 }

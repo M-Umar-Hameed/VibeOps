@@ -80,12 +80,19 @@ export function registerChatRoutes(app: Hono<AppEnv>): void {
     if (projectId && !(await store.projectExists(projectId))) {
       return c.json({ error: "project not found" }, 400);
     }
+    if (body.freedom !== undefined && !store.isFreedom(body.freedom)) {
+      return c.json({ error: "invalid freedom level" }, 400);
+    }
+    const freedom = body.freedom;
+    if (freedom !== undefined && freedom !== "read" && !projectId) {
+      return c.json({ error: "a chat without a project must stay at read" }, 400);
+    }
     try {
       checkChatModelEffort(model);
     } catch (e) {
       if (e instanceof EffortError) return c.json({ error: e.message }, 400);
     }
-    return c.json(await store.createSession(title, model, projectId), 201);
+    return c.json(await store.createSession(title, model, projectId, freedom), 201);
   });
 
   app.get("/chat/sessions", requireAdmin, async (c) => {
@@ -96,9 +103,9 @@ export function registerChatRoutes(app: Hono<AppEnv>): void {
     const projectId = c.req.query("projectId") || undefined;
     if (projectId && !store.UUID_RE.test(projectId)) return c.json({ error: "projectId must be a project id" }, 400);
     const rows = await store.listSessions({ q: c.req.query("q"), limit: limit + 1, before, projectId });
-    const sessions = rows.slice(0, limit).map(({ needsYou, ...s }) => {
+    const sessions = rows.slice(0, limit).map(({ openQuestion, needsYou, ...s }) => {
       const running = isRunning(s.id);
-      return { ...s, running, state: running ? "works" : needsYou ? "needs" : null };
+      return { ...s, running, state: openQuestion ? "needs" : running ? "works" : needsYou ? "needs" : null };
     });
     return c.json({ sessions, more: rows.length > limit });
   });
@@ -196,8 +203,9 @@ export function registerChatRoutes(app: Hono<AppEnv>): void {
   app.get("/chat/sessions/:id/copy/diff", requireAdmin, async (c) => {
     const id = c.req.param("id");
     if (!(await store.getSession(id))) return c.json({ error: "session not found" }, 404);
+    const commit = c.req.query("commit");
     try {
-      const diff = await chatCopyDiff(id);
+      const diff = await chatCopyDiff(id, commit);
       if (diff === null) return c.json({ error: "chat copy not found" }, 404);
       return c.json({ diff });
     } catch (e) {

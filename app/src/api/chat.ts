@@ -39,6 +39,7 @@ export type Proposal = { kind: "rule" | "decision" | "ticket"; text: string; tit
   scope?: "global" | "project" | "ticket"; refId?: string; supersedesId?: string; project?: string };
 export type Meta = { status: "ok" | "failed" | "stopped" | "timeout" | "interrupted"; agent?: string; model?: string; ms?: number; tokens?: number; cost?: number;
   error?: string; omitted?: number; memory?: number; steps?: Step[]; proposals?: Proposal[];
+  changed?: { files: number; additions: number; deletions: number }; checkpoint?: string;
   build?: { ticketId: string; runId: string; status: string } };
 export type BuildRun = { id: string; status: string; stage: string; startedAt: string; finishedAt?: string };
 export const RUN_ACTIVE = (s: string) => s === "running";
@@ -51,8 +52,15 @@ export const FREEDOM: readonly [Freedom, string, string][] = [
   ["edit", "Edit freely", "File changes go ahead; commands wait for your answer."],
   ["free", "Work freely", "Changes and commands go ahead. Dangerous commands are still refused."],
 ];
+export type QuestionDetail = (
+  | { kind: "edit"; path: string; edits: { old: string; new: string }[]; more?: number }
+  | { kind: "write"; path: string; exists: boolean; size: number; head: string }
+  | { kind: "command"; command: string }
+  | { kind: "other"; input: string }
+) & { always?: string };
 export type Question = {
   id: string; sessionId: string; turnId: string; tool: string; summary: string;
+  detail?: QuestionDetail | null;
   lastSentence: string | null; origins: string[];
   status: "open" | "once" | "always" | "no" | "expired" | "stopped";
   answerText: string | null;
@@ -67,6 +75,7 @@ export type CopyState =
       additions: number;
       deletions: number;
       commits: number;
+      checkpoints?: string[];
     };
 
 export type ChatSession = {

@@ -6,7 +6,7 @@ import { useProject } from "../context/project.js";
 import { go, Markdown } from "../components/Markdown.js";
 import {
   MODEL_KEY, TICKET_DRAFT_KEY, MESSAGE_MAX, modelOptions, resolveModel, splitEffort,
-  type ChatMessage, type ChatSession, type Freedom, type Proposal, type RosterEntry, type SessionDetail,
+  type ChatMessage, type ChatSession, type CopyState, type Freedom, type Proposal, type RosterEntry, type SessionDetail,
 } from "../api/chat.js";
 import { ChatList } from "../components/chat/ChatList.js";
 import { ChatHeader, ModelSelect, type ChatActions } from "../components/chat/ChatHeader.js";
@@ -18,7 +18,7 @@ import { EffortSelect, isEffortError } from "../components/EffortSelect.js";
 import { button, Card, done, ProposalCard } from "../components/chat/ProposalCard.js";
 import { BuildResult } from "../components/chat/BuildLine.js";
 import { QuestionList } from "../components/chat/QuestionCard.js";
-import { WorkLine } from "../components/chat/WorkLine.js";
+import { AnswerChangedLine, WorkLine } from "../components/chat/WorkLine.js";
 import { dropDraft, getDraft, nextKey, patchDraft, postMessage, useDraft, useTurn, startEdit, endEdit, type Outgoing } from "../components/chat/useTurn.js";
 
 // The open chat is the address (/chat?s=<id>), so reload, Back and links work.
@@ -67,9 +67,16 @@ export function ChatScreen() {
   const detail = sid ? detailQuery.data : undefined;
   const session = detail?.session;
 
+  const copyQuery = useQuery<CopyState>({
+    queryKey: ["chat", "copy", sid],
+    queryFn: () => api.get(`/chat/sessions/${sid}/copy`) as Promise<CopyState>,
+    enabled: !!sid,
+  });
+
   const lastUsed = localStorage.getItem(MODEL_KEY);
   const model = resolveModel(options, draft.model, session?.model, lastUsed)?.value ?? "";
   const newProject = draft.project ?? activeProjectId ?? "";
+  const newFreedom: Freedom = newProject ? (draft.freedom ?? "ask") : "read";
 
   const latestNotSent = draft.notSent.at(-1);
   useEffect(() => {
@@ -92,10 +99,15 @@ export function ChatScreen() {
   const create = async (out: Outgoing) => {
     const chosen = resolveModel(options, getDraft("new").model, lastUsed)?.value ?? "";
     const projectId = getDraft("new").project ?? activeProjectId ?? "";
+    const freedom = projectId ? getDraft("new").freedom : undefined;
     patchDraft("new", { sending: out });
     let made: ChatSession;
     try {
-      made = (await api.post("/chat/sessions", { ...(chosen ? { model: chosen } : {}), projectId: projectId || null })) as ChatSession;
+      made = (await api.post("/chat/sessions", {
+        ...(chosen ? { model: chosen } : {}),
+        projectId: projectId || null,
+        ...(freedom ? { freedom } : {}),
+      })) as ChatSession;
     } catch (e: any) {
       const msg = e.message || "Failed to create the chat";
       if (isEffortError(msg)) setEffortError(msg);
@@ -344,7 +356,11 @@ export function ChatScreen() {
         />
       ) : (
         <>
-          <FreedomSelect value="read" hasProject={false} />
+          <FreedomSelect
+            value={newFreedom}
+            hasProject={!!newProject}
+            onChange={(f) => patchDraft("new", { freedom: f })}
+          />
           <select aria-label="Project" value={newProject} onChange={(e) => patchDraft("new", { project: e.target.value })}
             className="h-9 px-3 rounded-lg bg-surface-container-high border border-white/10 text-sm">
             <option value="">No project</option>
@@ -365,6 +381,7 @@ export function ChatScreen() {
   const project = projects.find((p) => p.id === session?.projectId)?.name;
   const scope = session?.projectId ? project ?? "this project" : undefined;
   const omitted = [...server].reverse().find((m) => m.role === "assistant")?.meta?.omitted;
+  const changedAnswersCount = messages.filter((m) => m.role === "assistant" && m.meta?.changed).length;
   const newestBuild = new Map<string, string>();
   for (const m of messages) {
     if (m.meta?.build?.ticketId) newestBuild.set(m.meta.build.ticketId, m.id);
@@ -413,6 +430,15 @@ export function ChatScreen() {
                     return (
                       <AgentMessage key={m.id} message={m} options={options} onRetry={retry} onTicket={() => makeTicket(m)}
                         onOtherAgent={asked ? (v) => { patchDraft(key, { model: v }); send(asked.body, asked.id, v); } : undefined}>
+                        {sid && m.meta?.changed && (
+                          <AnswerChangedLine
+                            sessionId={sid}
+                            changed={m.meta.changed}
+                            checkpoint={m.meta.checkpoint}
+                            copy={copyQuery.data}
+                            pending={pending}
+                          />
+                        )}
                         {grants(m, isLast)}
                         {m.meta?.proposals?.map((p, n) => (
                           <ProposalCard key={n} proposal={p} project={scope} hasProject={!!session?.projectId} busy={busy} onAnswer={(a, b) => void answer(m, n, a, b)} />
@@ -420,8 +446,6 @@ export function ChatScreen() {
                       </AgentMessage>
                     );
                   })}
-                  {sid && <QuestionList sessionId={sid} />}
-                  {sid && <WorkLine sessionId={sid} pending={pending} />}
                   {pending && (
                     <div className="space-y-2">
                       {live && <Steps steps={live.steps} live />}
@@ -433,7 +457,9 @@ export function ChatScreen() {
                       </p>
                     </div>
                   )}
+                  {sid && <WorkLine sessionId={sid} pending={pending} changedAnswersCount={changedAnswersCount} />}
                   {notSent}
+                  {sid && <QuestionList sessionId={sid} projectName={project} />}
                 </div>
               </div>
               {away && (

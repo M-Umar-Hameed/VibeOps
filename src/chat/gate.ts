@@ -350,12 +350,19 @@ export async function decide(req: {
   const origins = session.foreignRead?.origins ?? [];
   const lastSentence = lastAgentSentence(req.sessionId);
 
+  const detail = questionDetail(kind, req.input, copyDir!);
+  const always = marked ? undefined
+    : kind === "edit" ? "all file changes"
+    : kind === "command" && prefix && !SHELL_CHAIN.test(cmd) ? `commands that begin with ${prefix}`
+    : undefined;
+  if (always) detail.always = always;
+
   const q = await store.openQuestion({
     sessionId: req.sessionId,
     turnId: req.turnId,
     tool: req.tool,
     summary: redactSecrets(summary),
-    detail: questionDetail(kind, req.input, copyDir!),
+    detail,
     lastSentence,
     origins,
   });

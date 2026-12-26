@@ -55,9 +55,10 @@ export function stepsOf(m: ChatMessage): Step[] {
 
 const ENDED = { timeout: "ran out of time.", stopped: "Stopped.", interrupted: "Interrupted." };
 
-export function AgentMessage({ message: m, onRetry, onTicket, onOtherAgent, options, openId, copy, children }: {
+export function AgentMessage({ message: m, onRetry, onContinue, onTicket, onOtherAgent, options, openId, copy, children }: {
   message: ChatMessage;
   onRetry?: () => void;
+  onContinue?: () => void;
   onTicket: () => void;
   onOtherAgent?: (model: string) => void;
   options: ModelOption[];
@@ -69,6 +70,7 @@ export function AgentMessage({ message: m, onRetry, onTicket, onOtherAgent, opti
   const meta = m.meta;
   const agent = meta?.agent ?? "The agent";
   const stepList = stepsOf(m);
+  const hitLimit = meta?.status === "failed" && !!meta.error?.startsWith("Stopped after ");
   const retry = onRetry && <button type="button" className={button} onClick={onRetry}>Try again</button>;
   return (
     <div data-message-id={m.id} className="space-y-2">
@@ -77,17 +79,18 @@ export function AgentMessage({ message: m, onRetry, onTicket, onOtherAgent, opti
       {children}
       {meta?.status === "failed" && (
         <div className="rounded-xl border border-error/40 p-3 space-y-2">
-          <p className="text-error">{agent} stopped with an error</p>
+          <p className="text-error">{hitLimit ? meta.error : `${agent} stopped with an error`}</p>
           {meta.error && (
             <details className="text-xs text-on-surface-variant">
               <summary className="cursor-pointer">Details</summary>
               <pre className="mt-1 max-h-[240px] overflow-auto font-mono whitespace-pre-wrap [overflow-wrap:anywhere]">{meta.error}</pre>
             </details>
           )}
-          {onRetry && (
+          {(onRetry || (hitLimit && onContinue)) && (
             <div className="flex flex-wrap gap-2">
+              {hitLimit && onContinue && <button type="button" className={button} onClick={onContinue}>Continue</button>}
               {retry}
-              {onOtherAgent && (choosing ? (
+              {onRetry && onOtherAgent && (choosing ? (
                 <select autoFocus aria-label="Other agent" defaultValue="" onChange={(e) => onOtherAgent(e.target.value)}
                   className="h-9 px-3 rounded-lg bg-surface-container-high border border-white/10 text-sm">
                   <option value="" disabled>Choose an agent</option>
@@ -103,6 +106,9 @@ export function AgentMessage({ message: m, onRetry, onTicket, onOtherAgent, opti
       {meta && meta.status !== "ok" && meta.status !== "failed" && (
         <div className="flex items-center gap-3 text-on-surface-variant">
           <span>{meta.status === "timeout" ? `${agent} ${ENDED.timeout}` : ENDED[meta.status]}</span>
+          {onContinue && (meta.status === "stopped" || meta.status === "timeout") && (
+            <button type="button" className={action} onClick={onContinue}>Continue</button>
+          )}
           {onRetry && <button type="button" className={action} onClick={onRetry}>Try again</button>}
         </div>
       )}

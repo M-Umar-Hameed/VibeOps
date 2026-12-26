@@ -11,13 +11,14 @@ import type { ChatFreedom, Meta } from "../db/schema.js";
 import { isOwnMcp } from "./gate.js";
 
 const OUTPUT_CAP = 300_000;
-const MAX_TURNS = 40;
+const DEFAULT_CHAT_MAX_ROUNDS = 200;
 export const READ_TOOLS = ["Read", "Grep", "Glob"];
 
 export function chatTools(level: ChatFreedom): string[] {
-  if (level === "read") return [...READ_TOOLS];
+  if (level === "read") return [...READ_TOOLS, "WebSearch"];
   return [
     ...READ_TOOLS,
+    "WebSearch",
     "Edit",
     "Write",
     "Bash",
@@ -105,6 +106,25 @@ export type ToolDone = (done: { state: "ok" | "failed"; summary: string; result?
 
 export type GateDecide = (tool: string, input: unknown) => Promise<{ kind: "allow" } | { kind: "refuse"; text: string }>;
 
+const URL_RE = /https?:\/\/[^\s"'<>)\]]+/g;
+
+function extractUrls(value: unknown): string[] {
+  const urls = new Set<string>();
+  const walk = (v: unknown) => {
+    if (typeof v === "string") {
+      for (const m of v.matchAll(URL_RE)) urls.add(m[0].replace(/[.,;:!?]+$/, ""));
+    } else if (Array.isArray(v)) {
+      for (const item of v) walk(item);
+    } else if (v && typeof v === "object") {
+      const obj = v as Record<string, unknown>;
+      if (typeof obj.url === "string" && /^https?:\/\//.test(obj.url)) urls.add(obj.url);
+      for (const val of Object.values(obj)) walk(val);
+    }
+  };
+  walk(value);
+  return [...urls];
+}
+
 export async function runChatTurn(params: {
   userBody: string;
   tools: SdkMcpToolDefinition<any>[];
@@ -118,7 +138,9 @@ export async function runChatTurn(params: {
   images?: { mediaType: string; data: string }[];
   folder?: string;
   level?: ChatFreedom;
+  maxRounds?: number;
   decide?: GateDecide;
+  onWebSearch?: (urls: string[]) => Promise<void>;
   onData?: (s: string) => void;
   onTool?: (name: string, input: unknown, parentToolUseId?: string | null, toolUseId?: string) => ToolDone;
   onAbort?: (abort: () => void) => void;
@@ -170,7 +192,7 @@ export async function runChatTurn(params: {
   // Memoize per tool_use_id so PreToolUse and canUseTool do not ask the owner twice for one call.
   const decided = new Map<string, Promise<string | null>>();
   const evaluate = async (name: string, input: unknown): Promise<string | null> => {
-    if (isOwnMcp(name)) return null;
+    if (isOwnMcp(name) || name === "WebSearch") return null;
     if (READ_TOOLS.includes(name)) return folder ? fileToolRefusal(folder, name, input) : `${name} is not available in chat`;
     if (!params.decide) return `${name} is not available in chat`;
     const d = await params.decide(name, input);
@@ -210,11 +232,13 @@ export async function runChatTurn(params: {
     params.onData?.(s);
   };
 
+  const maxTurns = params.maxRounds ?? DEFAULT_CHAT_MAX_ROUNDS;
+
   try {
     const response = query({
       prompt,
       options: {
-        tools: folder ? chatTools(level) : [],
+        tools: folder ? chatTools(level) : ["WebSearch"],
         ...(folder ? { cwd: folder } : {}),
         settingSources: [], // a project folder's own settings and hooks never run here
         mcpServers: { chat: server, ...params.mcpServers },
@@ -231,15 +255,34 @@ export async function runChatTurn(params: {
               return why ? { hookSpecificOutput: { hookEventName: "PreToolUse" as const, permissionDecision: "deny" as const, permissionDecisionReason: why } } : {};
             }] },
           ],
+          ...(params.onWebSearch
+            ? {
+                PostToolUse: [
+                  {
+                    matcher: "WebSearch",
+                    hooks: [async (h: any) => {
+                      await params.onWebSearch!(extractUrls(h.tool_response));
+                      return {};
+                    }],
+                  },
+                ],
+              }
+            : {}),
         },
-        disallowedTools: [...SECRET_FILE_RULES, ...DENY_RULES],
+        disallowedTools: [...SECRET_FILE_RULES, ...DENY_RULES, "WebFetch"],
         ...(params.ephemeral ? { persistSession: false } : {}),
         includePartialMessages: true,
-        maxTurns: MAX_TURNS,
+        maxTurns,
         ...(params.model ? { model: params.model } : {}),
         ...(executable ? { pathToClaudeCodeExecutable: executable } : {}),
         env,
-        ...(params.systemPrompt ? { systemPrompt: params.systemPrompt } : {}),
+        ...(params.systemPrompt
+          ? {
+              systemPrompt: folder
+                ? { type: "preset" as const, preset: "claude_code" as const, append: params.systemPrompt }
+                : params.systemPrompt,
+            }
+          : {}),
         ...(params.resume ? { resume: params.resume } : {}),
         abortController: controller,
       },
@@ -327,7 +370,11 @@ export async function runChatTurn(params: {
         // A turn may use a second, smaller model for side work: the window of the chat's own model counts.
         const cw = Number((mu?.[ownModel ?? ""] ?? Object.values(mu ?? {})[0])?.contextWindow);
         if (Number.isFinite(cw) && cw > 0) windowReported = Math.floor(cw);
-        if (message.subtype !== "success") error = `sdk result ${message.subtype}`;
+        if (message.subtype !== "success") {
+          error = message.subtype === "error_max_turns"
+            ? `Stopped after ${maxTurns} rounds`
+            : `sdk result ${message.subtype}`;
+        }
       }
     }
   } catch (e) {

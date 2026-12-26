@@ -9,12 +9,20 @@ import { SECRET_FILE_RULES } from "../relay/wall.js";
 import { chatKey, sandboxExists, sandboxPath } from "../forge/sandbox.js";
 import { relayConfigPath } from "../relay/bootstrap-config.js";
 import { ConflictError, NotFoundError, ValidationError } from "../services/errors.js";
+import { getSetting } from "../services/settings.js";
 import { emitEvent } from "../api/events.js";
 import * as store from "./store.js";
 import { getTurnSignal, isRunning, lastAgentSentence, liveTurn, pauseTurnLimit, resumeTurnLimit } from "./live.js";
 
-export const QUESTION_TIMEOUT_MS = 10 * 60_000;
+export const QUESTION_WAIT_DEFAULT_MIN = 240;
 export const TIMEOUT_REFUSAL = "The owner did not answer. Stop here and report what you have.";
+
+export async function questionWaitMs(): Promise<number> {
+  const raw = await getSetting("chat.questionWaitMinutes");
+  const n = raw ? Number(raw) : NaN;
+  const min = Number.isFinite(n) && n > 0 ? n : QUESTION_WAIT_DEFAULT_MIN;
+  return min * 60_000;
+}
 
 export type Decision = { kind: "allow" } | { kind: "refuse"; text: string };
 export type QuestionAnswer = "once" | "always" | "no";
@@ -145,8 +153,50 @@ function questionDetail(kind: ToolKind, input: unknown, copyDir: string): Questi
   };
 }
 
-export function commandPrefix(cmd: string): string {
-  return cmd.trim().split(/\s+/).filter(Boolean).slice(0, 2).join(" ");
+const RUN_SCRIPT_BINS = new Set(["npm", "pnpm", "yarn", "bun"]);
+const ALWAYS_PREFIXES = [
+  "python -m pytest",
+  "npm test",
+  "npx vitest",
+  "npx tsc",
+  "npx eslint",
+  "node --test",
+  "cargo test",
+  "cargo check",
+  "go test",
+  "go vet",
+  "git status",
+  "git diff",
+  "git log",
+  "git show",
+  "pytest",
+  "ls",
+] as const;
+
+export function commandPrefix(cmd: string): string | undefined {
+  const words = cmd.trim().split(/\s+/).filter(Boolean);
+  if (!words.length) return undefined;
+  if (RUN_SCRIPT_BINS.has(words[0]) && words[1] === "run" && words[2]) {
+    return `${words[0]} run ${words[2]}`;
+  }
+  const norm = words.join(" ");
+  return ALWAYS_PREFIXES.find((p) => norm === p || norm.startsWith(`${p} `));
+}
+
+function cmdMatchesAlways(cmd: string, entries: string[]): boolean {
+  const trimmed = cmd.trim();
+  const norm = trimmed.split(/\s+/).filter(Boolean).join(" ");
+  if (!norm) return false;
+  for (const entry of entries) {
+    if (entry.startsWith("=")) {
+      if (entry.slice(1) === trimmed) return true;
+      continue;
+    }
+    if (commandPrefix(entry) === entry && (norm === entry || norm.startsWith(`${entry} `))) {
+      return true;
+    }
+  }
+  return false;
 }
 
 const normCase = (p: string) => (process.platform === "win32" ? p.toLowerCase() : p);
@@ -248,7 +298,7 @@ type Waiter = {
   sessionId: string;
   kind: Exclude<ToolKind, "read">;
   tool: string;
-  prefix?: string;
+  stored?: string;
   timer: NodeJS.Timeout;
   cleanupAbort: () => void;
   finish: (d: Decision) => void;
@@ -305,7 +355,7 @@ export async function answerQuestion(id: string, input: { answer: QuestionAnswer
   if (answer === "always") {
     if (waiter.kind === "edit") await store.addAlways(q.sessionId, { edit: true });
     else if (waiter.kind === "other" && isForeignMcp(waiter.tool)) await store.addAlways(q.sessionId, { command: `tool:${waiter.tool}` });
-    else if (waiter.prefix) await store.addAlways(q.sessionId, { command: waiter.prefix });
+    else if (waiter.stored) await store.addAlways(q.sessionId, { command: waiter.stored });
   }
   const decision: Decision = answer === "no"
     ? { kind: "refuse", text: reason ?? "The owner declined." }
@@ -321,6 +371,7 @@ export async function decide(req: {
   tool: string;
   input: unknown;
   lifted?: readonly string[];
+  idle?: { afterMs: number; release(): void; reacquire(): Promise<void> };
 }): Promise<Decision> {
   const session = await store.getSession(req.sessionId);
   if (!session) return { kind: "refuse", text: "refused: session not found" };
@@ -364,10 +415,12 @@ export async function decide(req: {
 
   const cmd = kind === "command" ? extractCommand(req.input).trim() : "";
   const prefix = kind === "command" ? commandPrefix(cmd) : undefined;
+  const chain = kind === "command" && SHELL_CHAIN.test(cmd);
+  const stored = kind === "command" && cmd && !chain ? (prefix ?? `=${cmd}`) : undefined;
   if (!marked) {
     const always = session.always ?? { edit: false, commands: [] };
     if (kind === "edit" && always.edit) return { kind: "allow" };
-    if (kind === "command" && prefix && !SHELL_CHAIN.test(cmd) && always.commands.includes(prefix)) {
+    if (kind === "command" && !chain && cmdMatchesAlways(cmd, always.commands)) {
       return { kind: "allow" };
     }
     if (foreignMcp && always.commands.includes(`tool:${req.tool}`)) return { kind: "allow" };
@@ -383,11 +436,12 @@ export async function decide(req: {
   const detail = questionDetail(kind, req.input, copyDir!);
   const always = marked ? undefined
     : kind === "edit" ? "all file changes"
-    : kind === "command" && prefix && !SHELL_CHAIN.test(cmd) ? `commands that begin with ${prefix}`
+    : kind === "command" && stored ? (prefix ? `commands that begin with ${prefix}` : cmd)
     : foreignMcp ? `this tool of ${mcpServerOf(req.tool) ?? req.tool}`
     : undefined;
   if (always) detail.always = always;
 
+  const waitMs = await questionWaitMs();
   const q = await store.openQuestion({
     sessionId: req.sessionId,
     turnId: req.turnId,
@@ -401,13 +455,23 @@ export async function decide(req: {
   pauseTurnLimit(req.sessionId);
   emitEvent("chat.question", { id: req.sessionId, questionId: q.id, status: "open" });
 
-  return new Promise<Decision>((resolve) => {
+  let released = false;
+  let idleTimer: NodeJS.Timeout | undefined;
+  const decision = await new Promise<Decision>((resolve) => {
     const timer = setTimeout(() => {
       if (!settleWaiter(q.id, { kind: "refuse", text: TIMEOUT_REFUSAL })) return;
       void store.resolveQuestionRow(q.id, "expired").then((row) => {
         if (row) emitEvent("chat.question", { id: q.sessionId, questionId: q.id, status: "expired" });
       });
-    }, QUESTION_TIMEOUT_MS);
+    }, waitMs);
+
+    if (req.idle && Number.isFinite(req.idle.afterMs) && req.idle.afterMs > 0) {
+      idleTimer = setTimeout(() => {
+        idleTimer = undefined;
+        released = true;
+        req.idle!.release();
+      }, req.idle.afterMs);
+    }
 
     const signal = getTurnSignal(req.sessionId);
     const onAbort = () => {
@@ -416,13 +480,32 @@ export async function decide(req: {
         if (row) emitEvent("chat.question", { id: q.sessionId, questionId: q.id, status: "stopped" });
       });
     };
-    const cleanupAbort = () => signal?.removeEventListener("abort", onAbort);
+    const cleanupAbort = () => {
+      signal?.removeEventListener("abort", onAbort);
+      if (idleTimer) {
+        clearTimeout(idleTimer);
+        idleTimer = undefined;
+      }
+    };
     if (signal?.aborted) {
-      waiters.set(q.id, { turnId: req.turnId, sessionId: req.sessionId, kind, tool: req.tool, prefix, timer, cleanupAbort, finish: resolve });
+      waiters.set(q.id, { turnId: req.turnId, sessionId: req.sessionId, kind, tool: req.tool, stored, timer, cleanupAbort, finish: resolve });
       onAbort();
       return;
     }
     signal?.addEventListener("abort", onAbort, { once: true });
-    waiters.set(q.id, { turnId: req.turnId, sessionId: req.sessionId, kind, tool: req.tool, prefix, timer, cleanupAbort, finish: resolve });
+    waiters.set(q.id, { turnId: req.turnId, sessionId: req.sessionId, kind, tool: req.tool, stored, timer, cleanupAbort, finish: resolve });
   });
+
+  if (idleTimer) {
+    clearTimeout(idleTimer);
+    idleTimer = undefined;
+  }
+  if (released && req.idle) {
+    try {
+      await req.idle.reacquire();
+    } catch {
+      return { kind: "refuse", text: "local model unavailable" };
+    }
+  }
+  return decision;
 }

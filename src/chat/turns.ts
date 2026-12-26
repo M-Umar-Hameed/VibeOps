@@ -16,7 +16,7 @@ import { getSetting } from "../services/settings.js";
 import { upsertSourceDoc, deleteChatDoc, moveChatDoc } from "../services/knowledge.js";
 import { getEmbedder } from "../knowledge/embedder.js";
 import { runAgent, killTree } from "../relay/invoke.js";
-import { runAgentLoop, LOOP_INSTRUCTIONS, findContextWindow, DEFAULT_CONTEXT_TOKENS, DEFAULT_MAX_ROUNDS } from "./loop.js";
+import { runAgentLoop, LOOP_INSTRUCTIONS, findContextWindow, DEFAULT_CONTEXT_TOKENS } from "./loop.js";
 import { contextWindow } from "./context-window.js";
 import { buildFileTools, type TodoItem } from "./file-tools.js";
 import { buildProgramTool, touchPrograms } from "./program.js";
@@ -39,13 +39,13 @@ import { HANDOFF_RE, saveHandoff } from "../services/handoff.js";
 import { drainBrowserCalls } from "../browser/pending-grants.js";
 import { errorReason } from "../services/errors.js";
 import { emitEvent } from "../api/events.js";
-import { closeOpenQuestions, decide, QUESTION_TIMEOUT_MS } from "./gate.js";
+import { closeOpenQuestions, decide, questionWaitMs } from "./gate.js";
 import { toolsForTurn, toLoopTools, toSdkServers } from "./mcp-client.js";
 import { isRunning, limitControls, live, liveTurn, running, stops, type ChatEvent, type Live } from "./live.js";
 import { projectInstructions } from "./instructions.js";
 import { autoCompact } from "./compact.js";
 import { chatSkillBlock, chatSkillIndex, chatSkills, inlineSkills, skillReadTool } from "./skills.js";
-import { buildWebTools, loadSearchSettings } from "./web.js";
+import { buildSdkWebRead, buildWebTools, loadSearchSettings, noteFound } from "./web.js";
 import { helperTool } from "./helper.js";
 import { beginWork, finishWork, formatStepSummary, turnLabel, workLimitMs, WORK_CAPABILITIES, type ChatWork } from "./work.js";
 
@@ -67,6 +67,17 @@ Never say you are navigating, clicking, typing or opening anything unless a tool
 `;
 
 const BUILD_GUIDANCE = "When the owner asks for a change in the code, do not say that you cannot do it. Ask what is unclear, at most a few questions, and then propose ONE ticket with a clear title, what has to change, what must hold afterwards and how it is checked. Under the suggestion the owner has a Build button; pressing it creates the ticket and starts the Forge, and the result comes into this chat by itself. Never say that a build is running or finished unless a message of this chat says so.";
+
+// The claude_code preset already teaches file reading, planning and editing; keep only VibeOps rules.
+const CLAUDE_WORK_CAPABILITIES =
+  "For small, clear code changes you can do the work yourself in this chat's own copy of the project. " +
+  "For larger work that needs a full plan, another worker and a reviewer, ask what is unclear (at most a few questions) " +
+  "and propose ONE ticket with a clear title, what has to change, what must hold afterwards and how it is checked; " +
+  "under the suggestion the owner has a Build button that creates the ticket and starts the Forge. " +
+  "Never say that a change is in the project before the owner has taken it over from this chat's copy. " +
+  "Never say that a build is running or finished unless a message of this chat says so. " +
+  "If an action is refused, do not try to achieve it another way. " +
+  "Start long-running programs (dev server, watcher) with the program tool, never with & or a detached command.";
 
 export const CHAT_CAPABILITIES = `
 ${UNTRUSTED_NOTE} Saving a rule or a decision and creating a ticket are only proposed: the owner accepts or declines with a button under your reply, so never say it is saved or created. ${BUILD_GUIDANCE} You can read one ticket and the state and log of its last Forge run.
@@ -100,6 +111,13 @@ const SAVE_EVERY_MS = 3_000;
 const KEEP_LIVE_MS = 10 * 60_000;
 const STEP_CAP = 200;
 const FIELD_CAP = 4_000;
+
+export const CHAT_MAX_ROUNDS = 200;
+
+export async function chatMaxRounds(): Promise<number> {
+  const raw = Number(await getSetting("chat.maxRounds"));
+  return Number.isInteger(raw) && raw > 0 ? raw : CHAT_MAX_ROUNDS;
+}
 
 
 // Per-turn random keys authorizing POST /chat/gate for running agy chat turns.
@@ -523,7 +541,7 @@ export async function runTurn(
         res = { ok: false, text: "", error: allExhaustedResult(acct.allExhaustedUntil).output.trim() };
       } else {
         const before = prior.filter((m) => m.role === "assistant" && !m.meta?.summary).at(-1)?.meta;
-        const resume = before?.status === "ok" && before.lane === "sdk" && before.agent === meta.agent && (before.project ?? null) === session.projectId ? session.sdkSessionId ?? undefined : undefined;
+        const resume = ["ok", "stopped", "timeout", "failed"].includes(before?.status ?? "") && before!.lane === "sdk" && before!.agent === meta.agent && (before!.project ?? null) === session.projectId ? session.sdkSessionId ?? undefined : undefined;
         const withHistory = () => {
           omit();
           return earlier.length
@@ -535,23 +553,54 @@ export async function runTurn(
         const folder = work ? work.copy : await projectFolder(session.projectId);
         const skills = chatSkills(folder, agentDef?.skillAllowlist);
         const skillBlock = chatSkillBlock(skills, userBody);
-        const instr = work ? projectInstructions(work.copy) : "";
-        const caps = work
-          ? CHAT_CAPABILITIES.replace(BUILD_GUIDANCE, WORK_CAPABILITIES) + (instr ? `\n\n${instr}` : "")
-          : CHAT_CAPABILITIES;
+        const instr = folder ? projectInstructions(folder) : "";
+        const caps = (work
+          ? CHAT_CAPABILITIES.replace(BUILD_GUIDANCE, CLAUDE_WORK_CAPABILITIES)
+          : CHAT_CAPABILITIES) + (instr ? `\n\n${instr}` : "");
+        const maxRounds = await chatMaxRounds();
+        const ownText = [...prior.filter((m) => m.role === "user").map((m) => m.body), userBody].join("\n");
+        const sdkAsk = (tool: string, input: unknown) => decide({ sessionId, turnId: state.turn, tool, input });
+        const rawWebRead = buildSdkWebRead({
+          sessionId,
+          settings: { provider: "none" },
+          signal: ac.signal,
+          ownText,
+          ask: sdkAsk,
+        });
+        const webReadTool = {
+          ...rawWebRead,
+          handler: async (args: any, extra: unknown) => {
+            const done = hooks.step("web_read", args);
+            try {
+              const out = await rawWebRead.handler(args, extra);
+              const txt = (out.content[0] as { text?: string } | undefined)?.text ?? "";
+              done({ state: txt.startsWith("refused:") ? "failed" : "ok", summary: txt.startsWith("refused:") ? txt.slice(0, 120) : "ok", result: txt });
+              return out;
+            } catch (e) {
+              done({ state: "failed", summary: errorReason(e) });
+              throw e;
+            }
+          },
+        };
         const stepIds = new Map<string, number>();
         const sdkApplied = applyEffort(agentDef ?? { cmd: [], roles: ["work"], type: "sdk" }, agentName ?? "sdk", modelName, agentDef?.cmd ?? []);
         const effort = sdkApplied.effort ?? (agentDef && agentDef.type !== "sdk" ? cmdEffort(agentDef.cmd) : undefined);
         const mcpEntries = await toolsForTurn({ sessionId, onLeftOut: onMcpLeftOut });
         const mcpServers = toSdkServers(mcpEntries, askMcp, sessionId, contextWindow(agentDef, cleanModel) ?? DEFAULT_CONTEXT_TOKENS);
         const base = {
-          tools: tools(skills, work ? { copyDir: work.copy } : undefined), model: cleanModel, ...(effort ? { effort } : {}),
+          tools: [...tools(skills, work ? { copyDir: work.copy } : undefined), webReadTool], model: cleanModel, ...(effort ? { effort } : {}),
           ...(Object.keys(mcpServers).length ? { mcpServers } : {}),
           ...(agentDef ? { agent: agentDef } : {}),
           ...(acct ? { accountEnv: acct.env } : {}),
           systemPrompt: sysBase + caps + (skillBlock ? `\n\n${skillBlock}` : ""), images, folder,
           level: work ? session.freedom : "read" as const,
-          decide: (tool: string, input: unknown) => decide({ sessionId, turnId: state.turn, tool, input }),
+          maxRounds,
+          decide: sdkAsk,
+          onWebSearch: async (urls: string[]) => {
+            noteFound(sessionId, urls);
+            const hosts = [...new Set(urls.map((u) => { try { return new URL(u).hostname; } catch { return ""; } }).filter(Boolean))];
+            await store.markForeign(sessionId, hosts.length ? hosts : ["web"]);
+          },
           onData, onAbort: onStop, turnStart: started,
           onTool: (name: string, input: unknown, parentToolUseId?: string | null, toolUseId?: string) => {
             const parent = parentToolUseId ? stepIds.get(parentToolUseId) : undefined;
@@ -610,9 +659,10 @@ export async function runTurn(
           releaseEngine = null;
           fn?.();
         };
+        const engineLane = agentDef.local && agentName ? await readEngineLane(agentName) : null;
         let engineError: string | undefined;
         try {
-          if (agentDef.local && agentName && (await readEngineLane(agentName))) {
+          if (engineLane && agentName) {
             try {
               releaseEngine = await engine.acquire(agentName);
             } catch (err) {
@@ -628,13 +678,21 @@ export async function runTurn(
           } else if (ac.signal.aborted) {
             res = { ok: false, text: "" };
           } else {
+            const idle = engineLane && agentName
+              ? {
+                  afterMs: engineLane.idleMinutes * 60_000,
+                  release: releaseOnce,
+                  reacquire: async () => { releaseEngine = await engine.acquire(agentName); },
+                }
+              : undefined;
+            const ask = (tool: string, input: unknown) => decide({ sessionId, turnId: state.turn, tool, input, ...(idle ? { idle } : {}) });
             let todoItems: TodoItem[] = [];
             if (writes && modelHasTools) work = await openWork();
             const workDir = modelHasTools ? work?.copy ?? (await projectFolder(session.projectId)) : undefined;
             const allFileTools = workDir
               ? [
-                  ...buildFileTools({ allow: (tool, input) => decide({ sessionId, turnId: state.turn, tool, input }), copyDir: workDir, signal: ac.signal, onTodo: (items) => { todoItems = items; } }),
-                  buildProgramTool({ sessionId, turnId: state.turn, copyDir: workDir }),
+                  ...buildFileTools({ allow: ask, copyDir: workDir, signal: ac.signal, onTodo: (items) => { todoItems = items; } }),
+                  buildProgramTool({ sessionId, turnId: state.turn, copyDir: workDir, ask }),
                 ]
               : [];
             const fileTools = work ? allFileTools : allFileTools.filter((t) => !t.gated && t.name !== "todo");
@@ -644,8 +702,7 @@ export async function runTurn(
             const maxTokens = agentDef.local
               ? (agentDef.maxTurnTokens ?? Math.min(16_384, Math.floor(contextTokens / 3)))
               : undefined;
-            const maxRoundsRaw = Number(await getSetting("chat.maxRounds"));
-            const maxRounds = Number.isInteger(maxRoundsRaw) && maxRoundsRaw > 0 ? maxRoundsRaw : DEFAULT_MAX_ROUNDS;
+            const maxRounds = await chatMaxRounds();
             const memBlock = memory ? `${fenceUntrusted("memory", memory)}\n${UNTRUSTED_CLAUSE}` : "";
             const projInstr = workDir ? projectInstructions(workDir) : "";
             const skills = chatSkills(workDir, agentDef?.skillAllowlist);
@@ -654,7 +711,7 @@ export async function runTurn(
             const webTools = modelHasTools ? buildWebTools({
               sessionId, settings: searchSettings, signal: ac.signal,
               ownText: [...prior.filter((m) => m.role === "user").map((m) => m.body), userBody].join("\n"),
-              ask: (tool, input) => decide({ sessionId, turnId: state.turn, tool, input }),
+              ask,
             }) : [];
             const baseExtra = modelHasTools ? toHttpTools(tools(skills)) : [];
             const mcpEntries = modelHasTools ? await toolsForTurn({ sessionId, onLeftOut: onMcpLeftOut }) : [];
@@ -682,7 +739,7 @@ export async function runTurn(
                     signal: ac.signal,
                     fileTools: (readingOnly) => {
                       const raw = workDir
-                        ? buildFileTools({ allow: (tool, input) => decide({ sessionId, turnId: state.turn, tool, input }), copyDir: workDir, signal: ac.signal })
+                        ? buildFileTools({ allow: ask, copyDir: workDir, signal: ac.signal })
                         : [];
                       const files = work && !readingOnly ? raw : raw.filter((t) => !t.gated && t.name !== "todo");
                       return [
@@ -717,7 +774,10 @@ export async function runTurn(
               onSummary: () => hooks.step("summary", {})({ state: "ok", summary: "Earlier part summarised" }),
               getTodo: () => todoItems,
             });
-            res = { ...loopRes, ...(knownWindow !== undefined ? { windowReported: knownWindow } : {}) };
+            const mappedLoopRes = loopRes.error?.startsWith("agent loop exceeded")
+              ? { ...loopRes, error: `Stopped after ${maxRounds} rounds` }
+              : loopRes;
+            res = { ...mappedLoopRes, ...(knownWindow !== undefined ? { windowReported: knownWindow } : {}) };
             if (copyNote) res = { ...res, text: copyNote + res.text };
           }
         } finally {
@@ -776,12 +836,14 @@ export async function runTurn(
       }
 
       const gateEnv: Record<string, string> = {};
+      const gateTimeoutSec = isAgy ? Math.ceil((await questionWaitMs()) / 1000) + 60 : 0;
       if (isAgy) {
         const gateKey = randomBytes(32).toString("hex");
         registerGateTurn(state.turn, sessionId, gateKey);
         gateEnv.VIBEOPS_CHAT_GATE_URL = `http://127.0.0.1:${process.env.PORT ?? DEFAULT_PORT}/chat/gate`;
         gateEnv.VIBEOPS_CHAT_GATE_KEY = gateKey;
         gateEnv.VIBEOPS_CHAT_GATE_TURN = state.turn;
+        gateEnv.VIBEOPS_CHAT_GATE_TIMEOUT_SEC = String(gateTimeoutSec);
       }
       const turnId = randomUUID();
       const entry = wired ? await chatEntry(cmd, turnId) : undefined;
@@ -793,11 +855,12 @@ export async function runTurn(
       omit();
       const cliSkillBodies = inlineSkills(userBody, chatSkills(folder, agentDef?.skillAllowlist));
       const transcript = historyText(all);
-      const projInstr = work ? projectInstructions(work.copy) : "";
+      const instrDir = work?.copy ?? folder;
+      const projInstr = instrDir ? projectInstructions(instrDir) : "";
       const baseCaps = wired ? CLI_CAPABILITIES : NO_TOOLS_CLAUSE;
       const sys = (work
-        ? `${sysBase}${wired ? CLI_CAPABILITIES.replace(BUILD_GUIDANCE, WORK_CAPABILITIES) : `\n${WORK_CAPABILITIES}`}${projInstr ? `\n\n${projInstr}` : ""}`
-        : `${sysBase}${baseCaps}`) + (cliSkillBodies ? `\n\n${cliSkillBodies}` : "");
+        ? `${sysBase}${wired ? CLI_CAPABILITIES.replace(BUILD_GUIDANCE, WORK_CAPABILITIES) : `\n${WORK_CAPABILITIES}`}`
+        : `${sysBase}${baseCaps}`) + (projInstr ? `\n\n${projInstr}` : "") + (cliSkillBodies ? `\n\n${cliSkillBodies}` : "");
       const prompt = sys ? `${sys}\n\n${transcript}` : transcript;
       if (unregistered) {
         hooks.step("mcp", {})({ state: "failed", summary: `lane "${agentName}" has no vibeops MCP server registered for its CLI, so this model has no tools. Register it with the command below.`, result: reg!.addCommand });
@@ -817,7 +880,7 @@ export async function runTurn(
       const chatOpts = (isCodex || isAgy)
         ? {
             env: programEnv(workDir, mergedEnv ?? {}),
-            ...(isAgy ? { hook: { matcher: ".*", timeoutSec: Math.ceil(QUESTION_TIMEOUT_MS / 1000) + 60 } } : {}),
+            ...(isAgy ? { hook: { matcher: ".*", timeoutSec: gateTimeoutSec } } : {}),
           }
         : undefined;
       let out;

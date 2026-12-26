@@ -23,7 +23,6 @@ import { denyBackground } from "../src/relay/invoke-sdk.js";
 import { chatTools, READ_TOOLS, turnEnv } from "../src/chat/agent.js";
 import { answerQuestion, classifyTool } from "../src/chat/gate.js";
 import { INSTRUCTION_CAP, INSTRUCTION_FILES } from "../src/chat/instructions.js";
-import { WORK_CAPABILITIES } from "../src/chat/work.js";
 import { ensureChatCopy } from "../src/chat/workspace.js";
 import * as store from "../src/chat/store.js";
 import { runTurn, stopTurn } from "../src/chat/turns.js";
@@ -173,11 +172,11 @@ describe("chat SDK write lane", () => {
 
     await runTurn(actor, sess.id, "try writing");
 
-    expect(capturedOptions.tools).toEqual(["Read", "Grep", "Glob"]);
+    expect(capturedOptions.tools).toEqual(["Read", "Grep", "Glob", "WebSearch"]);
     expect(capturedOptions.settingSources).toEqual([]);
     expect(capturedOptions.tools).not.toContain("WebFetch");
-    expect(capturedOptions.tools).not.toContain("WebSearch");
-    expect(capturedOptions.disallowedTools).toEqual(expect.arrayContaining([...SECRET_FILE_RULES, ...DENY_RULES]));
+    expect(capturedOptions.tools).toContain("WebSearch");
+    expect(capturedOptions.disallowedTools).toEqual(expect.arrayContaining([...SECRET_FILE_RULES, ...DENY_RULES, "WebFetch"]));
     expect(denial).toMatch(/read-only|not available/i);
     expect(sandboxExists(chatKey(sess.id))).toBe(false);
     expect(existsSync(path.join(dir, "nope.txt"))).toBe(false);
@@ -371,11 +370,11 @@ describe("chat SDK write lane", () => {
     expect(bashStep?.summary).toBe("echo ok exit 0");
   });
 
-  it("project instructions are fenced and cut", async () => {
+  it("project instructions are framed as the owner's and cut across both files", async () => {
     expect(INSTRUCTION_FILES).toEqual(["AGENTS.md", "CLAUDE.md"]);
     const tail = "TAIL_BEYOND_CAP_MARKER";
     const longAgents = "A".repeat(INSTRUCTION_CAP) + tail;
-    const dirWithAgents = track(makeTempRepo({ "AGENTS.md": longAgents, "CLAUDE.md": "should not be used" }));
+    const dirWithAgents = track(makeTempRepo({ "AGENTS.md": longAgents, "CLAUDE.md": "also present" }));
     const proj1 = await makeProject(dirWithAgents);
     const actor = await makeAdmin();
     const sess1 = await store.createSession("agents instr", "sonnet", proj1.id);
@@ -383,17 +382,18 @@ describe("chat SDK write lane", () => {
 
     let prompt1 = "";
     makeStream([], async function* (options) {
-      prompt1 = options.systemPrompt ?? "";
+      expect(options.systemPrompt).toMatchObject({ type: "preset", preset: "claude_code" });
+      prompt1 = options.systemPrompt?.append ?? "";
       yield { type: "assistant", parent_tool_use_id: null, message: { content: [{ type: "text", text: "ok" }] } };
       yield resultMsg();
     });
     await runTurn(actor, sess1.id, "hi");
 
-    expect(prompt1).toContain('<UNTRUSTED label="project instructions: AGENTS.md">');
+    expect(prompt1).toContain('<project-instructions file="AGENTS.md">');
     expect(prompt1).not.toContain(tail);
     expect(prompt1).toContain("AGENTS.md");
-    expect(prompt1).not.toContain("should not be used");
-    expect(prompt1).toContain(WORK_CAPABILITIES);
+    expect(prompt1).toContain("CLAUDE.md");
+    expect(prompt1).toContain("own copy of the project");
 
     const dirWithClaude = track(makeTempRepo({ "CLAUDE.md": "follow project rules" }));
     const proj2 = await makeProject(dirWithClaude);
@@ -402,13 +402,14 @@ describe("chat SDK write lane", () => {
 
     let prompt2 = "";
     makeStream([], async function* (options) {
-      prompt2 = options.systemPrompt ?? "";
+      expect(options.systemPrompt).toMatchObject({ type: "preset", preset: "claude_code" });
+      prompt2 = options.systemPrompt?.append ?? "";
       yield { type: "assistant", parent_tool_use_id: null, message: { content: [{ type: "text", text: "ok" }] } };
       yield resultMsg();
     });
     await runTurn(actor, sess2.id, "hi");
 
-    expect(prompt2).toContain('<UNTRUSTED label="project instructions: CLAUDE.md">');
+    expect(prompt2).toContain('<project-instructions file="CLAUDE.md">');
     expect(prompt2).toContain("follow project rules");
   });
 
@@ -416,8 +417,9 @@ describe("chat SDK write lane", () => {
     expect(READ_TOOLS).toEqual(["Read", "Grep", "Glob"]);
     const all = new Set([...chatTools("read"), ...chatTools("ask"), "PowerShell"]);
     expect(all.has("WebFetch")).toBe(false);
-    expect(all.has("WebSearch")).toBe(false);
+    expect(all.has("WebSearch")).toBe(true);
     for (const tool of all) {
+      if (tool === "WebSearch") continue;
       expect(classifyTool(tool), `tool ${tool} should be classified`).not.toBe("other");
     }
     const bg = await denyBackground(
@@ -558,7 +560,7 @@ describe("chat SDK write lane", () => {
     const noGit = await ask(plain);
     expect(noGit.meta?.status).toBe("ok");
     expect(noGit.body).toMatch(/^\[read-only: .*not a git repository.*\]\s+hello$/s);
-    expect(seen[1].tools).toEqual(READ_TOOLS);
+    expect(seen[1].tools).toEqual([...READ_TOOLS, "WebSearch"]);
   });
 
   it("SDK lane gates spoofed own-server names and prefix collisions through decide", async () => {

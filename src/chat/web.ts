@@ -2,6 +2,8 @@ import { lookup as dnsLookup } from "node:dns/promises";
 import { request as httpRequest } from "node:http";
 import { request as httpsRequest } from "node:https";
 import { BlockList, isIP } from "node:net";
+import { tool } from "@anthropic-ai/claude-agent-sdk";
+import { z } from "zod";
 import { fenceUntrusted } from "../relay/prompts.js";
 import { getSetting } from "../services/settings.js";
 import type { LoopTool } from "./file-tools.js";
@@ -56,6 +58,13 @@ export function isBlockedAddress(raw: string): boolean {
 
 // Addresses that a search gave, per chat, for this run of the server.
 const found = new Map<string, Set<string>>();
+
+export function noteFound(sessionId: string | undefined, urls: string[]): void {
+  if (!sessionId || !urls.length) return;
+  const mine = found.get(sessionId) ?? new Set<string>();
+  for (const u of urls) if (u) mine.add(u);
+  found.set(sessionId, mine);
+}
 
 const defaultResolve: LookupFn = async (host) => dnsLookup(host, { all: true, verbatim: true });
 
@@ -305,11 +314,7 @@ export function buildWebTools(opts: WebToolsOpts): LoopTool[] {
           snippet: twoLines(String(r?.description ?? r?.content ?? "")),
         }));
 
-        if (sessionId) {
-          const mine = found.get(sessionId) ?? new Set<string>();
-          for (const it of items) if (it.url) mine.add(it.url);
-          found.set(sessionId, mine);
-        }
+        noteFound(sessionId, items.map((it) => it.url));
         const hosts = [...new Set(items.map((r) => hostOf(r.url, target.hostname)))];
         await store.markForeign(sessionId, hosts.length ? hosts : [target.hostname]);
 
@@ -357,4 +362,14 @@ export function buildWebTools(opts: WebToolsOpts): LoopTool[] {
   });
 
   return tools;
+}
+
+export function buildSdkWebRead(opts: WebToolsOpts) {
+  const read = buildWebTools({ ...opts, settings: { provider: "none" } })[0];
+  return tool(
+    "web_read",
+    read.description,
+    { url: z.string() },
+    async ({ url }) => ({ content: [{ type: "text" as const, text: await read.run({ url }) }] }),
+  );
 }

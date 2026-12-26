@@ -598,8 +598,9 @@ export function ChatScreen() {
                     const isLast = i === messages.length - 1;
                     const asked = messages.slice(0, i).reverse().find((x) => x.role === "user");
                     const retry = isLast && !pending && asked ? () => send(asked.body, asked.id) : undefined;
+                    const cont = isLast && !pending && asked ? () => send("Continue where you stopped.") : undefined;
                     return (
-                      <AgentMessage key={m.id} message={m} options={options} onRetry={retry} onTicket={() => makeTicket(m)}
+                      <AgentMessage key={m.id} message={m} options={options} onRetry={retry} onContinue={cont} onTicket={() => makeTicket(m)}
                         openId={openStep?.messageId === m.id ? openStep.stepId : undefined}
                         copy={sid}
                         onOtherAgent={asked ? (v) => { patchDraft(key, { model: v }); send(asked.body, asked.id, v); } : undefined}>

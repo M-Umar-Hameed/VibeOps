@@ -2,8 +2,9 @@ import { commandRisk } from "./risk.js";
 import type { Dialect } from "./firewall.js";
 
 const DIALECT: Dialect = process.platform === "win32" ? "powershell" : "posix";
-// Longer than QUESTION_TIMEOUT_MS (10 min) so the hook never aborts while a card waits.
-const CHAT_GATE_TIMEOUT_MS = 11 * 60_000;
+// Passed by turns.ts from chat.questionWaitMinutes so the hook never aborts while a card waits.
+const envTimeoutSec = Number(process.env.VIBEOPS_CHAT_GATE_TIMEOUT_SEC);
+const CHAT_GATE_TIMEOUT_MS = Number.isFinite(envTimeoutSec) && envTimeoutSec > 0 ? envTimeoutSec * 1000 : 11 * 60_000;
 const out = (d: { decision: "allow" | "deny"; reason?: string }) => process.stdout.write(JSON.stringify(d) + "\n");
 
 async function askChatGate(

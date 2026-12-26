@@ -11,7 +11,7 @@ import { db } from "../src/db/client.js";
 import { projects } from "../src/db/schema.js";
 import { createActor } from "../src/services/actors.js";
 import * as store from "../src/chat/store.js";
-import { answerQuestion, classifyTool, decide, QUESTION_TIMEOUT_MS } from "../src/chat/gate.js";
+import { answerQuestion, classifyTool, decide, questionWaitMs } from "../src/chat/gate.js";
 import { registerGateTurn, runTurn, stopTurn, unregisterGateTurn } from "../src/chat/turns.js";
 import { CODEX_NO_ASK_REASON, laneLevelReasons, laneLevels, laneWorks } from "../src/chat/roster.js";
 import { agyFirewallHookCommand, chatCodexCmd } from "../src/relay/wall.js";
@@ -465,7 +465,7 @@ process.stdout.write("agy-done:" + decision.decision);
 
     const r1 = JSON.parse(readFileSync(report, "utf8"));
     expect(r1.matcher).toBe(".*");
-    expect(r1.timeout).toBeGreaterThan(QUESTION_TIMEOUT_MS / 1000);
+    expect(r1.timeout).toBeGreaterThan((await questionWaitMs()) / 1000);
     expect(r1.decision).toEqual({ decision: "allow" });
     expect(r1.env.hasServerKey).toBe(false);
     expect(r1.env.hasDbUrl).toBe(false);

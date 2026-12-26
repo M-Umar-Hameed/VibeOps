@@ -30,7 +30,7 @@ import { createActor } from "../src/services/actors.js";
 import { guard } from "../src/relay/risk.js";
 import { relayConfigPath } from "../src/relay/bootstrap-config.js";
 import * as store from "../src/chat/store.js";
-import { classifyTool, decide, answerQuestion, closeOpenQuestions, isForeignMcp, isOwnMcp, mcpServerOf, QUESTION_TIMEOUT_MS, TIMEOUT_REFUSAL } from "../src/chat/gate.js";
+import { classifyTool, decide, answerQuestion, closeOpenQuestions, isForeignMcp, isOwnMcp, mcpServerOf, questionWaitMs, TIMEOUT_REFUSAL } from "../src/chat/gate.js";
 import { buildChatTools, type ToolCall } from "../src/chat/tools.js";
 import { runTurn, setChatAgent, stopTurn } from "../src/chat/turns.js";
 import { cliSinks } from "../src/chat/proposals.js";
@@ -342,7 +342,8 @@ describe("chat gate", () => {
     expect(await detail("Write", { file_path: path.join(copy, "new.txt"), content: text }))
       .toEqual({ kind: "write", path: "new.txt", exists: false, size: Buffer.byteLength(text), head: text.split("\n").slice(0, 20).join("\n"), always: "all file changes" });
     expect(await detail("Write", { file_path: app, content: "y" })).toMatchObject({ kind: "write", path: "src/app.ts", exists: true, always: "all file changes" });
-    expect(await detail("Bash", { command: "npm run build" })).toEqual({ kind: "command", command: "npm run build", always: "commands that begin with npm run" });
+    expect(await detail("Bash", { command: "npm run build" })).toEqual({ kind: "command", command: "npm run build", always: "commands that begin with npm run build" });
+    expect(await detail("Bash", { command: "npm install lodash" })).toEqual({ kind: "command", command: "npm install lodash", always: "npm install lodash" });
     expect((await detail("Bash", { command: "npm test && echo hi" }))?.always).toBeUndefined();
     expect((await detail("DeployEverything", { target: "staging" }))?.always).toBeUndefined();
     const secret = "sk-" + "abcdefghij0123456789";
@@ -587,9 +588,10 @@ describe("chat gate", () => {
       const q = await store.getQuestion(qid);
       expect(q?.lastSentence).toBe("About to write a file.");
 
-      // Let decide's promise executor register the 10-min setTimeout.
+      // Let decide's promise executor register the wait setTimeout.
+      const waitMs = await questionWaitMs();
       await Promise.resolve();
-      await vi.advanceTimersByTimeAsync(QUESTION_TIMEOUT_MS);
+      await vi.advanceTimersByTimeAsync(waitMs);
       expect(decision).toEqual({ kind: "refuse", text: TIMEOUT_REFUSAL });
 
       // Advance another 10 min (20 min elapsed > 15 min turn limit); must NOT time out.

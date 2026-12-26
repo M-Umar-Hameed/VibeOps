@@ -8,7 +8,7 @@ import { randomUUID } from "node:crypto";
 import { db } from "../src/db/client.js";
 import { projects } from "../src/db/schema.js";
 import { createActor } from "../src/services/actors.js";
-import { setSetting } from "../src/services/settings.js";
+import { deleteSetting, setSetting } from "../src/services/settings.js";
 import * as configMod from "../src/relay/config.js";
 import * as store from "../src/chat/store.js";
 import { runTurn, stopTurn } from "../src/chat/turns.js";
@@ -159,7 +159,7 @@ describe("chat agent loop", () => {
   afterEach(async () => {
     await new Promise((r) => server.close(r));
     vi.restoreAllMocks();
-    await setSetting("chat.maxRounds", "100");
+    await deleteSetting("chat.maxRounds");
     while (tempDirs.length) {
       rmSync(tempDirs.pop()!, { recursive: true, force: true });
     }
@@ -522,7 +522,7 @@ describe("chat agent loop", () => {
     expect(toolReplies[1]).toContain("invalid arguments for edit_file");
     const msgs = await store.getMessages(sess.id);
     const assistant = msgs.find((m) => m.role === "assistant")!;
-    expect(assistant.meta?.error).toContain("exceeded 3 rounds");
+    expect(assistant.meta?.error).toContain("Stopped after 3 rounds");
   });
 
   it("accepts plain http direct runAgentLoop call without file tools (talk-only summary)", async () => {

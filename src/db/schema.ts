@@ -261,15 +261,39 @@ export type Meta = { status: "ok" | "failed" | "stopped" | "timeout" | "interrup
   // server only: the running program of a command line turn
   proc?: { pid: number; at: number } };
 
+export type ChatFreedom = "read" | "ask" | "edit" | "free";
+export type ForeignRead = { origins: string[]; at: string };
+export type TrustLifted = { by: string; at: string };
+export type ChatAlways = { edit: boolean; commands: string[] };
+export type ChatQuestionStatus = "open" | "once" | "always" | "no" | "expired" | "stopped";
+
 export const chatSessions = pgTable("chat_sessions", {
   id: uuid("id").primaryKey().defaultRandom(),
   title: text("title").notNull().default("New chat"),
   model: text("model").notNull().default("sonnet"),
   projectId: uuid("project_id").references(() => projects.id),
   sdkSessionId: text("sdk_session_id"),
+  freedom: text("freedom").$type<ChatFreedom>().notNull().default("read"),
+  foreignRead: jsonb("foreign_read").$type<ForeignRead>(),
+  trustLifted: jsonb("trust_lifted").$type<TrustLifted>(),
+  always: jsonb("always").$type<ChatAlways>().notNull().default({ edit: false, commands: [] }),
   createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
   updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
 }, (t) => ({ updatedIdx: index("chat_sessions_updated_idx").on(t.updatedAt) }));
+
+export const chatQuestions = pgTable("chat_questions", {
+  id: uuid("id").primaryKey().defaultRandom(),
+  sessionId: uuid("session_id").notNull().references(() => chatSessions.id),
+  turnId: text("turn_id").notNull(),
+  tool: text("tool").notNull(),
+  summary: text("summary").notNull(),
+  lastSentence: text("last_sentence"),
+  origins: jsonb("origins").$type<string[]>().notNull().default([]),
+  status: text("status").$type<ChatQuestionStatus>().notNull().default("open"),
+  answerText: text("answer_text"),
+  createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  answeredAt: timestamp("answered_at", { withTimezone: true }),
+}, (t) => ({ sessionIdx: index("chat_questions_session_idx").on(t.sessionId) }));
 
 export const chatMessages = pgTable("chat_messages", {
   id: uuid("id").primaryKey().defaultRandom(),
@@ -282,6 +306,7 @@ export const chatMessages = pgTable("chat_messages", {
 }, (t) => ({ sessionIdx: index("chat_messages_session_idx").on(t.sessionId) }));
 
 export type ChatSession = typeof chatSessions.$inferSelect;
+export type ChatQuestion = typeof chatQuestions.$inferSelect;
 export type ChatMessage = typeof chatMessages.$inferSelect;
 
 // Append-only session ingest: byte offset just past the last complete JSONL line consumed, per transcript.

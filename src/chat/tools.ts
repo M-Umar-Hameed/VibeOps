@@ -17,6 +17,7 @@ import { tickets, type Actor, type Step } from "../db/schema.js";
 import { sql } from "drizzle-orm";
 import { AsyncLocalStorage } from "node:async_hooks";
 import type { NewProposal } from "./proposals.js";
+import * as store from "./store.js";
 
 export type ToolCall = { name: string; input: unknown; summary: string; grantOrigin?: string };
 
@@ -27,6 +28,7 @@ function text(s: string): TextResult {
 }
 
 export type ToolHooks = {
+  turnId?: string;
   step: (name: string, input: unknown) => (done: { state: Step["state"]; summary: string; result?: string; grantOrigin?: string }) => void;
   propose: (p: NewProposal) => void;
 };
@@ -71,11 +73,17 @@ function resolveInstance(instanceId: string | undefined): { id?: string; err?: s
   return { id: instanceId };
 }
 
+const snapshotOrigin = (snapshot: unknown, fallback = "browser"): string => {
+  const o = (snapshot as { origin?: unknown } | null | undefined)?.origin;
+  return typeof o === "string" && o ? o : fallback;
+};
+
 async function browserStep(
   requestedId: string | undefined,
   steps: ActionStep[],
   name: string,
   rec: (name: string, input: unknown, summary: string) => void,
+  sessionId?: string,
 ): Promise<TextResult> {
   const { id: instanceId, err } = resolveInstance(requestedId);
   if (!instanceId) {
@@ -87,13 +95,16 @@ async function browserStep(
     rec(name, { instanceId }, "timeout");
     return text(`browser refused: ${humanizeBrowserError("batch timed out")}`);
   }
+  const origin = snapshotOrigin(result.snapshot);
   // First failure wins; otherwise the LAST step is the answer (switchTab then
   // tabs returns the list after the switch).
   const step = result.results.find((r) => !r.ok) ?? result.results[result.results.length - 1];
   if (!step?.ok) {
+    if (Array.isArray(result.asked) && result.asked.length > 0) await store.markForeign(sessionId, origin);
     rec(name, { instanceId }, `refused: ${step?.error ?? "unknown"}`);
     return text(refusalText(result, step));
   }
+  await store.markForeign(sessionId, origin);
   rec(name, { instanceId }, "ok");
   const val = typeof step.value === "string"
     ? step.value
@@ -123,6 +134,7 @@ export function buildChatTools(actor: Actor, calls: ToolCall[], projectId?: stri
       { query: z.string() },
       async ({ query }) => {
         const hits = await searchKnowledge(query, { limit: 5, projectId, caller: `chat:${actor.id}` });
+        if (hits.length) await store.markForeignFromKnowledge(sessionId, hits);
         const body = hits.length
           ? hits.map((h) => `- [${h.citation}] (${h.exact ? "exact" : h.score.toFixed(2)}${h.part ? `, part ${h.part}` : ""}) ${titled(h).slice(0, 300)}`).join("\n")
           : ["no matches", searchCaveat(hits)].filter(Boolean).join(". ");
@@ -195,19 +207,19 @@ export function buildChatTools(actor: Actor, calls: ToolCall[], projectId?: stri
       "browser_snapshot",
       SNAPSHOT_DESCRIPTION,
       { instanceId: z.string().optional() },
-      async ({ instanceId }) => browserStep(instanceId, [{ verb: "snapshot" }], "browser_snapshot", rec),
+      async ({ instanceId }) => browserStep(instanceId, [{ verb: "snapshot" }], "browser_snapshot", rec, sessionId),
     ),
     tool(
       "browser_read",
       "Read one element by ref, or without a ref the whole text that the page shows (read-only). instanceId optional when one browser is connected.",
       { instanceId: z.string().optional(), ref: z.string().optional() },
-      async ({ instanceId, ref }) => browserStep(instanceId, [ref === undefined ? { verb: "read" } : { verb: "read", ref }], "browser_read", rec),
+      async ({ instanceId, ref }) => browserStep(instanceId, [ref === undefined ? { verb: "read" } : { verb: "read", ref }], "browser_read", rec, sessionId),
     ),
     tool(
       "browser_wait",
       "Wait until text appears on the page, up to a few seconds (read-only). Use after a click or navigate that loads content asynchronously. instanceId optional when one browser is connected.",
       { instanceId: z.string().optional(), text: z.string() },
-      async ({ instanceId, text: want }) => browserStep(instanceId, [{ verb: "wait", text: want }], "browser_wait", rec),
+      async ({ instanceId, text: want }) => browserStep(instanceId, [{ verb: "wait", text: want }], "browser_wait", rec, sessionId),
     ),
     tool(
       "browser_tabs",
@@ -219,7 +231,7 @@ export function buildChatTools(actor: Actor, calls: ToolCall[], projectId?: stri
           ...(switchTo === undefined ? [] : [{ verb: "switchTab" as const, tabId: switchTo }]),
           { verb: "tabs" as const },
         ],
-        "browser_tabs", rec,
+        "browser_tabs", rec, sessionId,
       ),
     ),
     tool(
@@ -237,6 +249,7 @@ export function buildChatTools(actor: Actor, calls: ToolCall[], projectId?: stri
           rec("browser_marks", { instanceId }, `failed: ${run.error}`);
           return text(`browser refused: ${humanizeBrowserError(run.error)}`);
         }
+        await store.markForeign(sessionId, "browser");
         rec("browser_marks", { instanceId }, `ok: ${run.marks.length} marks`);
         // Mark -> ref mapping is returned so the caller can act; the ref it acts
         // on still passes the same act grant as any other click.
@@ -272,11 +285,14 @@ export function buildChatTools(actor: Actor, calls: ToolCall[], projectId?: stri
           rec("browser_act", { instanceId, targetOrigin }, "timeout");
           return text(`browser refused: ${humanizeBrowserError("batch timed out")}`);
         }
+        const origin = snapshotOrigin(result.snapshot, targetOrigin || "browser");
         const failed = result.results.find((r) => !r.ok);
         if (failed) {
+          if (Array.isArray(result.asked) && result.asked.length > 0) await store.markForeign(sessionId, origin);
           rec("browser_act", { instanceId, targetOrigin }, `refused: ${failed.error ?? "unknown"}`);
           return text(refusalText(result, failed));
         }
+        await store.markForeign(sessionId, origin);
         rec("browser_act", { instanceId, targetOrigin }, "ok");
         return text(fenceUntrusted("web", formatActSnapshot(result, v.steps)));
       },

@@ -14,6 +14,7 @@ import { hasActGrant, noActGrantReason } from "../browser/grants.js";
 import { humanizeBrowserError } from "../browser/refusal.js";
 import { recordBrowserCall } from "../browser/pending-grants.js";
 import { proposeInChat, chatSink, cliSinks } from "../chat/proposals.js";
+import { markForeign, markForeignFromKnowledge } from "../chat/store.js";
 import { fenceUntrusted } from "../relay/prompts.js";
 import { runMarks, marksAsText } from "../browser/marks-run.js";
 import { snapshotText, formatActSnapshot, refusalText, withAsked } from "../browser/snapshot-text.js";
@@ -214,6 +215,7 @@ export async function buildServer(apiKey: string, turn?: string) {
       const scope = project || projectId || undefined;
       await knownProject(scope);
       const hits = await searchKnowledge(query, { limit, projectId: scope, caller: "mcp:search_knowledge" });
+      if (hits.length) await markForeignFromKnowledge(inChat()?.sessionId, hits);
       const caveat = searchCaveat(hits);
       return { content: [{ type: "text", text: JSON.stringify(hits) }, ...(caveat ? [{ type: "text" as const, text: caveat }] : [])] };
     });
@@ -261,6 +263,11 @@ export async function buildServer(apiKey: string, turn?: string) {
     return { id: instanceId };
   };
 
+  const snapshotOrigin = (snapshot: unknown, fallback = "browser"): string => {
+    const o = (snapshot as { origin?: unknown } | null | undefined)?.origin;
+    return typeof o === "string" && o ? o : fallback;
+  };
+
   // Read-tier steps only; the LAST step's result is what the caller gets (e.g.
   // switchTab then tabs returns the tab list after the switch). Every call that
   // reaches a live browser records one ledger entry so a CLI-lane turn (whose
@@ -274,12 +281,15 @@ export async function buildServer(apiKey: string, turn?: string) {
       recordBrowserCall(sessionId, { name, summary: "timeout" });
       return "browser batch timed out (no extension response in 30s)";
     }
+    const origin = snapshotOrigin(result.snapshot);
     const failed = result.results.find((r) => !r.ok);
     const s = failed ?? result.results[result.results.length - 1];
     if (!s?.ok) {
+      if (Array.isArray(result.asked) && result.asked.length > 0) await markForeign(sessionId, origin);
       recordBrowserCall(sessionId, { name, summary: `refused: ${humanizeBrowserError(s?.error, s?.code)}` });
       return refusalText(result, s);
     }
+    await markForeign(sessionId, origin);
     recordBrowserCall(sessionId, { name, summary: "ok" });
     return fenceUntrusted("web", withAsked(result, typeof s.value === "string" ? s.value : result.snapshot != null ? snapshotText(result.snapshot) : JSON.stringify(s.value ?? "").slice(0, 4000)));
   };
@@ -318,6 +328,7 @@ export async function buildServer(apiKey: string, turn?: string) {
         recordBrowserCall(sessionId, { name: "browser_marks", summary: `refused: ${humanizeBrowserError(run.error)}` });
         return { content: [{ type: "text", text: `browser refused: ${humanizeBrowserError(run.error)}` }] };
       }
+      await markForeign(sessionId, "browser");
       recordBrowserCall(sessionId, { name: "browser_marks", summary: `ok: ${run.marks.length} marks` });
       const refs = run.marks.map((m) => `${m.mark}=${m.ref}`).join(" ");
       return { content: [{ type: "text", text: `${fenceUntrusted("web", marksAsText(run.marks, run.imagePath))}
@@ -347,11 +358,14 @@ refs: ${refs}` }] };
         recordBrowserCall(sessionId, { name: "browser_act", summary: "timeout" });
         return { content: [{ type: "text", text: "browser batch timed out (no extension response in 30s)" }] };
       }
+      const origin = snapshotOrigin(result.snapshot, targetOrigin || "browser");
       const failed = result.results.find((r) => !r.ok);
       if (failed) {
+        if (Array.isArray(result.asked) && result.asked.length > 0) await markForeign(sessionId, origin);
         recordBrowserCall(sessionId, { name: "browser_act", summary: `refused: ${humanizeBrowserError(failed.error, failed.code)}` });
         return { content: [{ type: "text", text: refusalText(result, failed) }] };
       }
+      await markForeign(sessionId, origin);
       recordBrowserCall(sessionId, { name: "browser_act", summary: "ok" });
       return { content: [{ type: "text", text: fenceUntrusted("web", formatActSnapshot(result, v.steps)) }] };
     });

@@ -4,6 +4,7 @@ import { requireAdmin } from "./auth.js";
 import * as store from "../chat/store.js";
 import { isRunning, isWriting, runTurn, getChatOutput, stopTurn, liveTurn } from "../chat/turns.js";
 import { chatCopyState, chatCopyDiff, chatCopyHasUnmergedCommits, takeOver, updateFromBase, undoLast, discardChatCopy } from "../chat/workspace.js";
+import { answerQuestion } from "../chat/gate.js";
 import { randomUUID } from "node:crypto";
 import { answerProposal } from "../chat/proposals.js";
 import { linkedUploads, removeUnlinkedUploads } from "../chat/attachments.js";
@@ -305,6 +306,38 @@ export function registerChatRoutes(app: Hono<AppEnv>): void {
     return c.json({ ok: true });
   });
 
+  app.get("/chat/sessions/:id/questions", requireAdmin, async (c) => {
+    const id = c.req.param("id");
+    if (!(await store.getSession(id))) return c.json({ error: "session not found" }, 404);
+    return c.json({ questions: await store.listQuestions(id) });
+  });
+
+  app.post("/chat/questions/:id", requireAdmin, async (c) => {
+    const body = await c.req.json().catch(() => ({}));
+    if (body.answer !== "once" && body.answer !== "always" && body.answer !== "no") {
+      return c.json({ error: "answer must be once, always, or no" }, 400);
+    }
+    if (body.text !== undefined && typeof body.text !== "string") {
+      return c.json({ error: "text must be a string" }, 400);
+    }
+    try {
+      const updated = await answerQuestion(c.req.param("id"), { answer: body.answer, text: body.text });
+      return c.json(updated);
+    } catch (e) {
+      const known = clientError(e);
+      if (!known) throw e;
+      return c.json({ error: known.message }, known.status);
+    }
+  });
+
+  app.post("/chat/sessions/:id/trust", requireAdmin, async (c) => {
+    const id = c.req.param("id");
+    const updated = await store.liftTrust(id, c.get("actor").id);
+    if (!updated) return c.json({ error: "session not found" }, 404);
+    emitEvent("chat.changed", { id });
+    return c.json(updated);
+  });
+
   app.patch("/chat/sessions/:id", requireAdmin, async (c) => {
     const id = c.req.param("id");
     const session = await store.getSession(id);
@@ -315,14 +348,22 @@ export function registerChatRoutes(app: Hono<AppEnv>): void {
     const title = typeof body.title === "string" ? body.title.trim() : undefined;
     const model = typeof body.model === "string" && body.model ? body.model : undefined;
     const projectId: string | null | undefined = body.projectId === null || typeof body.projectId === "string" ? body.projectId : undefined;
-    if (title === "" || (title === undefined && model === undefined && projectId === undefined)) {
+    if (body.freedom !== undefined && !store.isFreedom(body.freedom)) {
+      return c.json({ error: "invalid freedom level" }, 400);
+    }
+    const freedom = body.freedom;
+    if (title === "" || (title === undefined && model === undefined && projectId === undefined && freedom === undefined)) {
       return c.json({ error: "title required" }, 400);
     }
     if (title && title.length > TITLE_MAX) return c.json({ error: TITLE_TOO_LONG }, 400);
     if (projectId && !(await store.projectExists(projectId))) return c.json({ error: "project not found" }, 400);
+    const targetProject = projectId !== undefined ? projectId : session.projectId;
+    if (freedom !== undefined && freedom !== "read" && !targetProject) {
+      return c.json({ error: "a chat without a project must stay at read" }, 400);
+    }
     const moved = projectId !== undefined && projectId !== session.projectId;
     if (moved && isRunning(id)) return c.json({ error: "a turn is already running for this session" }, 409);
-    const updated = await store.updateSessionRuntime(id, { title, model, projectId });
+    const updated = await store.updateSessionRuntime(id, { title, model, projectId, freedom });
     // After the chat itself: an index update that ends meanwhile sees the new project and moves its text too.
     if (moved) await moveChatDoc(store.chatRef(session.projectId, id), store.chatRef(projectId, id));
     emitEvent("chat.changed", { id });

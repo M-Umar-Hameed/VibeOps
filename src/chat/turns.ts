@@ -33,6 +33,7 @@ import { HANDOFF_RE, saveHandoff } from "../services/handoff.js";
 import { drainBrowserCalls } from "../browser/pending-grants.js";
 import { errorReason } from "../services/errors.js";
 import { emitEvent } from "../api/events.js";
+import { closeOpenQuestions } from "./gate.js";
 
 // Composed onto the chat voice clause for the tool-capable SDK lane only. States
 // what the connected tools can do and the act-grant rule, so the agent stops
@@ -99,6 +100,7 @@ type Live = { turn: string; events: ChatEvent[]; status: "running" | "idle"; ser
 
 const running = new Set<string>();
 const stops = new Map<string, AbortController>();
+const limitControls = new Map<string, { pause: () => void; resume: () => void; clear: () => void }>();
 // answer rows a running turn still writes
 const writing = new Set<string>();
 export const isWriting = (messageId: string) => writing.has(messageId);
@@ -112,12 +114,37 @@ export function liveTurn(sessionId: string): string | null {
   return running.has(sessionId) ? live.get(sessionId)?.turn ?? null : null;
 }
 
+export function getTurnSignal(sessionId: string): AbortSignal | undefined {
+  return stops.get(sessionId)?.signal;
+}
+
+export function pauseTurnLimit(sessionId: string): void {
+  limitControls.get(sessionId)?.pause();
+}
+
+export function resumeTurnLimit(sessionId: string): void {
+  limitControls.get(sessionId)?.resume();
+}
+
+export function lastAgentSentence(sessionId: string): string | null {
+  if (!running.has(sessionId)) return null;
+  const l = live.get(sessionId);
+  if (!l) return null;
+  const full = l.events.filter((e): e is { t: "text"; s: string } => e.t === "text").map((e) => e.s).join("").trim();
+  if (!full) return null;
+  const parts = full.split(/(?<=[.!?])\s+|\r?\n+/).map((p) => p.trim()).filter(Boolean);
+  const last = parts.at(-1);
+  return last ? last.slice(-500) : null;
+}
+
 // Stop button: aborts whichever lane is running. The turn still ends through
 // runTurn's normal path, so the partial reply is persisted and the session freed.
 export function stopTurn(sessionId: string): boolean {
   const ac = stops.get(sessionId);
   if (!ac) return false;
+  const turnId = live.get(sessionId)?.turn;
   ac.abort();
+  if (turnId) void closeOpenQuestions(turnId, "stopped");
   return true;
 }
 
@@ -299,7 +326,6 @@ export async function runTurn(
   let text = "";
   let row: string | undefined;
   let timer: NodeJS.Timeout | undefined;
-  let limit: NodeJS.Timeout | undefined;
   let saving: Promise<void> = Promise.resolve();
   let projectId: string | undefined;
   let finished = false;
@@ -324,6 +350,7 @@ export async function runTurn(
     dirty();
   };
   const hooks: ToolHooks = {
+    turnId: state.turn,
     step(name, input) {
       if (steps.length >= STEP_CAP) return () => {};
       const step: Step = { id: steps.length + 1, name, input: capInput(input), state: "running", summary: "" };
@@ -412,7 +439,34 @@ export async function runTurn(
     meta.lane = lane;
 
     const limitMs = agentDef?.timeoutMs ?? TURN_LIMIT_MS;
-    limit = setTimeout(() => ac.abort("timeout"), limitMs);
+    let remainingMs = limitMs;
+    let limitStartedAt = Date.now();
+    let pauseCount = 0;
+    let limitTimer: NodeJS.Timeout | undefined = setTimeout(() => ac.abort("timeout"), remainingMs);
+    limitControls.set(sessionId, {
+      pause() {
+        pauseCount++;
+        if (pauseCount === 1 && limitTimer) {
+          clearTimeout(limitTimer);
+          limitTimer = undefined;
+          remainingMs = Math.max(0, remainingMs - (Date.now() - limitStartedAt));
+        }
+      },
+      resume() {
+        if (pauseCount === 0) return;
+        pauseCount--;
+        if (pauseCount === 0 && !finished && !ac.signal.aborted) {
+          limitStartedAt = Date.now();
+          limitTimer = setTimeout(() => ac.abort("timeout"), remainingMs);
+        }
+      },
+      clear() {
+        if (limitTimer) {
+          clearTimeout(limitTimer);
+          limitTimer = undefined;
+        }
+      },
+    });
 
     const all = history(chatHistoryMessages(prior, userBody));
     const earlier = all.messages.slice(0, -1);
@@ -589,7 +643,9 @@ export async function runTurn(
   } finally {
     finished = true;
     clearTimeout(timer);
-    clearTimeout(limit);
+    limitControls.get(sessionId)?.clear();
+    limitControls.delete(sessionId);
+    await closeOpenQuestions(state.turn, "stopped").catch(() => {});
     if (ac.signal.aborted) {
       meta.status = ac.signal.reason === "timeout" ? "timeout" : ac.signal.reason === "shutdown" ? "interrupted" : "stopped";
     }

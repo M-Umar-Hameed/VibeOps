@@ -1,0 +1,329 @@
+import { lstatSync, realpathSync, statSync } from "node:fs";
+import path from "node:path";
+import { eq } from "drizzle-orm";
+import { db } from "../db/client.js";
+import { projects, type ChatFreedom, type ChatQuestion } from "../db/schema.js";
+import { commandRisk, guard } from "../relay/risk.js";
+import { SECRET_FILE_RULES } from "../relay/wall.js";
+import { relayConfigPath } from "../relay/bootstrap-config.js";
+import { ConflictError, NotFoundError, ValidationError } from "../services/errors.js";
+import { emitEvent } from "../api/events.js";
+import * as store from "./store.js";
+import { getTurnSignal, isRunning, lastAgentSentence, liveTurn, pauseTurnLimit, resumeTurnLimit } from "./turns.js";
+
+export const QUESTION_TIMEOUT_MS = 10 * 60_000;
+export const TIMEOUT_REFUSAL = "The owner did not answer. Stop here and report what you have.";
+
+export type Decision = { kind: "allow" } | { kind: "refuse"; text: string };
+export type QuestionAnswer = "once" | "always" | "no";
+
+type ToolKind = "read" | "edit" | "command";
+
+const COMMAND_TOOLS = new Set(["bash", "powershell", "shell", "run_command", "exec", "terminal"]);
+const EDIT_TOOLS = new Set([
+  "edit", "write", "multiedit", "notebookedit",
+  "write_file", "edit_file", "create_file", "delete_file", "patch", "apply_patch",
+  "write_to_file", "replace_file_content", "multi_replace_file_content", "save_file",
+]);
+const PATH_KEYS = [
+  "file_path", "path", "filePath", "file", "target", "notebook_path",
+  "filename", "cwd", "dir", "directory", "Path", "TargetFile", "DirectoryPath", "SearchPath",
+];
+const SHELL_CHAIN = /&&|\|\||;|\||`|\$\(/;
+
+function globToRegExp(glob: string): RegExp {
+  let re = "";
+  for (let i = 0; i < glob.length; i++) {
+    const c = glob[i];
+    if (c === "*") re += "[^/]*";
+    else if (c === "?") re += "[^/]";
+    else if (".+^${}()|[]\\".includes(c)) re += "\\" + c;
+    else re += c;
+  }
+  return new RegExp(`^${re}$`, "i");
+}
+
+// Reuse wall.ts entries ("Read(**/<glob>)") so there is one secret-file list.
+const SECRET_RES = SECRET_FILE_RULES.map((r) => globToRegExp(r.slice("Read(**/".length, -1)));
+
+function isSecretFile(filePath: string): boolean {
+  const name = path.basename(filePath);
+  return !!name && SECRET_RES.some((re) => re.test(name));
+}
+
+function classifyTool(tool: string): ToolKind {
+  const lower = tool.trim().toLowerCase();
+  if (COMMAND_TOOLS.has(lower)) return "command";
+  if (EDIT_TOOLS.has(lower)) return "edit";
+  return "read";
+}
+
+function extractCommand(input: unknown): string {
+  if (!input || typeof input !== "object") return "";
+  const o = input as Record<string, unknown>;
+  for (const k of ["command", "CommandLine", "cmd"]) {
+    if (typeof o[k] === "string") return o[k];
+  }
+  return "";
+}
+
+function extractPaths(input: unknown): string[] {
+  if (!input || typeof input !== "object") return [];
+  const o = input as Record<string, unknown>;
+  const out: string[] = [];
+  for (const k of PATH_KEYS) {
+    if (typeof o[k] === "string" && o[k]) out.push(o[k]);
+  }
+  if (Array.isArray(o.paths)) {
+    for (const p of o.paths) if (typeof p === "string" && p) out.push(p);
+  }
+  return [...new Set(out)];
+}
+
+export function commandPrefix(cmd: string): string {
+  return cmd.trim().split(/\s+/).filter(Boolean).slice(0, 2).join(" ");
+}
+
+const normCase = (p: string) => (process.platform === "win32" ? p.toLowerCase() : p);
+
+function isInside(target: string, root: string): boolean {
+  const rel = path.relative(normCase(path.resolve(root)), normCase(path.resolve(target)));
+  return rel === "" || (rel !== ".." && !rel.startsWith(".." + path.sep) && !path.isAbsolute(rel));
+}
+
+function samePath(a: string, b: string): boolean {
+  return normCase(path.resolve(a)) === normCase(path.resolve(b));
+}
+
+// Resolves symlinks through the deepest existing ancestor so non-existent edit targets
+// inside symlinked dirs are checked against their real destination. Returns null to fail closed.
+function realpathDeepest(absPath: string): string | null {
+  const tail: string[] = [];
+  let cur = absPath;
+  while (true) {
+    const st = lstatSync(cur, { throwIfNoEntry: false });
+    if (st) {
+      try {
+        const real = realpathSync(cur);
+        return tail.length ? path.join(real, ...tail.reverse()) : real;
+      } catch {
+        return null;
+      }
+    }
+    const parent = path.dirname(cur);
+    if (parent === cur) return null;
+    tail.push(path.basename(cur));
+    cur = parent;
+  }
+}
+
+async function projectDirFor(projectId: string | null): Promise<string | null> {
+  if (!projectId) return null;
+  const [p] = await db.select({ repoPath: projects.repoPath }).from(projects).where(eq(projects.id, projectId)).limit(1);
+  try {
+    return p?.repoPath && statSync(p.repoPath).isDirectory() ? p.repoPath : null;
+  } catch {
+    return null;
+  }
+}
+
+function checkPathLimits(rawPath: string, projectDir: string | null): string | null {
+  const resolved = path.resolve(projectDir ?? ".", rawPath);
+  const realTarget = realpathDeepest(resolved);
+  const candidates = realTarget ? [resolved, realTarget] : [resolved];
+
+  if (candidates.some(isSecretFile)) {
+    return `refused: ${rawPath} is a secret file`;
+  }
+
+  const protectedDirs = guard().dirs.map((d) => path.resolve(d));
+  const protectedFiles = [path.resolve(relayConfigPath())];
+  for (const dir of protectedDirs) {
+    const realDir = realpathDeepest(dir);
+    if (candidates.some((c) => isInside(c, dir) || (realDir ? isInside(c, realDir) : false))) {
+      return `refused: ${rawPath} is inside the protected VibeOps folder`;
+    }
+  }
+  for (const file of protectedFiles) {
+    const realFile = realpathDeepest(file);
+    if (candidates.some((c) => samePath(c, file) || (realFile ? samePath(c, realFile) : false))) {
+      return `refused: ${rawPath} is a protected VibeOps file`;
+    }
+  }
+
+  if (!projectDir) {
+    return "refused: this chat has no project folder";
+  }
+  const realProject = realpathDeepest(path.resolve(projectDir));
+  if (!realProject || !realTarget) {
+    return `refused: ${rawPath} could not be resolved inside the project folder`;
+  }
+  if (!isInside(resolved, projectDir) || !isInside(realTarget, realProject)) {
+    return `refused: ${rawPath} is outside the project folder`;
+  }
+  return null;
+}
+
+type Waiter = {
+  turnId: string;
+  sessionId: string;
+  kind: "edit" | "command";
+  prefix?: string;
+  timer: NodeJS.Timeout;
+  cleanupAbort: () => void;
+  finish: (d: Decision) => void;
+};
+
+const waiters = new Map<string, Waiter>();
+
+function settleWaiter(id: string, decision: Decision): boolean {
+  const w = waiters.get(id);
+  if (!w) return false;
+  waiters.delete(id);
+  clearTimeout(w.timer);
+  w.cleanupAbort();
+  resumeTurnLimit(w.sessionId);
+  w.finish(decision);
+  return true;
+}
+
+export async function closeOpenQuestions(turnId: string, status: "stopped" | "expired" = "stopped"): Promise<number> {
+  const text = status === "expired" ? TIMEOUT_REFUSAL : "The turn was stopped.";
+  for (const [id, w] of [...waiters.entries()]) {
+    if (w.turnId === turnId) settleWaiter(id, { kind: "refuse", text });
+  }
+  const closed = await store.closeTurnQuestions(turnId, status);
+  for (const q of closed) {
+    emitEvent("chat.question", { id: q.sessionId, questionId: q.id, status });
+  }
+  return closed.length;
+}
+
+export async function answerQuestion(id: string, input: { answer: QuestionAnswer; text?: string }): Promise<ChatQuestion> {
+  const { answer, text } = input;
+  if (answer !== "once" && answer !== "always" && answer !== "no") {
+    throw new ValidationError("answer must be once, always, or no");
+  }
+  if (text !== undefined && typeof text !== "string") {
+    throw new ValidationError("text must be a string");
+  }
+  const q = await store.getQuestion(id);
+  if (!q) throw new NotFoundError("question not found");
+  if (q.status !== "open") throw new ConflictError(`this question is already ${q.status}`);
+  const waiter = waiters.get(id);
+  if (!waiter || (isRunning(q.sessionId) && liveTurn(q.sessionId) !== q.turnId)) {
+    throw new ConflictError("this turn has ended");
+  }
+  const session = await store.getSession(q.sessionId);
+  if (answer === "always" && session?.foreignRead) {
+    throw new ConflictError("cannot allow always while this chat has read foreign text");
+  }
+  const reason = answer === "no" ? text?.trim() || undefined : undefined;
+  const updated = await store.resolveQuestionRow(id, answer, reason);
+  if (!updated) throw new ConflictError("this question is no longer open");
+  if (answer === "always") {
+    if (waiter.kind === "edit") await store.addAlways(q.sessionId, { edit: true });
+    else if (waiter.prefix) await store.addAlways(q.sessionId, { command: waiter.prefix });
+  }
+  const decision: Decision = answer === "no"
+    ? { kind: "refuse", text: reason ?? "The owner declined." }
+    : { kind: "allow" };
+  settleWaiter(id, decision);
+  emitEvent("chat.question", { id: q.sessionId, questionId: q.id, status: answer });
+  return updated;
+}
+
+export async function decide(req: {
+  sessionId: string;
+  turnId: string;
+  tool: string;
+  input: unknown;
+  lifted?: readonly string[];
+}): Promise<Decision> {
+  const session = await store.getSession(req.sessionId);
+  if (!session) return { kind: "refuse", text: "refused: session not found" };
+
+  const kind = classifyTool(req.tool);
+  const freedom: ChatFreedom = session.freedom;
+
+  if (freedom === "read" && kind !== "read") {
+    return { kind: "refuse", text: `refused: this chat is read-only; cannot run ${req.tool}` };
+  }
+
+  const projectDir = await projectDirFor(session.projectId);
+
+  if (kind === "command") {
+    const cmd = extractCommand(req.input).trim();
+    if (!cmd) return { kind: "refuse", text: "refused: empty command" };
+    if (!projectDir) return { kind: "refuse", text: "refused: this chat has no project folder" };
+    const dialect = req.tool.trim().toLowerCase() === "powershell" ? "powershell" : "posix";
+    const hit = commandRisk(cmd, projectDir, req.lifted ?? [], dialect);
+    if (hit) return { kind: "refuse", text: `refused by command firewall (${hit.id}): ${hit.reason}` };
+  } else {
+    const paths = extractPaths(req.input);
+    for (const p of paths) {
+      const refusal = checkPathLimits(p, projectDir);
+      if (refusal) return { kind: "refuse", text: refusal };
+    }
+    if (kind === "read") return { kind: "allow" };
+    if (!projectDir) return { kind: "refuse", text: "refused: this chat has no project folder" };
+  }
+
+  const marked = !!session.foreignRead;
+  const effective: ChatFreedom = marked && (freedom === "edit" || freedom === "free") ? "ask" : freedom;
+
+  if (effective === "free") return { kind: "allow" };
+  if (effective === "edit" && kind === "edit") return { kind: "allow" };
+
+  const cmd = kind === "command" ? extractCommand(req.input).trim() : "";
+  const prefix = kind === "command" ? commandPrefix(cmd) : undefined;
+  if (!marked) {
+    const always = session.always ?? { edit: false, commands: [] };
+    if (kind === "edit" && always.edit) return { kind: "allow" };
+    if (kind === "command" && prefix && !SHELL_CHAIN.test(cmd) && always.commands.includes(prefix)) {
+      return { kind: "allow" };
+    }
+  }
+
+  const paths = extractPaths(req.input);
+  const summary = kind === "command" ? cmd : `${req.tool}${paths[0] ? ` ${paths[0]}` : ""}`;
+  const origins = session.foreignRead?.origins ?? [];
+  const lastSentence = lastAgentSentence(req.sessionId);
+
+  const q = await store.openQuestion({
+    sessionId: req.sessionId,
+    turnId: req.turnId,
+    tool: req.tool,
+    summary,
+    lastSentence,
+    origins,
+  });
+
+  pauseTurnLimit(req.sessionId);
+  emitEvent("chat.question", { id: req.sessionId, questionId: q.id, status: "open" });
+
+  return new Promise<Decision>((resolve) => {
+    const timer = setTimeout(() => {
+      if (!settleWaiter(q.id, { kind: "refuse", text: TIMEOUT_REFUSAL })) return;
+      void store.resolveQuestionRow(q.id, "expired").then((row) => {
+        if (row) emitEvent("chat.question", { id: q.sessionId, questionId: q.id, status: "expired" });
+      });
+    }, QUESTION_TIMEOUT_MS);
+
+    const signal = getTurnSignal(req.sessionId);
+    const onAbort = () => {
+      if (!settleWaiter(q.id, { kind: "refuse", text: "The turn was stopped." })) return;
+      void store.resolveQuestionRow(q.id, "stopped").then((row) => {
+        if (row) emitEvent("chat.question", { id: q.sessionId, questionId: q.id, status: "stopped" });
+      });
+    };
+    const cleanupAbort = () => signal?.removeEventListener("abort", onAbort);
+    if (signal?.aborted) {
+      waiters.set(q.id, { turnId: req.turnId, sessionId: req.sessionId, kind, prefix, timer, cleanupAbort, finish: resolve });
+      onAbort();
+      return;
+    }
+    signal?.addEventListener("abort", onAbort, { once: true });
+    waiters.set(q.id, { turnId: req.turnId, sessionId: req.sessionId, kind, prefix, timer, cleanupAbort, finish: resolve });
+  });
+}

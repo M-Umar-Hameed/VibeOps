@@ -1,21 +1,35 @@
 import { and, eq, asc, desc, ne, gte, lt, inArray, isNull, isNotNull, like, notExists, or, ilike, sql, type SQL } from "drizzle-orm";
 import { alias } from "drizzle-orm/pg-core";
 import { db } from "../db/client.js";
-import { chatSessions, chatMessages, projects, settings, type ChatSession, type ChatMessage, type Meta } from "../db/schema.js";
+import { chatSessions, chatMessages, chatQuestions, projects, settings, type ChatSession, type ChatMessage, type ChatQuestion, type ChatFreedom, type ChatQuestionStatus, type ChatAlways, type ForeignRead, type Meta } from "../db/schema.js";
 import { noZeroBytes } from "../services/knowledge.js";
-import { setSetting } from "../services/settings.js";
+import { getSetting, setSetting } from "../services/settings.js";
 import { endLeftOver } from "../runtime/proc-start.js";
 import { errorReason } from "../services/errors.js";
+
+export const FREEDOM_LEVELS: readonly ChatFreedom[] = ["read", "ask", "edit", "free"];
+export const isFreedom = (v: unknown): v is ChatFreedom => typeof v === "string" && (FREEDOM_LEVELS as readonly string[]).includes(v);
+
+const FREEDOM_KEY = "chat.freedom.";
+
+export async function rememberedFreedom(projectId: string | null | undefined): Promise<ChatFreedom> {
+  if (!projectId) return "read";
+  const saved = await getSetting(`${FREEDOM_KEY}${projectId}`);
+  return isFreedom(saved) ? saved : "ask";
+}
 
 // Where a chat stands in the knowledge index.
 export const chatRef = (projectId: string | null, id: string) => (projectId ? `${projectId}:${id}` : id);
 
 export async function createSession(title?: string, model = "sonnet", projectId?: string | null): Promise<ChatSession> {
   const now = new Date(); // milliseconds, so updatedAt works as a list cursor
+  const pid = projectId ?? null;
+  const freedom = await rememberedFreedom(pid);
   const [row] = await db.insert(chatSessions).values({
     title: title ?? "New chat",
     model,
-    projectId: projectId ?? null,
+    projectId: pid,
+    freedom,
     createdAt: now,
     updatedAt: now,
   }).returning();
@@ -166,19 +180,133 @@ export async function deleteFrom(sessionId: string, messageId: string): Promise<
 
 export async function updateSessionRuntime(
   id: string,
-  patch: { sdkSessionId?: string | null; model?: string; title?: string; projectId?: string | null }
+  patch: { sdkSessionId?: string | null; model?: string; title?: string; projectId?: string | null; freedom?: ChatFreedom }
 ): Promise<ChatSession | undefined> {
-  const updates = Object.fromEntries(Object.entries(patch).filter(([, v]) => v !== undefined));
+  const existing = (patch.freedom !== undefined || patch.projectId !== undefined) ? await getSession(id) : undefined;
+  const targetProject = patch.projectId !== undefined ? patch.projectId : existing?.projectId ?? null;
+  let freedom = patch.freedom;
+  if (freedom === undefined && existing && patch.projectId !== undefined && patch.projectId !== existing.projectId) {
+    freedom = await rememberedFreedom(patch.projectId);
+  }
+  const updates = Object.fromEntries(Object.entries({ ...patch, freedom }).filter(([, v]) => v !== undefined));
   if (Object.keys(updates).length === 0) return getSession(id);
   const [row] = await db.update(chatSessions).set(updates).where(eq(chatSessions.id, id)).returning();
+  if (row && patch.freedom !== undefined && targetProject) {
+    await setSetting(`${FREEDOM_KEY}${targetProject}`, patch.freedom);
+  }
   return row;
 }
 
 export async function deleteSession(id: string): Promise<void> {
   await db.transaction(async (tx) => {
+    await tx.delete(chatQuestions).where(eq(chatQuestions.sessionId, id));
     await tx.delete(chatMessages).where(eq(chatMessages.sessionId, id));
     await tx.delete(chatSessions).where(eq(chatSessions.id, id));
   });
+}
+
+export async function markForeign(sessionId: string | undefined, origin: string | string[]): Promise<void> {
+  if (!sessionId || !UUID_RE.test(sessionId)) return;
+  const incoming = (Array.isArray(origin) ? origin : [origin]).filter((o) => typeof o === "string" && o.length > 0);
+  const toAdd = incoming.length ? incoming : ["unknown"];
+  const at = new Date().toISOString();
+  await db.transaction(async (tx) => {
+    const [row] = await tx.select({ foreignRead: chatSessions.foreignRead }).from(chatSessions).where(eq(chatSessions.id, sessionId)).limit(1);
+    if (!row) return;
+    const origins = [...new Set([...(row.foreignRead?.origins ?? []), ...toAdd])];
+    const foreignRead: ForeignRead = { origins, at };
+    await tx.update(chatSessions).set({ foreignRead }).where(eq(chatSessions.id, sessionId));
+  });
+}
+
+export async function markForeignFromKnowledge(sessionId: string | undefined, hits: { sourceKind: string; sourceRef: string }[]): Promise<void> {
+  if (!sessionId || !UUID_RE.test(sessionId)) return;
+  const chatIds = [...new Set(
+    hits
+      .filter((h) => h.sourceKind === "chat")
+      .map((h) => h.sourceRef.slice(-36))
+      .filter((id) => UUID_RE.test(id) && id !== sessionId),
+  )];
+  if (!chatIds.length) return;
+  const marked = await db.select({ id: chatSessions.id, foreignRead: chatSessions.foreignRead })
+    .from(chatSessions)
+    .where(and(inArray(chatSessions.id, chatIds), isNotNull(chatSessions.foreignRead)));
+  if (!marked.length) return;
+  const origins = marked.flatMap((m) => m.foreignRead?.origins.length ? m.foreignRead.origins : [`chat:${m.id}`]);
+  await markForeign(sessionId, origins);
+}
+
+export async function liftTrust(sessionId: string, actorId: string): Promise<ChatSession | undefined> {
+  if (!UUID_RE.test(sessionId)) return undefined;
+  const [row] = await db.update(chatSessions)
+    .set({ foreignRead: null, trustLifted: { by: actorId, at: new Date().toISOString() } })
+    .where(eq(chatSessions.id, sessionId))
+    .returning();
+  return row;
+}
+
+export async function addAlways(sessionId: string, patch: { edit?: boolean; command?: string }): Promise<ChatAlways | undefined> {
+  if (!UUID_RE.test(sessionId)) return undefined;
+  return db.transaction(async (tx) => {
+    const [row] = await tx.select({ always: chatSessions.always }).from(chatSessions).where(eq(chatSessions.id, sessionId)).limit(1);
+    if (!row) return undefined;
+    const current = row.always ?? { edit: false, commands: [] };
+    const next: ChatAlways = {
+      edit: current.edit || !!patch.edit,
+      commands: patch.command ? [...new Set([...current.commands, patch.command])] : current.commands,
+    };
+    await tx.update(chatSessions).set({ always: next }).where(eq(chatSessions.id, sessionId));
+    return next;
+  });
+}
+
+export async function openQuestion(q: {
+  sessionId: string;
+  turnId: string;
+  tool: string;
+  summary: string;
+  lastSentence: string | null;
+  origins: string[];
+}): Promise<ChatQuestion> {
+  const [row] = await db.insert(chatQuestions).values({
+    sessionId: q.sessionId,
+    turnId: q.turnId,
+    tool: q.tool,
+    summary: noZeroBytes(q.summary),
+    lastSentence: q.lastSentence ? noZeroBytes(q.lastSentence) : null,
+    origins: q.origins,
+    status: "open",
+  }).returning();
+  return row;
+}
+
+export async function getQuestion(id: string): Promise<ChatQuestion | undefined> {
+  if (!UUID_RE.test(id)) return undefined;
+  const [row] = await db.select().from(chatQuestions).where(eq(chatQuestions.id, id)).limit(1);
+  return row;
+}
+
+export async function listQuestions(sessionId: string): Promise<ChatQuestion[]> {
+  if (!UUID_RE.test(sessionId)) return [];
+  return db.select().from(chatQuestions)
+    .where(and(eq(chatQuestions.sessionId, sessionId), eq(chatQuestions.status, "open")))
+    .orderBy(asc(chatQuestions.createdAt), asc(chatQuestions.id));
+}
+
+export async function resolveQuestionRow(id: string, status: Exclude<ChatQuestionStatus, "open">, answerText?: string): Promise<ChatQuestion | undefined> {
+  if (!UUID_RE.test(id)) return undefined;
+  const [row] = await db.update(chatQuestions)
+    .set({ status, answerText: answerText ? noZeroBytes(answerText) : null, answeredAt: new Date() })
+    .where(and(eq(chatQuestions.id, id), eq(chatQuestions.status, "open")))
+    .returning();
+  return row;
+}
+
+export async function closeTurnQuestions(turnId: string, status: "stopped" | "expired"): Promise<ChatQuestion[]> {
+  return db.update(chatQuestions)
+    .set({ status, answeredAt: new Date() })
+    .where(and(eq(chatQuestions.turnId, turnId), eq(chatQuestions.status, "open")))
+    .returning();
 }
 
 // The SDK keeps a transcript of a chat turn, which the session sync must never take in. Kept after the chat is deleted.

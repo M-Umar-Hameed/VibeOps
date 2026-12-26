@@ -10,8 +10,8 @@ const KIND_LABEL: Record<MapKind, string> = {
 const docs = (n: number) => `${n} ${n === 1 ? "document" : "documents"}`;
 const cut = (s: string, n: number) => (s.length > n ? `${s.slice(0, n)}…` : s);
 
-// The second level has a fixed frame: at most nine kinds on an ellipse, six entries beside each.
-const F2 = { w: 1200, h: 760, cx: 600, cy: 390, rx: 360, ry: 230, kr: 20, step: 18 };
+// The second level: the brain in the middle, its kinds in a column on each side, up to six entries beside each kind.
+const F2 = { w: 900, cx: 450, col: 150, kr: 20, step: 18, gap: 26, mainY: 32 };
 const CENTER_R = 48;
 const TEXT = "text-xs select-none stroke-background [stroke-width:4px] [paint-order:stroke]"; // a line under a name does not cross it
 
@@ -74,11 +74,19 @@ export function BrainMap({ map, initialProjectId = null, nameOf, onOpenEntry, on
   const links = map.links;
   const at = (id: string) => (id === "main" ? layout.main : [...layout.nodes, ...layout.copies].find((n) => n.id === id));
   const kinds = detail.data?.kinds ?? [];
-  const placed = kinds.map((k, i) => {
-    const a = (i / kinds.length) * 2 * Math.PI - Math.PI / 2;
-    const x = F2.cx + F2.rx * Math.cos(a), y = F2.cy + F2.ry * Math.sin(a);
-    const side = Math.cos(a) >= -0.01 ? 1 : -1;
-    return { k, x, y, side, items: k.entries.map((e, j) => ({ e, x: x + side * (F2.kr + 8), y: y + (j - (k.entries.length - 1) / 2) * F2.step })) };
+  const tall = (k: (typeof kinds)[number]) => Math.max(F2.kr * 2 + 16, k.entries.length * F2.step) + F2.gap;
+  const half = Math.ceil(kinds.length / 2);
+  const columns = [kinds.slice(0, half), kinds.slice(half)];
+  const high = Math.max(360, ...columns.map((c) => c.reduce((s, k) => s + tall(k), 0)));
+  const cy = high / 2;
+  const placed = columns.flatMap((c, i) => {
+    const side = i ? -1 : 1, x = F2.cx + side * F2.col;
+    let top = (high - c.reduce((s, k) => s + tall(k), 0)) / 2;
+    return c.map((k) => {
+      const y = top + tall(k) / 2;
+      top += tall(k);
+      return { k, x, y, side, items: k.entries.map((e, j) => ({ e, x: x + side * (F2.kr + 20), y: y + (j - (k.entries.length - 1) / 2) * F2.step })) };
+    });
   });
 
   if (focus === null) {
@@ -92,7 +100,7 @@ export function BrainMap({ map, initialProjectId = null, nameOf, onOpenEntry, on
       acts[`pair:${l.a}:${l.b}`] = () => setPair({ a: l.a, b: l.b });
     }
   } else {
-    if (focus !== "main") add("main", 70, 70, "Main brain", () => open("main"));
+    if (focus !== "main") add("main", F2.cx, F2.mainY, "Main brain", () => open("main"));
     for (const { k, x, y, items } of placed) {
       const projectId = focus === "main" ? null : focus;
       add(`k:${k.kind}`, x, y, `${KIND_LABEL[k.kind]}, ${k.count}`, () => onOpenKind(projectId, k.kind));
@@ -190,17 +198,17 @@ export function BrainMap({ map, initialProjectId = null, nameOf, onOpenEntry, on
           ))}
         </svg>
       ) : (
-        <svg role="group" aria-label="Map of one brain" viewBox={`0 0 ${F2.w} ${F2.h}`} className="hidden min-[700px]:block w-full max-h-[70vh]">
+        <svg role="group" aria-label="Map of one brain" viewBox={`0 0 ${F2.w} ${high}`} className="hidden min-[700px]:block w-full max-h-[70vh]">
           {placed.map(({ k, x, y }) => (
-            <line key={k.kind} x1={F2.cx} y1={F2.cy} x2={x} y2={y} strokeWidth={1} className="stroke-outline-variant" />
+            <line key={k.kind} x1={F2.cx} y1={cy} x2={x} y2={y} strokeWidth={1} className="stroke-outline-variant" />
           ))}
-          {focus !== "main" && <line x1={70} y1={70} x2={F2.cx} y2={F2.cy} strokeWidth={1} className="stroke-outline-variant" />}
-          <circle cx={F2.cx} cy={F2.cy} r={CENTER_R} className="fill-surface-container-highest stroke-outline" />
-          <text x={F2.cx} y={F2.cy + 4} textAnchor="middle" className={`${TEXT} fill-on-surface`}>{cut(nameFor(focus), 12)}</text>
+          {focus !== "main" && <line x1={F2.cx} y1={F2.mainY} x2={F2.cx} y2={cy} strokeWidth={1} className="stroke-outline-variant" />}
+          <circle cx={F2.cx} cy={cy} r={CENTER_R} className="fill-surface-container-highest stroke-outline" />
+          <text x={F2.cx} y={cy + 4} textAnchor="middle" className={`${TEXT} fill-on-surface`}>{cut(nameFor(focus), 12)}</text>
           {focus !== "main" && (
             <g {...grab("main")}>
-              <circle cx={70} cy={70} r={28} className="fill-surface-container-highest stroke-outline" />
-              <text x={70} y={74} textAnchor="middle" className={`${TEXT} fill-on-surface`}>Main brain</text>
+              <circle cx={F2.cx} cy={F2.mainY} r={16} className="fill-surface-container-highest stroke-outline" />
+              <text x={F2.cx} y={F2.mainY + 30} textAnchor="middle" className={`${TEXT} fill-on-surface`}>Main brain</text>
             </g>
           )}
           {placed.map(({ k, x, y, side, items }) => (
@@ -216,7 +224,7 @@ export function BrainMap({ map, initialProjectId = null, nameOf, onOpenEntry, on
                   <g key={e.ref} {...grab(`e:${k.kind}:${e.ref}`)}>
                     <title>{name}</title>
                     <circle cx={it.x} cy={it.y} r={3.5} className="fill-outline" />
-                    <text x={it.x + side * 8} y={it.y + 4} textAnchor={textSide(side)} className={`${TEXT} fill-on-surface`}>{cut(name, 22)}</text>
+                    <text x={it.x + side * 8} y={it.y + 4} textAnchor={textSide(side)} className={`${TEXT} fill-on-surface`}>{cut(name, 36)}</text>
                   </g>
                 );
               })}

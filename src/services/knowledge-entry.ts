@@ -36,7 +36,7 @@ function checked(kind: string, ref: string): MapKind {
 
 // Codex names its rollout files "rollout-<time>-<id>"; Claude Code uses the bare session id.
 // The ref carries nothing else, so these are the only forms it can tell apart.
-function programOf(ref: string): string {
+export function programOf(ref: string): string {
   const path = ref.replace(/\\/g, "/");
   if (ref.startsWith("claude-mem#")) return "claude-mem";
   if (/(^|\/)(brain|conversations)\//.test(path)) return "Antigravity";

@@ -25,6 +25,30 @@ export type Entry = {
 };
 export type Content = { pieces: { index: number; role: string | null; text: string; date: string }[]; next: number | null };
 
+export type BrainHead = { name: string; documents: number; newLast30: number; lastUsed: string | null };
+export type DecisionItem = {
+  ref: string; kind: "decision" | "rule"; text: string; reason: string | null;
+  date: string; by: string; domain: string | null; replaced: { date: string } | null;
+};
+export type BrainDecisions = { total: number; domains: string[]; items: DecisionItem[] };
+export type TopicEntry = { kind: MapKind; ref: string; title: string | null };
+export type TopicGroup = { name: string; count: number; typical: TopicEntry[]; members: TopicEntry[] };
+export type BrainTopics = { tooLittle: true; count: number } | { tooLittle: false; total: number; groups: TopicGroup[] };
+export type UseEntry = { kind: MapKind; ref: string; title: string | null; count: number };
+export type NeverEntry = { kind: MapKind; ref: string; title: string | null; date: string };
+export type BrainUse = { since: string | null; top: UseEntry[]; neverCount: number; never: NeverEntry[] };
+export type GapItem = { text: string; words: string[]; count: number; last: string; callers: string[] };
+export type BrainGaps = { logText: true; count: number; items: GapItem[] } | { logText: false; count: number; last: string | null };
+export type GrowthWeek = { week: string; count: number };
+export type BrainGrowth = { weeks: GrowthWeek[]; busiest: GrowthWeek | null };
+export type ConnectionItem = { other: string; name: string; percent: number };
+export type BrainConnections = { items: ConnectionItem[] };
+export type OriginKind = { kind: MapKind; count: number; newest: string | null };
+export type OriginSource = { source: string; count: number; newest: string | null; stale: boolean; since: string | null };
+export type BrainOrigin = { kinds: OriginKind[]; sources: OriginSource[] };
+
+const brainUrl = (id: string, section: string) => `/knowledge/brain/${encodeURIComponent(id)}/${section}`;
+
 export const knowledge = {
   search: (q: string, limit?: number, projectId?: string | null) =>
     apiFetch("/knowledge", { query: { q, limit: limit?.toString(), project: projectId ?? undefined } }) as Promise<Hit[] & { wordsOnly?: true }>,
@@ -37,4 +61,23 @@ export const knowledge = {
   entry: (kind: MapKind, ref: string) => apiFetch("/knowledge/entry", { query: { kind, ref } }) as Promise<Entry>,
   content: (kind: MapKind, ref: string, from: number) =>
     apiFetch("/knowledge/entry/content", { query: { kind, ref, from: String(from) } }) as Promise<Content>,
+  brainPage: {
+    head: (id: string) => apiFetch(brainUrl(id, "head")) as Promise<BrainHead>,
+    decisions: (id: string, opts?: { domain?: string; offset?: number }) =>
+      apiFetch(brainUrl(id, "decisions"), {
+        query: {
+          ...(opts?.domain ? { domain: opts.domain } : {}),
+          ...(opts?.offset ? { offset: String(opts.offset) } : {}),
+        },
+      }) as Promise<BrainDecisions>,
+    topics: (id: string) => apiFetch(brainUrl(id, "topics")) as Promise<BrainTopics>,
+    use: (id: string, offset?: number) =>
+      apiFetch(brainUrl(id, "use"), offset ? { query: { offset: String(offset) } } : undefined) as Promise<BrainUse>,
+    gaps: (id: string) => apiFetch(brainUrl(id, "gaps")) as Promise<BrainGaps>,
+    growth: (id: string) => apiFetch(brainUrl(id, "growth")) as Promise<BrainGrowth>,
+    connections: (id: string) => apiFetch(brainUrl(id, "connections")) as Promise<BrainConnections>,
+    origin: (id: string) => apiFetch(brainUrl(id, "origin")) as Promise<BrainOrigin>,
+    setLogText: (on: boolean) =>
+      apiFetch("/knowledge/brain/log-query-text", { method: "POST", body: { on } }) as Promise<{ logQueryText: boolean }>,
+  },
 };

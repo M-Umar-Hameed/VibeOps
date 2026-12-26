@@ -26,13 +26,13 @@ export const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{1
 
 export const iso = (d: unknown) => new Date(d as string).toISOString();
 const emptyKinds = () => Object.fromEntries(MAP_KINDS.map((k) => [k, 0])) as Record<MapKind, number>;
-const scope = (id: string | null) => (id ? dsql`e.project_id = ${id}` : dsql`e.project_id is null`);
+export const scope = (id: string | null) => (id ? dsql`e.project_id = ${id}` : dsql`e.project_id is null`);
 
 // The join on notes goes over their key: comparing n.id::text instead reads all notes for every row (4 s for 22,000).
-const noteId = dsql`case when e.source_kind = 'note' and e.source_ref ~* '^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$' then e.source_ref::uuid end`;
+export const noteId = dsql`case when e.source_kind = 'note' and e.source_ref ~* '^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$' then e.source_ref::uuid end`;
 
 // One row per source with its map kind: a note counts as what it is (decision, rule, ...).
-const kindRows = (id: string | null) => dsql`
+export const kindRows = (id: string | null) => dsql`
   select case when e.source_kind = 'note' and n.kind in ('decision', 'rule', 'handoff') then n.kind else e.source_kind::text end as kind,
     e.source_ref as ref, e.d
   from (select e.source_kind, e.source_ref, max(e.created_at) as d from embeddings e where ${scope(id)} group by 1, 2 offset 0) e
@@ -56,25 +56,26 @@ async function countBrain(id: string | null, name: string): Promise<Brain> {
   return { projectId: id, name, documents, kinds, newest: newest ? newest.toISOString() : null };
 }
 
-type Vec = { kind: MapKind; ref: string; title: string | null; v: number[] };
+export type Vec = { kind: MapKind; ref: string; title: string | null; v: number[] };
 
 // Notes, decisions, rules, handoffs and vault documents: the first chunk of the newest ones.
-async function vectorsOf(id: string | null): Promise<Vec[]> {
+export async function vectorsOf(id: string | null, limit = VECTORS_PER_PROJECT, offset = 0, dim?: number): Promise<Vec[]> {
+  const dimCond = dim !== undefined ? dsql`and e.dim = ${dim}` : dsql``;
   const res = await db.execute(dsql`
     select case when e.source_kind = 'note' and n.kind in ('decision', 'rule', 'handoff') then n.kind else e.source_kind::text end as kind,
       e.source_ref as ref, coalesce(nullif(n.title, ''), left(n.body, 200)) as title, e.embedding::text as v
     from embeddings e left join notes n on n.id = ${noteId}
-    where ${scope(id)} and e.source_kind in ('note', 'vault') and e.chunk_index = 0
-    order by e.created_at desc limit ${VECTORS_PER_PROJECT}`);
+    where ${scope(id)} and e.source_kind in ('note', 'vault') and e.chunk_index = 0 ${dimCond}
+    order by e.created_at desc, e.source_ref limit ${limit} offset ${offset}`);
   const rows = rowsOf(res).map((r) => ({ kind: r.kind as MapKind, ref: r.ref as string, title: r.title as string | null, v: JSON.parse(r.v) as number[] }));
-  const dim = rows[0]?.v.length;
-  return rows.filter((r) => r.v.length === dim); // a vector of another space means nothing here
+  const keep = dim ?? rows[0]?.v.length;
+  return rows.filter((r) => r.v.length === keep); // a vector of another space means nothing here
 }
 
-const dot = (a: number[], b: number[]) => a.reduce((s, x, i) => s + x * b[i], 0);
-const unit = (v: number[]) => { const m = Math.hypot(...v) || 1; return v.map((x) => x / m); };
-const cosine = (a: number[], b: number[]) => dot(unit(a), unit(b));
-function centroid(vs: Vec[]): number[] {
+export const dot = (a: number[], b: number[]) => a.reduce((s, x, i) => s + x * b[i], 0);
+export const unit = (v: number[]) => { const m = Math.hypot(...v) || 1; return v.map((x) => x / m); };
+export const cosine = (a: number[], b: number[]) => dot(unit(a), unit(b));
+export function centroid(vs: Vec[]): number[] {
   const sum = new Array<number>(vs[0].v.length).fill(0);
   for (const { v } of vs) { const u = unit(v); for (let i = 0; i < sum.length; i++) sum[i] += u[i]; }
   return sum;
@@ -179,7 +180,7 @@ export function getKnowledgeMap(): Promise<KnowledgeMap> {
 export type BrainDetail = { projectId: string | null; kinds: { kind: MapKind; count: number; entries: MapEntry[] }[] };
 
 export const isBrainId = (s: string) => s === "main" || UUID.test(s);
-const idOf = (s: string) => (s === "main" ? null : s);
+export const idOf = (s: string) => (s === "main" ? null : s);
 
 export async function getBrainDetail(param: string): Promise<BrainDetail> {
   const id = idOf(param);

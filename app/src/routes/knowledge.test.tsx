@@ -19,6 +19,17 @@ vi.mock("../api/knowledge.js", () => ({ knowledge: {
   points: (...a: any[]) => knowledgePoints(...a),
   entry: (...a: any[]) => knowledgeEntry(...a),
   content: async () => ({ pieces: [], next: null }),
+  brainPage: {
+    head: async () => ({ name: "Shop", documents: 1, newLast30: 1, lastUsed: null }),
+    decisions: async () => ({ total: 0, domains: [], items: [] }),
+    topics: async () => ({ tooLittle: true, count: 0 }),
+    use: async () => ({ since: null, top: [], neverCount: 0, never: [] }),
+    gaps: async () => ({ logText: false, count: 0, last: null }),
+    growth: async () => ({ weeks: [], busiest: null }),
+    connections: async () => ({ items: [] }),
+    origin: async () => ({ kinds: [], sources: [] }),
+    setLogText: async () => ({ logQueryText: true }),
+  },
 } }));
 vi.mock("../api/notes.js", () => ({ notes: {
   list: (...a: any[]) => notesList(...a),

@@ -402,6 +402,7 @@ export function KnowledgeScreen() {
               {mapQuery.data && (
                 <BrainMap map={mapQuery.data} initialProjectId={fromAddress.brain ?? activeProjectId} initialEntry={mapEntry} nameOf={mapName}
                   onOpenChat={(id) => go(`/chat?s=${encodeURIComponent(id)}`)} onOpenTicket={(id) => nav({ to: "/tickets/$id", params: { id } })}
+                  onWriteNote={(title) => { setBody(title); setTerminalOpen(true); }}
                   onChange={(s) => writeAddress(s.brain, s.entry)} />
               )}
             </div>

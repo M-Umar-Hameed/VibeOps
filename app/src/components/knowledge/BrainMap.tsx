@@ -3,6 +3,7 @@ import { useQuery } from "@tanstack/react-query";
 import { knowledge, type KnowledgeMap, type MapKind } from "../../api/knowledge.js";
 import { BTN, FIELD } from "../../lib/ui.js";
 import { EntryPanel } from "./EntryPanel.js";
+import { BrainPage, type Highlight } from "./BrainPage.js";
 import { DOT_R, cutName, docDots, layoutBrains } from "./layoutBrains.js";
 import { KIND_NAME, POINT_R, layoutPoints, pointAt } from "./layoutPoints.js";
 
@@ -98,10 +99,11 @@ type Props = {
   nameOf: (kind: MapKind, ref: string, title: string | null, date: string) => string;
   onOpenChat: (chatId: string) => void;
   onOpenTicket: (ref: string) => void;
+  onWriteNote?: (title: string) => void;
   onChange?: (state: { brain: string | null; entry: Sel | null }) => void;
 };
 
-export function BrainMap({ map, initialProjectId = null, initialEntry = null, nameOf, onOpenChat, onOpenTicket, onChange }: Props) {
+export function BrainMap({ map, initialProjectId = null, initialEntry = null, nameOf, onOpenChat, onOpenTicket, onWriteNote, onChange }: Props) {
   const [focus, setFocus] = useState<string | null>(initialProjectId); // null: all brains, "main" or a project id
   const [hot, setHot] = useState<string | null>(null);
   const [cur, setCur] = useState<string | null>(null);
@@ -109,6 +111,7 @@ export function BrainMap({ map, initialProjectId = null, initialEntry = null, na
   const [entry, setEntry] = useState<Sel | null>(initialEntry);
   const [back, setBack] = useState<Sel[]>([]);
   const [find, setFind] = useState("");
+  const [highlight, setHighlight] = useState<Highlight>(null);
   const [view, setView] = useState<View>({ k: 1, x: 0, y: 0 });
   const [hover, setHover] = useState<number | null>(null);
   const [curPt, setCurPt] = useState<number | null>(null);
@@ -149,11 +152,12 @@ export function BrainMap({ map, initialProjectId = null, initialEntry = null, na
   const push = (kind: MapKind, ref: string) => {
     if (entry?.kind === kind && entry.ref === ref) return;
     if (entry) setBack((b) => [...b, entry]);
+    setHighlight(null);
     setEntry({ kind, ref });
   };
   const toggle = (i: number) => (entry?.kind === pts[i].kind && entry.ref === pts[i].ref ? closeEntry() : push(pts[i].kind, pts[i].ref));
   const goBack = () => { setEntry(back[back.length - 1] ?? null); setBack((b) => b.slice(0, -1)); };
-  const open = (id: string | null) => { setFocus(id); setCur(null); setHot(null); setPair(null); setFind(""); closeEntry(); };
+  const open = (id: string | null) => { setFocus(id); setCur(null); setHot(null); setPair(null); setFind(""); setHighlight(null); closeEntry(); };
 
   // The visible part of the map and how a point of the screen is a point of the map.
   const vw = bounds.w / view.k, vh = bounds.h / view.k;
@@ -239,10 +243,28 @@ export function BrainMap({ map, initialProjectId = null, initialEntry = null, na
   };
 
   const words = find.toLowerCase().split(/\s+/).filter(Boolean);
-  const matched = useMemo(
-    () => (words.length ? new Set(pts.flatMap((p, i) => (words.every((w) => p.low.includes(w)) ? [i] : []))) : null),
-    [find, pts], // eslint-disable-line react-hooks/exhaustive-deps
-  );
+  const matched = useMemo(() => {
+    const byFind = words.length ? new Set(pts.flatMap((p, i) => (words.every((w) => p.low.includes(w)) ? [i] : []))) : null;
+    if (!highlight) return byFind;
+    let byHi: Set<number> | null = null;
+    if (highlight.refs || highlight.kind) {
+      const refs = highlight.refs ? new Set(highlight.refs) : null;
+      byHi = new Set(pts.flatMap((p, i) => {
+        if (refs && !refs.has(`${p.kind}:${p.ref}`)) return [];
+        if (highlight.kind && p.kind !== highlight.kind) return [];
+        return [i];
+      }));
+    } else if (highlight.words) {
+      const qWords = highlight.words.map((w) => w.toLowerCase()).filter(Boolean);
+      if (qWords.length) {
+        const hits = new Set(pts.flatMap((p, i) => (qWords.some((w) => p.low.includes(w)) ? [i] : [])));
+        if (hits.size > 0) byHi = hits;
+      }
+    }
+    if (!byHi) return byFind;
+    if (!byFind) return byHi;
+    return new Set([...byFind].filter((i) => byHi.has(i)));
+  }, [find, highlight, pts]); // eslint-disable-line react-hooks/exhaustive-deps
   const spotsOfPts = useMemo(() => pts.map((p, i): Spot => ({ id: String(i), x: p.x, y: p.y })), [pts]);
   const names = useMemo(() => {
     if (view.k < NAMES_FROM) return [];
@@ -505,10 +527,15 @@ export function BrainMap({ map, initialProjectId = null, initialEntry = null, na
         )}
       </div>
 
-      {entry && (
+      {(entry || focus !== null) && (
         <div className="w-full min-[1100px]:w-[26rem] min-[1100px]:shrink-0">
-          <EntryPanel key={`${entry.kind}:${entry.ref}`} entry={entry} nameOf={nameOf} onClose={closeEntry} onBack={back.length ? goBack : undefined}
-            onOpenEntry={push} onOpenBrain={open} onOpenChat={onOpenChat} onOpenTicket={onOpenTicket} />
+          {entry ? (
+            <EntryPanel key={`${entry.kind}:${entry.ref}`} entry={entry} nameOf={nameOf} onClose={closeEntry} onBack={back.length ? goBack : undefined}
+              onOpenEntry={push} onOpenBrain={open} onOpenChat={onOpenChat} onOpenTicket={onOpenTicket} />
+          ) : (
+            <BrainPage key={focus!} brainId={focus!} name={nameFor(focus!)} nameOf={nameOf} onOpenEntry={push}
+              onHighlight={setHighlight} onWriteNote={(title) => onWriteNote?.(title)} />
+          )}
         </div>
       )}
     </div>

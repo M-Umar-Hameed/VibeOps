@@ -7,9 +7,25 @@ const points = vi.fn();
 const shared = vi.fn();
 const entryFn = vi.fn();
 const contentFn = vi.fn();
+const bpHead = vi.fn();
+const bpDecisions = vi.fn();
+const bpTopics = vi.fn();
+const bpUse = vi.fn();
+const bpGaps = vi.fn();
+const bpGrowth = vi.fn();
+const bpConnections = vi.fn();
+const bpOrigin = vi.fn();
+const bpSetLogText = vi.fn();
 vi.mock("../../api/knowledge.js", () => ({ knowledge: {
   points: (...a: any[]) => points(...a), shared: (...a: any[]) => shared(...a),
   entry: (...a: any[]) => entryFn(...a), content: (...a: any[]) => contentFn(...a),
+  brainPage: {
+    head: (...a: any[]) => bpHead(...a), decisions: (...a: any[]) => bpDecisions(...a),
+    topics: (...a: any[]) => bpTopics(...a), use: (...a: any[]) => bpUse(...a),
+    gaps: (...a: any[]) => bpGaps(...a), growth: (...a: any[]) => bpGrowth(...a),
+    connections: (...a: any[]) => bpConnections(...a), origin: (...a: any[]) => bpOrigin(...a),
+    setLogText: (...a: any[]) => bpSetLogText(...a),
+  },
 } }));
 
 import { BrainMap } from "./BrainMap.js";
@@ -114,6 +130,7 @@ const place = (kind: MapKind, i: number) => {
 };
 
 beforeEach(() => {
+  localStorage.clear();
   [onChange, onOpenChat, onOpenTicket].forEach((f) => f.mockReset());
   points.mockReset().mockResolvedValue({ total: LIST.length, points: LIST });
   entryFn.mockReset().mockImplementation(async (kind: MapKind, ref: string) => entryOf(kind, ref));
@@ -121,6 +138,15 @@ beforeEach(() => {
   shared.mockReset().mockResolvedValue([
     { a: { kind: "note", ref: "n1", title: "Cart rules" }, b: { kind: "note", ref: "n2", title: "Basket rules" }, score: 0.93 },
   ]);
+  bpHead.mockReset().mockResolvedValue({ name: "Shop", documents: 214, newLast30: 12, lastUsed: null });
+  bpDecisions.mockReset().mockResolvedValue({ total: 0, domains: [], items: [] });
+  bpTopics.mockReset().mockResolvedValue({ tooLittle: true, count: 0 });
+  bpUse.mockReset().mockResolvedValue({ since: null, top: [], neverCount: 0, never: [] });
+  bpGaps.mockReset().mockResolvedValue({ logText: false, count: 0, last: null });
+  bpGrowth.mockReset().mockResolvedValue({ weeks: [], busiest: null });
+  bpConnections.mockReset().mockResolvedValue({ items: [] });
+  bpOrigin.mockReset().mockResolvedValue({ kinds: [], sources: [] });
+  bpSetLogText.mockReset().mockResolvedValue({ logQueryText: true });
   fitScreen();
 });
 afterEach(() => vi.restoreAllMocks());
@@ -308,7 +334,7 @@ test("the plain list shows kinds and 50 points at a time", async () => {
 test("a brain without points, loading and an error are said", async () => {
   points.mockResolvedValue({ total: 0, points: [] });
   const first = show("pa");
-  expect(screen.getByRole("status")).toHaveTextContent("Loading");
+  expect(screen.getAllByRole("status")[0]).toHaveTextContent("Loading");
   expect(await screen.findByText("No knowledge in this brain yet")).toBeInTheDocument();
   first.unmount();
   points.mockRejectedValue(new Error("server down"));
@@ -344,4 +370,40 @@ test("the same content is a plain list", () => {
   expect(list.getByRole("button", { name: "Shop, 214 documents" })).toBeInTheDocument();
   fireEvent.click(list.getByRole("button", { name: "What Shop and Store with a really long name share" }));
   expect(shared).toHaveBeenCalledWith("pa", "pb");
+});
+
+test("brain page shows when no point is chosen and returns when entry is closed", async () => {
+  show("pa");
+  expect(await screen.findByRole("complementary", { name: "Brain" })).toBeInTheDocument();
+  await screen.findByText("Decisions, 3", { selector: "text" });
+  fireEvent.click(svg(), place("decision", 0));
+  expect(await screen.findByRole("complementary", { name: "Entry" })).toBeInTheDocument();
+  expect(screen.queryByRole("complementary", { name: "Brain" })).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: "Close" }));
+  expect(await screen.findByRole("complementary", { name: "Brain" })).toBeInTheDocument();
+});
+
+test("pointing at a gap brightens matching points and leaves nothing quiet when no point matches", async () => {
+  bpGaps.mockResolvedValue({
+    logText: true,
+    count: 2,
+    items: [
+      { text: "How about Postgres, or missing?", words: ["missing", "postgres"], count: 1, last: NOW, callers: ["alice"] },
+      { text: "Totally unmatched", words: ["unmatched"], count: 1, last: NOW, callers: ["bob"] },
+    ],
+  });
+  const { container } = show("pa");
+  await screen.findByText("Decisions, 3", { selector: "text" });
+  fireEvent.click(screen.getByRole("button", { name: "Gaps" }));
+
+  const partial = await screen.findByText("How about Postgres, or missing?");
+  fireEvent.mouseEnter(partial);
+  expect(container.querySelectorAll("path[data-kind][opacity='0.12']").length).toBeGreaterThan(0);
+  expect(container.querySelector("path[data-kind=decision][data-band='0'][opacity='1']")).not.toBeNull();
+  fireEvent.mouseLeave(partial);
+  expect(container.querySelectorAll("path[data-kind][opacity='0.12']")).toHaveLength(0);
+
+  const none = screen.getByText("Totally unmatched");
+  fireEvent.mouseEnter(none);
+  expect(container.querySelectorAll("path[data-kind][opacity='0.12']")).toHaveLength(0);
 });

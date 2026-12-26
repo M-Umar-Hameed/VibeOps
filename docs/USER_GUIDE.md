@@ -42,7 +42,7 @@ Click **Chat** in the sidebar.
 - **Try again** repeats the last answer. When an agent fails, **Use another agent** lets another one answer the same question. **Edit** on your own message sends it again from there; the messages after it are deleted, and the line above the field says how many.
 - **Attach** adds pictures and text files.
 - When an agent wants to save a rule or a decision or to create a ticket, a card shows the complete text. Nothing is saved before you click. **Make a ticket** under an answer opens the ticket form with its text.
-- Through the browser extension the agent can read pages, and it can act on them once you grant it. Click **Allow once** or **Always allow** for that site. When a page asks a question in a small window, such as "Delete it?", the agent gets Cancel and reads the text. It gets OK only when it said so before the click.
+- Through the browser extension the agent can read pages, and it can act on them once you grant it. When it wants to act on a site, the answer waits on a card that lists the steps in words (typed text is never shown, only its length). **Allow once** covers one call, **Allow in this chat** covers that site for this chat only, **Always allow** covers every chat, and **No** can carry a reason. A chat set to "Read only" is refused without a card. In a chat that works on its own copy, a program that the chat started on `localhost` needs no card. When a page asks a question in a small window, such as "Delete it?", the agent gets Cancel and reads the text. It gets OK only when it said so before the click.
 
 Finished answers go into the knowledge index, so you can find them later under **Knowledge**. Deleting a chat removes them there too.
 

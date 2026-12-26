@@ -264,7 +264,7 @@ export async function liftTrust(sessionId: string, actorId: string): Promise<Cha
   return row;
 }
 
-export async function addAlways(sessionId: string, patch: { edit?: boolean; command?: string }): Promise<ChatAlways | undefined> {
+export async function addAlways(sessionId: string, patch: { edit?: boolean; command?: string; origin?: string }): Promise<ChatAlways | undefined> {
   if (!UUID_RE.test(sessionId)) return undefined;
   return db.transaction(async (tx) => {
     const [row] = await tx.select({ always: chatSessions.always }).from(chatSessions).where(eq(chatSessions.id, sessionId)).limit(1);
@@ -274,6 +274,8 @@ export async function addAlways(sessionId: string, patch: { edit?: boolean; comm
       edit: current.edit || !!patch.edit,
       commands: patch.command ? [...new Set([...current.commands, patch.command])] : current.commands,
     };
+    const origins = patch.origin ? [...new Set([...(current.origins ?? []), patch.origin.toLowerCase()])] : current.origins;
+    if (origins?.length) next.origins = origins;
     await tx.update(chatSessions).set({ always: next }).where(eq(chatSessions.id, sessionId));
     return next;
   });

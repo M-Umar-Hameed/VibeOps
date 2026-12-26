@@ -1,4 +1,4 @@
-import { writeFileSync, mkdirSync } from "node:fs";
+import { writeFileSync, mkdirSync, existsSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { randomUUID } from "node:crypto";
@@ -13,6 +13,17 @@ export type MarksRun =
   | { ok: true; marks: Mark[]; imagePath: string; annotatedBase64: string }
   | { ok: false; error: string };
 
+const MARKS_DIR = join(tmpdir(), "vibeops-marks");
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const MARKS_FILE_RE = /^marks-[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\.png$/i;
+
+/** Path of a picture of this chat's own marks, or null (also for other chats' files and for ".."). */
+export function marksFile(sessionId: string, name: string): string | null {
+  if (!UUID_RE.test(sessionId) || !MARKS_FILE_RE.test(name)) return null;
+  const file = join(MARKS_DIR, sessionId, name);
+  return existsSync(file) ? file : null;
+}
+
 const DEFAULT_VIEWPORT: Viewport = { dpr: 1, scrollX: 0, scrollY: 0, viewportW: 0, viewportH: 0 };
 
 /**
@@ -20,7 +31,7 @@ const DEFAULT_VIEWPORT: Viewport = { dpr: 1, scrollX: 0, scrollY: 0, viewportW: 
  * the frame must describe the same instant, or the boxes land on a page that has
  * already moved.
  */
-export async function runMarks(instanceId: string): Promise<MarksRun> {
+export async function runMarks(instanceId: string, sessionId?: string): Promise<MarksRun> {
   const result = await submitBatch(instanceId, instanceId, [
     { verb: "snapshot" },
     { verb: "screenshot" },
@@ -40,7 +51,8 @@ export async function runMarks(instanceId: string): Promise<MarksRun> {
 
   // Also write the frame to a file: a CLI lane reads files natively, which is how
   // a non-SDK model gets the image at all. Perception data - never indexed.
-  const dir = join(tmpdir(), "vibeops-marks");
+  // One folder per chat: the route that shows a picture serves only that chat's own folder.
+  const dir = join(MARKS_DIR, sessionId && UUID_RE.test(sessionId) ? sessionId : "shared");
   mkdirSync(dir, { recursive: true });
   const imagePath = join(dir, `marks-${randomUUID()}.png`);
   writeFileSync(imagePath, Buffer.from(annotatedBase64, "base64"));

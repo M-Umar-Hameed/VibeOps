@@ -70,12 +70,13 @@ export type QuestionDetail = (
   | { kind: "write"; path: string; exists: boolean; size: number; head: string }
   | { kind: "command"; command: string }
   | { kind: "other"; input: string }
+  | { kind: "browser"; origin: string; steps: string[] }
 ) & { always?: string };
 export type Question = {
   id: string; sessionId: string; turnId: string; tool: string; summary: string;
   detail?: QuestionDetail | null;
   lastSentence: string | null; origins: string[];
-  status: "open" | "once" | "always" | "no" | "expired" | "stopped";
+  status: "open" | "once" | "always" | "everywhere" | "no" | "expired" | "stopped";
   answerText: string | null;
 };
 export type CopyState =
@@ -148,7 +149,7 @@ export type ChatSession = {
   id: string; title: string; model: string; projectId?: string | null;
   freedom?: Freedom;
   foreignRead?: { origins: string[]; at: string } | null;
-  always?: { edit: boolean; commands: string[] };
+  always?: { edit: boolean; commands: string[]; origins?: string[] };
   createdAt: string; updatedAt?: string;
 };
 export type ListedSession = ChatSession & { running: boolean; last: "user" | "assistant" | null; state?: "works" | "needs" | null };

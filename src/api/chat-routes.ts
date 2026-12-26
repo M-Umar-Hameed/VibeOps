@@ -10,7 +10,8 @@ import { deletePrRecord } from "../chat/publish.js";
 import { listPrograms, programOutput, stopProgram, stopSessionPrograms } from "../chat/program.js";
 import { answerQuestion, decide } from "../chat/gate.js";
 import { randomUUID } from "node:crypto";
-import { statSync } from "node:fs";
+import { readFileSync, statSync } from "node:fs";
+import { marksFile } from "../browser/marks-run.js";
 import { eq } from "drizzle-orm";
 import { db } from "../db/client.js";
 import { projects } from "../db/schema.js";
@@ -446,6 +447,14 @@ export function registerChatRoutes(app: Hono<AppEnv>): void {
     return c.json({ ok: true });
   });
 
+  // Only the pictures that this chat's own browser_marks wrote.
+  app.get("/chat/sessions/:id/marks/:file", requireAdmin, async (c) => {
+    const file = marksFile(c.req.param("id"), c.req.param("file"));
+    if (!file) return c.notFound();
+    c.header("Content-Type", "image/png");
+    return c.body(readFileSync(file));
+  });
+
   app.get("/chat/sessions/:id/questions", requireAdmin, async (c) => {
     const id = c.req.param("id");
     if (!(await store.getSession(id))) return c.json({ error: "session not found" }, 404);
@@ -454,8 +463,8 @@ export function registerChatRoutes(app: Hono<AppEnv>): void {
 
   app.post("/chat/questions/:id", requireAdmin, async (c) => {
     const body = await c.req.json().catch(() => ({}));
-    if (body.answer !== "once" && body.answer !== "always" && body.answer !== "no") {
-      return c.json({ error: "answer must be once, always, or no" }, 400);
+    if (body.answer !== "once" && body.answer !== "always" && body.answer !== "everywhere" && body.answer !== "no") {
+      return c.json({ error: "answer must be once, always, everywhere, or no" }, 400);
     }
     if (body.text !== undefined && typeof body.text !== "string") {
       return c.json({ error: "text must be a string" }, 400);

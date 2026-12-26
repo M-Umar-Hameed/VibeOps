@@ -3,8 +3,9 @@ import { z } from "zod";
 import { searchCaveat, searchKnowledge, titled } from "../services/knowledge.js";
 import { listTickets, getTicket } from "../services/history.js";
 import { exists, list, submitBatch, type ActionStep } from "../browser/channel.js";
-import { ACT_DESCRIPTION, SNAPSHOT_DESCRIPTION, validateSteps } from "../browser/validate.js";
-import { hasActGrant, noActGrantReason } from "../browser/grants.js";
+import { ACT_DESCRIPTION, SNAPSHOT_DESCRIPTION, destinationOrigins, maskTyped, validateSteps } from "../browser/validate.js";
+import { allowOnce, noActGrantReason } from "../browser/grants.js";
+import { actAllowed, decideBrowser } from "./gate.js";
 import { humanizeBrowserError } from "../browser/refusal.js";
 import { runMarks, marksAsText } from "../browser/marks-run.js";
 import { snapshotText, formatActSnapshot, refusalText, withAsked } from "../browser/snapshot-text.js";
@@ -19,12 +20,12 @@ import { AsyncLocalStorage } from "node:async_hooks";
 import type { SkillMeta } from "../forge/skills.js";
 import type { NewProposal } from "./proposals.js";
 import { readChatSkill } from "./skills.js";
-import { runProgram } from "./program.js";
+import { ownProgramOrigin, runProgram } from "./program.js";
 import * as store from "./store.js";
 
 export type ToolCall = { name: string; input: unknown; summary: string; grantOrigin?: string };
 
-type TextResult = { content: [{ type: "text"; text: string }] };
+type TextResult = { content: [{ type: "text"; text: string }, ...{ type: "image"; data: string; mimeType: string }[]] };
 
 function text(s: string): TextResult {
   return { content: [{ type: "text" as const, text: s }] };
@@ -125,6 +126,7 @@ export function buildChatTools(
   hooks?: ToolHooks,
   skills?: SkillMeta[],
   program?: { copyDir: string },
+  idle?: { afterMs: number; release(): void; reacquire(): Promise<void> },
 ) {
   const current = new AsyncLocalStorage<{ summary?: string; grantOrigin?: string }>();
   const rec = (name: string, input: unknown, summary: string, grantOrigin?: string) => {
@@ -255,7 +257,7 @@ export function buildChatTools(
           rec("browser_marks", { instanceId: requestedId }, "no instance");
           return text(err!);
         }
-        const run = await runMarks(instanceId);
+        const run = await runMarks(instanceId, sessionId);
         if (!run.ok) {
           rec("browser_marks", { instanceId }, `failed: ${run.error}`);
           return text(`browser refused: ${humanizeBrowserError(run.error)}`);
@@ -265,7 +267,10 @@ export function buildChatTools(
         // Mark -> ref mapping is returned so the caller can act; the ref it acts
         // on still passes the same act grant as any other click.
         const refs = run.marks.map((m) => `${m.mark}=${m.ref}`).join(" ");
-        return text(`${fenceUntrusted("web", marksAsText(run.marks, run.imagePath))}\n\nrefs: ${refs}`);
+        const out = text(`${fenceUntrusted("web", marksAsText(run.marks, run.imagePath))}\n\nrefs: ${refs}`);
+        // The picture itself for a model that takes images; the text stays first (the step log reads it).
+        out.content.push({ type: "image", data: run.annotatedBase64, mimeType: "image/png" });
+        return out;
       },
     ),
     tool(
@@ -283,7 +288,21 @@ export function buildChatTools(
           rec("browser_act", { instanceId, targetOrigin }, `invalid: ${v.error}`);
           return text(`invalid steps: ${v.error}`);
         }
-        if (!(await hasActGrant(targetOrigin, { sessionId }))) {
+        let allowed = await actAllowed(sessionId, targetOrigin, v.steps);
+        // A program that this chat started on its own copy may be tried in the browser without a card.
+        if (!allowed && sessionId && destinationOrigins(v.steps).every((o) => o === targetOrigin) && (await ownProgramOrigin(sessionId, targetOrigin)) === "yes") {
+          allowOnce(sessionId, targetOrigin);
+          allowed = await actAllowed(sessionId, targetOrigin, v.steps);
+        }
+        if (!allowed && sessionId && hooks?.turnId) {
+          const d = await decideBrowser({ sessionId, turnId: hooks.turnId, origin: targetOrigin, steps: v.steps, idle });
+          if (d.kind === "refuse" && !d.capped) {
+            rec("browser_act", { instanceId, targetOrigin }, `refused: ${d.text}`);
+            return text(`browser refused: ${d.text}`);
+          }
+          if (d.kind === "allow") allowed = await actAllowed(sessionId, targetOrigin, v.steps);
+        }
+        if (!allowed) {
           const reason = noActGrantReason(targetOrigin);
           // grantOrigin is the exact origin the server just refused (the value
           // hasActGrant checked). The chat Allow affordance grants THIS and only
@@ -354,7 +373,8 @@ export function buildChatTools(
     ...t,
     handler: async (args: any, extra: unknown) => {
       const note: { summary?: string; grantOrigin?: string } = {};
-      const done = hooks.step(t.name, args);
+      // Typed text can be a password: the log keeps only its length.
+      const done = hooks.step(t.name, t.name === "browser_act" && args ? { ...args, steps: maskTyped(args.steps) } : args);
       try {
         const result = await current.run(note, () => (t.handler as (a: any, e: unknown) => Promise<TextResult>)(args, extra));
         const summary = note.summary ?? "ok";

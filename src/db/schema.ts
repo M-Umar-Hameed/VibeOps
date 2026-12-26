@@ -267,8 +267,8 @@ export type Meta = { status: "ok" | "failed" | "stopped" | "timeout" | "interrup
 export type ChatFreedom = "read" | "ask" | "edit" | "free";
 export type ForeignRead = { origins: string[]; at: string };
 export type TrustLifted = { by: string; at: string };
-export type ChatAlways = { edit: boolean; commands: string[] };
-export type ChatQuestionStatus = "open" | "once" | "always" | "no" | "expired" | "stopped";
+export type ChatAlways = { edit: boolean; commands: string[]; origins?: string[] };
+export type ChatQuestionStatus = "open" | "once" | "always" | "everywhere" | "no" | "expired" | "stopped";
 
 export const chatSessions = pgTable("chat_sessions", {
   id: uuid("id").primaryKey().defaultRandom(),
@@ -290,6 +290,7 @@ export type QuestionDetail = (
   | { kind: "write"; path: string; exists: boolean; size: number; head: string }
   | { kind: "command"; command: string }
   | { kind: "other"; input: string }
+  | { kind: "browser"; origin: string; steps: string[] }
 ) & { always?: string };
 
 export const chatQuestions = pgTable("chat_questions", {

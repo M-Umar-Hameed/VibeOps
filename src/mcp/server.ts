@@ -10,7 +10,8 @@ import { listProjects } from "../services/projects.js";
 import { fetchDocs } from "../knowledge/docs.js";
 import { exists, list, submitBatch, type ActionStep } from "../browser/channel.js";
 import { ACT_DESCRIPTION, SNAPSHOT_DESCRIPTION, validateSteps } from "../browser/validate.js";
-import { hasActGrant, noActGrantReason } from "../browser/grants.js";
+import { noActGrantReason } from "../browser/grants.js";
+import { actAllowed, decideBrowser } from "../chat/gate.js";
 import { humanizeBrowserError } from "../browser/refusal.js";
 import { recordBrowserCall } from "../browser/pending-grants.js";
 import { proposeInChat, chatSink, cliSinks } from "../chat/proposals.js";
@@ -37,8 +38,11 @@ function toolErrorText(err: unknown): string {
   return `internal error ${errorId}`;
 }
 
+// A command line program ends a tool call after a minute: the owner's card is waited for less than that.
+export const MCP_BROWSER_WAIT_MS = 50_000;
+
 // turn: the id a chat turn's program sends; calls without one are outside a chat.
-export async function buildServer(apiKey: string, turn?: string) {
+export async function buildServer(apiKey: string, turn?: string, browserWaitMs = MCP_BROWSER_WAIT_MS) {
   const actor = await resolveActor(apiKey);
   const server = new McpServer({ name: "tickets", version: "0.1.0" });
   const register = server.registerTool.bind(server) as (...a: unknown[]) => unknown;
@@ -323,7 +327,7 @@ export async function buildServer(apiKey: string, turn?: string) {
       const sessionId = inChat()?.sessionId;
       const { id, err } = resolveInstance(instanceId);
       if (!id) return { content: [{ type: "text", text: err! }] };
-      const run = await runMarks(id);
+      const run = await runMarks(id, sessionId);
       if (!run.ok) {
         recordBrowserCall(sessionId, { name: "browser_marks", summary: `refused: ${humanizeBrowserError(run.error)}` });
         return { content: [{ type: "text", text: `browser refused: ${humanizeBrowserError(run.error)}` }] };
@@ -331,9 +335,12 @@ export async function buildServer(apiKey: string, turn?: string) {
       await markForeign(sessionId, "browser");
       recordBrowserCall(sessionId, { name: "browser_marks", summary: `ok: ${run.marks.length} marks` });
       const refs = run.marks.map((m) => `${m.mark}=${m.ref}`).join(" ");
-      return { content: [{ type: "text", text: `${fenceUntrusted("web", marksAsText(run.marks, run.imagePath))}
+      return { content: [
+        { type: "text", text: `${fenceUntrusted("web", marksAsText(run.marks, run.imagePath))}
 
-refs: ${refs}` }] };
+refs: ${refs}` },
+        { type: "image", data: run.annotatedBase64, mimeType: "image/png" },
+      ] };
     });
 
   server.registerTool("browser_act",
@@ -342,13 +349,27 @@ refs: ${refs}` }] };
     async ({ instanceId, targetOrigin, steps }) => {
       const sessionId = inChat()?.sessionId;
       const { id, err } = resolveInstance(instanceId);
-      if (!id) return { content: [{ type: "text", text: err! }] };
+      if (!id) {
+        recordBrowserCall(sessionId, { name: "browser_act", summary: `no instance: ${err}` });
+        return { content: [{ type: "text", text: err! }] };
+      }
       const v = validateSteps(steps);
       if (!v.ok) return { content: [{ type: "text", text: `invalid steps: ${v.error}` }] };
-      // SECURITY GATE — identical to src/chat/tools.ts:122-123. Grant decided
-      // server-side against browserGrants; the model-supplied targetOrigin is the
-      // exact value checked and the value granted, never widened. MUTATION-TEST TARGET.
-      if (!(await hasActGrant(targetOrigin, { sessionId }))) {
+      // SECURITY GATE — same check as src/chat/tools.ts. Grant decided
+      // server-side; the model-supplied targetOrigin is the exact value checked
+      // and the value granted, never widened. MUTATION-TEST TARGET.
+      let allowed = await actAllowed(sessionId, targetOrigin, v.steps);
+      const turnId = turn ?? [...cliSinks].find(([, s]) => s === inChat())?.[0];
+      if (!allowed && sessionId && turnId) {
+        const d = await decideBrowser({ sessionId, turnId, origin: targetOrigin, steps: v.steps, waitCapMs: browserWaitMs });
+        // Not capped: the owner answered, or the chat is read-only or was stopped. Say it, no buttons.
+        if (d.kind === "refuse" && !d.capped) {
+          recordBrowserCall(sessionId, { name: "browser_act", summary: `refused: ${d.text}` });
+          return { content: [{ type: "text", text: `browser refused: ${d.text}` }] };
+        }
+        if (d.kind === "allow") allowed = await actAllowed(sessionId, targetOrigin, v.steps);
+      }
+      if (!allowed) {
         const reason = noActGrantReason(targetOrigin);
         recordBrowserCall(sessionId, { name: "browser_act", summary: `refused: ${humanizeBrowserError(reason)}`, grantOrigin: targetOrigin });
         return { content: [{ type: "text", text: `browser refused: ${reason}` }] };

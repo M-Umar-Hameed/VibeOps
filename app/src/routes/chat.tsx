@@ -45,8 +45,9 @@ function useOpenChat() {
 
 const openChat = (id: string | null) => go(id ? `/chat?s=${encodeURIComponent(id)}` : "/chat");
 
-type Decision = "once" | "always" | "deny";
-const DECIDED: Record<Decision, string> = { once: "Allowed once on", always: "Always allowed on", deny: "Denied on" };
+type Decision = "once" | "chat" | "always" | "deny";
+const DECIDED: Record<Decision, string> = { once: "Allowed once on", chat: "Allowed in this chat on", always: "Always allowed on", deny: "Denied on" };
+const NO_EXTENSION = /no browser extension is connected/;
 
 export function ChatScreen() {
   const queryClient = useQueryClient();
@@ -327,6 +328,7 @@ export function ChatScreen() {
     setBusy(true);
     try {
       if (how === "once") await api.post("/browser/grants/once", { origin, sessionId: sid });
+      if (how === "chat") await api.post("/browser/grants/chat", { origin, sessionId: sid });
       if (how === "always") await api.post("/browser/grants", { origin });
     } catch (e: any) {
       patchDraft(key, { error: e.message || "Failed to grant" });
@@ -335,7 +337,7 @@ export function ChatScreen() {
     }
     setBusy(false);
     setDecided((d) => new Map(d).set(mark, how));
-    send(how === "deny" ? `Denied browser actions on ${origin}. Do not retry it.` : `Allowed browser actions on ${origin} ${how}. Continue.`);
+    send(how === "deny" ? `Denied browser actions on ${origin}. Do not retry it.` : `Allowed browser actions on ${origin} ${how === "chat" ? "in this chat" : how}. Continue.`);
   };
 
   const grants = (m: ChatMessage, isLast: boolean) =>
@@ -349,9 +351,15 @@ export function ChatScreen() {
       );
       return (
         <Card key={origin} question={`Let the agent act on ${origin}?`}
-          actions={<>{act("Allow once", "once")}{act("Always allow", "always")}{act("Deny", "deny")}</>} />
+          actions={<>{act("Allow once", "once")}{act("Allow in this chat", "chat")}{act("Always allow", "always")}{act("Deny", "deny")}</>} />
       );
     });
+
+  // The extension is set up in Settings, on the tab of this computer.
+  const connect = (m: ChatMessage, isLast: boolean) => isLast && stepsOf(m).some((s) => NO_EXTENSION.test(s.result ?? s.summary ?? "")) && (
+    <Card key="connect" question="No browser is connected."
+      actions={<button type="button" className={button} onClick={() => go("/settings?tab=node")}>Connect the browser</button>} />
+  );
 
   const loadOlder = async () => {
     const first = messages[0];
@@ -665,6 +673,7 @@ export function ChatScreen() {
                           />
                         )}
                         {grants(m, isLast)}
+                        {connect(m, isLast)}
                         {m.meta?.proposals?.map((p, n) => (
                           <ProposalCard key={n} proposal={p} project={scope} hasProject={!!session?.projectId} busy={busy} onAnswer={(a, b) => void answer(m, n, a, b)} />
                         ))}

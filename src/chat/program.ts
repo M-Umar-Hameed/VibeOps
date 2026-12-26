@@ -10,6 +10,7 @@ import { errorReason } from "../services/errors.js";
 import { turnEnv } from "./agent.js";
 import { killProcessTree, resolveRunShell, type LoopTool } from "./file-tools.js";
 import { decide, type Decision } from "./gate.js";
+import { portHeldByTree } from "./port-owner.js";
 
 const MAX_PER_CHAT = 3;
 const MAX_TOTAL = 8;
@@ -157,6 +158,23 @@ function removeEntry(entry: ProgramEntry) {
   if (!map) return;
   if (map.get(entry.name) === entry) map.delete(entry.name);
   if (!map.size) sessions.delete(entry.sessionId);
+}
+
+/** Is `origin` (http://localhost:<port> or 127.0.0.1) a port of a running program that this chat started? "unknown": ask the owner. */
+export async function ownProgramOrigin(sessionId: string, origin: string): Promise<"yes" | "no" | "unknown"> {
+  let url: URL;
+  try { url = new URL(origin); } catch { return "no"; }
+  if (url.protocol !== "http:" || !url.port || url.origin !== origin || !["localhost", "127.0.0.1"].includes(url.hostname)) return "no";
+  const port = Number(url.port);
+  let unknown = false;
+  for (const e of sessions.get(sessionId)?.values() ?? []) {
+    if (e.state !== "running" || !e.child.pid) continue;
+    if (![...e.output.matchAll(ADDRESS_RE)].some((m) => Number(m[1]) === port)) continue;
+    const held = await portHeldByTree(e.child.pid, port);
+    if (held === "yes") return "yes";
+    if (held === "unknown") unknown = true;
+  }
+  return unknown ? "unknown" : "no";
 }
 
 export function touchPrograms(sessionId: string, now = Date.now()): void {

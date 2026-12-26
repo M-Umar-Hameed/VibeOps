@@ -11,6 +11,9 @@ import { relayConfigPath } from "../relay/bootstrap-config.js";
 import { ConflictError, NotFoundError, ValidationError } from "../services/errors.js";
 import { getSetting } from "../services/settings.js";
 import { emitEvent } from "../api/events.js";
+import { allowOnce, addActGrant, hasActGrant } from "../browser/grants.js";
+import { destinationOrigins, stepWords } from "../browser/validate.js";
+import type { ActionStep } from "../browser/channel.js";
 import * as store from "./store.js";
 import { getTurnSignal, isRunning, lastAgentSentence, liveTurn, pauseTurnLimit, resumeTurnLimit } from "./live.js";
 
@@ -24,8 +27,9 @@ export async function questionWaitMs(): Promise<number> {
   return min * 60_000;
 }
 
-export type Decision = { kind: "allow" } | { kind: "refuse"; text: string };
-export type QuestionAnswer = "once" | "always" | "no";
+// capped: no answer could come (the caller's own limit ended the wait, or no chat is known): the caller's own refusal follows.
+export type Decision = { kind: "allow" } | { kind: "refuse"; text: string; capped?: true };
+export type QuestionAnswer = "once" | "always" | "everywhere" | "no";
 
 type ToolKind = "read" | "edit" | "command" | "other";
 
@@ -296,9 +300,10 @@ export function checkPathLimits(rawPath: string, copyDir: string | null, project
 type Waiter = {
   turnId: string;
   sessionId: string;
-  kind: Exclude<ToolKind, "read">;
+  kind: Exclude<ToolKind, "read"> | "browser";
   tool: string;
   stored?: string;
+  origin?: string;
   timer: NodeJS.Timeout;
   cleanupAbort: () => void;
   finish: (d: Decision) => void;
@@ -331,8 +336,8 @@ export async function closeOpenQuestions(turnId: string, status: "stopped" | "ex
 
 export async function answerQuestion(id: string, input: { answer: QuestionAnswer; text?: string }): Promise<ChatQuestion> {
   const { answer, text } = input;
-  if (answer !== "once" && answer !== "always" && answer !== "no") {
-    throw new ValidationError("answer must be once, always, or no");
+  if (answer !== "once" && answer !== "always" && answer !== "everywhere" && answer !== "no") {
+    throw new ValidationError("answer must be once, always, everywhere, or no");
   }
   if (text !== undefined && typeof text !== "string") {
     throw new ValidationError("text must be a string");
@@ -345,14 +350,21 @@ export async function answerQuestion(id: string, input: { answer: QuestionAnswer
     throw new ConflictError("this turn has ended");
   }
   const session = await store.getSession(q.sessionId);
+  const browser = waiter.kind === "browser";
+  if (answer === "everywhere" && !browser) throw new ConflictError("everywhere is only for a browser question");
   if (answer === "always" && waiter.kind === "other" && !isForeignMcp(waiter.tool)) throw new ConflictError("this tool is asked for every time");
-  if (answer === "always" && session?.foreignRead) {
+  if (answer === "always" && !browser && session?.foreignRead) {
     throw new ConflictError("cannot allow always while this chat has read foreign text");
   }
   const reason = answer === "no" ? text?.trim() || undefined : undefined;
   const updated = await store.resolveQuestionRow(id, answer, reason);
   if (!updated) throw new ConflictError("this question is no longer open");
-  if (answer === "always") {
+  // The permission is written before the call goes on, so its next check sees it.
+  if (browser) {
+    if (answer === "once") allowOnce(q.sessionId, waiter.origin!);
+    else if (answer === "always") await store.addAlways(q.sessionId, { origin: waiter.origin });
+    else if (answer === "everywhere") await addActGrant(waiter.origin!);
+  } else if (answer === "always") {
     if (waiter.kind === "edit") await store.addAlways(q.sessionId, { edit: true });
     else if (waiter.kind === "other" && isForeignMcp(waiter.tool)) await store.addAlways(q.sessionId, { command: `tool:${waiter.tool}` });
     else if (waiter.stored) await store.addAlways(q.sessionId, { command: waiter.stored });
@@ -441,16 +453,44 @@ export async function decide(req: {
     : undefined;
   if (always) detail.always = always;
 
-  const waitMs = await questionWaitMs();
+  return askAndWait({
+    sessionId: req.sessionId,
+    turnId: req.turnId,
+    tool: req.tool,
+    summary,
+    detail,
+    origins,
+    waiter: { kind, stored },
+    idle: req.idle,
+    waitMs: await questionWaitMs(),
+  });
+}
+
+type Idle = { afterMs: number; release(): void; reacquire(): Promise<void> };
+
+// The waiting part of every question: row, turn limit at rest, stop, time out, idle release.
+async function askAndWait(req: {
+  sessionId: string;
+  turnId: string;
+  tool: string;
+  summary: string;
+  detail: QuestionDetail;
+  origins: string[];
+  waiter: { kind: Waiter["kind"]; stored?: string; origin?: string };
+  idle?: Idle;
+  waitMs: number;
+  capped?: boolean;
+}): Promise<Decision> {
   const q = await store.openQuestion({
     sessionId: req.sessionId,
     turnId: req.turnId,
     tool: req.tool,
-    summary: redactSecrets(summary),
-    detail,
-    lastSentence,
-    origins,
+    summary: redactSecrets(req.summary),
+    detail: req.detail,
+    lastSentence: lastAgentSentence(req.sessionId),
+    origins: req.origins,
   });
+  const wait = { turnId: req.turnId, sessionId: req.sessionId, tool: req.tool, ...req.waiter };
 
   pauseTurnLimit(req.sessionId);
   emitEvent("chat.question", { id: req.sessionId, questionId: q.id, status: "open" });
@@ -459,11 +499,12 @@ export async function decide(req: {
   let idleTimer: NodeJS.Timeout | undefined;
   const decision = await new Promise<Decision>((resolve) => {
     const timer = setTimeout(() => {
-      if (!settleWaiter(q.id, { kind: "refuse", text: TIMEOUT_REFUSAL })) return;
+      const d: Decision = req.capped ? { kind: "refuse", text: TIMEOUT_REFUSAL, capped: true } : { kind: "refuse", text: TIMEOUT_REFUSAL };
+      if (!settleWaiter(q.id, d)) return;
       void store.resolveQuestionRow(q.id, "expired").then((row) => {
         if (row) emitEvent("chat.question", { id: q.sessionId, questionId: q.id, status: "expired" });
       });
-    }, waitMs);
+    }, req.waitMs);
 
     if (req.idle && Number.isFinite(req.idle.afterMs) && req.idle.afterMs > 0) {
       idleTimer = setTimeout(() => {
@@ -488,12 +529,12 @@ export async function decide(req: {
       }
     };
     if (signal?.aborted) {
-      waiters.set(q.id, { turnId: req.turnId, sessionId: req.sessionId, kind, tool: req.tool, stored, timer, cleanupAbort, finish: resolve });
+      waiters.set(q.id, { ...wait, timer, cleanupAbort, finish: resolve });
       onAbort();
       return;
     }
     signal?.addEventListener("abort", onAbort, { once: true });
-    waiters.set(q.id, { turnId: req.turnId, sessionId: req.sessionId, kind, tool: req.tool, stored, timer, cleanupAbort, finish: resolve });
+    waiters.set(q.id, { ...wait, timer, cleanupAbort, finish: resolve });
   });
 
   if (idleTimer) {
@@ -508,4 +549,40 @@ export async function decide(req: {
     }
   }
   return decision;
+}
+
+/** Asks the owner before a browser call acts on `origin` (the exact targetOrigin of the call). */
+export async function decideBrowser(req: {
+  sessionId: string;
+  turnId: string;
+  origin: string;
+  steps: readonly ActionStep[];
+  idle?: Idle;
+  waitCapMs?: number;
+}): Promise<Decision> {
+  const session = await store.getSession(req.sessionId);
+  if (!session) return { kind: "refuse", text: "refused: session not found", capped: true };
+  if (session.freedom === "read") return { kind: "refuse", text: "refused: this chat is read-only; cannot act in the browser" };
+  const waitMs = await questionWaitMs();
+  const cap = req.waitCapMs !== undefined && req.waitCapMs < waitMs;
+  return askAndWait({
+    sessionId: req.sessionId,
+    turnId: req.turnId,
+    tool: "browser_act",
+    summary: `Act on ${req.origin}`,
+    detail: { kind: "browser", origin: req.origin, steps: stepWords(req.steps).map(redactSecrets) },
+    origins: session.foreignRead?.origins ?? [],
+    waiter: { kind: "browser", origin: req.origin },
+    idle: req.idle,
+    waitMs: cap ? req.waitCapMs! : waitMs,
+    capped: cap,
+  });
+}
+
+/** The only check before submitBatch. After foreign text, the chat's own list does not cover a step to another origin. */
+export async function actAllowed(sessionId: string | undefined, origin: string, steps: readonly ActionStep[]): Promise<boolean> {
+  const session = sessionId ? await store.getSession(sessionId) : undefined;
+  const cross = destinationOrigins(steps).some((o) => o !== origin.toLowerCase());
+  const chatOrigins = session?.foreignRead && cross ? [] : session?.always?.origins ?? [];
+  return hasActGrant(origin, chatOrigins.length ? { sessionId, chatOrigins } : { sessionId });
 }

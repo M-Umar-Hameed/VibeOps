@@ -44,6 +44,53 @@ function keyProblem(spec: string): string | null {
   return null;
 }
 
+const MAX_WORDS = 12;
+
+/** Plain words for the owner's card. Typed text is never in them: only how many characters. */
+export function stepWords(steps: readonly ActionStep[]): string[] {
+  const chars = (t: unknown) => { const n = String(t ?? "").length; return `${n} character${n === 1 ? "" : "s"}`; };
+  const words = steps.map((raw) => {
+    const s = raw as Record<string, any>;
+    switch (s.verb) {
+      case "newTab": return `Open ${s.url} in a new tab`;
+      case "navigate": return `Go to ${s.url}`;
+      case "click": return `Click ${s.ref}`;
+      case "type": return `Type ${chars(s.text)} into ${s.ref}`;
+      case "insert": return `Type ${chars(s.text)}`;
+      case "select": return `Choose an option in ${s.ref}`;
+      case "press": return `Press ${s.key}`;
+      case "clickAt": return `Click at ${s.x}, ${s.y}`;
+      case "scroll": return "Scroll";
+      case "wait": return "Wait for text to appear";
+      case "switchTab": return `Switch to tab ${s.tabId}`;
+      case "closeTab": return `Close tab ${s.tabId}`;
+      case "acceptDialogs": return "Accept questions of the page";
+      default: return "Read the page";
+    }
+  });
+  if (words.length <= MAX_WORDS) return words;
+  return [...words.slice(0, MAX_WORDS - 1), `and ${words.length - MAX_WORDS + 1} more steps`];
+}
+
+/** Origins that newTab and navigate steps lead to. */
+export function destinationOrigins(steps: readonly ActionStep[]): string[] {
+  const out: string[] = [];
+  for (const raw of steps) {
+    const s = raw as Record<string, any>;
+    if (s.verb !== "newTab" && s.verb !== "navigate") continue;
+    try { out.push(new URL(s.url).origin.toLowerCase()); } catch { /* validateSteps rejects it */ }
+  }
+  return out;
+}
+
+/** The steps for a log: typed text replaced by its length. */
+export function maskTyped(steps: unknown): unknown {
+  if (!Array.isArray(steps)) return steps;
+  return steps.map((s) => s && typeof s === "object" && (s.verb === "type" || s.verb === "insert") && typeof s.text === "string"
+    ? { ...s, text: `[${s.text.length} characters]` }
+    : s);
+}
+
 export function validateSteps(
   steps: unknown,
 ): { ok: true; steps: ActionStep[] } | { ok: false; error: string } {

@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import type { Step } from "../../api/chat.js";
+import { apiFetchBlob } from "../../api/client.js";
 
 export function duration(ms: number) {
   const s = Math.round(ms / 1000);
@@ -65,6 +66,7 @@ export function stepWords(step: Step, copy?: string): string {
     case "forge_log": return say(t("Read the last run of ticket", "Reading the last run of ticket"), v("ticketId"));
     case "browser_snapshot": return "Looked at the page";
     case "browser_read": return "Read part of the page";
+    case "browser_marks": return "Marked the page";
     case "browser_act": return v("targetOrigin") ? say("Acted on page", v("targetOrigin")) : "Acted on a page";
     default: return step.name;
   }
@@ -92,6 +94,29 @@ function Timer() {
     return () => clearInterval(t);
   }, []);
   return <span className="text-outline">{duration(now - start)}</span>;
+}
+
+const MARKS_FILE = /marks-[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\.png/i;
+
+// The picture of browser_marks: small in the steps, a click makes it large. It comes through the
+// authenticated client, a plain <img src> carries no key.
+function MarksPicture({ chat, file }: { chat: string; file: string }) {
+  const [url, setUrl] = useState<string | null>(null);
+  const [large, setLarge] = useState(false);
+  useEffect(() => {
+    let objectUrl: string | null = null;
+    let cancelled = false;
+    apiFetchBlob(`/chat/sessions/${chat}/marks/${file}`)
+      .then((blob) => { if (!cancelled) { objectUrl = URL.createObjectURL(blob); setUrl(objectUrl); } })
+      .catch(() => {});
+    return () => { cancelled = true; if (objectUrl) URL.revokeObjectURL(objectUrl); };
+  }, [chat, file]);
+  if (!url) return null;
+  return (
+    <button type="button" aria-label={large ? "Show the picture small" : "Show the picture large"} onClick={() => setLarge(!large)} className="block">
+      <img src={url} alt="The page with numbered marks" className={`rounded-lg border border-white/10 ${large ? "w-full" : "max-h-24"}`} />
+    </button>
+  );
 }
 
 const show = (v: unknown) => (typeof v === "string" ? v : JSON.stringify(v, null, 2));
@@ -136,6 +161,7 @@ export function Steps({ steps, live, openId, copy }: { steps: Step[]; live?: boo
               {detail === s.id && (
                 <div className={`${s.parent !== undefined ? "ml-10" : "ml-[22px]"} my-1 space-y-1`}>
                   <pre className={monoClass}>{show(s.input)}</pre>
+                  {s.name === "browser_marks" && copy && s.result?.match(MARKS_FILE) && <MarksPicture chat={copy} file={s.result.match(MARKS_FILE)![0]} />}
                   {s.result && <pre className={monoClass}>{s.result}</pre>}
                 </div>
               )}

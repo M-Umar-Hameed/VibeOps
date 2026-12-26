@@ -3,6 +3,7 @@ import type { Actor } from "../db/schema.js";
 import { register, list, exists, nextBatch, submitResult, submitBatch, type BatchResult } from "../browser/channel.js";
 import { validateSteps } from "../browser/validate.js";
 import { hasActGrant, noActGrantReason, addActGrant, allowOnce } from "../browser/grants.js";
+import { addAlways } from "../chat/store.js";
 import { requireAdmin } from "./auth.js";
 
 const MUTATING = new Set(["click", "type", "insert", "select", "press", "navigate", "clickAt", "newTab", "closeTab", "acceptDialogs"]);
@@ -35,6 +36,17 @@ export function registerBrowserRoutes(app: Hono<AppEnv>): void {
       return c.json({ error: "origin and sessionId required" }, 400);
     }
     allowOnce(b.sessionId, b.origin);
+    return c.json({ ok: true });
+  });
+
+  // "Allow in this chat" under a finished answer: the exact origin, for this chat only.
+  app.post("/browser/grants/chat", requireAdmin, async (c) => {
+    const body = await c.req.json().catch(() => null);
+    const b = (body ?? {}) as { origin?: unknown; sessionId?: unknown };
+    if (typeof b.origin !== "string" || !b.origin.trim() || typeof b.sessionId !== "string" || !b.sessionId.trim()) {
+      return c.json({ error: "origin and sessionId required" }, 400);
+    }
+    if (!(await addAlways(b.sessionId, { origin: b.origin.trim() }))) return c.json({ error: "session not found" }, 404);
     return c.json({ ok: true });
   });
 

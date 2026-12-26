@@ -8,6 +8,7 @@ import { button, done } from "./ProposalCard.js";
 const ANSWERED: Record<string, string> = {
   once: "Allowed once",
   always: "Always allowed in this chat",
+  everywhere: "Always allowed",
   no: "Declined",
   expired: "Timed out",
   stopped: "Stopped",
@@ -58,6 +59,16 @@ function QuestionBody({ detail, summary, projectName }: {
       </div>
     );
   }
+  if (detail.kind === "browser") {
+    return (
+      <div className="space-y-1">
+        <p className="text-xs text-on-surface [overflow-wrap:anywhere]">Act on <span className="font-mono">{detail.origin}</span>?</p>
+        <ul className="list-disc pl-5 text-xs text-on-surface-variant [overflow-wrap:anywhere]">
+          {detail.steps.map((s, i) => <li key={i}>{s}</li>)}
+        </ul>
+      </div>
+    );
+  }
   if (detail.kind === "command") {
     return (
       <div className="space-y-1">
@@ -92,8 +103,9 @@ function QuestionItem({ question: q, projectName, onAnswered }: {
 
   const marked = q.origins.length > 0;
   const alwaysWhat = !marked ? q.detail?.always : undefined;
+  const browser = q.detail?.kind === "browser";
 
-  const submit = async (answer: "once" | "always" | "no", text?: string) => {
+  const submit = async (answer: "once" | "always" | "everywhere" | "no", text?: string) => {
     setBusy(true);
     setError("");
     try {
@@ -121,6 +133,16 @@ function QuestionItem({ question: q, projectName, onAnswered }: {
           <button type="button" className={button} disabled={busy} onClick={() => void submit("once")}>
             Allow once
           </button>
+          {browser && (
+            <>
+              <button type="button" className={button} disabled={busy} onClick={() => void submit("always")}>
+                Allow in this chat
+              </button>
+              <button type="button" className={button} disabled={busy} onClick={() => void submit("everywhere")}>
+                Always allow
+              </button>
+            </>
+          )}
           {alwaysWhat && (
             <button
               type="button"

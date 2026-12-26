@@ -60,7 +60,7 @@ const CHAT_SURFACES = `Your tools connect you to this app's own surfaces. With a
 
 Acting on a page, navigating, and opening a new tab all require an "act" grant for the target origin, and for navigation or a new tab the grant must cover the DESTINATION origin. Whether a grant exists is decided server-side, not by you.
 
-If an action is refused because a grant is missing, the refusal states the exact setting to add. Relay that refusal to the owner word for word; do not paraphrase it or substitute a limitation of your own. When you are unsure whether an action will be permitted, attempt it and report the actual result or refusal rather than declining up front. After a grant refusal the owner sees Allow once / Always allow / Deny buttons under your reply; tell them to use those buttons rather than editing settings by hand.
+You just act: call the tool. The app asks the owner on a card in this chat and the call waits for the answer, so never ask for permission yourself and never tell the owner to change settings or press buttons. When you are unsure whether an action will be permitted, attempt it. If the result says the owner declined or did not answer, say so in one plain line and stop that action.
 
 Talk to the owner in plain language: what you did, what happened, what they can do next. Never explain protocol internals - verbs, step objects, dispatchers, builds, JSON - unless they ask. When a tool result tells the owner to change a Chrome setting or update the extension, pass that instruction on as written and stop there.
 
@@ -524,8 +524,8 @@ export async function runTurn(
     const all = history(chatHistoryMessages(prior, userBody));
     const earlier = all.messages.slice(0, -1);
     const omit = () => { if (all.omitted) meta.omitted = all.omitted; };
-    const tools = (skills?: ReturnType<typeof chatSkills>, program?: { copyDir: string }) =>
-      buildChatTools(actor, calls, projectId, sessionId, hooks, skills, program);
+    const tools = (skills?: ReturnType<typeof chatSkills>, program?: { copyDir: string }, idle?: Parameters<typeof buildChatTools>[7]) =>
+      buildChatTools(actor, calls, projectId, sessionId, hooks, skills, program, idle);
     const askMcp = (tool: string, input: unknown) => decide({ sessionId, turnId: state.turn, tool, input });
     const onMcpLeftOut = (name: string) =>
       hooks.step(`mcp:${name}`, {})({ state: "failed", summary: `${name} did not answer within 10 s; left out of this turn` });
@@ -724,7 +724,7 @@ export async function runTurn(
               ownText: [...prior.filter((m) => m.role === "user").map((m) => m.body), userBody].join("\n"),
               ask,
             }) : [];
-            const baseExtra = modelHasTools ? toHttpTools(tools(skills)) : [];
+            const baseExtra = modelHasTools ? toHttpTools(tools(skills, undefined, idle)) : [];
             const mcpEntries = modelHasTools ? await toolsForTurn({ sessionId, onLeftOut: onMcpLeftOut }) : [];
             const mcpTools = modelHasTools ? toLoopTools(mcpEntries, askMcp, sessionId, contextTokens) : [];
             const recordWithSummary = (name: string, input: unknown, parent?: number) => {
@@ -934,7 +934,7 @@ export async function runTurn(
         const input = c.grantOrigin ? { targetOrigin: c.grantOrigin } : {};
         const grant = c.grantOrigin ? { grantOrigin: c.grantOrigin } : {};
         calls.push({ name: c.name, input, summary: c.summary, ...grant });
-        hooks.step(c.name, input)({ state: /^(refused|failed|invalid|timeout)/.test(c.summary) ? "failed" : "ok", summary: c.summary, ...grant });
+        hooks.step(c.name, input)({ state: /^(refused|failed|invalid|timeout|no instance)/.test(c.summary) ? "failed" : "ok", summary: c.summary, ...grant });
       }
     }
 

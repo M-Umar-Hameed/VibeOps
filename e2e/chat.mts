@@ -311,6 +311,7 @@ const counterServer = createServer((req, res) => {
 });
 
 const recordedRequests: any[] = [];
+let standInId = "";
 let siteOrigin = "";
 let counterUrl = "";
 
@@ -414,6 +415,12 @@ const modelServer = createServer(async (req, res) => {
     if (round === 0) return sendJson(res, 200, toolCallReply("read_file", { path: "owner-wip.txt" }));
     if (round === 1) return sendJson(res, 200, toolCallReply("write_file", { path: "from-dirty-chat.txt", content: "chat saw owner wip\n" }));
     return sendJson(res, 200, textReply(`Saw owner-wip: ${textOf(toolMsgs[0].content).trim()}`));
+  }
+  if (task.includes("TASK11:")) {
+    const origin = `http://localhost:${sitePort}`;
+    if (round === 0) return sendJson(res, 200, toolCallReply("browser_act", { instanceId: standInId, targetOrigin: origin, steps: [{ verb: "newTab", url: `${origin}/` }] }));
+    if (round === 1) return sendJson(res, 200, toolCallReply("browser_act", { instanceId: standInId, targetOrigin: origin, steps: [{ verb: "click", ref: "ref1" }] }));
+    return sendJson(res, 200, textReply("Opened the page and clicked."));
   }
   sendJson(res, 200, textReply("Scripted fallback reply."));
 });
@@ -916,6 +923,43 @@ try {
       return "from-dirty-chat.txt content mismatch";
     }
     await shot(page, "10-dirty-take-over.png");
+  });
+
+  // Step 11: browser_act waits on a card; "Allow in this chat" covers both acts of the turn.
+  // A stand-in extension registers and polls through the same routes as the real one.
+  await runStep("11. browser card: the turn waits, Allow in this chat covers two acts", async () => {
+    const reg = await apiCall("POST", "/browser/instances/register", { browserChannel: "stand-in", profileId: "stand-in", profileLabel: "Stand-in" });
+    standInId = reg.body?.instanceId;
+    if (!standInId) return `register failed: ${JSON.stringify(reg)}`;
+    const stop = new AbortController();
+    const batches: any[] = [];
+    const poller = (async () => {
+      while (!stop.signal.aborted) {
+        const r = await fetch(`http://127.0.0.1:${apiPort}/browser/poll?instanceId=${standInId}`, { headers, signal: stop.signal }).catch(() => null);
+        if (!r || r.status === 404) return;
+        if (r.status !== 200) continue;
+        const b = await r.json();
+        batches.push(b);
+        await apiCall("POST", "/browser/results", { batchId: b.batchId, result: { results: b.steps.map(() => ({ ok: true, value: "Example Domain" })), snapshot: { origin: b.targetOrigin, nodes: [] } } });
+      }
+    })();
+    try {
+      await startNewChat(page, projectName, "Ask first", "TASK11: open the page and click");
+      const card = page.locator('section[aria-label="Question from the agent"]').first();
+      await card.waitFor({ state: "visible", timeout: 30_000 });
+      const text = (await card.textContent()) ?? "";
+      if (!text.includes(`Act on http://localhost:${sitePort}?`) || !text.includes("in a new tab")) return `card text: ${text}`;
+      if (batches.length) return "the act ran before the answer";
+      await shot(page, "11-browser-card.png");
+      await card.locator("button", { hasText: /^Allow in this chat$/ }).click();
+      await waitTurnDone(page);
+      await page.getByText("Opened the page and clicked.").first().waitFor({ state: "visible", timeout: 15_000 });
+      if (batches.length !== 2) return `expected two acts, ran ${batches.length}`;
+      if (await page.locator('section[aria-label="Question from the agent"]').count()) return "a second card appeared";
+    } finally {
+      stop.abort();
+      await poller;
+    }
   });
 } catch (e) {
   record("setup/runtime", false, Date.now() - runStart, String((e as Error)?.stack ?? e));

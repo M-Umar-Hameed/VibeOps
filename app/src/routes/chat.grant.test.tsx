@@ -53,6 +53,7 @@ function mockApi() {
     if (path === "/chat/sessions/s1" && opts?.method === "GET") return detail;
     if (path === "/browser/grants" && opts?.method === "POST") return { ok: true };
     if (path === "/browser/grants/once" && opts?.method === "POST") return { ok: true };
+    if (path === "/browser/grants/chat" && opts?.method === "POST") return { ok: true };
     if (path === "/chat/sessions/s1/messages" && opts?.method === "POST") return { turn: "t1" };
     return {};
   });
@@ -114,6 +115,24 @@ test("Allow once posts the session-scoped once-grant, then sends the once-contin
   await waitFor(() => {
     expect(screen.getByText("Allowed once on https://github.com")).toBeInTheDocument();
   });
+});
+
+test("Allow in this chat posts the chat grant, then sends the continue message", async () => {
+  mockApi();
+  await openChat();
+
+  fireEvent.click(await screen.findByRole("button", { name: "Allow in this chat" }));
+
+  await waitFor(() => {
+    const grant = apiFetch.mock.calls.find(([p, o]) => p === "/browser/grants/chat" && o?.method === "POST");
+    expect(grant).toBeTruthy();
+    expect(grant![1].body).toEqual({ origin: "https://github.com", sessionId: "s1" });
+  });
+  await waitFor(() => {
+    const msg = apiFetch.mock.calls.find(([p, o]) => p === "/chat/sessions/s1/messages" && o?.method === "POST");
+    expect((msg![1].body as any).body).toBe("Allowed browser actions on https://github.com in this chat. Continue.");
+  });
+  await waitFor(() => expect(screen.getByText("Allowed in this chat on https://github.com")).toBeInTheDocument());
 });
 
 test("Deny sends no grant request but sends the deny message, then hides the buttons", async () => {

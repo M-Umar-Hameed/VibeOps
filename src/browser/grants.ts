@@ -40,8 +40,10 @@ export function takeOnce(sessionId: string, origin: string, now = Date.now()): b
   return exp > now;
 }
 
-export async function hasActGrant(origin: string, opts?: { sessionId?: string }): Promise<boolean> {
+// chatOrigins: what the owner allowed for this chat; exact match, never used up.
+export async function hasActGrant(origin: string, opts?: { sessionId?: string; chatOrigins?: readonly string[] }): Promise<boolean> {
   if (await hasPersistentActGrant(origin)) return true;
+  if (opts?.chatOrigins?.some((o) => o.toLowerCase() === origin.trim().toLowerCase())) return true;
   if (opts?.sessionId) return takeOnce(opts.sessionId, origin);
   return false;
 }

@@ -431,6 +431,9 @@ describe("chat guidance", () => {
     });
     await runTurn(actor, noFolder.id, "hi");
     expect(typeof plainOpts.systemPrompt).toBe("string");
+    // The agent just acts; the app asks the owner on a card and the call waits.
+    expect(plainOpts.systemPrompt).toContain("The app asks the owner on a card in this chat and the call waits");
+    expect(plainOpts.systemPrompt).toContain("never tell the owner to change settings or press buttons");
 
     const dir = track(makeTempRepo());
     const proj = await makeProject(dir);

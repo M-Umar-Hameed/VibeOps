@@ -171,6 +171,8 @@ export async function runChatTurn(params: {
   let firstMs: number | undefined;
   let genMs: number | undefined;
   const callFirst = new Map<string, number>();
+  const callId = new Map<string, string | undefined>();
+  let ownModel: string | undefined;
   const callUsage: { in: number; out: number; cached?: number; own: boolean }[] = [];
   const callIndex = new Map<string, number>();
 
@@ -224,19 +226,23 @@ export async function runChatTurn(params: {
         if (e.type === "message_start") {
           gap = !!text;
           callFirst.delete(key);
+          callId.set(key, e.message?.id);
+          if (key === "") ownModel = e.message?.model ?? ownModel;
         } else if (e.type === "content_block_delta") {
           const isText = e.delta?.type === "text_delta" && !!e.delta.text;
           const isThinking = e.delta?.type === "thinking_delta" && !!e.delta.thinking;
           if (isText || isThinking) {
-            const now = Date.now();
-            if (key === "" && firstMs === undefined) firstMs = Math.max(0, now - turnStart);
-            if (!callFirst.has(key)) callFirst.set(key, now);
+            if (key === "" && firstMs === undefined) firstMs = Math.max(0, Date.now() - turnStart);
           }
+          if (!callFirst.has(key)) callFirst.set(key, Date.now()); // the input of a tool is written, too
           if (e.delta?.type === "text_delta") {
             streamed = true;
             append(e.delta.text);
           }
         } else if (e.type === "message_delta" || e.type === "message_stop") {
+          // Only this event has the final count; the message itself carries the one from its start.
+          const written = callIndex.get(callId.get(key) ?? "");
+          if (written !== undefined && typeof e.usage?.output_tokens === "number") callUsage[written].out = e.usage.output_tokens;
           const startedAt = callFirst.get(key);
           if (startedAt !== undefined) {
             callFirst.delete(key);
@@ -254,6 +260,7 @@ export async function runChatTurn(params: {
           const entry = { in: callIn, out: callOut, cached: callCached, own: parentId === null };
           const id = typeof message.message?.id === "string" && message.message.id ? message.message.id : undefined;
           if (id !== undefined && callIndex.has(id)) {
+            entry.out = Math.max(entry.out, callUsage[callIndex.get(id)!].out);
             callUsage[callIndex.get(id)!] = entry;
           } else {
             if (id !== undefined) callIndex.set(id, callUsage.length);
@@ -290,15 +297,9 @@ export async function runChatTurn(params: {
           (u?.cache_read_input_tokens ?? 0);
         usage = { tokens, cost: Math.round((message.total_cost_usd ?? 0) * 1e6) };
         const mu = (message as { modelUsage?: Record<string, { contextWindow?: unknown }> }).modelUsage;
-        if (mu && typeof mu === "object") {
-          for (const entry of Object.values(mu)) {
-            const cw = Number(entry?.contextWindow);
-            if (Number.isFinite(cw) && cw > 0) {
-              windowReported = Math.floor(cw);
-              break;
-            }
-          }
-        }
+        // A turn may use a second, smaller model for side work: the window of the chat's own model counts.
+        const cw = Number((mu?.[ownModel ?? ""] ?? Object.values(mu ?? {})[0])?.contextWindow);
+        if (Number.isFinite(cw) && cw > 0) windowReported = Math.floor(cw);
         if (message.subtype !== "success") error = `sdk result ${message.subtype}`;
       }
     }

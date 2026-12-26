@@ -87,6 +87,23 @@ describe("chat usage numbers and context window", () => {
     while (tempDirs.length) rmSync(tempDirs.pop()!, { recursive: true, force: true });
   });
 
+  it("the final count of a message and the window of the chat's own model count, and a call that only writes tool input has a writing time", async () => {
+    mockQuery.mockImplementationOnce(() => (async function* () {
+      const ev = (event: unknown) => ({ type: "stream_event", parent_tool_use_id: null, event });
+      yield ev({ type: "message_start", message: { id: "m1", model: "big" } });
+      yield ev({ type: "content_block_delta", delta: { type: "input_json_delta", partial_json: "{" } });
+      await delay(30);
+      yield { type: "assistant", parent_tool_use_id: null, message: { id: "m1", content: [], usage: { input_tokens: 10, output_tokens: 1 } } };
+      yield ev({ type: "message_delta", usage: { output_tokens: 300 } });
+      yield { type: "result", subtype: "success", is_error: false, session_id: "s", usage: {}, modelUsage: { small: { contextWindow: 1000 }, big: { contextWindow: 200000 } } };
+    })());
+    const res = await runChatTurn({ userBody: "x", tools: [], model: "big" });
+    expect(res.use).toMatchObject({ in: 10, out: 300, context: 310 });
+    expect(res.use?.genMs).toBeGreaterThanOrEqual(20);
+    expect(res.use?.firstMs).toBeUndefined();
+    expect(res.windowReported).toBe(200000);
+  });
+
   it("SDK turn sums two calls once per message id and skips helper calls for context", async () => {
     mockQuery.mockImplementationOnce(() => (async function* () {
       yield { type: "stream_event", parent_tool_use_id: null, event: { type: "message_start" } };

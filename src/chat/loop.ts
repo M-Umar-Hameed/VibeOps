@@ -186,6 +186,7 @@ async function readModelResponse(
   let usage: any;
   let timings: any;
   let firstAt: number | undefined;
+  let genAt: number | undefined;
   let promptTokens: number | undefined;
   let sawDone = false;
   let sawFinish = false;
@@ -224,6 +225,7 @@ async function readModelResponse(
         content += delta.content;
         streamTo?.(delta.content);
       }
+      if (reason || delta.content || delta.tool_calls?.length) genAt ??= Date.now();
       if (Array.isArray(delta.tool_calls)) {
         for (const tc of delta.tool_calls) {
           const idx = typeof tc.index === "number" ? tc.index : 0;
@@ -264,7 +266,7 @@ async function readModelResponse(
     return { ok: false, error: "stream ended before completion", content, thinking, toolCalls, usage, promptTokens };
   }
   const predicted = Number(timings?.predicted_ms);
-  const measured = firstAt !== undefined ? Date.now() - firstAt : 0;
+  const measured = genAt !== undefined ? Date.now() - genAt : 0;
   const genMs = Number.isFinite(predicted) && predicted > 0 ? predicted : measured > 0 ? measured : undefined;
   return {
     ok: true, content, thinking, toolCalls, usage, promptTokens,

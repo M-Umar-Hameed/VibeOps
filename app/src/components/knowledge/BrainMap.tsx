@@ -13,6 +13,7 @@ const cut = (s: string, n: number) => (s.length > n ? `${s.slice(0, n)}…` : s)
 // The second level has a fixed frame: at most nine kinds on an ellipse, six entries beside each.
 const F2 = { w: 1200, h: 760, cx: 600, cy: 390, rx: 360, ry: 230, kr: 20, step: 18 };
 const CENTER_R = 48;
+const TEXT = "text-xs select-none stroke-background [stroke-width:4px] [paint-order:stroke]"; // a line under a name does not cross it
 
 type Spot = { id: string; x: number; y: number };
 type Row = { id: string; label: string; indent?: boolean };
@@ -53,7 +54,7 @@ export function BrainMap({ map, initialProjectId = null, nameOf, onOpenEntry, on
   const nameFor = (id: string) => brainOf(id)?.name ?? (id === "main" ? "Main brain" : "Project");
   const projects = map.brains.filter((b) => b.projectId);
   const layout = useMemo(
-    () => layoutBrains(projects.map((b) => ({ id: b.projectId!, name: b.name, documents: b.documents }))),
+    () => layoutBrains(projects.map((b) => ({ id: b.projectId!, name: b.name, documents: b.documents, copyOf: b.copyOf }))),
     [map], // eslint-disable-line react-hooks/exhaustive-deps
   );
   const detail = useQuery({ queryKey: ["knowledge", "map", focus], queryFn: () => knowledge.brain(focus!), enabled: focus !== null });
@@ -71,7 +72,7 @@ export function BrainMap({ map, initialProjectId = null, nameOf, onOpenEntry, on
   };
 
   const links = map.links;
-  const at = (id: string) => (id === "main" ? layout.main : layout.nodes.find((n) => n.id === id));
+  const at = (id: string) => (id === "main" ? layout.main : [...layout.nodes, ...layout.copies].find((n) => n.id === id));
   const kinds = detail.data?.kinds ?? [];
   const placed = kinds.map((k, i) => {
     const a = (i / kinds.length) * 2 * Math.PI - Math.PI / 2;
@@ -84,7 +85,7 @@ export function BrainMap({ map, initialProjectId = null, nameOf, onOpenEntry, on
     add("main", layout.main.x, layout.main.y, `Main brain, ${docs(brainOf("main")?.documents ?? 0)}`, () => open("main"));
     for (const b of projects) {
       const c = at(b.projectId!)!;
-      add(b.projectId!, c.x, c.y, `${b.name}, ${docs(b.documents)}`, () => open(b.projectId));
+      add(b.projectId!, c.x, c.y, `${b.name}, ${docs(b.documents)}${b.copyOf ? `, a copy of ${nameFor(b.copyOf)}` : ""}`, () => open(b.projectId));
     }
     for (const l of links.filter((x) => x.kind === "similar")) {
       rows.push({ id: `pair:${l.a}:${l.b}`, label: `What ${nameFor(l.a)} and ${nameFor(l.b)} share` });
@@ -159,8 +160,8 @@ export function BrainMap({ map, initialProjectId = null, nameOf, onOpenEntry, on
             const touches = hot === l.a || hot === l.b;
             return (
               <g key={`${l.a}:${l.b}`} className={hot && !touches ? "opacity-20" : ""}>
-                <line x1={a.x} y1={a.y} x2={b.x} y2={b.y} strokeWidth={1 + l.strength * 3}
-                  className={l.kind === "main" ? "stroke-outline-variant" : "stroke-outline"} />
+                <line x1={a.x} y1={a.y} x2={b.x} y2={b.y} strokeWidth={l.kind === "copy" ? 1 : 1 + l.strength * 3}
+                  className={l.kind === "similar" ? "stroke-outline" : "stroke-outline-variant"} />
                 {l.kind === "similar" && (
                   <line x1={a.x} y1={a.y} x2={b.x} y2={b.y} strokeWidth={14} className="stroke-transparent cursor-pointer"
                     data-link={`${l.a}:${l.b}`} onClick={() => setPair({ a: l.a, b: l.b })}>
@@ -176,11 +177,17 @@ export function BrainMap({ map, initialProjectId = null, nameOf, onOpenEntry, on
               <g key={c.id} {...grab(c.id)} className={`cursor-pointer focus-visible:outline-2 ${dim(c.id)}`}>
                 <title>{name}</title>
                 <circle cx={c.x} cy={c.y} r={c.r} className="fill-surface-container-highest stroke-outline" />
-                <text x={c.x} y={c.label.y + 11} textAnchor="middle" className="text-xs fill-on-surface select-none">{cutName(name)}</text>
-                <text x={c.x} y={c.label.y + 25} textAnchor="middle" className="text-xs fill-on-surface-variant select-none">{brainOf(c.id)?.documents ?? 0}</text>
+                <text x={c.x} y={c.label.y + 11} textAnchor="middle" className={`${TEXT} fill-on-surface`}>{cutName(name)}</text>
+                <text x={c.x} y={c.label.y + 25} textAnchor="middle" className={`${TEXT} fill-on-surface-variant`}>{brainOf(c.id)?.documents ?? 0}</text>
               </g>
             );
           })}
+          {layout.copies.map((c) => (
+            <g key={c.id} {...grab(c.id)} className={`cursor-pointer focus-visible:outline-2 ${dim(c.id)}`}>
+              <title>{label[c.id]}</title>
+              <circle cx={c.x} cy={c.y} r={c.r} className="fill-surface-container-highest stroke-outline" />
+            </g>
+          ))}
         </svg>
       ) : (
         <svg role="group" aria-label="Map of one brain" viewBox={`0 0 ${F2.w} ${F2.h}`} className="hidden min-[700px]:block w-full max-h-[70vh]">
@@ -189,19 +196,19 @@ export function BrainMap({ map, initialProjectId = null, nameOf, onOpenEntry, on
           ))}
           {focus !== "main" && <line x1={70} y1={70} x2={F2.cx} y2={F2.cy} strokeWidth={1} className="stroke-outline-variant" />}
           <circle cx={F2.cx} cy={F2.cy} r={CENTER_R} className="fill-surface-container-highest stroke-outline" />
-          <text x={F2.cx} y={F2.cy + 4} textAnchor="middle" className="text-xs fill-on-surface select-none">{cut(nameFor(focus), 12)}</text>
+          <text x={F2.cx} y={F2.cy + 4} textAnchor="middle" className={`${TEXT} fill-on-surface`}>{cut(nameFor(focus), 12)}</text>
           {focus !== "main" && (
             <g {...grab("main")}>
               <circle cx={70} cy={70} r={28} className="fill-surface-container-highest stroke-outline" />
-              <text x={70} y={74} textAnchor="middle" className="text-xs fill-on-surface select-none">Main brain</text>
+              <text x={70} y={74} textAnchor="middle" className={`${TEXT} fill-on-surface`}>Main brain</text>
             </g>
           )}
           {placed.map(({ k, x, y, side, items }) => (
             <g key={k.kind}>
               <g {...grab(`k:${k.kind}`)}>
                 <circle cx={x} cy={y} r={F2.kr} className="fill-surface-container-highest stroke-outline" />
-                <text x={x} y={y + 4} textAnchor="middle" className="text-xs fill-on-surface select-none">{k.count}</text>
-                <text x={x} y={y + F2.kr + 14} textAnchor="middle" className="text-xs fill-on-surface-variant select-none">{KIND_LABEL[k.kind]}</text>
+                <text x={x} y={y + 4} textAnchor="middle" className={`${TEXT} fill-on-surface`}>{k.count}</text>
+                <text x={x} y={y + F2.kr + 14} textAnchor="middle" className={`${TEXT} fill-on-surface-variant`}>{KIND_LABEL[k.kind]}</text>
               </g>
               {items.map((it) => {
                 const { name, e } = entryOf(it.e);
@@ -209,7 +216,7 @@ export function BrainMap({ map, initialProjectId = null, nameOf, onOpenEntry, on
                   <g key={e.ref} {...grab(`e:${k.kind}:${e.ref}`)}>
                     <title>{name}</title>
                     <circle cx={it.x} cy={it.y} r={3.5} className="fill-outline" />
-                    <text x={it.x + side * 8} y={it.y + 4} textAnchor={textSide(side)} className="text-xs fill-on-surface select-none">{cut(name, 22)}</text>
+                    <text x={it.x + side * 8} y={it.y + 4} textAnchor={textSide(side)} className={`${TEXT} fill-on-surface`}>{cut(name, 22)}</text>
                   </g>
                 );
               })}

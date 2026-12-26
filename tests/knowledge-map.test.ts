@@ -1,8 +1,11 @@
 import { beforeEach, expect, test } from "vitest";
 import { randomUUID } from "node:crypto";
+import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { sql as dsql } from "drizzle-orm";
 import { upsertSourceDoc } from "../src/services/knowledge.js";
-import { createProject } from "../src/services/projects.js";
+import { createProject, updateProjectRepo } from "../src/services/projects.js";
 import { saveNote } from "../src/services/notes.js";
 import { createActor } from "../src/services/actors.js";
 import { createTicket } from "../src/services/tickets.js";
@@ -71,6 +74,23 @@ test("counts per kind and the main brain", async () => {
   expect(detail.kinds.find((x) => x.kind === "ticket")).toMatchObject({ count: 1 });
   expect((await app.request("/knowledge/map/main", { headers })).status).toBe(200);
   expect((await app.request("/knowledge/map/nope", { headers })).status).toBe(400);
+});
+
+test("a git worktree hangs on its project, not on the main brain", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "map-"));
+  for (const d of ["main", "copy", "lost"]) mkdirSync(join(dir, d));
+  mkdirSync(join(dir, "main", ".git"));
+  writeFileSync(join(dir, "copy", ".git"), `gitdir: ${join(dir, "main").replaceAll("\\", "/")}/.git/worktrees/copy\n`);
+  writeFileSync(join(dir, "lost", ".git"), "gitdir: /not/registered/.git/worktrees/lost\n");
+  const [main, copy, lost] = await Promise.all(["main", "copy", "lost"].map(async (d) => (await updateProjectRepo((await project(d)).id, join(dir, d))).id));
+  for (const id of [main, copy, lost]) await upsertSourceDoc("vault", `map-wt-${id}.md`, "w", emb, undefined, id);
+
+  const map = await getKnowledgeMap();
+  expect(map.brains.find((b) => b.projectId === copy)?.copyOf).toBe(main);
+  const to = (id: string) => map.links.find((l) => l.b === id && l.kind !== "similar");
+  expect(to(copy)).toMatchObject({ a: main, kind: "copy" });
+  expect(to(main)).toMatchObject({ a: "main", kind: "main" });
+  expect(to(lost)).toMatchObject({ a: "main", kind: "main" });
 });
 
 test("links two projects about the same subject and not a third", async () => {

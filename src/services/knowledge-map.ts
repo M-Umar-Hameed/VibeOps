@@ -1,15 +1,19 @@
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
 import { desc, eq, sql as dsql } from "drizzle-orm";
 import { db } from "../db/client.js";
 import { tickets } from "../db/schema.js";
 import { rowsOf } from "./knowledge.js";
+import { normalizePath } from "./projects.js";
 
 export const MAP_KINDS = ["decision", "rule", "note", "handoff", "session", "repo", "vault", "ticket", "chat"] as const;
 export type MapKind = (typeof MAP_KINDS)[number];
 export type MapEntry = { kind: MapKind; ref: string; title: string | null; date: string };
 export type Brain = {
   projectId: string | null; name: string; documents: number; kinds: Record<MapKind, number>; newest: string | null;
+  copyOf?: string; // the project whose git worktree this one is
 };
-export type MapLink = { a: string; b: string; strength: number; kind: "main" | "similar" };
+export type MapLink = { a: string; b: string; strength: number; kind: "main" | "similar" | "copy" };
 export type KnowledgeMap = { brains: Brain[]; links: MapLink[]; empty: number };
 
 const TTL = 10 * 60_000;
@@ -110,20 +114,35 @@ async function globalShares(): Promise<Map<string, number>> {
   return new Map(rowsOf(res).map((r) => [r.project_id as string, Number(r.hit) / Number(r.total)]));
 }
 
+// The .git of a worktree is a file that names the repository it belongs to.
+function mainFolder(repoPath: string | null): string | null {
+  if (!repoPath) return null;
+  try {
+    const m = /^gitdir: (.+?)[\\/]\.git[\\/]worktrees[\\/]/.exec(readFileSync(join(repoPath, ".git"), "utf8"));
+    return m && normalizePath(m[1]);
+  } catch {
+    return null; // a repository of its own, or a folder that is gone
+  }
+}
+
 async function buildMap(): Promise<KnowledgeMap> {
-  const list = rowsOf(await db.execute(dsql`select id, name from projects where left(key, 7) <> 'replay-' order by name`));
+  const list = rowsOf(await db.execute(dsql`select id, name, repo_path from projects where left(key, 7) <> 'replay-' order by name`));
   const brains: Brain[] = [await countBrain(null, "Main brain")];
   const sets: { id: string; vs: Vec[] }[] = [];
+  const byFolder = new Map(list.flatMap((p) => (p.repo_path ? [[normalizePath(p.repo_path), p.id as string]] : [])));
   let empty = 0;
   for (const p of list) { // one query per project: none holds the database for long
     const b = await countBrain(p.id, p.name);
     if (!b.documents) { empty++; continue; }
-    brains.push(b);
-    sets.push({ id: p.id, vs: await vectorsOf(p.id) });
+    const copyOf = byFolder.get(mainFolder(p.repo_path) ?? "");
+    brains.push(copyOf ? { ...b, copyOf } : b);
+    if (!copyOf) sets.push({ id: p.id, vs: await vectorsOf(p.id) });
   }
   const shares = await globalShares();
+  const shown = new Set(brains.map((b) => b.projectId));
+  for (const b of brains) if (b.copyOf && !shown.has(b.copyOf)) delete b.copyOf; // its project is empty and not on the map
   const links: MapLink[] = brains.slice(1).map((b) => ({
-    a: "main", b: b.projectId!, strength: shares.get(b.projectId!) ?? NO_LOG_STRENGTH, kind: "main",
+    a: b.copyOf ?? "main", b: b.projectId!, strength: shares.get(b.projectId!) ?? NO_LOG_STRENGTH, kind: b.copyOf ? "copy" : "main",
   }));
   return { brains, links: [...links, ...similarLinks(sets)], empty };
 }

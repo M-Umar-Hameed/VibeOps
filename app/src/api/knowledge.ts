@@ -2,8 +2,8 @@ import { apiFetch } from "./client.js";
 import type { Hit } from "./types.js";
 
 export type MapKind = "decision" | "rule" | "note" | "handoff" | "session" | "repo" | "vault" | "ticket" | "chat";
-export type MapBrain = { projectId: string | null; name: string; documents: number; kinds: Record<MapKind, number>; newest: string | null };
-export type MapLink = { a: string; b: string; strength: number; kind: "main" | "similar" };
+export type MapBrain = { projectId: string | null; name: string; documents: number; kinds: Record<MapKind, number>; newest: string | null; copyOf?: string };
+export type MapLink = { a: string; b: string; strength: number; kind: "main" | "similar" | "copy" };
 export type KnowledgeMap = { brains: MapBrain[]; links: MapLink[]; empty: number };
 export type MapEntry = { kind: MapKind; ref: string; title: string | null; date: string };
 export type BrainDetail = { projectId: string | null; kinds: { kind: MapKind; count: number; entries: MapEntry[] }[] };

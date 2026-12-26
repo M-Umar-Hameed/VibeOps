@@ -733,7 +733,7 @@ export function conflictMarkerFiles(diff: string): string[] {
 // ponytail: added lines are counted, context lines only feed the string/template state; a title re-added next to an untouched existing copy is not caught.
 // Regex literals and ${} inside templates are not understood; a quote inside a regex can hide the rest of its line.
 export function duplicateAddedTestTitles(diff: string): string[] {
-  const CALL = /(?:it|test)(?:\.(?:only|skip|todo|concurrent))?\(\s*(["'`])(.+?)\1/y;
+  const CALL = /^(?:(?:it|test)(?:\.(?:only|skip|todo|concurrent))?\(\s*(["'`])(.+?)\1)/;
   const seen = new Map<string, number>();
   let file = "";
   let tpl = false, block = false;
@@ -759,11 +759,10 @@ export function duplicateAddedTestTitles(diff: string): string[] {
       }
       if (c === "`") { tpl = true; i++; continue; }
       if ((c === "i" || c === "t") && !/[\w$]/.test(text[i - 1] ?? "")) {
-        CALL.lastIndex = i;
-        const m = CALL.exec(text);
+        const m = text.slice(i).match(CALL);
         if (m) {
           if (added) { const key = `${file}: "${m[2]}"`; seen.set(key, (seen.get(key) ?? 0) + 1); }
-          i = CALL.lastIndex;
+          i += m[0].length;
           continue;
         }
       }

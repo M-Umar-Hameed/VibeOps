@@ -98,3 +98,75 @@ test("stopped answer shows Continue beside Try again", async () => {
   expect(screen.getByRole("button", { name: "Continue" })).toBeInTheDocument();
   expect(screen.getByRole("button", { name: "Try again" })).toBeInTheDocument();
 });
+
+const stoppedRecent = (over: Record<string, unknown> = {}) => ({
+  ref: "ext-1",
+  program: "Claude Code",
+  title: "Fix queue",
+  folder: null,
+  projectId: "p1",
+  endedAt: new Date(Date.now() - 3600_000).toISOString(),
+  stopped: "sign-in",
+  why: "its sign-in changed",
+  ...over,
+});
+
+function serveNewChat(recent: Record<string, unknown>[], onPost?: (body: any) => Promise<any>) {
+  const continued = { id: "s-cont", title: "Fix queue", model: "lane::m1", projectId: "p1", createdAt: "2026-12-26T00:00:00Z" };
+  const summaryMsg = {
+    id: "m1",
+    role: "assistant",
+    body: "Earlier hand-over text",
+    createdAt: "2026-12-26T00:00:01Z",
+    meta: { status: "ok", summary: { upTo: "", count: 3, from: { title: "Fix queue", program: "Claude Code" } } },
+  };
+  apiFetch.mockImplementation(async (path: string, opts?: any) => {
+    if (path.replace("?projectId=p1", "") === "/chat/sessions" && opts?.method === "GET") return { sessions: [], more: false };
+    if (path.replace("?projectId=p1", "") === "/chat/sessions" && opts?.method === "POST") {
+      return onPost ? onPost(opts.body) : continued;
+    }
+    if (path === "/chat/models") return [{ agent: "lane", toolCapable: true, models: [{ name: "m1" }] }];
+    if (path === "/sessions/recent?projectId=p1") return { sessions: recent };
+    if (path === "/chat/sessions/s-cont") return { session: continued, messages: [summaryMsg], running: false, turn: null };
+    if (path.startsWith("/chat/sessions/s-cont/output")) return { turn: null, status: "idle", next: 0, events: [] };
+    return {};
+  });
+}
+
+test("line only with a reason", async () => {
+  serveNewChat([stoppedRecent()]);
+  const { unmount } = render(wrap(<ChatScreen />));
+  expect(await screen.findByRole("button", { name: 'Go on with "Fix queue" (Claude Code, its sign-in changed)' })).toBeInTheDocument();
+  unmount();
+
+  serveNewChat([stoppedRecent({ stopped: null, why: null })]);
+  const r2 = render(wrap(<ChatScreen />));
+  await waitFor(() => expect(apiFetch).toHaveBeenCalledWith("/sessions/recent?projectId=p1", { method: "GET" }));
+  expect(screen.queryByRole("button", { name: /Go on with/ })).toBeNull();
+  r2.unmount();
+
+  serveNewChat([stoppedRecent({ endedAt: new Date(Date.now() - 4 * 24 * 3600_000).toISOString() })]);
+  render(wrap(<ChatScreen />));
+  await waitFor(() => expect(apiFetch).toHaveBeenCalledWith("/sessions/recent?projectId=p1", { method: "GET" }));
+  expect(screen.queryByRole("button", { name: /Go on with/ })).toBeNull();
+});
+
+test("click makes and opens the chat", async () => {
+  serveNewChat([stoppedRecent()]);
+  render(wrap(<ChatScreen />));
+  const btn = await screen.findByRole("button", { name: 'Go on with "Fix queue" (Claude Code, its sign-in changed)' });
+  fireEvent.click(btn);
+  await waitFor(() => {
+    const call = apiFetch.mock.calls.find(([p, o]) => p === "/chat/sessions" && o?.method === "POST");
+    expect(call).toBeTruthy();
+    expect(call![1].body).toEqual({ continueFrom: "ext-1", projectId: "p1", model: "lane::m1" });
+  });
+  expect(await screen.findByRole("button", { name: "From an earlier session: Fix queue, Claude Code" })).toBeInTheDocument();
+});
+
+test("error of the server stands beside the line", async () => {
+  serveNewChat([stoppedRecent()], async () => { throw new Error("Server refused"); });
+  render(wrap(<ChatScreen />));
+  fireEvent.click(await screen.findByRole("button", { name: 'Go on with "Fix queue" (Claude Code, its sign-in changed)' }));
+  expect(await screen.findByRole("alert")).toHaveTextContent("Server refused");
+});

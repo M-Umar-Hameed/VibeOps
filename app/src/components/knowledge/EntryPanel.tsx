@@ -1,5 +1,6 @@
 import { useState, type ReactNode } from "react";
-import { useInfiniteQuery, useQuery } from "@tanstack/react-query";
+import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { continueChat, handoverText, MODEL_KEY } from "../../api/chat.js";
 import { knowledge, type Entry, type MapKind } from "../../api/knowledge.js";
 import { BTN } from "../../lib/ui.js";
 import { Markdown } from "../Markdown.js";
@@ -26,6 +27,55 @@ const Line = ({ label, children }: { label: string; children: ReactNode }) => (
 );
 const Text = ({ children }: { children: string }) => <p className="text-sm text-on-surface whitespace-pre-wrap break-words">{children}</p>;
 
+function HandoverActions({ e, onOpenChat }: { e: Entry; onOpenChat: (chatId: string) => void }) {
+  const qc = useQueryClient();
+  const [copied, setCopied] = useState(false);
+  const goMut = useMutation({
+    mutationFn: () => continueChat(e.ref, {
+      projectId: e.projectId,
+      model: localStorage.getItem(MODEL_KEY) || undefined,
+    }),
+    onSuccess: (made) => {
+      void qc.invalidateQueries({ queryKey: ["chat", "sessions"] });
+      onOpenChat(made.id);
+    },
+  });
+  const copyMut = useMutation({
+    mutationFn: async () => {
+      const text = await handoverText(e.ref);
+      await navigator.clipboard.writeText(text);
+    },
+    onSuccess: () => setCopied(true),
+  });
+  const err = (goMut.error ?? copyMut.error) as Error | null;
+  return (
+    <div className="flex flex-wrap items-center gap-2 pt-1">
+      {e.kind === "session" && (
+        <button
+          type="button"
+          className={BTN}
+          disabled={goMut.isPending}
+          title={goMut.isPending ? "Starting the chat" : undefined}
+          onClick={() => goMut.mutate()}
+        >
+          Go on in the chat
+        </button>
+      )}
+      <button
+        type="button"
+        className={BTN}
+        disabled={copyMut.isPending}
+        title={copyMut.isPending ? "Loading the hand-over" : undefined}
+        onClick={() => { setCopied(false); copyMut.mutate(); }}
+      >
+        Copy hand-over
+      </button>
+      {copied && <span role="status" className="text-xs text-on-surface-variant">Copied</span>}
+      {err && <span role="alert" className="text-error text-xs">{err.message}</span>}
+    </div>
+  );
+}
+
 function About({ e, onOpenChat, onOpenTicket }: { e: Entry; onOpenChat: (chatId: string) => void; onOpenTicket: (ref: string) => void }) {
   const a = e.about;
   const span = (
@@ -48,6 +98,7 @@ function About({ e, onOpenChat, onOpenTicket }: { e: Entry; onOpenChat: (chatId:
         {span}
         {a.first && <Line label="Asked first">{a.first}</Line>}
         {a.last && <Line label="What came out">{a.last}</Line>}
+        <HandoverActions key={e.ref} e={e} onOpenChat={onOpenChat} />
       </Part>
     );
   }
@@ -60,6 +111,7 @@ function About({ e, onOpenChat, onOpenTicket }: { e: Entry; onOpenChat: (chatId:
         {a.first && <Line label="First question">{a.first}</Line>}
         {a.last && <Line label="Last answer">{a.last}</Line>}
         <button type="button" className={BTN} onClick={() => onOpenChat(a.chatId)}>Open the chat</button>
+        <HandoverActions key={e.ref} e={e} onOpenChat={onOpenChat} />
       </Part>
     );
   }

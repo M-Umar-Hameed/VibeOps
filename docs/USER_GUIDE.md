@@ -50,6 +50,7 @@ Click **Chat** in the sidebar.
 - **Work freely** allows commands, including inline code such as `node -e` and `python -c`, without a card, until the chat reads foreign text. Commands that name a secret file or something in `~/.ssh`, `~/.aws`, `~/.gnupg` or `~/.config/gh` always ask, and git reading commands that write to a file or run a program are never covered by "always".
 - **Web search**: pages built by JavaScript come back almost empty from plain reading. Enter the full path of an installed Obscura under **Settings > AI models > Web search** to read them with it; VibeOps neither ships nor downloads one.
 - A program the chat started on this computer, such as a dev server, opens next to the chat with **Open**, in a **Preview** tab with **Reload** and **Open in browser**.
+- To go on with a session that stopped elsewhere, click the **Go on with** line under the new-chat box, or open it in **Knowledge** and click **Go on in the chat** or **Copy hand-over**.
 
 Finished answers go into the knowledge index, so you can find them later under **Knowledge**. Deleting a chat removes them there too.
 

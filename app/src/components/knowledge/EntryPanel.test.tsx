@@ -5,7 +5,14 @@ import type { Entry, MapKind } from "../../api/knowledge.js";
 
 const entryFn = vi.fn();
 const contentFn = vi.fn();
+const continueChatFn = vi.fn();
+const handoverTextFn = vi.fn();
 vi.mock("../../api/knowledge.js", () => ({ knowledge: { entry: (...a: any[]) => entryFn(...a), content: (...a: any[]) => contentFn(...a) } }));
+vi.mock("../../api/chat.js", () => ({
+  MODEL_KEY: "vibeops.chat.model",
+  continueChat: (...a: any[]) => continueChatFn(...a),
+  handoverText: (...a: any[]) => handoverTextFn(...a),
+}));
 
 import { EntryPanel } from "./EntryPanel.js";
 
@@ -28,6 +35,9 @@ beforeEach(() => {
   Object.values(handlers).forEach((h) => h.mockReset());
   entryFn.mockReset();
   contentFn.mockReset().mockResolvedValue({ pieces: [], next: null });
+  continueChatFn.mockReset();
+  handoverTextFn.mockReset();
+  localStorage.clear();
 });
 
 test("EntryPanel shows a decision with its reason and replacement", async () => {
@@ -136,4 +146,42 @@ test("there is no Back button without an entry before", async () => {
   show(base("note", { text: "t", markdown: true }), false);
   await screen.findByRole("heading", { level: 3 });
   expect(screen.queryByRole("button", { name: "Back" })).toBeNull();
+});
+
+test("session shows both buttons and Go on in the chat opens the new chat", async () => {
+  continueChatFn.mockResolvedValue({ id: "new-chat-9" });
+  show(base("session", { program: "Codex", first: "Fix it", last: "Halfway" }, { ref: "sess-42", projectId: "pa" }));
+  const goBtn = await screen.findByRole("button", { name: "Go on in the chat" });
+  expect(screen.getByRole("button", { name: "Copy hand-over" })).toBeInTheDocument();
+  fireEvent.click(goBtn);
+  await waitFor(() => {
+    expect(continueChatFn).toHaveBeenCalledWith("sess-42", { projectId: "pa", model: undefined });
+    expect(handlers.onOpenChat).toHaveBeenCalledWith("new-chat-9");
+  });
+});
+
+test("chat shows only Copy hand-over", async () => {
+  show(base("chat", { model: "m", messages: 3, first: "Hi", last: "Ok", chatId: "c-9" }));
+  expect(await screen.findByRole("button", { name: "Copy hand-over" })).toBeInTheDocument();
+  expect(screen.queryByRole("button", { name: "Go on in the chat" })).toBeNull();
+});
+
+test("Copy hand-over puts the text on the clipboard and says Copied", async () => {
+  const writeText = vi.fn().mockResolvedValue(undefined);
+  Object.defineProperty(navigator, "clipboard", { value: { writeText }, configurable: true });
+  handoverTextFn.mockResolvedValue("hand-over body");
+  show(base("session", { program: "Codex", first: "Fix it", last: "Done" }, { ref: "sess-7" }));
+  fireEvent.click(await screen.findByRole("button", { name: "Copy hand-over" }));
+  await waitFor(() => {
+    expect(handoverTextFn).toHaveBeenCalledWith("sess-7");
+    expect(writeText).toHaveBeenCalledWith("hand-over body");
+    expect(screen.getByText("Copied")).toBeInTheDocument();
+  });
+});
+
+test("a server error stands beside the button", async () => {
+  continueChatFn.mockRejectedValue(new Error("No session found with ref sess-bad"));
+  show(base("session", { program: "Codex", first: "Fix it", last: "Done" }, { ref: "sess-bad" }));
+  fireEvent.click(await screen.findByRole("button", { name: "Go on in the chat" }));
+  expect(await screen.findByRole("alert")).toHaveTextContent("No session found with ref sess-bad");
 });

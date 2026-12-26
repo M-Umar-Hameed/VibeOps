@@ -776,7 +776,7 @@ export function ChatScreen() {
           graph={hasGraph ? { open: panel.open && panelView === "graph", onToggle: () => togglePanel("graph") } : undefined}
         />
         {!sid ? (
-          <NewChat projects={projects} projectId={newProject} options={options} model={model} onStart={(t) => send(t)}>
+          <NewChat projects={projects} projectId={newProject} options={options} model={model} onStart={(t) => send(t)} onContinued={openChat}>
             {draft.sending && <UserMessage body={draft.sending.body}><span className="text-xs text-outline">Sending...</span></UserMessage>}
             {notSent}
             {composer}
@@ -805,7 +805,7 @@ export function ChatScreen() {
                       return <UserMessage key={m.id} body={m.body} onEdit={m.createdAt && !pending ? () => edit(m) : undefined} />;
                     }
                     if (m.meta?.summary) {
-                      return <SummaryLine key={m.id} count={m.meta.summary.count} body={m.body} />;
+                      return <SummaryLine key={m.id} count={m.meta.summary.count} body={m.body} from={m.meta.summary.from} />;
                     }
                     if (m.meta?.build) {
                       return <BuildResult key={m.id} message={m} newest={newestBuild.get(m.meta.build.ticketId) === m.id} />;

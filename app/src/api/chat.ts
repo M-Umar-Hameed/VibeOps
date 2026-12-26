@@ -39,7 +39,7 @@ export type Proposal = { kind: "rule" | "decision" | "ticket"; text: string; tit
   scope?: "global" | "project" | "ticket"; refId?: string; supersedesId?: string; project?: string };
 export type Meta = { status: "ok" | "failed" | "stopped" | "timeout" | "interrupted"; agent?: string; model?: string; ms?: number; tokens?: number; cost?: number;
   use?: { in?: number; out?: number; cached?: number; firstMs?: number; genMs?: number; waitMs?: number; context?: number; window?: number };
-  summary?: { upTo: string; count: number };
+  summary?: { upTo: string; count: number; from?: { title: string; program: string } };
   lane?: "sdk" | "http" | "cli";
   error?: string; omitted?: number; memory?: number; steps?: Step[]; proposals?: Proposal[];
   changed?: { files: number; additions: number; deletions: number }; checkpoint?: string;
@@ -213,6 +213,34 @@ export type ModelOption = {
 export const MESSAGE_MAX = 200_000; // the server's limit per message
 export const MODEL_KEY = "vibeops.chat.model";
 export const TICKET_DRAFT_KEY = "vibeops.ticketDraft";
+
+export type RecentSession = {
+  ref: string;
+  program: string;
+  title: string;
+  folder: string | null;
+  projectId: string | null;
+  endedAt: string;
+  stopped: string | null;
+  why: string | null;
+};
+
+export function recentSessions(projectId: string) {
+  return api.get(`/sessions/recent?projectId=${encodeURIComponent(projectId)}`) as Promise<{ sessions: RecentSession[] }>;
+}
+
+export async function handoverText(ref: string): Promise<string> {
+  const res = await api.get(`/sessions/handover?ref=${encodeURIComponent(ref)}`) as { text: string };
+  return res.text;
+}
+
+export function continueChat(ref: string, o: { projectId?: string | null; model?: string } = {}) {
+  return api.post("/chat/sessions", {
+    continueFrom: ref,
+    ...(o.projectId ? { projectId: o.projectId } : {}),
+    ...(o.model ? { model: o.model } : {}),
+  }) as Promise<ChatSession>;
+}
 
 export function listSessions(q: string, before?: string, projectId?: string | null) {
   const params = new URLSearchParams();

@@ -1,8 +1,10 @@
 import { useState } from "react";
 
-export function SummaryLine({ count, body }: { count: number; body: string }) {
+export function SummaryLine({ count, body, from }: { count: number; body: string; from?: { title: string; program: string } }) {
   const [open, setOpen] = useState(false);
-  const label = `${count} ${count === 1 ? "message" : "messages"} summarised`;
+  const label = from
+    ? `From an earlier session: ${from.title}, ${from.program}`
+    : `${count} ${count === 1 ? "message" : "messages"} summarised`;
   return (
     <div className="text-xs text-outline">
       <button

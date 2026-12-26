@@ -22,9 +22,12 @@ import { clientError } from "../services/errors.js";
 import { loadRelayConfig } from "../relay/config.js";
 import { applyEffort, effortLevels, EffortError, splitEffort } from "../relay/effort.js";
 import { buildRoster, laneFiles, laneLevelReasons, laneLevels, laneReadsSecrets, parseModelRef } from "../chat/roster.js";
+import { contextWindow } from "../chat/context-window.js";
+import { DEFAULT_CONTEXT_TOKENS } from "../chat/loop.js";
 import { fetchCatalog } from "../chat/catalog.js";
 import { getSetting } from "../services/settings.js";
 import { deleteChatDoc, deleteSessionDocs, moveChatDoc } from "../services/knowledge.js";
+import { handover, HANDOVER_OVERHEAD, handoverText, recentSessions, STOPPED_LABEL } from "../services/handover.js";
 import { emitEvent } from "./events.js";
 import { listSchedules, createSchedule, updateSchedule, deleteSchedule } from "../chat/schedule.js";
 
@@ -156,20 +159,36 @@ export function registerChatRoutes(app: Hono<AppEnv>): void {
     }
   });
 
+  app.get("/sessions/recent", requireAdmin, async (c) => {
+    const projectId = c.req.query("projectId") || undefined;
+    if (projectId && !store.UUID_RE.test(projectId)) return c.json({ error: "projectId must be a project id" }, 400);
+    const list = await recentSessions({ projectId, limit: 8 });
+    return c.json({
+      sessions: list.map((s) => ({ ...s, why: s.stopped ? STOPPED_LABEL[s.stopped] : null })),
+    });
+  });
+
+  app.get("/sessions/handover", requireAdmin, async (c) => {
+    const ref = c.req.query("ref")?.trim();
+    if (!ref) return c.json({ error: "ref required" }, 400);
+    return c.json({ text: handoverText(await handover(ref)) });
+  });
+
   app.post("/chat/sessions", requireAdmin, async (c) => {
     const body = await c.req.json().catch(() => ({}));
+    const continueFrom = typeof body.continueFrom === "string" && body.continueFrom.trim() ? body.continueFrom.trim() : undefined;
     const title = typeof body.title === "string" ? body.title : undefined;
     if (title && title.length > TITLE_MAX) return c.json({ error: TITLE_TOO_LONG }, 400);
     const model = typeof body.model === "string" && body.model ? body.model : "sonnet";
-    const projectId = typeof body.projectId === "string" ? body.projectId : null;
-    if (projectId && !(await store.projectExists(projectId))) {
+    const bodyProjectId = typeof body.projectId === "string" ? body.projectId : null;
+    if (bodyProjectId && !(await store.projectExists(bodyProjectId))) {
       return c.json({ error: "project not found" }, 400);
     }
     if (body.freedom !== undefined && !store.isFreedom(body.freedom)) {
       return c.json({ error: "invalid freedom level" }, 400);
     }
     const freedom = body.freedom;
-    if (freedom !== undefined && freedom !== "read" && !projectId) {
+    if (!continueFrom && freedom !== undefined && freedom !== "read" && !bodyProjectId) {
       return c.json({ error: "a chat without a project must stay at read" }, 400);
     }
     try {
@@ -177,7 +196,30 @@ export function registerChatRoutes(app: Hono<AppEnv>): void {
     } catch (e) {
       if (e instanceof EffortError) return c.json({ error: e.message }, 400);
     }
-    return c.json(await store.createSession(title, model, projectId, freedom), 201);
+    if (!continueFrom) {
+      return c.json(await store.createSession(title, model, bodyProjectId, freedom), 201);
+    }
+    const { agent: agentName, model: rawModel } = parseModelRef(model);
+    const agentDef = agentName ? loadRelayConfig(process.env.VIBEOPS_RELAY_CONFIG).agents[agentName] : undefined;
+    const win = contextWindow(agentDef, splitEffort(rawModel).model ?? "") ?? DEFAULT_CONTEXT_TOKENS;
+    // A quarter of the context window in tokens, at 4 signs per token, equals win signs.
+    const maxChars = Math.max(0, Math.min(40_000, win) - HANDOVER_OVERHEAD);
+    const h = await handover(continueFrom, { maxChars });
+    const resolvedProject = bodyProjectId ?? (h.projectId && await store.projectExists(h.projectId) ? h.projectId : null);
+    if (freedom !== undefined && freedom !== "read" && !resolvedProject) {
+      return c.json({ error: "a chat without a project must stay at read" }, 400);
+    }
+    const session = await store.createSession(title ?? h.title.slice(0, TITLE_MAX), model, resolvedProject, freedom);
+    await store.appendMessage({
+      sessionId: session.id,
+      role: "assistant",
+      body: handoverText(h),
+      meta: {
+        status: "ok",
+        summary: { upTo: "", count: h.said, from: { title: h.title, program: h.program } },
+      },
+    });
+    return c.json(session, 201);
   });
 
   app.get("/chat/sessions", requireAdmin, async (c) => {

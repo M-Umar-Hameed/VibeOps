@@ -25,6 +25,9 @@ function probe(host, port, timeoutMs) {
 // were found there). Node reads TEMP/TMP on Windows and TMPDIR elsewhere.
 const tmpRoot = mkdtempSync(join(tmpdir(), "vibeops-tests-"));
 const tmpEnv = { TMPDIR: tmpRoot, TEMP: tmpRoot, TMP: tmpRoot };
+// A test that starts the real Claude or Codex must not find the developer's login: it would spend the subscription.
+const noLogins = { CLAUDE_CONFIG_DIR: join(tmpRoot, "no-login"), CODEX_HOME: join(tmpRoot, "no-login") };
+
 function finish(status) {
   try { rmSync(tmpRoot, { recursive: true, force: true }); } catch { /* a leaked child may still hold a file; leave it */ }
   process.exit(status ?? 1);
@@ -37,14 +40,14 @@ if (up) {
   // real config instead of a throwaway one.
   const home = join(tmpRoot, "home");
   mkdirSync(home);
-  const env = { ...process.env, ...tmpEnv, VIBEOPS_HOME: home };
+  const env = { ...process.env, ...tmpEnv, ...noLogins, VIBEOPS_HOME: home };
   const r = spawnSync("npx", ["vitest", "run", ...extra], { stdio: "inherit", env, shell: win });
   finish(r.status);
 } else if (EMBEDDED) {
   const home = join(tmpRoot, "home");
   mkdirSync(home);
   process.stderr.write(`test Postgres :${PORT} down; running SERIAL EMBEDDED PGlite lane in ${home}\n`);
-  const env = { ...process.env, ...tmpEnv, VIBEOPS_HOME: home, VIBEOPS_TEST_EMBEDDED: "1" };
+  const env = { ...process.env, ...tmpEnv, ...noLogins, VIBEOPS_HOME: home, VIBEOPS_TEST_EMBEDDED: "1" };
   // No cache: vitest starts with the files that failed last time. In one shared database that changes the
   // order, and a file that depends on the order passes in the second run.
   const r = spawnSync("npx", ["vitest", "run", "--no-file-parallelism", "--cache=false", ...extra], { stdio: "inherit", env, shell: win });

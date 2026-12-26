@@ -4,6 +4,8 @@ import { query, createSdkMcpServer, type McpServerConfig, type SdkMcpToolDefinit
 import { guard } from "../relay/risk.js";
 import { DENY_RULES, SECRET_FILE_RULES } from "../relay/wall.js";
 import { denyBackground, hasCredentials, sdkEnv } from "../relay/invoke-sdk.js";
+import { noLogins } from "../relay/accounts.js";
+import { newTestHome } from "../runtime/test-home.js";
 import { findExecutable } from "../relay/win-bin.js";
 import type { RelayAgent } from "../relay/config.js";
 import type { EffortLevel } from "../relay/effort.js";
@@ -82,8 +84,8 @@ function filterEnv(env: Record<string, string>, keep: ReadonlySet<string>, login
 // The commands of a turn inherit this: no key or setting of the server, never its live home, database or port.
 // Claude itself needs its login; a local or API model never does.
 // `home` is the one test home of the turn (a name; the folder is made by what writes there). Without it each call names a new one.
-export function turnEnv(folder: string, login = true, home?: string): Record<string, string> {
-  return filterEnv(sdkEnv({ type: "sdk", roles: [], cmd: [] }, folder, {}, home), new Set(), login);
+export function turnEnv(folder: string, login = true, home = newTestHome()): Record<string, string> {
+  return { ...filterEnv(sdkEnv({ type: "sdk", roles: [], cmd: [] }, folder, {}, home), new Set(), login), ...(login ? {} : noLogins(home)) };
 }
 
 // Program lanes (codex, agy) get the filtered turn environment plus the names the lane sets itself.

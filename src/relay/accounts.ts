@@ -22,6 +22,14 @@ export const ACCOUNT_ENV: Record<string, (dir: string, login?: boolean) => Recor
   }),
 };
 
+// For commands nobody watches (checks, workers and the tests they start): a test that starts a real Claude or Codex finds
+// no login there and cannot spend the person's subscription without a sign.
+// ponytail: agy keeps its login in the Windows store or in the user profile; hiding that needs a profile of its own.
+export function noLogins(home: string, ownKind?: string): Record<string, string> {
+  const dir = join(home, "no-login");
+  return { ...(ownKind?.startsWith("claude") ? {} : ACCOUNT_ENV.claude(dir)), ...(ownKind === "codex" ? {} : ACCOUNT_ENV.codex(dir)) };
+}
+
 export function laneKind(agent: Pick<RelayAgent, "type" | "cmd">): string | undefined {
   if (agent.type === "sdk") return "claude-sdk";
   if (agent.type === "http" || !Array.isArray(agent.cmd) || typeof agent.cmd[0] !== "string") return undefined;

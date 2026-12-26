@@ -4,6 +4,7 @@ import { newTestHome } from "../runtime/test-home.js";
 import { isAbsolute, join, normalize } from "node:path";
 import { stripVTControlCharacters } from "node:util";
 import { killTree, dropTestHome } from "../relay/invoke.js";
+import { noLogins } from "../relay/accounts.js";
 import { matchAny } from "./policy.js";
 import { SECRET_ENV_NAME } from "./redact.js";
 
@@ -81,7 +82,7 @@ function runOne(
     // A check runs project tests; it must never reach the server's own home or database.
     // Server secrets (*_PASSWORD/_TOKEN/_SECRET/_KEY) never reach checks; a check command that needs one sets it itself.
     const serverEnv = Object.fromEntries(Object.entries(process.env).filter(([k]) => k !== "DATABASE_URL" && !SECRET_ENV_NAME.test(k)));
-    const env = { ...serverEnv, VIBEOPS_HOME: home, VIBEOPS_TEST_EMBEDDED: process.env.VIBEOPS_TEST_EMBEDDED ?? "1" };
+    const env = { ...serverEnv, ...noLogins(home), VIBEOPS_HOME: home, VIBEOPS_TEST_EMBEDDED: process.env.VIBEOPS_TEST_EMBEDDED ?? "1" };
     const child = spawn(command, { cwd, env, shell: true, stdio: ["ignore", "pipe", "pipe"], windowsHide: true });
     onSpawn?.(child);
     let out = "";

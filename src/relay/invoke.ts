@@ -12,7 +12,7 @@ import { workRoleRefusal } from "./doctor.js";
 import { loadWall, wallCmd, denyOnlyCmd, agyDenyCmd, agyFirewallHookCommand, ALLOW_COMMAND_ENV } from "./wall.js";
 import { withAgyHook, needsAgyHook, type AgyHookOptions } from "../forge/agy-hook.js";
 import { registerEnvSecrets } from "../forge/redact.js";
-import { chooseAccount, allExhaustedResult, settleAccountResult, laneKind } from "./accounts.js";
+import { chooseAccount, allExhaustedResult, settleAccountResult, laneKind, noLogins } from "./accounts.js";
 import { agentBaseEnv, preferLogin } from "./provider-keys.js";
 import { parseUsageJson } from "./usage-json.js";
 import { guard } from "./risk.js";
@@ -345,8 +345,10 @@ async function runAgentInner(
   } else {
     const guarded = guard();
     const chosenHome = (agent.env?.VIBEOPS_HOME ? childEnv?.VIBEOPS_HOME : undefined) ?? workerTestHome;
+    const hidden = agent.write ? Object.entries(noLogins(workerTestHome, laneKind(agent))).filter(([k]) => !(k in { ...agent.env, ...acct.env })) : [];
     childEnv = {
       ...(childEnv ?? baseEnv),
+      ...Object.fromEntries(hidden),
       [ALLOW_COMMAND_ENV]: (agent.liftedRules ?? []).join(","),
       VIBEOPS_TEST_EMBEDDED: childEnv?.VIBEOPS_TEST_EMBEDDED ?? process.env.VIBEOPS_TEST_EMBEDDED ?? "1",
       // Only the lane's own env may point a worker at a real home, database or port; the server's must never leak in.

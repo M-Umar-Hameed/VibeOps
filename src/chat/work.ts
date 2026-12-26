@@ -131,6 +131,8 @@ export function formatStepSummary(
   }
   // What was looked at, not the first line of what was found.
   if (name === "read_file" && typeof o.path === "string") return `${o.path}${o.start || o.end ? ` lines ${o.start ?? 1} to ${o.end ?? "the end"}` : ""}`;
+  if ((name === "web_search" || name === "WebSearch") && typeof o.query === "string") return `"${o.query.slice(0, 100)}"`;
+  if ((name === "web_read" || name === "WebFetch") && typeof o.url === "string") return o.url.slice(0, 160);
   if (name === "list_files") return typeof o.path === "string" && o.path ? o.path : ".";
   if (name === "search" && typeof o.pattern === "string") {
     const found = (done.result ?? "").split("\n").filter((l) => /^.+?:\d+: /.test(l)).length;

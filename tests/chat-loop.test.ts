@@ -217,6 +217,8 @@ describe("chat agent loop", () => {
     expect(step("search", { pattern: "x|y", path: "src" }, "[read as a regular expression]\nsrc/a.ts:1: x\nsrc/b.ts:9: y")).toBe('"x|y" in src: 2 matches');
     expect(step("search", { pattern: "z" }, "no matches")).toBe('"z": no matches');
     expect(step("list_files", {}, "a/")).toBe(".");
+    expect(step("web_search", { query: "newest vitest" }, "<UNTRUSTED>")).toBe('"newest vitest"');
+    expect(step("web_read", { url: "https://example.com/a" }, "<UNTRUSTED>")).toBe("https://example.com/a");
   });
 
   it("search takes a|b for a regular expression when the plain text is not there", async () => {

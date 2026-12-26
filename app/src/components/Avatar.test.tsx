@@ -1,14 +1,11 @@
 import { expect, test, vi, beforeEach } from "vitest";
-import { render, screen, waitFor } from "@testing-library/react";
+import { render, screen } from "@testing-library/react";
 import { QueryClientProvider, QueryClient } from "@tanstack/react-query";
 
 const list = vi.fn();
-const identity = vi.fn();
 vi.mock("../api/actors.js", () => ({ actors: { list: (...a: any[]) => list(...a) } }));
-vi.mock("../api/git.js", () => ({ git: { identity: (...a: any[]) => identity(...a) } }));
 
 import { Avatar } from "./Avatar.js";
-import { fireEvent } from "@testing-library/react";
 
 const wrap = (ui: any) => <QueryClientProvider client={new QueryClient()}>{ui}</QueryClientProvider>;
 
@@ -17,15 +14,6 @@ beforeEach(() => {
     { id: "h1", name: "octocat", kind: "human", role: "admin" },
     { id: "a1", name: "Bot", kind: "agent", role: "member" },
   ]);
-  identity.mockReset().mockResolvedValue({ name: "octocat" });
-});
-
-test("human actor renders github avatar", async () => {
-  render(wrap(<Avatar actorId="h1" />));
-  await waitFor(() => {
-    const img = screen.getByAltText("octocat") as HTMLImageElement;
-    expect(img.src).toBe("https://github.com/octocat.png");
-  });
 });
 
 test("an agent gets its initials, and nothing is asked from the web", async () => {
@@ -35,15 +23,8 @@ test("an agent gets its initials, and nothing is asked from the web", async () =
   expect(screen.queryByRole("img")).toBeNull();
 });
 
-test("a human without a git identity gets the initials", async () => {
-  identity.mockResolvedValue({ name: null });
+test("a person gets the initials too, no picture from outside", async () => {
   render(wrap(<Avatar actorId="h1" />));
   expect(await screen.findByText("O")).toBeInTheDocument();
   expect(screen.queryByRole("img")).toBeNull();
-});
-
-test("a picture that cannot be loaded is replaced by the initials", async () => {
-  render(wrap(<Avatar actorId="h1" />));
-  fireEvent.error(await screen.findByAltText("octocat"));
-  expect(await screen.findByText("O")).toBeInTheDocument();
 });

@@ -15,6 +15,7 @@ import * as roster from "../src/chat/roster.js";
 import * as agent from "../src/chat/agent.js";
 import { createActor } from "../src/services/actors.js";
 import { createProject, deleteProject } from "../src/services/projects.js";
+import { createSchedule, listSchedules } from "../src/chat/schedule.js";
 import { setSetting } from "../src/services/settings.js";
 import { setMemoryExtractor } from "../src/services/memory-capture.js";
 import { dumpDurable, restoreDurable } from "../src/services/backup.js";
@@ -321,8 +322,10 @@ describe("sessions", () => {
   it("deleteProject keeps the chats", async () => {
     const p = await createProject({ key: uniq("k"), name: uniq("P") });
     const s = await store.createSession("kept", "sonnet", p.id);
+    await createSchedule(s.id, { body: "every morning", kind: "daily", timeOfDay: "08:00", timezone: "UTC" });
     await deleteProject(p.id);
     expect((await store.getSession(s.id))!.projectId).toBeNull();
+    expect(await listSchedules(s.id)).toEqual([]); // planned work belongs to the project
   });
 
   it("a project-less chat is not recalled inside a project, and failed turns are not indexed", async () => {

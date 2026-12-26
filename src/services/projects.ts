@@ -3,7 +3,7 @@ import { join, basename } from "node:path";
 import { spawn } from "node:child_process";
 import { eq, and, or, inArray } from "drizzle-orm";
 import { db } from "../db/client.js";
-import { projects, projectSettings, tickets, comments, events, notes, syncLinks, syncCommentLinks, forgeRuns, aiUsageLogs, type Project, chatSessions } from "../db/schema.js";
+import { projects, projectSettings, tickets, comments, events, notes, syncLinks, syncCommentLinks, forgeRuns, aiUsageLogs, type Project, chatSchedules, chatSessions } from "../db/schema.js";
 import { ConflictError, NotFoundError } from "./errors.js";
 import { normalizeBinding } from "../sync/binding.js";
 // clearProjectKnowledge is dynamically imported in deleteProject to break a
@@ -310,6 +310,7 @@ export async function deleteProject(projectId: string): Promise<void> {
 
     if (noteIds.length) await tx.delete(notes).where(inArray(notes.id, noteIds));
     await tx.delete(tickets).where(eq(tickets.projectId, projectId));
+    await tx.delete(chatSchedules).where(eq(chatSchedules.projectId, projectId));
     // The chats stay, without a project; the SDK session belonged to the project's folder.
     await tx.update(chatSessions).set({ projectId: null, sdkSessionId: null }).where(eq(chatSessions.projectId, projectId));
     await tx.delete(projectSettings).where(eq(projectSettings.projectId, projectId));

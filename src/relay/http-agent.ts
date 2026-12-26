@@ -45,7 +45,7 @@ export async function runHttpAgent(
         notedNoEffort = true;
       }
     }
-    if (!res.ok) return { ok: false, output: `[forge: ${formatRefusal(res.status, body)}]` };
+    if (!res.ok) return { ok: false, output: `[forge: ${formatRefusal(res.status, body, res.headers)}]` };
   }
 
   const data = (await res.json()) as any;

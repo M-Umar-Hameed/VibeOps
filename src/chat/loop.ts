@@ -492,13 +492,13 @@ export async function runAgentLoop(p: AgentLoopParams): Promise<AgentLoopResult>
         } catch (e) {
           return { ok: false, error: p.signal?.aborted ? undefined : failedRequest(p, e), content: "", thinking: "", toolCalls: [] };
         }
-        if (!res.ok) return { ok: false, error: formatRefusal(res.status, await res.text().catch(() => "")), content: "", thinking: "", toolCalls: [] };
+        if (!res.ok) return { ok: false, error: formatRefusal(res.status, await res.text().catch(() => ""), res.headers), content: "", thinking: "", toolCalls: [] };
         if (p.effort && !notedNoEffort) {
           notedNoEffort = true;
           say(`${NO_EFFORT_NOTE}\n`);
         }
       } else {
-        return { ok: false, error: formatRefusal(res.status, raw), content: "", thinking: "", toolCalls: [] };
+        return { ok: false, error: formatRefusal(res.status, raw, res.headers), content: "", thinking: "", toolCalls: [] };
       }
     }
     return readModelResponse(res, p.signal, streamTo);

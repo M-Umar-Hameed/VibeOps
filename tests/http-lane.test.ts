@@ -404,8 +404,11 @@ test("waits at a rate limit and goes on; gives up at a limit of hours, at too ma
     expect(tired.error).toBe("provider returned 429: account [hidden] <[hidden]> reached RPM rate limit, limit: 3");
 
     answers = [limit({ "Retry-After": "7200" }), fine];
-    expect((await ask()).ok).toBe(false);
+    expect((await ask()).error).toMatch(/limit: 3\. It asks to wait 120 min$/);
     expect(calls).toBe(1);
+
+    answers = [() => ({ status: 404, body: { error: { message: "Provider returned error", metadata: { raw: "model is switched off here" } } } })];
+    expect((await ask()).error).toBe("provider returned 404: Provider returned error (model is switched off here)");
 
     answers = [() => ({ status: 402, body: [{ error: { message: "Your credits are depleted" } }] }), fine];
     expect((await ask()).error).toBe("provider returned 402: Your credits are depleted");

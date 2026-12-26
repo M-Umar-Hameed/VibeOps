@@ -29,26 +29,35 @@ export const failedRequest = (p: { baseUrl: string }, e: unknown) => {
   return `request to ${p.baseUrl} failed: ${(e as Error).message}${cause ? ` (${cause})` : ""}`;
 };
 
-export function formatRefusal(status: number, body: string): string {
+export function formatRefusal(status: number, body: string, headers?: Headers): string {
   let detail = body;
   try {
     const data = JSON.parse(body);
-    detail = (Array.isArray(data) ? data[0] : data)?.error?.message ?? body;
+    const err = (Array.isArray(data) ? data[0] : data)?.error;
+    detail = err?.message ?? body;
+    // A broker (OpenRouter) says "Provider returned error" and keeps the reason of the host in here.
+    if (typeof err?.metadata?.raw === "string" && err.metadata.raw.trim()) detail = `${detail} (${err.metadata.raw.trim()})`;
   } catch {}
   // Some providers name the account and the key in it.
   detail = redactSecrets(String(detail)).replace(/\b(?:org|proj|ak)-[A-Za-z0-9]{8,}/g, "[hidden]").slice(0, 400);
-  return `provider returned ${status}: ${detail}`;
+  const wait = headers ? toldToWait(headers) : undefined;
+  return `provider returned ${status}: ${detail}${wait ? `. It asks to wait ${Math.ceil(wait / 60_000)} min` : ""}`;
 }
 
-export const RETRY = { waitMs: [5_000, 20_000, 30_000, 60_000], longestMs: 90_000 };
+export const RETRY = { waitMs: [5_000, 20_000, 30_000, 60_000], longestMs: 180_000 };
+
+function toldToWait(headers: Headers): number | undefined {
+  const after = headers.get("retry-after");
+  if (after === null) return undefined;
+  const ms = Number.isFinite(Number(after)) ? Number(after) * 1000 : Date.parse(after) - Date.now();
+  return ms > 0 ? ms : undefined;
+}
 
 // How long to wait before the same request again: what the provider says, else a little longer each time.
 // Undefined: do not ask again (another error, too many tries, or a limit that lasts for hours).
 export function retryDelay(status: number, headers: Headers, attempt: number): number | undefined {
   if (![429, 503, 529].includes(status) || attempt >= RETRY.waitMs.length) return undefined;
-  const after = headers.get("retry-after");
-  const told = after === null ? NaN : Number.isFinite(Number(after)) ? Number(after) * 1000 : Date.parse(after) - Date.now();
-  const ms = Number.isFinite(told) && told > 0 ? told : RETRY.waitMs[attempt];
+  const ms = toldToWait(headers) ?? RETRY.waitMs[attempt];
   return ms <= RETRY.longestMs ? ms : undefined;
 }
 

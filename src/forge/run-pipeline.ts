@@ -11,6 +11,7 @@ import { listSkills, formatSkillIndex, formatSkillBodies, parseOperatorSkills, p
 import { agentTimeoutMs, killTree, type AgentResult, type TimeoutExtension } from "../relay/invoke.js";
 import { worktreeFingerprintReader } from "./stall-sweep.js";
 import { runAgent } from "../relay/dispatch.js";
+import { abortLoopAgent } from "../relay/loop-agent.js";
 import { redactSecrets } from "./redact.js";
 import { ensureSandbox, forgeCommit, sandboxDiffNamesNoRenames, sandboxExists, snapshotDeps, emptyDepsDirs, detectDepsLeak, withReadOnlyView, resolveDepsDirs, resolveFrontendDeps, listExportOutputs, attachmentsDir, EVIDENCE_MAX_BYTES, stageOperatorEvidence, mirrorOperatorEvidence, OPERATOR_EVIDENCE_MAX_FILES, OPERATOR_EVIDENCE_MAX_TOTAL, sandboxHeadHash, sandboxHeadCommitTime, hasCommitsToPromote, syncSandboxWithBase, sandboxDiffNames, sandboxHeadFiles, git, sandboxBaseBranch, branchName } from "./sandbox.js";
 import { resolveSensitivePaths, snapshotSensitive, detectAndRestore, snapshotGitControl, detectGitControlChange, rememberHooksUse, type GitControl, type Snapshot } from "./sentinel.js";
@@ -428,9 +429,9 @@ export async function pipeline(
         operatorEvidence: opEv.length ? opEv : undefined,
       }) + impactBlock + PLAN_ONLY + slmDirective + lessons + sizingClause + roleStyle("plan", styleSetting) + extra + branchClause + correction;
       return track(actorId, ticket.id, "plan", run.agents.plan, planPrompt.length, () => runAgent(
-        { ...agents.plan, projectId: ticket.projectId, ...evidenceDirs }, planPrompt, view, onData,
+        { ...agents.plan, projectId: ticket.projectId, stage: "plan", ...evidenceDirs }, planPrompt, view, onData,
         (child) => recordSpawn(run, child),
-        undefined, modelOf(run.agents.plan), run.logPath,
+        (abort) => { run.abort = abort; }, modelOf(run.agents.plan), run.logPath,
       ).then((r) => noteAccount(run, "plan", r)));
     });
     // One plan stage makes at most two attempts: the first, plus one correction
@@ -443,6 +444,7 @@ export async function pipeline(
       ({ result: res, strayPaths: planStray } = await runPlanAttempt(correction));
       if (planStray.length) append(run, `\n[forge: planner changed files in its read-only copy; discarded: ${planStray.join(", ")}]\n`);
       run.child = undefined;
+      run.abort = undefined;
       if (run.stopped) { setCause(run, run.stopCause ?? "stopped"); settle(run, "stopped"); return true; }
       if (run.stallReason) { await bounce(run, actorId, run.stallReason, ""); setCause(run, "stall", run.stallReason); settle(run, "failed"); return true; }
       applyVerification(res, run.agents.plan, run, config);
@@ -983,7 +985,12 @@ export async function pipeline(
   const report = crashed
     ? `WORKER CRASHED before finishing (${crashed}). The diff may be incomplete: check every plan step and acceptance criterion against the diff, not against the report; FAIL if any step is missing.\n\n${workReport}`
     : workReport + laterReports;
-  await reviewStage(run, actorId, agents.review, workdir, sandbox, ticket, plan, report, styleSetting, config, amendments, selectSkills(plan, agents.review.skillAllowlist).bodies, operatorEvidence, gate.text, fastPath);
+  run.abort = () => abortLoopAgent(run.logPath);
+  try {
+    await reviewStage(run, actorId, agents.review, workdir, sandbox, ticket, plan, report, styleSetting, config, amendments, selectSkills(plan, agents.review.skillAllowlist).bodies, operatorEvidence, gate.text, fastPath);
+  } finally {
+    run.abort = undefined;
+  }
   await captureOnPass(run, actorId, ticket, workReport, onClaudeLogin(agents.work));
 }
 

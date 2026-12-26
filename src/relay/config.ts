@@ -23,7 +23,7 @@ export type RelayModel = { name: string; tier: ModelTier; quality: number };
 export type PromptDelivery = "argv" | "file" | "stdin";
 export const PROMPT_DELIVERIES: PromptDelivery[] = ["argv", "file", "stdin"];
 export type RelayAccount = { id: string; label: string; configDir: string; priority: number; disabled?: boolean };
-export type RelayAgent = { cmd: string[]; roles: string[]; timeoutMs?: number; maxTurnTokens?: number; stallWindowMs?: number; contextTokens?: number; models?: RelayModel[]; env?: Record<string, string>; type?: "cli" | "sdk" | "http"; mcp?: boolean; local?: boolean; baseUrl?: string; keySetting?: string; write?: boolean; promptDelivery?: PromptDelivery; projectId?: string; addDirs?: string[]; liftedRules?: string[]; skillAllowlist?: string[]; accounts?: RelayAccount[]; usage?: "exact"; executable?: string };
+export type RelayAgent = { cmd: string[]; roles: string[]; timeoutMs?: number; maxTurnTokens?: number; stallWindowMs?: number; contextTokens?: number; models?: RelayModel[]; env?: Record<string, string>; type?: "cli" | "sdk" | "http"; mcp?: boolean; local?: boolean; loop?: "own" | "program"; baseUrl?: string; keySetting?: string; write?: boolean; stage?: "plan" | "work" | "review"; promptDelivery?: PromptDelivery; projectId?: string; addDirs?: string[]; liftedRules?: string[]; skillAllowlist?: string[]; accounts?: RelayAccount[]; usage?: "exact"; executable?: string };
 export type RelayConfig = {
   workdir: string; apiKey?: string; baseUrl?: string; pollMs?: number;
   agents: Record<string, RelayAgent>;
@@ -120,6 +120,14 @@ export function validateRelayConfig(parsed: unknown, configPath: string): RelayC
     }
     if (a.local !== undefined && typeof a.local !== "boolean") {
       throw new Error(`relay config agent "${name}" local must be a boolean`);
+    }
+    if (a.loop !== undefined) {
+      if (a.loop !== "own" && a.loop !== "program") {
+        throw new Error(`relay config agent "${name}" loop must be "own" or "program"`);
+      }
+      if (a.loop === "own" && (a.local !== true || typeof a.baseUrl !== "string" || !a.baseUrl.trim())) {
+        throw new Error(`relay config agent "${name}" loop "own" needs local: true and a baseUrl`);
+      }
     }
     if (a.maxTurnTokens !== undefined && (typeof a.maxTurnTokens !== "number" || !Number.isInteger(a.maxTurnTokens) || a.maxTurnTokens <= 0)) {
       throw new Error(`relay config agent "${name}" maxTurnTokens must be a positive integer`);

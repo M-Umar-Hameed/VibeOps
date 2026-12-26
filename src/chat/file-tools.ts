@@ -3,18 +3,16 @@ import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from "no
 import path from "node:path";
 import { killTree } from "../relay/invoke.js";
 import { turnEnv } from "./agent.js";
-import { decide, isSecretFile } from "./gate.js";
+import { isSecretFile, type Decision } from "./gate.js";
 import type { ToolDef } from "./http-lane.js";
 
 export type LoopTool = ToolDef & { gated: boolean };
 export type TodoItem = { text: string; state: "todo" | "doing" | "done" };
 
 export type FileToolsOpts = {
-  sessionId: string;
-  turnId: string;
+  allow: (tool: string, input: unknown) => Promise<Decision>;
   copyDir: string;
   signal?: AbortSignal;
-  lifted?: readonly string[];
   onTodo?: (items: TodoItem[]) => void;
 };
 
@@ -290,9 +288,8 @@ export async function killProcessTree(child: ChildProcess): Promise<boolean> {
 }
 
 export function buildFileTools(opts: FileToolsOpts): LoopTool[] {
-  const { sessionId, turnId, copyDir, signal, lifted, onTodo } = opts;
+  const { allow, copyDir, signal, onTodo } = opts;
   const shell = resolveRunShell();
-  const allow = (tool: string, input: unknown) => decide({ sessionId, turnId, tool, input, lifted });
 
   const readFile: LoopTool = {
     name: "read_file",

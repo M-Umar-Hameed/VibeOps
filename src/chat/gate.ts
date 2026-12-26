@@ -36,7 +36,7 @@ const PATH_KEYS = [
   "filename", "cwd", "dir", "directory", "Path", "AbsolutePath", "TargetFile", "DirectoryPath", "SearchPath",
 ];
 // Anything that can put a second command or another target behind the first one.
-const SHELL_CHAIN = /[&|;<>`\r\n]|\$\(/;
+export const SHELL_CHAIN = /[&|;<>`\r\n]|\$\(/;
 
 function globToRegExp(glob: string): RegExp {
   let re = "";

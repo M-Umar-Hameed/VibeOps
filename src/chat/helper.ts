@@ -95,6 +95,7 @@ export function helperTool(deps: HelperDeps): ToolDef {
           extraTools: deps.extraTools.filter((t) => t.name !== "helper"),
           contextTokens: deps.contextTokens,
           maxRounds: HELPER_MAX_ROUNDS,
+          noProgressGuard: false,
           signal: deps.signal,
           onData: () => {},
           onStep: (n, i) => deps.record(n, i, step.id).done,

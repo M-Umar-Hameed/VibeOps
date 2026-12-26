@@ -33,6 +33,35 @@ describe("relay config local", () => {
   });
 });
 
+describe("relay config loop", () => {
+  const baseCfg = (agent: Record<string, unknown>) => ({
+    workdir: "D:/x",
+    agents: { l: { cmd: ["node"], roles: ["work"], ...agent } },
+  });
+
+  it("accepts missing loop and loop program", () => {
+    expect(() => validateRelayConfig(baseCfg({}), "p")).not.toThrow();
+    expect(() => validateRelayConfig(baseCfg({ loop: "program" }), "p")).not.toThrow();
+  });
+
+  it("accepts loop own with local: true and baseUrl", () => {
+    expect(() => validateRelayConfig(baseCfg({ local: true, loop: "own", baseUrl: "http://127.0.0.1:8080/v1" }), "p")).not.toThrow();
+  });
+
+  it("rejects loop own without local or baseUrl", () => {
+    expect(() => validateRelayConfig(baseCfg({ loop: "own", baseUrl: "http://127.0.0.1:8080/v1" }), "p"))
+      .toThrow(/loop "own" needs local: true and a baseUrl/);
+    expect(() => validateRelayConfig(baseCfg({ local: true, loop: "own" }), "p"))
+      .toThrow(/loop "own" needs local: true and a baseUrl/);
+    expect(() => validateRelayConfig(baseCfg({ local: true, loop: "own", baseUrl: "  " }), "p"))
+      .toThrow(/loop "own" needs local: true and a baseUrl/);
+  });
+
+  it("rejects invalid loop values", () => {
+    expect(() => validateRelayConfig(baseCfg({ loop: "other" }), "p")).toThrow(/loop must be "own" or "program"/);
+  });
+});
+
 describe("relay config maxTurnTokens", () => {
   it("accepts a positive integer maxTurnTokens", () => {
     expect(() => validateRelayConfig(cfg({ maxTurnTokens: 4096 }), "p")).not.toThrow();

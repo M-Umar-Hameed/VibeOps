@@ -13,10 +13,17 @@ import * as configMod from "../src/relay/config.js";
 import * as store from "../src/chat/store.js";
 import { runTurn, stopTurn } from "../src/chat/turns.js";
 import { ensureChatCopy } from "../src/chat/workspace.js";
-import { answerQuestion, isSecretFile } from "../src/chat/gate.js";
+import { answerQuestion, decide, isSecretFile } from "../src/chat/gate.js";
 import { turnEnv } from "../src/chat/agent.js";
 import { buildFileTools, resolveRunShell } from "../src/chat/file-tools.js";
-import { LOOP_INSTRUCTIONS, cutResult, runAgentLoop } from "../src/chat/loop.js";
+import {
+  FORGE_INSTRUCTIONS,
+  LOOP_INSTRUCTIONS,
+  NO_PROGRESS_HINT,
+  NO_PROGRESS_STOP_TEXT,
+  cutResult,
+  runAgentLoop,
+} from "../src/chat/loop.js";
 import { CATALOG_CACHE } from "../src/chat/catalog.js";
 import { engine, EngineUnavailable } from "../src/local-llm/engine.js";
 import * as engineCfgMod from "../src/local-llm/engine-config.js";
@@ -474,10 +481,10 @@ describe("chat agent loop", () => {
 
   it("enforces instruction and tool description token budgets", () => {
     expect(LOOP_INSTRUCTIONS.length / 4).toBeLessThan(900);
+    expect(FORGE_INSTRUCTIONS.length / 4).toBeLessThan(500);
 
     const tools = buildFileTools({
-      sessionId: "00000000-0000-0000-0000-000000000000",
-      turnId: "t",
+      allow: async () => ({ kind: "allow" }),
       copyDir: tmpdir(),
     });
     const schemaJson = JSON.stringify(
@@ -687,7 +694,10 @@ describe("chat agent loop", () => {
     const file = path.join(copy, "win.txt");
     writeFileSync(file, "line1\r\nline2\r\nline3\r\nline4\r\n");
 
-    const tools = buildFileTools({ sessionId: sess.id, turnId: "t-crlf", copyDir: copy });
+    const tools = buildFileTools({
+      allow: (tool, input) => decide({ sessionId: sess.id, turnId: "t-crlf", tool, input }),
+      copyDir: copy,
+    });
     const editTool = tools.find((t) => t.name === "edit_file")!;
     const out = await editTool.run({
       path: "win.txt",
@@ -716,7 +726,10 @@ describe("chat agent loop", () => {
     const sess = await store.createSession("git search", "loc::local-test", proj.id);
     const copy = await ensureChatCopy(sess.id);
 
-    const tools = buildFileTools({ sessionId: sess.id, turnId: "t-git", copyDir: copy });
+    const tools = buildFileTools({
+      allow: (tool, input) => decide({ sessionId: sess.id, turnId: "t-git", tool, input }),
+      copyDir: copy,
+    });
     const searchTool = tools.find((t) => t.name === "search")!;
     const listTool = tools.find((t) => t.name === "list_files")!;
 
@@ -743,8 +756,7 @@ describe("chat agent loop", () => {
   it("run uses the gate-matching shell and names it in the description", () => {
     const shell = resolveRunShell();
     const tools = buildFileTools({
-      sessionId: "00000000-0000-0000-0000-000000000000",
-      turnId: "t-shell",
+      allow: async () => ({ kind: "allow" }),
       copyDir: tmpdir(),
     });
     const runTool = tools.find((t) => t.name === "run")!;
@@ -782,7 +794,10 @@ describe("chat agent loop", () => {
     const sess = await store.createSession("run env bg", "loc::local-test", proj.id);
     const copy = await ensureChatCopy(sess.id);
     await store.updateSessionRuntime(sess.id, { freedom: "free" });
-    const tools = buildFileTools({ sessionId: sess.id, turnId: "t-run-env", copyDir: copy });
+    const tools = buildFileTools({
+      allow: (tool, input) => decide({ sessionId: sess.id, turnId: "t-run-env", tool, input }),
+      copyDir: copy,
+    });
     const runTool = tools.find((t) => t.name === "run")!;
 
     // Verify env stripping in live child process.
@@ -931,5 +946,161 @@ describe("chat agent loop", () => {
     expect(out.ok).toBe(true);
     expect(out.text).toBe("slow ok");
     expect(fetchSpy).not.toHaveBeenCalled();
+  });
+
+  it("no-progress guard hints after 10 empty calls and stops after 20", async () => {
+    const toolReplies: string[] = [];
+    handler = (r, body, res) => {
+      if (r > 1) toolReplies.push(lastToolContent(body));
+      writeSse(res, {
+        toolCalls: [{ id: `c${r}`, name: "run", args: JSON.stringify({ command: `echo step-${r}` }) }],
+      });
+    };
+
+    const runMock = {
+      name: "run",
+      description: "run cmd",
+      gated: true,
+      parameters: { type: "object", properties: { command: { type: "string" } } },
+      run: async () => "ok",
+    };
+    const editMock = {
+      name: "edit_file",
+      description: "edit file",
+      gated: true,
+      parameters: { type: "object", properties: { path: { type: "string" } } },
+      run: async () => "edited a.txt (1 edit)",
+    };
+
+    const out = await runAgentLoop({
+      baseUrl: base,
+      apiKey: "",
+      model: "local-test",
+      local: true,
+      system: "",
+      messages: [{ role: "user", content: "fix it" }],
+      tools: [runMock, editMock],
+      extraTools: [],
+      contextTokens: 8000,
+      maxRounds: 30,
+      onData: () => {},
+    });
+
+    expect(out.ended).toBe("repeat");
+    expect(out.text).toContain(NO_PROGRESS_STOP_TEXT);
+    expect(round).toBe(20);
+    expect(toolReplies.slice(0, 9).every((t) => !t.includes(NO_PROGRESS_HINT))).toBe(true);
+    expect(toolReplies[9]).toContain(NO_PROGRESS_HINT);
+    expect(toolReplies.slice(10).every((t) => !t.includes(NO_PROGRESS_HINT))).toBe(true);
+  });
+
+  it("no-progress guard resets when a file is changed in between", async () => {
+    const toolReplies: string[] = [];
+    handler = (r, body, res) => {
+      if (r > 1) toolReplies.push(lastToolContent(body));
+      if (r === 8) {
+        writeSse(res, { toolCalls: [{ id: `c${r}`, name: "edit_file", args: JSON.stringify({ path: "a.txt" }) }] });
+      } else if (r <= 16) {
+        writeSse(res, { toolCalls: [{ id: `c${r}`, name: "run", args: JSON.stringify({ command: `echo ${r}` }) }] });
+      } else {
+        writeSse(res, { content: "done" });
+      }
+    };
+
+    const out = await runAgentLoop({
+      baseUrl: base,
+      apiKey: "",
+      model: "local-test",
+      local: true,
+      system: "",
+      messages: [{ role: "user", content: "fix it" }],
+      tools: [
+        { name: "run", description: "r", gated: true, parameters: {}, run: async () => "ok" },
+        { name: "edit_file", description: "e", gated: true, parameters: {}, run: async () => "edited a.txt (1 edit)" },
+      ],
+      extraTools: [],
+      contextTokens: 8000,
+      maxRounds: 25,
+      onData: () => {},
+    });
+
+    expect(out.ended).toBe("done");
+    expect(toolReplies.every((t) => !t.includes(NO_PROGRESS_HINT))).toBe(true);
+  });
+
+  it("read-only tool sets without edit_file or write_file are exempt from the no-progress guard", async () => {
+    const toolReplies: string[] = [];
+    handler = (r, body, res) => {
+      if (r > 1) toolReplies.push(lastToolContent(body));
+      if (r <= 22) {
+        writeSse(res, { toolCalls: [{ id: `c${r}`, name: "run", args: JSON.stringify({ command: `echo ${r}` }) }] });
+      } else {
+        writeSse(res, { content: "reviewed" });
+      }
+    };
+
+    const out = await runAgentLoop({
+      baseUrl: base,
+      apiKey: "",
+      model: "local-test",
+      local: true,
+      system: "",
+      messages: [{ role: "user", content: "review it" }],
+      tools: [
+        { name: "run", description: "r", gated: true, parameters: {}, run: async () => "ok" },
+        { name: "read_file", description: "rd", gated: false, parameters: {}, run: async () => "x" },
+      ],
+      extraTools: [],
+      contextTokens: 8000,
+      maxRounds: 25,
+      onData: () => {},
+    });
+
+    expect(out.ended).toBe("done");
+    expect(out.text).toBe("reviewed");
+    expect(toolReplies.every((t) => !t.includes(NO_PROGRESS_HINT))).toBe(true);
+  });
+
+  it("summary keeps the first user message whole verbatim", async () => {
+    const taskText = "TASK_FULL_TEXT: " + "keep-every-word-".repeat(20) + "END_TASK_MARKER";
+    let afterSummary: any[] = [];
+    let summarised = false;
+    handler = (r, body, res) => {
+      if (body.stream === false) {
+        summarised = true;
+        res.writeHead(200, { "Content-Type": "application/json", Connection: "close" });
+        res.end(JSON.stringify({ choices: [{ message: { content: "- Goal: short summary only" } }] }));
+        return;
+      }
+      if (summarised && !afterSummary.length) afterSummary = body.messages;
+      if (r <= 4) {
+        writeSse(res, {
+          toolCalls: [{ id: `r${r}`, name: "read_file", args: JSON.stringify({ path: `f${r}` }) }],
+          usage: { prompt_tokens: r === 4 ? 900 : 100, completion_tokens: 10, total_tokens: r === 4 ? 910 : 110 },
+        });
+      } else {
+        writeSse(res, { content: "done" });
+      }
+    };
+
+    const out = await runAgentLoop({
+      baseUrl: base,
+      apiKey: "",
+      model: "local-test",
+      local: true,
+      system: "sys",
+      messages: [{ role: "user", content: taskText }],
+      tools: [{ name: "read_file", description: "rd", gated: false, parameters: {}, run: async () => "content" }],
+      extraTools: [],
+      contextTokens: 1000,
+      maxRounds: 10,
+      onData: () => {},
+    });
+
+    expect(out.ok).toBe(true);
+    expect(summarised).toBe(true);
+    const firstUserAfter = afterSummary.find((m) => m.role === "user");
+    expect(firstUserAfter?.content).toBe(taskText);
+    expect(afterSummary.some((m) => typeof m.content === "string" && m.content.startsWith("Summary of the earlier part:"))).toBe(true);
   });
 });

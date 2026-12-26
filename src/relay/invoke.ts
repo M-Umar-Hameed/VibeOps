@@ -72,6 +72,54 @@ export type TimeoutExtension = {
   onExtend: (info: { grantMs: number; totalMs: number }) => void;
 };
 
+// The time limit of a stage. It follows the progress of the work when the caller says how to see it. Returns its end.
+export function startTimeLimit(agent: RelayAgent, onTimeout: (elapsedMs: number) => void): () => void {
+  const timeoutMs = agentTimeoutMs(agent);
+  const extend = (agent as RelayAgent & { extendTimeout?: TimeoutExtension }).extendTimeout;
+  let over = false;
+  let timer: NodeJS.Timeout | undefined;
+  let sampleTimer: NodeJS.Timeout | undefined;
+  if (!extend || extend.windowMs <= 0) {
+    timer = setTimeout(() => onTimeout(timeoutMs), timeoutMs);
+  } else {
+    const start = Date.now();
+    let deadline = timeoutMs;
+    let sampled: string | null = null;
+    let sampling: Promise<void> | undefined;
+    const arm = () => {
+      const now = Date.now() - start;
+      sampling = undefined;
+      sampleTimer = setTimeout(() => {
+        sampling = Promise.resolve().then(() => extend.sample()).then((v) => { sampled = v; }, () => { sampled = null; });
+      }, Math.max(0, deadline - extend.windowMs - now));
+      timer = setTimeout(async () => {
+        if (over) return;
+        if (sampling) await sampling;
+        if (over) return;
+        let ok = false;
+        try { ok = await extend.progressed(sampled); } catch { ok = false; }
+        if (over) return;
+        const elapsed = Date.now() - start;
+        const remaining = extend.capMs - elapsed;
+        if (ok && remaining > 0) {
+          const grantMs = Math.min(extend.windowMs, remaining);
+          deadline += grantMs;
+          extend.onExtend({ grantMs, totalMs: deadline });
+          arm();
+        } else {
+          onTimeout(elapsed);
+        }
+      }, Math.max(0, deadline - now));
+    };
+    arm();
+  }
+  return () => {
+    over = true;
+    clearTimeout(timer);
+    clearTimeout(sampleTimer);
+  };
+}
+
 // Pure: only replaces placeholders present as keys in `vars`; anything else
 // in the cmd array passes through untouched.
 export function substituteCmd(cmd: string[], vars: Record<string, string>): string[] {
@@ -166,6 +214,10 @@ export async function runAgent(
   logPath?: string,
   chat?: ChatRunOptions,
 ): Promise<AgentResult> {
+  if (agent.loop === "own" && agent.local && agent.baseUrl) {
+    const { runLoopAgent } = await import("./loop-agent.js");
+    return runLoopAgent(agent, prompt, workdir, { onData, logPath });
+  }
   if (!needsAgyHook(agent.cmd) || !existsSync(workdir)) return runAgentInner(agent, prompt, workdir, onData, onSpawn, logPath, chat);
   return withAgyHook(
     agent.cmd,
@@ -357,50 +409,12 @@ async function runAgentInner(
         if (!exact) onData?.(s);
       };
 
-      const timeoutMs = agentTimeoutMs(agent);
-      const extend = (agent as RelayAgent & { extendTimeout?: TimeoutExtension }).extendTimeout;
-      let timer: NodeJS.Timeout | undefined;
-      let sampleTimer: NodeJS.Timeout | undefined;
-      const killForTimeout = (elapsedMs: number) => {
-        // ponytail: only the CLI lane sets timedOut; SDK/http lanes fall through to handleWorkerFailure.
+      const endTimeLimit = startTimeLimit(agent, (elapsedMs) => {
+        // ponytail: only the CLI and loop lanes set timedOut; SDK/http lanes fall through to handleWorkerFailure.
         timedOut = true;
         push(`\n[forge: agent timed out after ${Math.round(elapsedMs / 1000)}s; killed]\n`);
         void killTree(child);
-      };
-      if (!extend || extend.windowMs <= 0) {
-        timer = setTimeout(() => killForTimeout(timeoutMs), timeoutMs);
-      } else {
-        const start = Date.now();
-        let deadline = timeoutMs;
-        let sampled: string | null = null;
-        let sampling: Promise<void> | undefined;
-        const arm = () => {
-          const now = Date.now() - start;
-          sampling = undefined;
-          sampleTimer = setTimeout(() => {
-            sampling = Promise.resolve().then(() => extend.sample()).then((v) => { sampled = v; }, () => { sampled = null; });
-          }, Math.max(0, deadline - extend.windowMs - now));
-          timer = setTimeout(async () => {
-            if (settled) return;
-            if (sampling) await sampling;
-            if (settled) return;
-            let ok = false;
-            try { ok = await extend.progressed(sampled); } catch { ok = false; }
-            if (settled) return;
-            const elapsed = Date.now() - start;
-            const remaining = extend.capMs - elapsed;
-            if (ok && remaining > 0) {
-              const grantMs = Math.min(extend.windowMs, remaining);
-              deadline += grantMs;
-              extend.onExtend({ grantMs, totalMs: deadline });
-              arm();
-            } else {
-              killForTimeout(elapsed);
-            }
-          }, Math.max(0, deadline - now));
-        };
-        arm();
-      }
+      });
 
       // Read only the bytes appended since tailPos. readSync at an explicit
       // position keeps no shared cursor; drainTail() also runs once at settle so a
@@ -453,8 +467,7 @@ async function runAgentInner(
       const finish = (ok: boolean) => {
         if (settled) return;
         settled = true;
-        if (timer) clearTimeout(timer);
-        if (sampleTimer) clearTimeout(sampleTimer);
+        endTimeLimit();
         if (exitTimer) clearTimeout(exitTimer);
         if (pollTimer) clearInterval(pollTimer);
         drainTail();

@@ -118,7 +118,6 @@ const stops = new Map<string, AbortController>();
 const limitControls = new Map<string, { pause: () => void; resume: () => void; clear: () => void }>();
 // Per-turn random keys authorizing POST /chat/gate for running agy chat turns.
 const gateKeys = new Map<string, { sessionId: string; key: string }>();
-const CHAT_HOOK_TIMEOUT_SEC = Math.ceil(QUESTION_TIMEOUT_MS / 1000) + 60;
 
 export function registerGateTurn(turnId: string, sessionId: string, key: string): void {
   gateKeys.set(turnId, { sessionId, key });
@@ -694,7 +693,7 @@ export async function runTurn(
             const workDir = modelHasTools ? work?.copy ?? (await projectFolder(session.projectId)) : undefined;
             const allFileTools = workDir
               ? [
-                  ...buildFileTools({ sessionId, turnId: state.turn, copyDir: workDir, signal: ac.signal, onTodo: (items) => { todoItems = items; } }),
+                  ...buildFileTools({ allow: (tool, input) => decide({ sessionId, turnId: state.turn, tool, input }), copyDir: workDir, signal: ac.signal, onTodo: (items) => { todoItems = items; } }),
                   buildProgramTool({ sessionId, turnId: state.turn, copyDir: workDir }),
                 ]
               : [];
@@ -741,7 +740,7 @@ export async function runTurn(
                     signal: ac.signal,
                     fileTools: (readingOnly) => {
                       const raw = workDir
-                        ? buildFileTools({ sessionId, turnId: state.turn, copyDir: workDir, signal: ac.signal })
+                        ? buildFileTools({ allow: (tool, input) => decide({ sessionId, turnId: state.turn, tool, input }), copyDir: workDir, signal: ac.signal })
                         : [];
                       const files = work && !readingOnly ? raw : raw.filter((t) => !t.gated && t.name !== "todo");
                       return [
@@ -892,7 +891,7 @@ export async function runTurn(
       const chatOpts = (isCodex || isAgy)
         ? {
             env: programEnv(workDir, mergedEnv ?? {}),
-            ...(isAgy ? { hook: { matcher: ".*", timeoutSec: CHAT_HOOK_TIMEOUT_SEC } } : {}),
+            ...(isAgy ? { hook: { matcher: ".*", timeoutSec: Math.ceil(QUESTION_TIMEOUT_MS / 1000) + 60 } } : {}),
           }
         : undefined;
       let out;

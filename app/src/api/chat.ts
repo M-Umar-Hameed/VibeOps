@@ -3,9 +3,13 @@ import { getKnownModelsForAgent } from "../lib/knownModels.js";
 
 export type Step = { id: number; name: string; input: unknown; state: "running" | "ok" | "failed"; summary: string; result?: string; ms?: number; grantOrigin?: string };
 export type Proposal = { kind: "rule" | "decision" | "ticket"; text: string; title?: string; rationale?: string; domain?: string; state: "open" | "accepted" | "declined"; ref?: string;
+  runId?: string; buildError?: string;
   scope?: "global" | "project" | "ticket"; refId?: string; supersedesId?: string; project?: string };
 export type Meta = { status: "ok" | "failed" | "stopped" | "timeout" | "interrupted"; agent?: string; model?: string; ms?: number; tokens?: number; cost?: number;
-  error?: string; omitted?: number; memory?: number; steps?: Step[]; proposals?: Proposal[] };
+  error?: string; omitted?: number; memory?: number; steps?: Step[]; proposals?: Proposal[];
+  build?: { ticketId: string; runId: string; status: string } };
+export type BuildRun = { id: string; status: string; stage: string; startedAt: string; finishedAt?: string };
+export const RUN_ACTIVE = (s: string) => s === "running";
 export type ChatEvent = { t: "text"; s: string } | { t: "step"; step: Step } | { t: "proposal"; proposal: Proposal };
 
 export type ChatSession = { id: string; title: string; model: string; projectId?: string | null; createdAt: string; updatedAt?: string };

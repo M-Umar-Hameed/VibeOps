@@ -15,6 +15,7 @@ import { Steps } from "../components/chat/Steps.js";
 import { Composer } from "../components/chat/Composer.js";
 import { NewChat } from "../components/chat/NewChat.js";
 import { button, Card, done, ProposalCard } from "../components/chat/ProposalCard.js";
+import { BuildResult } from "../components/chat/BuildLine.js";
 import { dropDraft, getDraft, nextKey, patchDraft, postMessage, useDraft, useTurn, startEdit, endEdit, type Outgoing } from "../components/chat/useTurn.js";
 
 // The open chat is the address (/chat?s=<id>), so reload, Back and links work.
@@ -162,11 +163,11 @@ export function ChatScreen() {
     go("/create");
   };
 
-  const answer = async (m: ChatMessage, index: number, accept: boolean) => {
+  const answer = async (m: ChatMessage, index: number, accept: boolean, build = false) => {
     setBusy(true);
     patchDraft(key, { error: undefined });
     try {
-      const p = (await api.post(`/chat/messages/${m.id}/proposals/${index}`, { accept })) as Proposal;
+      const p = (await api.post(`/chat/messages/${m.id}/proposals/${index}`, build ? { accept, build: true } : { accept })) as Proposal;
       queryClient.setQueryData<SessionDetail>(["chat", "session", sid], (old) => old && {
         ...old,
         messages: old.messages.map((x) => (x.id === m.id && x.meta
@@ -308,6 +309,10 @@ export function ChatScreen() {
   const project = projects.find((p) => p.id === session?.projectId)?.name;
   const scope = session?.projectId ? project ?? "this project" : undefined;
   const omitted = [...server].reverse().find((m) => m.role === "assistant")?.meta?.omitted;
+  const newestBuild = new Map<string, string>();
+  for (const m of messages) {
+    if (m.meta?.build?.ticketId) newestBuild.set(m.meta.build.ticketId, m.id);
+  }
 
   return (
     <div className="absolute inset-0 !m-0 flex">
@@ -345,6 +350,9 @@ export function ChatScreen() {
                     if (m.role !== "assistant") {
                       return <UserMessage key={m.id} body={m.body} onEdit={m.createdAt && !pending ? () => edit(m) : undefined} />;
                     }
+                    if (m.meta?.build) {
+                      return <BuildResult key={m.id} message={m} newest={newestBuild.get(m.meta.build.ticketId) === m.id} />;
+                    }
                     const isLast = i === messages.length - 1;
                     const asked = messages.slice(0, i).reverse().find((x) => x.role === "user");
                     const retry = isLast && !pending && asked ? () => send(asked.body, asked.id) : undefined;
@@ -353,7 +361,7 @@ export function ChatScreen() {
                         onOtherAgent={asked ? (v) => { patchDraft(key, { model: v }); send(asked.body, asked.id, v); } : undefined}>
                         {grants(m, isLast)}
                         {m.meta?.proposals?.map((p, n) => (
-                          <ProposalCard key={n} proposal={p} project={scope} busy={busy} onAnswer={(a) => void answer(m, n, a)} />
+                          <ProposalCard key={n} proposal={p} project={scope} hasProject={!!session?.projectId} busy={busy} onAnswer={(a, b) => void answer(m, n, a, b)} />
                         ))}
                       </AgentMessage>
                     );

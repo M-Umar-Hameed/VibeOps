@@ -26,11 +26,10 @@ export function setNotifyEnabled(on: boolean): void {
 
 export type NotifyDeps = {
   inFront: () => boolean;
-  openId: () => string | null;
   enabled: () => boolean;
   show: (title: string, body: string, onClick: () => void) => void;
   detail: (id: string) => Promise<Meta | null | undefined>;
-  question: (id: string) => Promise<string | null | undefined>;
+  question: (id: string) => Promise<{ id: string; summary: string } | null | undefined>;
   requestPermission?: () => void | Promise<unknown>;
   focus?: () => void;
   now: () => number;
@@ -53,11 +52,10 @@ export function createNotifier(deps: NotifyDeps) {
   let seeded = false;
   let askedPermission = false;
 
-  const canNotify = (id: string) =>
-    deps.enabled() && !deps.inFront() && !(deps.inFront() && id === deps.openId());
+  const canNotify = () => deps.enabled() && !deps.inFront();
 
   const emit = (key: string, id: string, title: string, body: string) => {
-    if (sent.has(key) || !canNotify(id)) return;
+    if (sent.has(key) || !canNotify()) return;
     sent.add(key);
     deps.show(title, body, () => {
       if (deps.focus) deps.focus();
@@ -91,26 +89,15 @@ export function createNotifier(deps: NotifyDeps) {
           askedPermission = true;
           void Promise.resolve(deps.requestPermission()).catch(() => {});
         }
-        const key = `${s.id}:question:${stamp}`;
-        if (!sent.has(key) && canNotify(s.id)) {
-          sent.add(key);
-          void deps.question(s.id).then(
-            (summary) => {
-              const body = summary ? `Needs an answer: ${summary}` : "Needs an answer";
-              deps.show(s.title, body, () => {
-                if (deps.focus) deps.focus();
-                else if (typeof window !== "undefined") window.focus();
-                deps.open(s.id);
-              });
-            },
-            () => { sent.delete(key); },
-          );
+        // One turn can ask several times, so the question's own id tells two apart.
+        if (canNotify()) {
+          void deps.question(s.id).then((q) => { if (q) emit(`question:${q.id}`, s.id, s.title, `Needs an answer: ${q.summary}`); }, () => {});
         }
       } else if (wasWorking && !nowWorking && s.state !== "needs") {
         // (b) A running turn ended, or (c) a build started from a chat ended.
         const elapsed = was.runStart !== null ? now - was.runStart : 0;
         const turnKey = `${s.id}:turn:${stamp}`;
-        if (canNotify(s.id)) {
+        if (canNotify()) {
           void deps.detail(s.id).then(
             (meta) => {
               const b = meta?.build;
@@ -130,7 +117,7 @@ export function createNotifier(deps: NotifyDeps) {
         }
       } else if (!nowWorking && s.state !== "needs" && s.last === "assistant" && was && stamp !== was.stamp) {
         // (c) Assistant message updated outside a tracked running turn (e.g. build result posted).
-        if (canNotify(s.id)) {
+        if (canNotify()) {
           void deps.detail(s.id).then(
             (meta) => {
               const b = meta?.build;
@@ -168,7 +155,6 @@ function focusWindow() {
 export function useNotifier(): void {
   const notifier = useMemo(() => createNotifier({
     inFront: () => document.visibilityState === "visible" && document.hasFocus(),
-    openId: () => new URLSearchParams(window.location.search).get("s"),
     enabled: getNotifyEnabled,
     show: (title, body, onClick) => {
       const N = browserNotification();
@@ -190,7 +176,7 @@ export function useNotifier(): void {
     },
     question: async (id) => {
       const res = (await api.get(`/chat/sessions/${id}/questions`)) as { questions?: Question[] };
-      return res.questions?.find((q) => q.status === "open")?.summary ?? null;
+      return res.questions?.find((q) => q.status === "open") ?? null;
     },
     focus: focusWindow,
     now: () => Date.now(),
@@ -201,6 +187,7 @@ export function useNotifier(): void {
     queryKey: ["chat", "sessions", "watch"],
     queryFn: () => listSessions(""),
     refetchInterval: (q) => (q.state.data?.sessions?.some((s) => s.running) ? 5000 : false),
+    refetchIntervalInBackground: true, // the one time it matters is when nobody looks
   });
 
   useEffect(() => {

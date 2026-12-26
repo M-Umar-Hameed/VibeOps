@@ -24,10 +24,9 @@ function makeNotifier(over: Partial<NotifyDeps> = {}) {
   const focus = vi.fn();
   const requestPermission = vi.fn();
   const detail = vi.fn(async (_id: string): Promise<Meta | null> => ({ status: "ok" }));
-  const question = vi.fn(async (_id: string): Promise<string | null> => "Allow running tests");
+  const question = vi.fn(async (_id: string): Promise<{ id: string; summary: string } | null> => ({ id: "q1", summary: "Allow running tests" }));
   const notifier = createNotifier({
     inFront: () => false,
-    openId: () => null,
     enabled: () => true,
     show,
     detail,
@@ -76,6 +75,14 @@ test("a question that opens in the background notifies once with the question su
   n.notifier.feed([session({ state: "needs", running: true, updatedAt: "2026-01-01T00:01:00Z" })]);
   await flush();
   expect(n.show).toHaveBeenCalledTimes(1);
+
+  // The next question of the same turn is a new one.
+  n.question.mockResolvedValue({ id: "q2", summary: "npm test" });
+  n.notifier.feed([session({ state: "works", running: true, updatedAt: "2026-01-01T00:01:00Z" })]);
+  n.notifier.feed([session({ state: "needs", running: true, updatedAt: "2026-01-01T00:01:00Z" })]);
+  await flush();
+  expect(n.show).toHaveBeenCalledTimes(2);
+  expect(n.show).toHaveBeenLastCalledWith("Fix login", "Needs an answer: npm test", expect.any(Function));
 });
 
 test("a turn running longer than 30 seconds notifies Finished; 29 seconds notifies nothing", async () => {
@@ -136,18 +143,12 @@ test("a build started from a chat notifies when it passes or fails", async () =>
   expect(failed.show).toHaveBeenCalledWith("Fix login", "Failed: review rejected", expect.any(Function));
 });
 
-test("does not notify when the window is in front or on the open chat", async () => {
-  const front = makeNotifier({ inFront: () => true, openId: () => "other" });
+test("does not notify when the window is in front", async () => {
+  const front = makeNotifier({ inFront: () => true });
   front.notifier.feed([session({ state: null })]);
   front.notifier.feed([session({ state: "needs", updatedAt: "2026-01-01T00:01:00Z" })]);
   await flush();
   expect(front.show).not.toHaveBeenCalled();
-
-  const openChat = makeNotifier({ inFront: () => true, openId: () => "s1" });
-  openChat.notifier.feed([session({ state: null })]);
-  openChat.notifier.feed([session({ state: "needs", updatedAt: "2026-01-01T00:01:00Z" })]);
-  await flush();
-  expect(openChat.show).not.toHaveBeenCalled();
 });
 
 test("does not notify or ask permission when switched off", async () => {

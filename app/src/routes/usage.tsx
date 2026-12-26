@@ -1,4 +1,5 @@
 import { AIUsageTab } from "../components/settings/AIUsageTab.js";
+import { ForgeResults } from "../components/settings/ForgeResults.js";
 
 export function UsageScreen() {
   return (
@@ -8,7 +9,10 @@ export function UsageScreen() {
         <p className="text-xs text-outline mt-1">Token use read from local session logs</p>
       </div>
       <div className="@container flex-1 overflow-y-auto px-4 md:px-8 pb-8 terminal-scroll">
-        <AIUsageTab />
+        <div className="space-y-6 max-w-4xl">
+          <AIUsageTab />
+          <ForgeResults />
+        </div>
       </div>
     </div>
   );

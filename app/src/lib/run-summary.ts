@@ -59,3 +59,26 @@ export function formatStageDurations(ms: Partial<Record<"plan" | "work" | "check
     .map((k) => `${k} ${Math.max(1, Math.round(ms[k]! / 60_000))}m`)
     .join(" / ");
 }
+
+const CAUSE_LABEL: Record<string, string> = {
+  reviewer: "the reviewer found blocking issues",
+  checks: "the checks",
+  gate: "the gate",
+  check_timeout: "the checks ran out of time",
+  acceptance_test: "the acceptance test",
+  acceptance_timeout: "the acceptance test ran out of time",
+  no_changes: "no changes made",
+  step_timeout: "time over",
+  conflict_markers: "conflict markers",
+  duplicate_tests: "duplicate tests",
+  protected_paths: "protected paths",
+  deps_missing: "missing dependencies",
+  deps_leak: "dependencies leak",
+  sandbox_escape: "writes outside the sandbox",
+  rejected: "the review",
+  failed: "the work stage",
+};
+
+export function causeLabel(key: string): string {
+  return CAUSE_LABEL[key] ?? key.replace(/_/g, " ");
+}

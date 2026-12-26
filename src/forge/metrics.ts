@@ -15,7 +15,8 @@
  */
 import { and, asc, desc, eq, gte, inArray, isNotNull, like, ne } from "drizzle-orm";
 import { db } from "../db/client.js";
-import { actors, comments, forgeRuns, tickets } from "../db/schema.js";
+import { actors, aiUsageLogs, comments, forgeRuns, tickets } from "../db/schema.js";
+import { splitEffort } from "../relay/effort.js";
 import { parseVerdict } from "../relay/prompts.js";
 
 export interface WeekMetrics {
@@ -260,4 +261,212 @@ export async function findRecurringFailures(
     .filter(([, g]) => g.count >= threshold)
     .map(([key, g]) => ({ key, count: g.count, ticketIds: g.ticketIds }))
     .sort((a, b) => b.count - a.count || (a.key < b.key ? -1 : a.key > b.key ? 1 : 0));
+}
+
+export interface WorkerResult {
+  lane: string;
+  model: string | null;
+  tickets: number;
+  firstTry: number;
+  passed: number;
+  medianMinutes: number | null;
+  mostRefused: string | null;
+}
+
+// Causes on a "rejected" run that are not the worker's fault (see review-stage.ts / run-pipeline.ts).
+const NON_RESULT_REJECTED_CAUSES = new Set([
+  "reviewer_failed",
+  "reviewer_stray",
+  "base_conflict",
+  "environment",
+  "stall",
+]);
+const RESULT_FAILED_CAUSES = new Set(["no_changes", "step_timeout"]);
+const USAGE_WINDOW_BUFFER_MS = 5000;
+
+function hasResult(status: string, cause: string | null): boolean {
+  if (status === "passed") return true;
+  if (status === "rejected") return cause === null || !NON_RESULT_REJECTED_CAUSES.has(cause);
+  if (status === "failed") return cause !== null && RESULT_FAILED_CAUSES.has(cause);
+  return false;
+}
+
+/**
+ * Per-worker (lane + model, effort suffix stripped) Forge results over the last `days` days.
+ *
+ * Definitions:
+ * - Only settled runs with a result count: `passed`, `rejected` (excluding infra/reviewer/base_conflict causes),
+ *   and `failed` when `cause` is `no_changes` or `step_timeout`. Limits, crashes, stops, restarts, planner
+ *   and reviewer failures do not count for or against the worker.
+ * - `tickets`: distinct tickets with at least one run with a result for this worker.
+ * - `firstTry`: tickets whose earliest run with a result for this worker passed.
+ * - `passed`: tickets with any passing run for this worker.
+ * - `medianMinutes`: median work-stage duration from `ai_usage_logs` (`model = "work"`), attributed using the
+ *   same +/-5s window join as `deriveStageDurations`, rounded to 1 decimal. `null` when no durations exist.
+ * - `mostRefused`: most frequent `cause ?? status` among non-passing runs with a result (tie: alphabetical).
+ *   `null` when every run passed.
+ * - Uses at most two queries (runs, then work-stage usage logs) regardless of ticket count.
+ */
+export async function workerResults(opts: {
+  days?: number;
+  projectId?: string;
+  now?: Date;
+} = {}): Promise<WorkerResult[]> {
+  const days = opts.days ?? 30;
+  const now = opts.now ?? new Date();
+  const since = new Date(now.getTime() - days * 86_400_000);
+
+  const runWhere = [gte(forgeRuns.finishedAt, since), ne(forgeRuns.status, "running")];
+  if (opts.projectId) runWhere.push(eq(tickets.projectId, opts.projectId));
+
+  const allRuns = await db
+    .select({
+      ticketId: forgeRuns.ticketId,
+      status: forgeRuns.status,
+      cause: forgeRuns.cause,
+      workAgent: forgeRuns.workAgent,
+      startedAt: forgeRuns.startedAt,
+      finishedAt: forgeRuns.finishedAt,
+    })
+    .from(forgeRuns)
+    .innerJoin(tickets, eq(forgeRuns.ticketId, tickets.id))
+    .where(and(...runWhere))
+    .orderBy(asc(forgeRuns.startedAt));
+
+  const qualifying = allRuns.filter(
+    (r): r is typeof r & { finishedAt: Date } => r.finishedAt !== null && hasResult(r.status, r.cause),
+  );
+  if (qualifying.length === 0) return [];
+
+  const runsByTicket = new Map<string, number[]>();
+  let minStartedMs = qualifying[0].startedAt.getTime();
+  for (let i = 0; i < qualifying.length; i++) {
+    const r = qualifying[i];
+    const startMs = r.startedAt.getTime();
+    if (startMs < minStartedMs) minStartedMs = startMs;
+    let list = runsByTicket.get(r.ticketId);
+    if (!list) {
+      list = [];
+      runsByTicket.set(r.ticketId, list);
+    }
+    list.push(i);
+  }
+
+  // ponytail: inArray(ticketIds) matches forgeMetrics volume assumptions; upgrade path is a SQL window query.
+  const usageRows = await db
+    .select({
+      ticketId: aiUsageLogs.ticketId,
+      durationMs: aiUsageLogs.durationMs,
+      createdAt: aiUsageLogs.createdAt,
+    })
+    .from(aiUsageLogs)
+    .where(
+      and(
+        eq(aiUsageLogs.model, "work"),
+        isNotNull(aiUsageLogs.durationMs),
+        gte(aiUsageLogs.createdAt, new Date(minStartedMs - USAGE_WINDOW_BUFFER_MS)),
+        inArray(aiUsageLogs.ticketId, [...runsByTicket.keys()]),
+      ),
+    );
+
+  const runDurationMs = new Float64Array(qualifying.length);
+  for (const log of usageRows) {
+    if (!log.ticketId || !log.durationMs) continue;
+    const indices = runsByTicket.get(log.ticketId);
+    if (!indices) continue;
+    const atMs = log.createdAt.getTime();
+    for (const idx of indices) {
+      const r = qualifying[idx];
+      if (atMs >= r.startedAt.getTime() - USAGE_WINDOW_BUFFER_MS && atMs <= r.finishedAt.getTime() + USAGE_WINDOW_BUFFER_MS) {
+        runDurationMs[idx] += log.durationMs;
+        break;
+      }
+    }
+  }
+
+  const workers = new Map<
+    string,
+    {
+      lane: string;
+      model: string | null;
+      tickets: Map<string, { firstPassed: boolean; anyPassed: boolean }>;
+      refusals: Map<string, number>;
+      durations: number[];
+    }
+  >();
+
+  for (let i = 0; i < qualifying.length; i++) {
+    const r = qualifying[i];
+    const colon = r.workAgent.indexOf(":");
+    const lane = colon === -1 ? r.workAgent : r.workAgent.slice(0, colon);
+    const model = colon === -1 ? null : splitEffort(r.workAgent.slice(colon + 1)).model || null;
+    const key = `${lane}\0${model ?? ""}`;
+    let w = workers.get(key);
+    if (!w) {
+      w = { lane, model, tickets: new Map(), refusals: new Map(), durations: [] };
+      workers.set(key, w);
+    }
+
+    const passed = r.status === "passed";
+    const t = w.tickets.get(r.ticketId);
+    if (!t) {
+      w.tickets.set(r.ticketId, { firstPassed: passed, anyPassed: passed });
+    } else if (passed) {
+      t.anyPassed = true;
+    }
+
+    if (!passed) {
+      const causeKey = r.cause ?? r.status;
+      w.refusals.set(causeKey, (w.refusals.get(causeKey) ?? 0) + 1);
+    }
+
+    if (runDurationMs[i] > 0) {
+      w.durations.push(runDurationMs[i]);
+    }
+  }
+
+  return [...workers.values()]
+    .filter((w) => w.tickets.size > 0)
+    .map((w) => {
+      let firstTry = 0;
+      let passed = 0;
+      for (const t of w.tickets.values()) {
+        if (t.firstPassed) firstTry++;
+        if (t.anyPassed) passed++;
+      }
+
+      let medianMinutes: number | null = null;
+      if (w.durations.length > 0) {
+        w.durations.sort((a, b) => a - b);
+        const mid = Math.floor(w.durations.length / 2);
+        const medMs = w.durations.length % 2 === 1 ? w.durations[mid] : (w.durations[mid - 1] + w.durations[mid]) / 2;
+        medianMinutes = Math.round((medMs / 60_000) * 10) / 10;
+      }
+
+      let mostRefused: string | null = null;
+      let maxCount = 0;
+      for (const [causeKey, count] of w.refusals) {
+        if (count > maxCount || (count === maxCount && (mostRefused === null || causeKey < mostRefused))) {
+          mostRefused = causeKey;
+          maxCount = count;
+        }
+      }
+
+      return {
+        lane: w.lane,
+        model: w.model,
+        tickets: w.tickets.size,
+        firstTry,
+        passed,
+        medianMinutes,
+        mostRefused,
+      };
+    })
+    .sort((a, b) => {
+      if (b.tickets !== a.tickets) return b.tickets - a.tickets;
+      if (a.lane !== b.lane) return a.lane < b.lane ? -1 : 1;
+      const am = a.model ?? "";
+      const bm = b.model ?? "";
+      return am < bm ? -1 : am > bm ? 1 : 0;
+    });
 }

@@ -1,5 +1,5 @@
 import { expect, test } from "vitest";
-import { stageLabel, parseChecks, elapsedLabel, failureLine, formatStageDurations } from "./run-summary.js";
+import { stageLabel, parseChecks, elapsedLabel, failureLine, formatStageDurations, causeLabel } from "./run-summary.js";
 
 test("stageLabel maps known stages, falls back otherwise", () => {
   expect(stageLabel("plan")).toBe("Planning the change");
@@ -48,4 +48,11 @@ test("formatStageDurations renders a compact one-line minute breakdown in fixed 
 test("formatStageDurations skips absent stages and floors sub-minute durations to 1m", () => {
   expect(formatStageDurations({ work: 5_000, review: 12_000 })).toBe("work 1m / review 1m");
   expect(formatStageDurations({})).toBe("");
+});
+
+test("causeLabel maps known causes and falls back to spaces for unknown keys", () => {
+  expect(causeLabel("reviewer")).toBe("the reviewer found blocking issues");
+  expect(causeLabel("checks")).toBe("the checks");
+  expect(causeLabel("no_changes")).toBe("no changes made");
+  expect(causeLabel("some_other_cause")).toBe("some other cause");
 });

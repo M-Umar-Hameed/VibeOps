@@ -28,7 +28,7 @@ import { projectOfFolder, runReview } from "../forge/review-command.js";
 import { startJob } from "../services/jobs.js";
 import { respondWithJob } from "./job-routes.js";
 import { listSkillDir } from "../forge/skills.js";
-import { forgeMetrics, findRecurringFailures } from "../forge/metrics.js";
+import { forgeMetrics, findRecurringFailures, workerResults } from "../forge/metrics.js";
 import { indexRepoDocs } from "../services/knowledge.js";
 import { pickAgents, pairsForRole } from "../forge/router.js";
 import { runAgent, killTree } from "../relay/invoke.js";
@@ -286,6 +286,25 @@ export function registerForgeRoutes(app: Hono<AppEnv>): void {
       }
     }
     return c.json(await forgeMetrics({ projectId: projectId || undefined, weeks }));
+  });
+
+  app.get("/forge/results", requireAdmin, async (c) => {
+    const projectId = c.req.query("projectId");
+    if (projectId !== undefined && projectId !== "" && !UUID.test(projectId)) {
+      return c.json({ error: "projectId must be a uuid" }, 400);
+    }
+    const daysParam = c.req.query("days");
+    let days = 30;
+    if (daysParam !== undefined && daysParam !== "") {
+      if (!/^\d+$/.test(daysParam)) {
+        return c.json({ error: "days must be an integer from 1 to 365" }, 400);
+      }
+      days = Number(daysParam);
+      if (days < 1 || days > 365) {
+        return c.json({ error: "days must be an integer from 1 to 365" }, 400);
+      }
+    }
+    return c.json(await workerResults({ projectId: projectId || undefined, days }));
   });
 
   app.post("/forge/recurring-failures/file", requireAdmin, async (c) => {

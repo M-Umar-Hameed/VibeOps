@@ -58,7 +58,7 @@ function isSecretFile(filePath: string): boolean {
   return !!name && SECRET_RES.some((re) => re.test(name));
 }
 
-function classifyTool(tool: string): ToolKind {
+export function classifyTool(tool: string): ToolKind {
   const lower = tool.trim().toLowerCase();
   if (COMMAND_TOOLS.has(lower)) return "command";
   if (EDIT_TOOLS.has(lower)) return "edit";

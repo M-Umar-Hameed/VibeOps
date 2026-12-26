@@ -3,12 +3,27 @@ import { homedir } from "node:os";
 import path from "node:path";
 import { query, createSdkMcpServer, type SdkMcpToolDefinition, type SDKUserMessage } from "@anthropic-ai/claude-agent-sdk";
 import { guard } from "../relay/risk.js";
-import { SECRET_FILE_RULES } from "../relay/wall.js";
+import { DENY_RULES, SECRET_FILE_RULES } from "../relay/wall.js";
+import { denyBackground } from "../relay/invoke-sdk.js";
 import type { EffortLevel } from "../relay/effort.js";
+import type { ChatFreedom } from "../db/schema.js";
 
 const OUTPUT_CAP = 300_000;
 const MAX_TURNS = 40;
-const FILE_TOOLS = ["Read", "Grep", "Glob"];
+export const READ_TOOLS = ["Read", "Grep", "Glob"];
+
+export function chatTools(level: ChatFreedom): string[] {
+  if (level === "read") return [...READ_TOOLS];
+  return [
+    ...READ_TOOLS,
+    "Edit",
+    "Write",
+    "Bash",
+    ...(process.platform === "win32" ? ["PowerShell"] : []),
+    "TodoWrite",
+    "Task",
+  ];
+}
 
 // Credential check copied from invoke-sdk.ts — env token OR the CLI login file.
 function hasCredentials(): boolean {
@@ -33,7 +48,7 @@ const within = (child: string, parent: string) => {
 
 // Why a file tool call of a chat is refused, or null. The VibeOps folder is what the relay's wall protects.
 export function fileToolRefusal(folder: string, tool: string, input: unknown): string | null {
-  if (!FILE_TOOLS.includes(tool)) return `${tool} is not available in chat`;
+  if (!READ_TOOLS.includes(tool)) return `${tool} is not available in chat`;
   const args = (input ?? {}) as { file_path?: string; path?: string; pattern?: string };
   const given = args.file_path ?? args.path ?? ".";
   // NTFS: "name::$DATA" and "name:stream" open the same file past the rules for its name.
@@ -65,6 +80,8 @@ export type ChatTurnResult = {
 
 export type ToolDone = (done: { state: "ok" | "failed"; summary: string; result?: string }) => void;
 
+export type GateDecide = (tool: string, input: unknown) => Promise<{ kind: "allow" } | { kind: "refuse"; text: string }>;
+
 export async function runChatTurn(params: {
   userBody: string;
   tools: SdkMcpToolDefinition<any>[];
@@ -74,8 +91,10 @@ export async function runChatTurn(params: {
   resume?: string;
   images?: { mediaType: string; data: string }[];
   folder?: string;
+  level?: ChatFreedom;
+  decide?: GateDecide;
   onData?: (s: string) => void;
-  onTool?: (name: string, input: unknown) => ToolDone;
+  onTool?: (name: string, input: unknown, parentToolUseId?: string | null, toolUseId?: string) => ToolDone;
   onAbort?: (abort: () => void) => void;
   onSession?: (id: string) => void;
   ephemeral?: boolean; // no transcript on disk
@@ -106,8 +125,25 @@ export async function runChatTurn(params: {
 
   const server = createSdkMcpServer({ name: "chat", tools: params.tools });
   const folder = params.folder;
-  const refusal = (name: string, input: unknown) =>
-    name.startsWith("mcp__chat__") ? null : folder ? fileToolRefusal(folder, name, input) : `${name} is not available in chat`;
+  const level: ChatFreedom = params.level ?? "read";
+  // Memoize per tool_use_id so PreToolUse and canUseTool do not ask the owner twice for one call.
+  const decided = new Map<string, Promise<string | null>>();
+  const evaluate = async (name: string, input: unknown): Promise<string | null> => {
+    if (name.startsWith("mcp__chat__")) return null;
+    if (READ_TOOLS.includes(name)) return folder ? fileToolRefusal(folder, name, input) : `${name} is not available in chat`;
+    if (!params.decide) return `${name} is not available in chat`;
+    const d = await params.decide(name, input);
+    return d.kind === "allow" ? null : d.text;
+  };
+  const refusal = (name: string, input: unknown, toolUseId?: string): Promise<string | null> => {
+    if (!toolUseId) return evaluate(name, input);
+    let p = decided.get(toolUseId);
+    if (!p) {
+      p = evaluate(name, input);
+      decided.set(toolUseId, p);
+    }
+    return p;
+  };
   let text = "";
   let error: string | undefined;
   let sessionId: string | undefined;
@@ -128,20 +164,25 @@ export async function runChatTurn(params: {
     const response = query({
       prompt,
       options: {
-        tools: folder ? FILE_TOOLS : [], // read-only: no shell, no write tools
+        tools: folder ? chatTools(level) : [],
         ...(folder ? { cwd: folder } : {}),
         settingSources: [], // a project folder's own settings and hooks never run here
         mcpServers: { chat: server },
-        canUseTool: async (name, input) => {
-          const why = refusal(name, input);
+        canUseTool: async (name, input, opts) => {
+          const why = await refusal(name, input, opts?.toolUseID);
           return why ? { behavior: "deny", message: why } : { behavior: "allow", updatedInput: input };
         },
-        // Reads inside cwd are allowed without asking canUseTool, so the same check runs as a hook.
-        hooks: { PreToolUse: [{ hooks: [async (h: any) => {
-          const why = refusal(h.tool_name, h.tool_input);
-          return why ? { hookSpecificOutput: { hookEventName: "PreToolUse" as const, permissionDecision: "deny" as const, permissionDecisionReason: why } } : {};
-        }] }] },
-        disallowedTools: SECRET_FILE_RULES,
+        // Reads inside cwd are allowed without asking canUseTool, and helper agents run the same hooks.
+        hooks: {
+          PreToolUse: [
+            { matcher: "Bash|PowerShell", hooks: [denyBackground] },
+            { hooks: [async (h: any) => {
+              const why = await refusal(h.tool_name, h.tool_input, h.tool_use_id);
+              return why ? { hookSpecificOutput: { hookEventName: "PreToolUse" as const, permissionDecision: "deny" as const, permissionDecisionReason: why } } : {};
+            }] },
+          ],
+        },
+        disallowedTools: [...SECRET_FILE_RULES, ...DENY_RULES],
         ...(params.ephemeral ? { persistSession: false } : {}),
         includePartialMessages: true,
         maxTurns: MAX_TURNS,
@@ -164,12 +205,13 @@ export async function runChatTurn(params: {
           append(e.delta.text);
         }
       } else if (message.type === "assistant") {
+        const parentId = message.parent_tool_use_id ?? null;
         for (const block of message.message.content) {
           if (block.type === "text" && !streamed) {
             gap = !!text;
             append(block.text);
           } else if (block.type === "tool_use" && !block.name.startsWith("mcp__")) {
-            const done = params.onTool?.(block.name, block.input);
+            const done = params.onTool?.(block.name, block.input, parentId, block.id);
             if (done) open.set(block.id, done);
           }
         }

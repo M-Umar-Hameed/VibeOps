@@ -124,7 +124,7 @@ export function sdkEnv(
 }
 
 // allowedTools approves before canUseTool, so background runs are blocked by a hook.
-const denyBackground: HookCallback = async (input) => {
+export const denyBackground: HookCallback = async (input) => {
   const i = input as { tool_name?: string; tool_input?: { run_in_background?: unknown } };
   if ((i.tool_name === "Bash" || i.tool_name === "PowerShell") && i.tool_input?.run_in_background === true) {
     return { hookSpecificOutput: { hookEventName: "PreToolUse", permissionDecision: "deny", permissionDecisionReason: "background commands are not supported here; run it in the foreground" } };

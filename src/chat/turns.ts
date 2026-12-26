@@ -33,7 +33,9 @@ import { HANDOFF_RE, saveHandoff } from "../services/handoff.js";
 import { drainBrowserCalls } from "../browser/pending-grants.js";
 import { errorReason } from "../services/errors.js";
 import { emitEvent } from "../api/events.js";
-import { closeOpenQuestions } from "./gate.js";
+import { closeOpenQuestions, decide } from "./gate.js";
+import { projectInstructions } from "./instructions.js";
+import { beginWork, finishWork, formatStepSummary, turnLabel, workLimitMs, WORK_CAPABILITIES, type ChatWork } from "./work.js";
 
 // Composed onto the chat voice clause for the tool-capable SDK lane only. States
 // what the connected tools can do and the act-grant rule, so the agent stops
@@ -328,6 +330,8 @@ export async function runTurn(
   let timer: NodeJS.Timeout | undefined;
   let saving: Promise<void> = Promise.resolve();
   let projectId: string | undefined;
+  let work: ChatWork | undefined;
+  let turnNumber = 1;
   let finished = false;
 
   const snapshot = () => {
@@ -349,19 +353,25 @@ export async function runTurn(
     text += pushText(state, s);
     dirty();
   };
-  const hooks: ToolHooks = {
-    turnId: state.turn,
-    step(name, input) {
-      if (steps.length >= STEP_CAP) return () => {};
-      const step: Step = { id: steps.length + 1, name, input: capInput(input), state: "running", summary: "" };
-      const at = Date.now();
-      steps.push(step);
-      pushEvent(state, { t: "step", step: { ...step } });
-      return (done) => {
+  const recordStep = (name: string, input: unknown, parent?: number) => {
+    if (steps.length >= STEP_CAP) return { id: undefined as number | undefined, done: (() => {}) as (d: { state: Step["state"]; summary: string; result?: string; grantOrigin?: string }) => void };
+    const step: Step = { id: steps.length + 1, name, input: capInput(input), state: "running", summary: "", ...(parent !== undefined ? { parent } : {}) };
+    const at = Date.now();
+    steps.push(step);
+    pushEvent(state, { t: "step", step: { ...step } });
+    return {
+      id: step.id,
+      done: (done: { state: Step["state"]; summary: string; result?: string; grantOrigin?: string }) => {
         Object.assign(step, done, { ms: Date.now() - at, ...(done.result ? { result: redactSecrets(done.result).slice(0, FIELD_CAP) } : {}) });
         pushEvent(state, { t: "step", step: { ...step } });
         dirty();
-      };
+      },
+    };
+  };
+  const hooks: ToolHooks = {
+    turnId: state.turn,
+    step(name, input) {
+      return recordStep(name, input).done;
     },
     propose(p) {
       const proposal: Proposal = { ...p, state: "open" };
@@ -389,6 +399,7 @@ export async function runTurn(
     }
 
     const prior = await store.getMessages(sessionId);
+    turnNumber = prior.filter((m) => m.role === "user").length + 1;
     if (!prior.length && session.title === "New chat") {
       await store.updateSessionRuntime(sessionId, { title: titleFrom(userBody) });
     }
@@ -438,7 +449,8 @@ export async function runTurn(
     const lane = !agentName || agentDef?.type === "sdk" ? "sdk" as const : agentDef?.type === "http" ? "http" as const : agentDef ? "cli" as const : undefined;
     meta.lane = lane;
 
-    const limitMs = agentDef?.timeoutMs ?? TURN_LIMIT_MS;
+    const writes = lane === "sdk" && session.freedom !== "read" && !!session.projectId;
+    const limitMs = agentDef?.timeoutMs ?? (writes ? await workLimitMs() : TURN_LIMIT_MS);
     let remainingMs = limitMs;
     let limitStartedAt = Date.now();
     let pauseCount = 0;
@@ -486,13 +498,27 @@ export async function runTurn(
           ? `Earlier messages of this chat:\n${historyText({ messages: earlier, omitted: all.omitted })}\n\nuser: ${userBody}`
           : userBody;
       };
-      const folder = await projectFolder(session.projectId);
+      if (writes) work = await beginWork(sessionId, session.projectId!);
+      const folder = work ? work.copy : await projectFolder(session.projectId);
+      const instr = work ? projectInstructions(work.copy) : "";
+      const caps = work
+        ? CHAT_CAPABILITIES.replace(BUILD_GUIDANCE, WORK_CAPABILITIES) + (instr ? `\n\n${instr}` : "")
+        : CHAT_CAPABILITIES;
+      const stepIds = new Map<string, number>();
       const sdkApplied = applyEffort(agentDef ?? { cmd: [], roles: ["work"], type: "sdk" }, agentName ?? "sdk", modelName, agentDef?.cmd ?? []);
       const base = {
         tools: tools(), model: cleanModel, ...(sdkApplied.effort ? { effort: sdkApplied.effort } : {}),
-        systemPrompt: sysBase + CHAT_CAPABILITIES, images, folder,
+        systemPrompt: sysBase + caps, images, folder,
+        level: session.freedom,
+        decide: (tool: string, input: unknown) => decide({ sessionId, turnId: state.turn, tool, input }),
         onData, onAbort: onStop,
-        onTool: (name: string, input: unknown) => hooks.step(name, input),
+        onTool: (name: string, input: unknown, parentToolUseId?: string | null, toolUseId?: string) => {
+          const parent = parentToolUseId ? stepIds.get(parentToolUseId) : undefined;
+          const rec = recordStep(name, input, parent);
+          if (toolUseId && rec.id !== undefined) stepIds.set(toolUseId, rec.id);
+          return (done: { state: "ok" | "failed"; summary: string; result?: string }) =>
+            rec.done({ ...done, summary: formatStepSummary(name, input, done) });
+        },
         onSession: (id: string) => { noted = noted.then(() => store.rememberSdkSession(sessionId, id)).catch((e) => console.warn(`chat: could not note the SDK session of ${sessionId}: ${errorReason(e)}`)); },
       };
       let noted: Promise<unknown> = Promise.resolve();
@@ -646,6 +672,12 @@ export async function runTurn(
     limitControls.get(sessionId)?.clear();
     limitControls.delete(sessionId);
     await closeOpenQuestions(state.turn, "stopped").catch(() => {});
+    if (work) {
+      const r = await finishWork(sessionId, work, turnLabel(turnNumber, userBody));
+      if (r.changed) meta.changed = r.changed;
+      if (r.checkpoint) meta.checkpoint = r.checkpoint;
+      if (r.note) text = (text ? `${text}\n\n${r.note}` : r.note).slice(0, TEXT_CAP);
+    }
     if (ac.signal.aborted) {
       meta.status = ac.signal.reason === "timeout" ? "timeout" : ac.signal.reason === "shutdown" ? "interrupted" : "stopped";
     }

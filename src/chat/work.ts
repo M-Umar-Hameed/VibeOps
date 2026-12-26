@@ -1,0 +1,115 @@
+import { detectDepsLeak, git, resolveDepsDirs, snapshotDeps, type DepsBaseline } from "../forge/sandbox.js";
+import { projectWorkdir } from "../services/projects.js";
+import { getSetting } from "../services/settings.js";
+import { errorReason } from "../services/errors.js";
+import { checkpoint, ensureChatCopy } from "./workspace.js";
+
+export const DEFAULT_WORK_LIMIT_MINUTES = 60;
+
+export const WORK_CAPABILITIES =
+  "For small, clear code changes you can do the work yourself in this chat's own copy of the project: " +
+  "read the relevant files first, make a short plan with your todo list, make the change, run the tests or the program, " +
+  "read the output, fix any issue, and only then report. State what you checked and what you did not check. " +
+  "For larger work that needs a full plan, another worker and a reviewer, ask what is unclear (at most a few questions) " +
+  "and propose ONE ticket with a clear title, what has to change, what must hold afterwards and how it is checked; " +
+  "under the suggestion the owner has a Build button that creates the ticket and starts the Forge. " +
+  "Never say that a change is in the project before the owner has taken it over from this chat's copy. " +
+  "Never say that a build is running or finished unless a message of this chat says so. " +
+  "If an action is refused, do not try to achieve it another way.";
+
+export type ChatWork = { copy: string; deps: DepsBaseline };
+
+export type WorkChanged = { files: number; additions: number; deletions: number };
+
+export type WorkFinishResult = { changed?: WorkChanged; checkpoint?: string; note?: string };
+
+export async function workLimitMs(): Promise<number> {
+  const raw = await getSetting("chat.workTurnLimitMinutes");
+  const n = raw ? Number(raw) : NaN;
+  const minutes = Number.isFinite(n) && n > 0 ? n : DEFAULT_WORK_LIMIT_MINUTES;
+  return minutes * 60_000;
+}
+
+export async function beginWork(sessionId: string, projectId: string): Promise<ChatWork> {
+  const copy = await ensureChatCopy(sessionId);
+  const workdir = await projectWorkdir(projectId);
+  const dirs = resolveDepsDirs(await getSetting(`forge.depsDirs.${projectId}`));
+  const deps = workdir ? snapshotDeps(workdir, dirs) : [];
+  return { copy, deps };
+}
+
+export async function finishWork(sessionId: string, work: ChatWork, label: string): Promise<WorkFinishResult> {
+  const out: WorkFinishResult = {};
+  try {
+    const leaks = detectDepsLeak(work.deps);
+    if (leaks.length) {
+      out.note = `Files in the linked dependency folders were changed by a command: ${leaks.join(", ")}. Added entries were taken back.`;
+    }
+  } catch (e) {
+    console.warn(`chat: deps leak check failed for ${sessionId}: ${errorReason(e)}`);
+  }
+  try {
+    const committed = await checkpoint(sessionId, label);
+    if (committed) {
+      out.checkpoint = label;
+      let diff = await git(work.copy, "diff", "--numstat", "HEAD~1", "HEAD");
+      if (diff.code !== 0) diff = await git(work.copy, "diff-tree", "--no-commit-id", "--numstat", "-r", "HEAD");
+      if (diff.code === 0) {
+        let files = 0;
+        let additions = 0;
+        let deletions = 0;
+        for (const raw of diff.out.split("\n")) {
+          const m = raw.replace(/\r$/, "").match(/^(\d+|-)\t(\d+|-)\t(.+)$/);
+          if (!m) continue;
+          files++;
+          additions += m[1] === "-" ? 0 : parseInt(m[1], 10);
+          deletions += m[2] === "-" ? 0 : parseInt(m[2], 10);
+        }
+        out.changed = { files, additions, deletions };
+      }
+    }
+  } catch (e) {
+    console.warn(`chat: checkpoint failed for ${sessionId}: ${errorReason(e)}`);
+  }
+  return out;
+}
+
+export function turnLabel(n: number, userBody: string): string {
+  const clean = userBody
+    .split("\n")
+    .filter((line) => !line.startsWith("[chat:"))
+    .join(" ")
+    .replace(/\s+/g, " ")
+    .trim();
+  const words = clean.split(" ").filter(Boolean).slice(0, 6).join(" ");
+  return words ? `turn ${n}: ${words}` : `turn ${n}`;
+}
+
+function countLines(value: unknown): number {
+  if (typeof value !== "string" || !value) return 0;
+  const n = value.split("\n").length;
+  return value.endsWith("\n") ? n - 1 : n;
+}
+
+export function formatStepSummary(
+  name: string,
+  input: unknown,
+  done: { state: "ok" | "failed"; summary: string; result?: string },
+): string {
+  const o = (input && typeof input === "object" ? input : {}) as Record<string, unknown>;
+  if (name === "Write") {
+    const file = typeof o.file_path === "string" ? o.file_path : typeof o.path === "string" ? o.path : "";
+    if (file) return `${file} +${countLines(o.content)} -0`;
+  }
+  if (name === "Edit") {
+    const file = typeof o.file_path === "string" ? o.file_path : typeof o.path === "string" ? o.path : "";
+    if (file) return `${file} +${countLines(o.new_string)} -${countLines(o.old_string)}`;
+  }
+  if (name === "Bash" || name === "PowerShell") {
+    const cmd = (typeof o.command === "string" ? o.command : "").replace(/\s+/g, " ").trim().slice(0, 120);
+    const m = (done.result ?? "").match(/\bexit(?:ed with)?(?: code| status)?[:\s]+(\d+)\b/i);
+    const code = m ? m[1] : done.state === "ok" ? "0" : "1";
+    return cmd ? `${cmd} exit ${code}` : `exit ${code}`;
+  }
+  return done.summary;
+}

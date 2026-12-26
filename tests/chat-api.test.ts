@@ -49,7 +49,7 @@ describe("chat API", () => {
     const cli = roster.find((r: any) => r.agent === "agy");
     expect(sdk.toolCapable).toBe(true);
     expect(cli.toolCapable).toBe(false);
-    expect(cli.models).toEqual([{ name: "flash" }]);
+    expect(cli.models).toEqual([{ name: "flash", efforts: [] }]);
   });
 
   it("GET /chat/models: an http lane with saved models lists exactly those, skipping the catalog fetch", async () => {
@@ -74,7 +74,7 @@ describe("chat API", () => {
       expect(res.status).toBe(200);
       const roster = await res.json();
       const or = roster.find((r: any) => r.agent === "openrouter");
-      expect(or.models).toEqual([{ name: "anthropic/claude-3.5-sonnet" }]);
+      expect(or.models).toEqual([{ name: "anthropic/claude-3.5-sonnet", efforts: ["low", "medium", "high"] }]);
     });
   });
 

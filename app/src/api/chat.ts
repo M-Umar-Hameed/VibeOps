@@ -152,6 +152,34 @@ export type ChatSession = {
   always?: { edit: boolean; commands: string[]; origins?: string[] };
   createdAt: string; updatedAt?: string;
 };
+export type ScheduleKind = "once" | "daily" | "weekdays" | "weekly";
+export type ScheduleRun = {
+  sessionId?: string;
+  title?: string;
+  at: string;
+  status: "running" | "ok" | "failed" | "stopped" | "timeout" | "interrupted" | "needs" | "skipped" | "deleted";
+  note?: string;
+};
+export type ChatSchedule = {
+  id: string;
+  sessionId: string;
+  projectId?: string | null;
+  model: string;
+  freedom: Freedom;
+  body: string;
+  kind: ScheduleKind;
+  timeOfDay: string;
+  weekday: number | null;
+  timezone: string;
+  nextAt: string | null;
+  lastRunAt: string | null;
+  enabled: boolean;
+  missedNote: string | null;
+  runs: ScheduleRun[];
+  waitingForTrust: boolean;
+  createdAt: string;
+  updatedAt: string;
+};
 export type ListedSession = ChatSession & { running: boolean; last: "user" | "assistant" | null; state?: "works" | "needs" | null };
 export type ChatMessage = {
   id: string; role: string; body: string; createdAt: string; meta?: Meta | null;

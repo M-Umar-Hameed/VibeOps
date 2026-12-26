@@ -15,6 +15,7 @@ import { restoreCouncilSessions } from "../council/runs.js";
 import { markInterruptedChats } from "../chat/store.js";
 import { endLeftOverPrograms } from "../chat/program.js";
 import { startBuildListener } from "../chat/build.js";
+import { startScheduler, stopScheduler } from "../chat/schedule.js";
 import { configureExport } from "../services/export-debounce.js";
 import { timing } from "../services/metrics.js";
 import { installSdkTransportGuard } from "../relay/invoke-sdk.js";
@@ -60,6 +61,7 @@ async function bootNormally() {
   await markInterruptedChats().catch((e) => console.warn(`chat: marking interrupted turns failed: ${(e as Error).message}`));
   await endLeftOverPrograms().catch((e) => console.warn(`chat: ending left over programs failed: ${(e as Error).message}`));
   startBuildListener();
+  startScheduler();
   await restoreCouncilSessions();
   // Vault indexing is on by default; never blocks or crashes boot.
   void startWatcher().catch((e) => console.warn(`vault watcher failed to start: ${(e as Error).message}`));
@@ -185,6 +187,7 @@ async function bootNormally() {
     // A running promote has closed its ticket already; let its merge land.
     const { promotesIdle } = await import("./forge-routes.js");
     await Promise.race([promotesIdle(), new Promise((r) => setTimeout(r, 15_000).unref())]);
+    stopScheduler();
     (await import("../chat/turns.js")).stopAllTurns();
     await (await import("../chat/program.js")).stopAllPrograms().catch((e) => console.warn(`chat: stopping programs failed: ${(e as Error).message}`));
     await (await import("../chat/mcp-client.js")).closeAllMcp().catch((e) => console.warn(`chat: closing MCP servers failed: ${(e as Error).message}`));

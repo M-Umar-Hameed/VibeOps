@@ -1,7 +1,7 @@
 import { and, eq, asc, desc, ne, gte, lt, inArray, isNull, isNotNull, like, notExists, or, ilike, sql, type SQL } from "drizzle-orm";
 import { alias } from "drizzle-orm/pg-core";
 import { db } from "../db/client.js";
-import { chatSessions, chatMessages, chatQuestions, projects, settings, type ChatSession, type ChatMessage, type ChatQuestion, type ChatFreedom, type ChatQuestionStatus, type ChatAlways, type ForeignRead, type Meta, type QuestionDetail } from "../db/schema.js";
+import { chatSessions, chatMessages, chatQuestions, chatSchedules, projects, settings, type ChatSession, type ChatMessage, type ChatQuestion, type ChatFreedom, type ChatQuestionStatus, type ChatAlways, type ForeignRead, type Meta, type QuestionDetail } from "../db/schema.js";
 import { noZeroBytes } from "../services/knowledge.js";
 import { deleteSetting, getSetting, setSetting } from "../services/settings.js";
 import { endLeftOver } from "../runtime/proc-start.js";
@@ -220,6 +220,7 @@ export async function updateSessionRuntime(
 export async function deleteSession(id: string): Promise<void> {
   forgetLoop(id);
   await db.transaction(async (tx) => {
+    await tx.delete(chatSchedules).where(eq(chatSchedules.sessionId, id));
     await tx.delete(chatQuestions).where(eq(chatQuestions.sessionId, id));
     await tx.delete(chatMessages).where(eq(chatMessages.sessionId, id));
     await tx.delete(chatSessions).where(eq(chatSessions.id, id));

@@ -24,6 +24,7 @@ import { QuestionList } from "../components/chat/QuestionCard.js";
 import { AnswerChangedLine, WorkLine } from "../components/chat/WorkLine.js";
 import { PrLine } from "../components/chat/PrLine.js";
 import { ProgramLine } from "../components/chat/ProgramLine.js";
+import { ScheduleForm, ScheduleLine, type ScheduleSaveValues } from "../components/chat/ScheduleLine.js";
 import { FilePanel, getPanelState, setPanelState } from "../components/chat/FilePanel.js";
 import { TurnGraph } from "../components/chat/TurnGraph.js";
 import { waitingStepIds, type GraphNode, type GraphRun } from "../components/chat/layoutGraph.js";
@@ -67,6 +68,8 @@ export function ChatScreen() {
   const [openFile, setOpenFile] = useState<{ path: string; line?: number } | null>(null);
   const [openStep, setOpenStep] = useState<{ messageId: string; stepId: number } | null>(null);
   const [deleteAsk, setDeleteAsk] = useState<{ session: ChatSession; files: number; busy: boolean; error: string } | null>(null);
+  const [scheduleOpen, setScheduleOpen] = useState(false);
+  const sendLaterRef = useRef<HTMLButtonElement>(null);
   const deleteOpenerRef = useRef<HTMLElement | null>(null);
   const filesBtnRef = useRef<HTMLButtonElement>(null);
   const searchRef = useRef<HTMLInputElement>(null);
@@ -193,7 +196,7 @@ export function ChatScreen() {
   useEffect(() => {
     if (latestNotSent && isEffortError(latestNotSent.error)) setEffortError(latestNotSent.error);
   }, [latestNotSent?.key]);
-  useEffect(() => { setEffortError(""); setFreedomError(""); }, [key]);
+  useEffect(() => { setEffortError(""); setFreedomError(""); setScheduleOpen(false); }, [key]);
 
   const refresh = (id: string) =>
     queryClient.invalidateQueries({ queryKey: ["chat", "session", id], refetchType: "all" }, { throwOnError: true });
@@ -531,18 +534,66 @@ export function ChatScreen() {
     </>
   );
 
+  const saveSchedule = async (values: ScheduleSaveValues) => {
+    let targetId = sid;
+    let createdId: string | undefined;
+    const timezone = Intl.DateTimeFormat().resolvedOptions().timeZone;
+    const currentFreedom = sid ? (session?.freedom ?? "read") : newFreedom;
+    if (!targetId) {
+      const chosenOptForCreate = resolveModel(options, getDraft("new").model, lastUsed);
+      const chosen = chosenOptForCreate?.value ?? "";
+      const projectId = getDraft("new").project ?? activeProjectId ?? "";
+      const freedom = projectId ? pickAllowedLevel(getDraft("new").freedom ?? "ask", chosenOptForCreate?.levels) : undefined;
+      const made = (await api.post("/chat/sessions", {
+        ...(chosen ? { model: chosen } : {}),
+        projectId: projectId || null,
+        ...(freedom ? { freedom } : {}),
+      })) as ChatSession;
+      targetId = made.id;
+      createdId = made.id;
+    }
+    try {
+      await api.post(`/chat/sessions/${targetId}/schedules`, {
+        ...values,
+        timezone,
+        ...(model ? { model } : {}),
+        freedom: currentFreedom,
+      });
+    } catch (err) {
+      if (createdId) await api.del(`/chat/sessions/${createdId}`).catch(() => {});
+      throw err;
+    }
+    patchDraft(key, { text: "" });
+    setScheduleOpen(false);
+    await queryClient.invalidateQueries({ queryKey: ["chat", "session", targetId, "schedules"] });
+    if (!sid) openChat(targetId);
+  };
+
   const edited = draft.replaceFrom ? messages.findIndex((m) => m.id === draft.replaceFrom) : -1;
   const composer = (
-    <Composer
-      chat={key}
-      later={edited >= 0 && draft.replaceFrom !== lastUser?.id ? messages.length - edited - 1 : 0}
-      files={draft.replaceFrom && rewindQuery.data?.restorable ? rewindQuery.data.files : 0}
-      pending={pending}
-      onSend={submit}
-      onStop={sid ? () => void stop() : undefined}
-      onEditLast={lastUser && !pending ? () => edit(lastUser) : undefined}
-      row={row}
-    />
+    <>
+      {scheduleOpen && (
+        <ScheduleForm
+          text={draft.text}
+          freedom={sid ? (session?.freedom ?? "read") : newFreedom}
+          openerRef={sendLaterRef}
+          onCancel={() => setScheduleOpen(false)}
+          onSave={saveSchedule}
+        />
+      )}
+      <Composer
+        chat={key}
+        later={edited >= 0 && draft.replaceFrom !== lastUser?.id ? messages.length - edited - 1 : 0}
+        files={draft.replaceFrom && rewindQuery.data?.restorable ? rewindQuery.data.files : 0}
+        pending={pending}
+        onSend={submit}
+        onStop={sid ? () => void stop() : undefined}
+        onEditLast={lastUser && !pending ? () => edit(lastUser) : undefined}
+        onSendLater={!draft.replaceFrom ? () => setScheduleOpen(true) : undefined}
+        sendLaterRef={sendLaterRef}
+        row={row}
+      />
+    </>
   );
   const project = projects.find((p) => p.id === session?.projectId)?.name;
   const scope = session?.projectId ? project ?? "this project" : undefined;
@@ -694,6 +745,7 @@ export function ChatScreen() {
                   )}
                   {sid && <WorkLine sessionId={sid} pending={pending} changedAnswersCount={changedAnswersCount} />}
                   {sid && <PrLine sessionId={sid} pending={pending} onBringComments={askAboutLines} />}
+                  {sid && <ScheduleLine sessionId={sid} freedom={session?.freedom ?? "read"} />}
                   {notSent}
                   {sid && <QuestionList sessionId={sid} projectName={project} pending={pending} />}
                 </div>

@@ -26,6 +26,7 @@ import { fetchCatalog } from "../chat/catalog.js";
 import { getSetting } from "../services/settings.js";
 import { deleteChatDoc, deleteSessionDocs, moveChatDoc } from "../services/knowledge.js";
 import { emitEvent } from "./events.js";
+import { listSchedules, createSchedule, updateSchedule, deleteSchedule } from "../chat/schedule.js";
 
 type AppEnv = { Variables: { actor: Actor } };
 
@@ -545,5 +546,52 @@ export function registerChatRoutes(app: Hono<AppEnv>): void {
     if (moved) await moveChatDoc(store.chatRef(session.projectId, id), store.chatRef(projectId, id));
     emitEvent("chat.changed", { id });
     return c.json(updated);
+  });
+
+  app.get("/chat/sessions/:id/schedules", requireAdmin, async (c) => {
+    const id = c.req.param("id");
+    if (!(await store.getSession(id))) return c.json({ error: "session not found" }, 404);
+    return c.json({ schedules: await listSchedules(id) });
+  });
+
+  app.post("/chat/sessions/:id/schedules", requireAdmin, async (c) => {
+    const id = c.req.param("id");
+    const session = await store.getSession(id);
+    if (!session) return c.json({ error: "session not found" }, 404);
+    const body = await c.req.json().catch(() => ({}));
+    const model = typeof body.model === "string" && body.model ? body.model : session.model;
+    try {
+      checkChatModelEffort(model);
+      return c.json(await createSchedule(id, body), 201);
+    } catch (e) {
+      if (e instanceof EffortError) return c.json({ error: e.message }, 400);
+      const known = clientError(e);
+      if (!known) throw e;
+      return c.json({ error: known.message }, known.status);
+    }
+  });
+
+  app.patch("/chat/schedules/:id", requireAdmin, async (c) => {
+    const body = await c.req.json().catch(() => ({}));
+    try {
+      if (typeof body.model === "string" && body.model) checkChatModelEffort(body.model);
+      return c.json(await updateSchedule(c.req.param("id"), body));
+    } catch (e) {
+      if (e instanceof EffortError) return c.json({ error: e.message }, 400);
+      const known = clientError(e);
+      if (!known) throw e;
+      return c.json({ error: known.message }, known.status);
+    }
+  });
+
+  app.delete("/chat/schedules/:id", requireAdmin, async (c) => {
+    try {
+      await deleteSchedule(c.req.param("id"));
+      return c.json({ ok: true });
+    } catch (e) {
+      const known = clientError(e);
+      if (!known) throw e;
+      return c.json({ error: known.message }, known.status);
+    }
   });
 }

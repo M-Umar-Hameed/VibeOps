@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { api } from "../../lib/api.js";
 import { FREEDOM, type Freedom } from "../../api/chat.js";
@@ -92,7 +92,7 @@ async function attach(chat: string, files: File[]) {
   }
 }
 
-export function Composer({ chat, later, files, pending, onSend, onStop, onEditLast, placeholder, row }: {
+export function Composer({ chat, later, files, pending, onSend, onStop, onEditLast, onSendLater, sendLaterRef, placeholder, row }: {
   chat: string;
   later?: number;
   files?: number;
@@ -100,6 +100,8 @@ export function Composer({ chat, later, files, pending, onSend, onStop, onEditLa
   onSend: () => void;
   onStop?: () => void;
   onEditLast?: () => void;
+  onSendLater?: () => void;
+  sendLaterRef?: RefObject<HTMLButtonElement | null>;
   placeholder?: string;
   row?: ReactNode;
 }) {
@@ -293,6 +295,18 @@ export function Composer({ chat, later, files, pending, onSend, onStop, onEditLa
           >
             <span aria-hidden="true" className="material-symbols-outlined text-[18px]">attach_file</span>
           </button>
+          {onSendLater && draft.text.trim().length > 0 && !pending && (
+            <button
+              ref={sendLaterRef}
+              type="button"
+              aria-label="Send later"
+              title="Send later"
+              onClick={onSendLater}
+              className="h-7 w-7 shrink-0 flex items-center justify-center rounded-md text-outline hover:text-on-surface hover:bg-surface-container-highest transition-colors duration-150"
+            >
+              <span aria-hidden="true" className="material-symbols-outlined text-[18px]">schedule</span>
+            </button>
+          )}
           {row}
           <div className="flex-1 min-w-0" />
           {pending && onStop ? (

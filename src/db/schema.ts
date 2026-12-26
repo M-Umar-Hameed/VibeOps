@@ -324,6 +324,40 @@ export type ChatSession = typeof chatSessions.$inferSelect;
 export type ChatQuestion = typeof chatQuestions.$inferSelect;
 export type ChatMessage = typeof chatMessages.$inferSelect;
 
+export type ChatScheduleKind = "once" | "daily" | "weekdays" | "weekly";
+export type ChatScheduleRun = {
+  sessionId?: string;
+  title?: string;
+  at: string;
+  status: "running" | "ok" | "failed" | "stopped" | "timeout" | "interrupted" | "needs" | "skipped" | "deleted";
+  note?: string;
+};
+
+export const chatSchedules = pgTable("chat_schedules", {
+  id: uuid("id").primaryKey().defaultRandom(),
+  sessionId: uuid("session_id").notNull().references(() => chatSessions.id, { onDelete: "cascade" }),
+  projectId: uuid("project_id").references(() => projects.id),
+  model: text("model").notNull(),
+  freedom: text("freedom").$type<ChatFreedom>().notNull().default("read"),
+  body: text("body").notNull(),
+  kind: text("kind").$type<ChatScheduleKind>().notNull(),
+  timeOfDay: text("time_of_day").notNull(),
+  weekday: integer("weekday"),
+  timezone: text("timezone").notNull(),
+  nextAt: timestamp("next_at", { withTimezone: true }),
+  lastRunAt: timestamp("last_run_at", { withTimezone: true }),
+  enabled: boolean("enabled").notNull().default(true),
+  missedNote: text("missed_note"),
+  runs: jsonb("runs").$type<ChatScheduleRun[]>().notNull().default([]),
+  createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+}, (t) => ({
+  sessionIdx: index("chat_schedules_session_idx").on(t.sessionId),
+  nextIdx: index("chat_schedules_next_idx").on(t.enabled, t.nextAt),
+}));
+
+export type ChatSchedule = typeof chatSchedules.$inferSelect;
+
 // Append-only session ingest: byte offset just past the last complete JSONL line consumed, per transcript.
 export const sessionCursors = pgTable("session_cursors", {
   sourceRef: text("source_ref").primaryKey(),

@@ -425,10 +425,11 @@ test("a global entry found by a project search is not never found", async () => 
   const P = await project("MainUse");
   const gRef = `global-hit-${randomUUID()}.md`;
   await upsertSourceDoc("vault", gRef, "Global shared fact", emb, undefined, null);
-  await db.insert(knowledgeQueryLogs).values({
+  // Fifty times: other tests fill the same list of the most used.
+  await db.insert(knowledgeQueryLogs).values(Array.from({ length: 50 }, () => ({
     caller: "agent", projectId: P.id, hitCount: 1, hitKinds: ["vault"], topScore: 850000,
     hits: [{ kind: "vault", ref: gRef, score: 0.85 }],
-  });
+  })));
 
   const mainUse = await (await app.request("/knowledge/brain/main/use", { headers })).json() as {
     top: { ref: string; count: number }[]; never: { ref: string }[];

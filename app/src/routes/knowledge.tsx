@@ -2,7 +2,9 @@ import { BTN, BTN_MAIN, FIELD } from "../lib/ui.js";
 import { Fragment, useEffect, useRef, useState } from "react";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { useNavigate } from "@tanstack/react-router";
-import { knowledge } from "../api/knowledge.js";
+import { knowledge, type MapKind } from "../api/knowledge.js";
+import { BrainMap } from "../components/knowledge/BrainMap.js";
+import { go } from "../components/Markdown.js";
 import { notes } from "../api/notes.js";
 import { apiFetch } from "../api/client.js";
 import { NotesPanel } from "../components/NotesPanel.js";
@@ -173,11 +175,11 @@ function RecentSearches({ projectId, onOpen }: { projectId: string | null; onOpe
 export function KnowledgeScreen() {
   const nav = useNavigate();
   const qc = useQueryClient();
-  const { activeProjectId } = useProject();
+  const { activeProjectId, setActiveProject } = useProject();
   const [q, setQ] = useState("");
   const [submitted, setSubmitted] = useState("");
   const [activeSource, setActiveSource] = useState<{kind: string, ref: string, citation: string} | null>(null);
-  const [tab, setTab] = useState<"Search" | "Sessions" | "Index">("Search");
+  const [tab, setTab] = useState<"Search" | "Map" | "Sessions" | "Index">("Search");
   const [sessionFilter, setSessionFilter] = useState("");
   const [sourceFilter, setSourceFilter] = useState("");
   const [kindFilter, setKindFilter] = useState("");
@@ -190,6 +192,7 @@ export function KnowledgeScreen() {
   const statusQ = useQuery({ queryKey: ["systemStatus"], queryFn: system.getStatus, enabled: sq.data?.length === 0 });
   const sessionsQuery = useQuery({ queryKey: ["sessions", activeProjectId], queryFn: () => apiFetch("/knowledge/sessions", activeProjectId ? { query: { project: activeProjectId } } : undefined) as Promise<{ref: string, chunkCount: number, created_at: string, excerpt: string}[]>, enabled: tab === "Sessions" });
   const sourcesQuery = useQuery({ queryKey: ["knowledge", "sources", activeProjectId], queryFn: () => apiFetch("/knowledge/sources", activeProjectId ? { query: { project: activeProjectId } } : undefined) as Promise<SourceRow[]>, enabled: tab === "Index" });
+  const mapQuery = useQuery({ queryKey: ["knowledge", "map"], queryFn: knowledge.map, enabled: tab === "Map" });
   const usageQuery = useQuery({ queryKey: ["knowledge", "usage"], queryFn: () => apiFetch("/system/knowledge-usage") as Promise<KnowledgeUsage>, enabled: tab === "Index" });
   const indexRows = INDEX_KINDS.map((kind) => usageQuery.data?.bySource.find((s) => s.kind === kind) ?? { kind, documents: 0, chunks: 0, newest: null });
   const indexEmpty = !!usageQuery.data && usageQuery.data.bySource.length === 0 && usageQuery.data.byCaller.length === 0;
@@ -254,6 +257,24 @@ export function KnowledgeScreen() {
   const openSource = (kind: string, ref: string, name: string, citation = ref) =>
     setActiveSource({ kind, ref, citation: kind === "session" || kind === "chat" ? name : citation });
 
+  // The notes, decisions, rules and handoffs of the map are all notes in the index.
+  const sourceKindOf = (kind: MapKind) => (kind === "decision" || kind === "rule" || kind === "handoff" ? "note" : kind);
+  const mapName = (kind: MapKind, ref: string, title: string | null, date: string) =>
+    kind === "ticket" ? title ?? ref : sourceName(sourceKindOf(kind), ref, title, date);
+  const openMapEntry = (e: { kind: MapKind; ref: string }, name: string) => {
+    if (e.kind === "ticket") nav({ to: "/tickets/$id", params: { id: e.ref } });
+    else if (e.kind === "chat") go(`/chat?s=${encodeURIComponent(e.ref.slice(-36))}`);
+    else openSource(sourceKindOf(e.kind), e.ref, name);
+  };
+  // Tickets have no list in this screen to filter.
+  const openMapKind = (projectId: string | null, kind: MapKind) => {
+    if (kind === "ticket") return;
+    setActiveProject(projectId);
+    if (kind === "session") { setTab("Sessions"); return; }
+    setKindFilter(sourceKindOf(kind));
+    setTab("Index");
+  };
+
   const openHit = (h: Pick<Hit, "sourceKind" | "sourceRef" | "citation">, name: string) => {
     if (h.sourceKind === "ticket") {
       nav({ to: "/tickets/$id", params: { id: h.sourceRef } });
@@ -292,7 +313,7 @@ export function KnowledgeScreen() {
           ) : null}
           <div className="border-b border-white/10">
             <div className="flex gap-6">
-              {(["Search", "Sessions", "Index"] as const).map((name) => (
+              {(["Search", "Map", "Sessions", "Index"] as const).map((name) => (
                 <button
                   key={name}
                   type="button"
@@ -363,6 +384,14 @@ export function KnowledgeScreen() {
                 <p className="text-sm text-outline max-w-[70ch]">Knowledge holds your documents, notes, decisions and session summaries. It does not hold source code.</p>
               )}
             </>
+          ) : tab === "Map" ? (
+            <div className="w-full">
+              {mapQuery.isPending && <div role="status" className="text-center text-on-surface-variant text-sm">Loading the map</div>}
+              {mapQuery.isError && <div className="text-error text-xs">{mapQuery.error.message}</div>}
+              {mapQuery.data && (
+                <BrainMap map={mapQuery.data} initialProjectId={activeProjectId} nameOf={mapName} onOpenEntry={openMapEntry} onOpenKind={openMapKind} />
+              )}
+            </div>
           ) : tab === "Index" ? (
             <div className="w-full space-y-8">
               <div className="space-y-3">

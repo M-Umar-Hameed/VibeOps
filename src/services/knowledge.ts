@@ -995,7 +995,7 @@ function withTitles(sources: ReturnType<typeof dsql>, order: ReturnType<typeof d
     order by ${order}`;
 }
 
-const rowsOf = (r: unknown) => (Array.isArray(r) ? r : (r as { rows: unknown[] }).rows) as any[];
+export const rowsOf = (r: unknown) => (Array.isArray(r) ? r : (r as { rows: unknown[] }).rows) as any[];
 
 // ponytail: the page filters and pages this list in the browser, so only the newest 5000 sources are
 // reachable there. Past that, filter and page on the server.

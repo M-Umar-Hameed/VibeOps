@@ -10,6 +10,15 @@ test("search sends project when given", async () => {
   expect(apiFetch).toHaveBeenCalledWith("/knowledge", { query: { q: "x", limit: "5", project: "p1" } });
 });
 
+test("map calls", async () => {
+  await knowledge.map();
+  expect(apiFetch).toHaveBeenCalledWith("/knowledge/map");
+  await knowledge.brain("main");
+  expect(apiFetch).toHaveBeenCalledWith("/knowledge/map/main");
+  await knowledge.shared("a1", "b1");
+  expect(apiFetch).toHaveBeenCalledWith("/knowledge/map/shared", { query: { a: "a1", b: "b1" } });
+});
+
 test("search leaves limit and project undefined when omitted", async () => {
   await knowledge.search("x");
   expect(apiFetch).toHaveBeenCalledWith("/knowledge", { query: { q: "x", limit: undefined, project: undefined } });

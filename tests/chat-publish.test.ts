@@ -1,5 +1,5 @@
 import { describe, it, expect, beforeEach, afterEach } from "vitest";
-import { mkdtempSync, writeFileSync, rmSync, mkdirSync } from "node:fs";
+import { readFileSync, mkdtempSync, writeFileSync, rmSync, mkdirSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { execFileSync } from "node:child_process";
@@ -168,8 +168,23 @@ describe("chat publish", () => {
       body: JSON.stringify({ message: "Add kept" }),
     });
     expect(res.status).toBe(200);
-    expect(git(workdir, "show", "--name-only", "--format=%s", "HEAD").trim().split(/\r?\n/)).toEqual(["Add kept", "kept.txt"]);
+    expect(git(workdir, "show", "--name-only", "--format=%s", "HEAD").trim().split(/\r?\n/).filter(Boolean)).toEqual(["Add kept", "kept.txt"]);
     expect(git(workdir, "status", "--porcelain").trim()).toBe("M a.txt");
+  });
+
+  it("take over as one commit refuses a file that also holds the owner's own changes", async () => {
+    const hdr = await adminHeaders();
+    writeFileSync(join(workdir, "a.txt"), "hello\n2\n3\n4\n5\n6\n7\nowner edit\n");
+    const sess = await store.createSession("Mixed squash chat", "default", projectId);
+    const dir = await ensureChatCopy(sess.id);
+    writeFileSync(join(dir, "a.txt"), "changed by the chat\n2\n3\n4\n5\n6\n7\nowner edit\n");
+    await checkpoint(sess.id, "change a");
+    const head = git(workdir, "rev-parse", "HEAD");
+    const res = await app.request(`/chat/sessions/${sess.id}/copy/squash`, { method: "POST", headers: hdr, body: JSON.stringify({ message: "Change a" }) });
+    expect(res.status).toBe(409);
+    expect((await res.json()).error).toContain("a.txt. Take over without a commit, or commit yours first.");
+    expect(git(workdir, "rev-parse", "HEAD")).toBe(head);
+    expect(readFileSync(join(workdir, "a.txt"), "utf-8")).toBe("hello\n2\n3\n4\n5\n6\n7\nowner edit\n");
   });
 
   it("squash merges multiple checkpoints into one commit with proposed or custom message", async () => {

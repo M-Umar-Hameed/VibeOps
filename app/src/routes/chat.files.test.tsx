@@ -321,7 +321,7 @@ test("the graph has its own button, also in a chat without a project", async () 
   expect(screen.queryByRole("button", { name: "Files" })).toBeNull();
   fireEvent.click(button);
   const panel = await screen.findByLabelText("File panel");
-  expect(within(panel).getByText(/Searched the web for/)).toBeInTheDocument();
+  expect(within(panel).getAllByText(/Searched the web for/).length).toBeGreaterThan(0); // the node and its title
   expect(within(panel).queryByRole("button", { name: "Changes" })).toBeNull();
   fireEvent.click(button);
   expect(screen.queryByLabelText("File panel")).toBeNull();

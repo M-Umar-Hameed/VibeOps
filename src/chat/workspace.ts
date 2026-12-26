@@ -304,8 +304,14 @@ export async function takeOverSquash(sessionId: string, message: string): Promis
   // A dirty project or a copy that began dirty: commit only the chat's own changes, never the owner's start.
   if ((await projectDirty(workdir)) || (await copyHoldsUncommitted(workdir, key))) {
     const { latest } = await copyOwners(workdir, key);
-    const files = await applyChatChanges(workdir, key, sandboxPath(key), latest);
+    const files = await chatChangedFiles(sandboxPath(key), latest);
     if (!files.length) return;
+    // A commit takes whole files, so it would take the owner's own lines in them along.
+    const mixed = (await must(workdir, "status", "--porcelain", "--untracked-files=all", "--", ...files)).split("\n").map((l) => l.slice(3).trim()).filter(Boolean);
+    if (mixed.length) {
+      throw new ConflictError(`These files also hold changes of your own that are not committed: ${mixed.join(", ")}. Take over without a commit, or commit yours first.`);
+    }
+    await applyChatChanges(workdir, key, sandboxPath(key), latest);
     await must(workdir, "add", "-A", "--", ...files);
     const id = await forgeIdentity();
     await must(workdir, ...CHECKPOINT_GIT_ARGS, ...id, "commit", "-m", trimmed, "--only", "--", ...files);
@@ -380,15 +386,20 @@ export async function takeOver(sessionId: string): Promise<void> {
 }
 
 // The chat's own changes (owner state -> copy head) go into the project's folder as uncommitted changes; the index stays.
-async function applyChatChanges(workdir: string, key: string, path: string, latest: string): Promise<string[]> {
+async function chatChangedFiles(path: string, latest: string): Promise<string[]> {
+  const { code, out, err } = await gitRaw(path, ["diff", "--name-only", "-z", "--no-renames", latest, "HEAD"]);
+  if (code !== 0) throw new Error(`git diff failed: ${err.trim()}`);
+  return out.toString("utf-8").split("\0").filter(Boolean);
+}
+
+async function applyChatChanges(workdir: string, key: string, path: string, latest: string): Promise<void> {
   const rawPatch = await gitRaw(path, ["diff", "--binary", "--no-renames", latest, "HEAD"]);
   if (rawPatch.code !== 0) throw new Error(`git diff failed: ${rawPatch.err.trim()}`);
-  if (!rawPatch.out.length) return [];
+  if (!rawPatch.out.length) return;
   const markers = conflictMarkerFiles(rawPatch.out.toString("utf-8"));
   if (markers.length) {
     throw new ConflictError(`take over blocked: unresolved merge conflict markers in ${markers.length} file(s): ${markers.join(", ")}.`);
   }
-  const names = await gitRaw(path, ["diff", "--name-only", "-z", "--no-renames", latest, "HEAD"]);
   const patchFile = join(tmpdir(), `vibeops-patch-${randomBytes(8).toString("hex")}.patch`);
   try {
     writeFileSync(patchFile, rawPatch.out);
@@ -412,7 +423,6 @@ async function applyChatChanges(workdir: string, key: string, path: string, late
   const copyHead = (await must(path, "rev-parse", "HEAD")).trim();
   await addBranchConfig(workdir, key, "vibeopsowner", copyHead);
   await setBranchConfig(workdir, key, "vibeopsfp", await dirtyTree(workdir, true));
-  return names.out.toString("utf-8").split("\0").filter(Boolean);
 }
 
 // True when the copy holds the owner's uncommitted work (its start or a later update): not publishable as it is.

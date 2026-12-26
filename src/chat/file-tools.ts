@@ -162,7 +162,7 @@ function nearestLines(content: string, needle: string, windowSize = 5): string {
     .join("\n");
 }
 
-function runGit(
+export function runGit(
   cwd: string,
   args: string[],
   signal?: AbortSignal,
@@ -229,6 +229,42 @@ function runGit(
       done();
     });
   });
+}
+
+export type GitGrepHit = { file: string; line: number; text: string };
+export type GitGrepResult =
+  | { kind: "stopped" }
+  | { kind: "timeout" }
+  | { kind: "none" }
+  | { kind: "error"; stderr: string }
+  | { kind: "ok"; hits: GitGrepHit[] };
+
+export async function gitGrep(
+  cwd: string,
+  opts: { pattern: string; regex: boolean; target: string },
+  signal?: AbortSignal,
+): Promise<GitGrepResult> {
+  const gitArgs = [
+    "-c", "core.quotepath=false",
+    "grep", "-n", "-I", "--untracked",
+    opts.regex ? "-E" : "-F",
+    "-e", opts.pattern,
+    "--", opts.target,
+  ];
+  const res = await runGit(cwd, gitArgs, signal);
+  if (res.stopped) return { kind: "stopped" };
+  if (res.timedOut) return { kind: "timeout" };
+  if (res.code === 1) return { kind: "none" };
+  if (res.code !== 0) return { kind: "error", stderr: res.stderr.trim() };
+
+  const hits: GitGrepHit[] = [];
+  for (const rawLine of res.stdout.split(/\r?\n/)) {
+    if (!rawLine) continue;
+    const m = /^(.+?):(\d+):(.*)$/.exec(rawLine);
+    if (!m) continue;
+    hits.push({ file: m[1], line: Number(m[2]), text: m[3] });
+  }
+  return { kind: "ok", hits };
 }
 
 export function formatTodo(items: TodoItem[]): string {
@@ -379,29 +415,18 @@ export function buildFileTools(opts: FileToolsOpts): LoopTool[] {
       const gitCwd = outside ? (st.isDirectory() ? abs : path.dirname(abs)) : copyDir;
       const relTarget = outside ? (st.isDirectory() ? "." : path.basename(abs)) : (!rel ? "." : toPosix(rel));
 
-      const gitArgs = [
-        "-c", "core.quotepath=false",
-        "grep", "-n", "-I", "--untracked",
-        args.regex === true ? "-E" : "-F",
-        "-e", args.pattern,
-        "--", relTarget,
-      ];
-      const res = await runGit(gitCwd, gitArgs, signal);
-      if (res.stopped) return "[stopped]";
-      if (res.timedOut) return `[timed out after ${GIT_TIMEOUT_MS / 1000}s]`;
-      if (res.code === 1) return "no matches";
-      if (res.code !== 0) return `search: ${res.stderr.trim() || "git grep failed"}`;
+      const res = await gitGrep(gitCwd, { pattern: args.pattern, regex: args.regex === true, target: relTarget }, signal);
+      if (res.kind === "stopped") return "[stopped]";
+      if (res.kind === "timeout") return `[timed out after ${GIT_TIMEOUT_MS / 1000}s]`;
+      if (res.kind === "none") return "no matches";
+      if (res.kind === "error") return `search: ${res.stderr || "git grep failed"}`;
 
       const globRe = typeof args.glob === "string" && args.glob.trim() ? globToRe(args.glob.trim()) : undefined;
       const hits: string[] = [];
-      for (const rawLine of res.stdout.split(/\r?\n/)) {
-        if (!rawLine) continue;
-        const m = /^(.+?):(\d+):(.*)$/.exec(rawLine);
-        if (!m) continue;
-        const file = m[1];
-        if (isSecretFile(file)) continue;
-        if (globRe && !globRe.test(file) && !globRe.test(path.posix.basename(file))) continue;
-        hits.push(`${file}:${m[2]}: ${m[3]}`);
+      for (const h of res.hits) {
+        if (isSecretFile(h.file)) continue;
+        if (globRe && !globRe.test(h.file) && !globRe.test(path.posix.basename(h.file))) continue;
+        hits.push(`${h.file}:${h.line}: ${h.text}`);
         if (hits.length >= MAX_SEARCH_HITS) break;
       }
       if (!hits.length) return "no matches";

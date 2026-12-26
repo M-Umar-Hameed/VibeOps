@@ -172,7 +172,7 @@ function chatCopyDir(sessionId: string): string | null {
   return sandboxExists(key) ? sandboxPath(key) : null;
 }
 
-function checkPathLimits(rawPath: string, copyDir: string | null, projectDir: string | null, write: boolean): string | null {
+export function checkPathLimits(rawPath: string, copyDir: string | null, projectDir: string | null, write: boolean): string | null {
   // Reading also reaches the project itself: linked dependencies of the copy lie there.
   const roots = [copyDir, write ? null : projectDir].filter((d): d is string => !!d);
   const resolved = path.resolve(roots[0] ?? ".", rawPath);

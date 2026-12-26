@@ -24,9 +24,9 @@ describe("chat roster", () => {
     expect(roster.find((r) => r.agent === "agy")!.models).toEqual([{ name: "Gemini 3.7 Flash (High)" }]);
   });
 
-  it("claude and codex have the tools in chat unless the owner turned them off", () => {
+  it("claude always has the SDK chat tools; codex has the tools unless the owner turned them off", () => {
     const tools = (cmd: string[], mcp?: boolean) => buildRoster({ workdir: "/tmp", agents: { a: { cmd, roles: ["work"], mcp } } })[0].toolCapable;
-    expect([tools(["claude", "-p"]), tools(["codex", "exec"]), tools(["kimi"]), tools(["claude", "-p"], false)]).toEqual([true, true, false, false]);
+    expect([tools(["claude", "-p"]), tools(["codex", "exec"]), tools(["kimi"]), tools(["codex", "exec"], false)]).toEqual([true, true, false, false]);
   });
 
   it("parseModelRef splits agent::model and maps legacy to the sdk lane", () => {

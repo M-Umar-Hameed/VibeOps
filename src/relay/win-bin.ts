@@ -38,6 +38,24 @@ export function unwrapExeShim(shim: string): string | null {
   }
 }
 
+// Resolves a program name or path to an existing file (unwrapping a Windows npm
+// native-binary shim when possible), or null when not found.
+export function findExecutable(cmd0: string): string | null {
+  const exe = resolveBin(cmd0);
+  const direct = process.platform === "win32" && SHIM_RE.test(exe) ? unwrapExeShim(exe) : null;
+  if (direct) return direct;
+  if (exe.includes("/") || exe.includes("\\")) {
+    return existsSync(exe) ? exe : null;
+  }
+  if (process.platform !== "win32") {
+    for (const dir of (process.env.PATH ?? "").split(delimiter).filter(Boolean)) {
+      const p = join(dir, exe);
+      if (existsSync(p)) return p;
+    }
+  }
+  return null;
+}
+
 // Each argument is wrapped in quotes with inner quotes doubled: cmd.exe reads a
 // quoted span as literal (no & | > parsing) and the MSVC runtime reads "" as one
 // literal quote. ponytail: %VAR% still expands inside quotes, so a prompt

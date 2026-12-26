@@ -39,6 +39,7 @@ vi.mock("../src/relay/config.js", async () => {
     workdir,
     agents: {
       "claude-cli": { cmd: ["claude", "-p", "{promptFile}"], roles: ["work"], mcp: true },
+      "mcp-cli": { cmd: ["mcp-cli", "-p", "{promptFile}"], roles: ["work"], mcp: true },
       ...Object.fromEntries(Object.entries(SHIPPED).map(([n, cmd]) => [n, { cmd, roles: ["plan"] }])),
       loose: { cmd: ["claude", "-p", "{promptFile}", "--dangerously-skip-permissions"], roles: ["plan"] },
       "plain-cli": { cmd: ["plain", "{model}"], roles: ["plan", "work"] },
@@ -69,16 +70,19 @@ vi.mock("../src/knowledge/embedder.js", () => ({
   getEmbedder: vi.fn(),
 }));
 
-import { runTurn, CLI_CAPABILITIES, NO_TOOLS_CLAUSE } from "../src/chat/turns.js";
+import { runTurn, setChatAgent, CLI_CAPABILITIES, NO_TOOLS_CLAUSE } from "../src/chat/turns.js";
 import { recordBrowserCall } from "../src/browser/pending-grants.js";
 import { cliSinks } from "../src/chat/proposals.js";
-import { existsSync, readFileSync } from "node:fs";
+import { readFileSync } from "node:fs";
 
 const saved = () => updateMessageMock.mock.calls.at(-1)![1];
 const fakeActor: any = { id: "a1", name: "tester", role: "admin", kind: "human" };
+const sdkAgentMock = vi.fn();
 
 beforeEach(() => {
   vi.clearAllMocks();
+  sdkAgentMock.mockResolvedValue({ ok: true, text: "sdk reply" });
+  setChatAgent(sdkAgentMock);
   mcpRegMock.mockResolvedValue({ registered: true, addCommand: "agy mcp add ..." });
   runAgentMock.mockResolvedValue({ ok: true, output: "agent reply" });
   getMessagesMock.mockResolvedValue([
@@ -89,8 +93,8 @@ beforeEach(() => {
 
 describe("chat turns CLI lane prompt capability composition", () => {
   it("includes CLI_CAPABILITIES for mcp: true agent lane", async () => {
-    getSessionMock.mockResolvedValue({ id: "s1", model: "claude-cli::default", projectId: null });
-    await runTurn(fakeActor, "s1", "hello world", "claude-cli::default");
+    getSessionMock.mockResolvedValue({ id: "s1", model: "mcp-cli::default", projectId: null });
+    await runTurn(fakeActor, "s1", "hello world", "mcp-cli::default");
     expect(runAgentMock).toHaveBeenCalledTimes(1);
     const promptArg = runAgentMock.mock.calls[0][1];
     expect(promptArg).toContain(CLI_CAPABILITIES);
@@ -116,8 +120,8 @@ describe("chat turns CLI lane prompt capability composition", () => {
   });
 
   it("omits NO_TOOLS_CLAUSE for mcp: true agent lane", async () => {
-    getSessionMock.mockResolvedValue({ id: "s4", model: "claude-cli::default", projectId: null });
-    await runTurn(fakeActor, "s4", "hello world", "claude-cli::default");
+    getSessionMock.mockResolvedValue({ id: "s4", model: "mcp-cli::default", projectId: null });
+    await runTurn(fakeActor, "s4", "hello world", "mcp-cli::default");
     const promptArg = runAgentMock.mock.calls[0][1];
     expect(promptArg).not.toContain(NO_TOOLS_CLAUSE);
   });
@@ -135,16 +139,12 @@ describe("chat turns CLI lane prompt capability composition", () => {
     return seen;
   };
 
-  it("hands a claude lane the VibeOps entry with the turn's id", async () => {
-    const { agent, sinks, file, config } = await during("c1", "claude-cli::default");
-    const [[turn, sink]] = sinks;
-    expect(sink).toMatchObject({ sessionId: "c1" });
-    expect(sink.actorId).toBeUndefined();
-    expect(config.mcpServers.vibeops).toMatchObject({ type: "http", headers: { "X-VibeOps-Turn": turn } });
-    expect(config.mcpServers.vibeops.headers.Authorization).toMatch(/^Bearer ./);
-    expect(agent.cmd).toContain("--strict-mcp-config");
-    expect(agent.cmd.join(" ")).not.toContain("Bearer");
-    expect(existsSync(file)).toBe(false);
+  it("routes a claude lane through the SDK path without calling runAgent", async () => {
+    getSessionMock.mockResolvedValue({ id: "c1", model: "claude-cli::default", projectId: null });
+    await runTurn(fakeActor, "c1", "hello world", "claude-cli::default");
+    expect(runAgentMock).not.toHaveBeenCalled();
+    expect(sdkAgentMock).toHaveBeenCalledTimes(1);
+    expect(saved().meta.lane).toBe("sdk");
     expect(cliSinks.size).toBe(0);
   });
 
@@ -155,12 +155,10 @@ describe("chat turns CLI lane prompt capability composition", () => {
     expect(agent.cmd.join(" ")).not.toContain(agent.env.VIBEOPS_CHAT_KEY);
   });
 
-  it("does not ask the CLI of a claude or codex lane whether it knows VibeOps", async () => {
+  it("does not ask the CLI of a codex lane whether it knows VibeOps", async () => {
     mcpRegMock.mockResolvedValue({ registered: false, addCommand: "" });
-    for (const model of ["claude::m", "codex::m"]) {
-      expect((await during("c5", model)).sinks).toHaveLength(1);
-      expect(runAgentMock.mock.calls.at(-1)![1]).toContain(CLI_CAPABILITIES);
-    }
+    expect((await during("c5", "codex::m")).sinks).toHaveLength(1);
+    expect(runAgentMock.mock.calls.at(-1)![1]).toContain(CLI_CAPABILITIES);
     expect(mcpRegMock).not.toHaveBeenCalled();
   });
 
@@ -170,13 +168,13 @@ describe("chat turns CLI lane prompt capability composition", () => {
   });
 
   it("drains every browser call recorded mid-turn into the assistant message's toolCalls", async () => {
-    getSessionMock.mockResolvedValue({ id: "s5", model: "claude-cli::default", projectId: null });
+    getSessionMock.mockResolvedValue({ id: "s5", model: "mcp-cli::default", projectId: null });
     runAgentMock.mockImplementation(async () => {
       recordBrowserCall("s5", { name: "browser_snapshot", summary: "ok" });
       recordBrowserCall("s5", { name: "browser_act", summary: "refused: reason", grantOrigin: "https://x.test" });
       return { ok: true, output: "agent reply" };
     });
-    await runTurn(fakeActor, "s5", "hello world", "claude-cli::default");
+    await runTurn(fakeActor, "s5", "hello world", "mcp-cli::default");
 
     expect(saved().toolCalls).toEqual([
       { name: "browser_snapshot", input: {}, summary: "ok" },
@@ -216,22 +214,27 @@ describe("chat turns CLI lane prompt capability composition", () => {
 
   // The shipped templates (relay/bootstrap-config.ts): what each really starts, with the wall on and off.
   for (const [name, template] of Object.entries(SHIPPED)) {
+    if (name === "claude") {
+      it("template claude takes the SDK lane in chat", async () => {
+        const repo = mkdtempSync(join(tmpdir(), "chat-cli-repo-"));
+        const project = await createProject({ key: `cli-${name}-${Date.now()}`, name: `cli repo ${name}` });
+        await updateProjectRepo(project.id, repo);
+        getSessionMock.mockResolvedValue({ id: name, model: `${name}::m`, projectId: project.id, freedom: "read" });
+        await runTurn(fakeActor, name, "hello world", `${name}::m`);
+        expect(runAgentMock).not.toHaveBeenCalled();
+        expect(sdkAgentMock).toHaveBeenCalledTimes(1);
+        expect(saved().meta.lane).toBe("sdk");
+      });
+      continue;
+    }
     it(`template ${name} runs in the project folder only with a read-only mode`, async () => {
       const { repo, agent, cwd } = await inRepo(name, `${name}::m`);
-      const readsFolder = name === "claude" || name === "codex";
+      const readsFolder = name === "codex";
       expect(cwd).toBe(readsFolder ? repo : join(tmpdir(), "vibeops-chat-turns-cli-test"));
       for (const argv of [wallCmd(agent.cmd, DEFAULT_ALLOWED_COMMANDS, false), denyOnlyCmd(agent.cmd)]) {
         if (name === "codex") {
           expect(argv.slice(0, 6)).toEqual(["codex", "exec", "--ephemeral", "--skip-git-repo-check", "--sandbox", "read-only"]);
           expect(argv).not.toContain("workspace-write");
-        } else if (name === "claude") {
-          expect(argv).toContain("--restricted");
-          expect(argv).toContain("--no-session-persistence");
-          expect(argv[argv.indexOf("--tools") + 1]).toBe("Read,Glob,Grep,Bash,PowerShell");
-          const { permissions } = JSON.parse(argv[argv.indexOf("--settings") + 1]);
-          expect(permissions.allow).toContain("Bash(git diff *)");
-          expect(permissions.allow.join()).not.toMatch(/git rm|npm|npx|acceptEdits/);
-          expect(permissions.deny).toContain("Read(**/.env)");
         } else {
           expect(argv[0]).toBe(template[0]);
         }
@@ -239,18 +242,23 @@ describe("chat turns CLI lane prompt capability composition", () => {
     });
   }
 
-  it("a claude lane without a project cannot change files either", async () => {
-    getSessionMock.mockResolvedValue({ id: "np", model: "claude::m", projectId: null });
+  it("a claude lane without a project runs read-only on the SDK lane", async () => {
+    getSessionMock.mockResolvedValue({ id: "np", model: "claude::m", projectId: null, freedom: "read" });
     await runTurn(fakeActor, "np", "hello world", "claude::m");
-    const [agent, , cwd] = runAgentMock.mock.calls[0];
-    expect(cwd).toBe(join(tmpdir(), "vibeops-chat-turns-cli-test"));
-    expect(agent.cmd).toContain("--restricted");
-    expect(agent.cmd[agent.cmd.indexOf("--tools") + 1]).toBe("Read,Glob,Grep,Bash,PowerShell");
+    expect(runAgentMock).not.toHaveBeenCalled();
+    expect(sdkAgentMock).toHaveBeenCalledTimes(1);
+    expect(sdkAgentMock.mock.calls[0][0].level).toBe("read");
   });
 
-  it("a claude lane with its own permission flags stays out of the project folder", async () => {
-    const { cwd } = await inRepo("loose", "loose::m");
-    expect(cwd).toBe(join(tmpdir(), "vibeops-chat-turns-cli-test"));
+  it("a claude lane with its own permission flags still uses the SDK lane", async () => {
+    const repo = mkdtempSync(join(tmpdir(), "chat-cli-repo-"));
+    const project = await createProject({ key: `cli-loose-${Date.now()}`, name: "cli repo loose" });
+    await updateProjectRepo(project.id, repo);
+    getSessionMock.mockResolvedValue({ id: "loose", model: "loose::m", projectId: project.id, freedom: "read" });
+    await runTurn(fakeActor, "loose", "hello world", "loose::m");
+    expect(runAgentMock).not.toHaveBeenCalled();
+    expect(sdkAgentMock).toHaveBeenCalledTimes(1);
+    expect(sdkAgentMock.mock.calls[0][0].level).toBe("read");
   });
 
   it("keeps a long answer whole", async () => {
@@ -313,8 +321,8 @@ it("notes the program of a running command line turn on the answer, and removes 
     await new Promise((r) => setTimeout(r, 0));
     return { ok: true, output: "agent reply" };
   });
-  getSessionMock.mockResolvedValue({ id: "p1", model: "claude-cli::default", projectId: null });
-  await runTurn(fakeActor, "p1", "hello world", "claude-cli::default");
+  getSessionMock.mockResolvedValue({ id: "p1", model: "mcp-cli::default", projectId: null });
+  await runTurn(fakeActor, "p1", "hello world", "mcp-cli::default");
   expect(metas[0].proc).toEqual({ pid: 4242, at: expect.any(Number) });
   expect(metas.at(-1).proc).toBeUndefined();
 });

@@ -100,30 +100,18 @@ export function codexConfineCmd(cmd: string[]): string[] {
 export const SECRET_FILE_RULES = [".env", ".env.*", "*.pem", "*.key", "*.p12", "*.pfx", "id_rsa*", "id_ed25519*", ".npmrc", ".netrc", "*credentials*.json",
   "id_ecdsa*", ".git-credentials", ".pypirc", "*.ppk", "*.jks", "*.keystore", "secrets.json", "secrets.y*ml", "secrets.toml"]
   .map((f) => `Read(**/${f})`);
-const CHAT_COMMANDS = ["git status", "git diff", "git log", "git show"];
 // A template with its own permission or sandbox flags cannot be held to reading.
 const OWN_FLAGS = /^(-s$|-c$|--config|--sandbox|--dangerously-|--allow-dangerously-|--full-auto|--yolo|--add-dir|--permission-|--settings|--restricted|--tools|--allowed-?[tT]ools)/;
 
-// The argv of a chat turn inside a project's folder, or null: only claude and codex have a read-only mode, every other lane stays out.
+// The argv of a chat turn inside a project's folder, or null: only codex has a CLI read-only mode here (claude runs on the SDK lane).
 export function readOnlyCmd(cmd: string[]): string[] | null {
   const bin = binBasename(cmd[0] ?? "").toLowerCase();
+  if (bin !== "codex") return null;
   // codex may say read-only itself; it is set below either way.
-  if (bin === "codex") cmd = cmd.filter((p, i) => p !== "--sandbox=read-only" && !(["-s", "--sandbox"].includes(p) && cmd[i + 1] === "read-only") && !(p === "read-only" && ["-s", "--sandbox"].includes(cmd[i - 1])));
+  cmd = cmd.filter((p, i) => p !== "--sandbox=read-only" && !(["-s", "--sandbox"].includes(p) && cmd[i + 1] === "read-only") && !(p === "read-only" && ["-s", "--sandbox"].includes(cmd[i - 1])));
   if (cmd.some((p) => OWN_FLAGS.test(p))) return null;
-  if (bin === "codex") {
-    const i = cmd.indexOf("exec");
-    return i === -1 ? null : [...cmd.slice(0, i + 1), "--ephemeral", "--skip-git-repo-check", "--sandbox", "read-only", ...cmd.slice(i + 1)];
-  }
-  if (bin !== "claude") return null;
-  const kept = cmd.filter((p) => p !== "{prompt}" && p !== "{promptFile}");
-  const print = kept.includes("-p") || kept.includes("--print") ? [] : ["-p"];
-  // --restricted also ignores the settings and hooks the project's folder brings.
-  return [...kept, ...print, "--restricted", "--permission-prompts", "none", "--no-session-persistence",
-    "--tools", "Read,Glob,Grep,Bash,PowerShell",
-    "--settings", JSON.stringify({
-      permissions: { allow: [...allowRules(CHAT_COMMANDS), "mcp__vibeops"], deny: [...DENY_RULES, "Bash(git *--no-index*)", "PowerShell(git *--no-index*)", ...SECRET_FILE_RULES, ...denyPatterns()] },
-      hooks: firewallHooks(),
-    })];
+  const i = cmd.indexOf("exec");
+  return i === -1 ? null : [...cmd.slice(0, i + 1), "--ephemeral", "--skip-git-repo-check", "--sandbox", "read-only", ...cmd.slice(i + 1)];
 }
 
 export function denyOnlyCmd(cmd: string[], lifted: readonly string[] = []): string[] {

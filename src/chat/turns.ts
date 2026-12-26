@@ -24,12 +24,12 @@ import { fetchCatalog } from "./catalog.js";
 import { engine, EngineUnavailable } from "../local-llm/engine.js";
 import { readEngineLane } from "../local-llm/engine-config.js";
 import { loadRelayConfig, resolveCmd } from "../relay/config.js";
-import { applyEffort, splitEffort } from "../relay/effort.js";
+import { chooseAccount, allExhaustedResult } from "../relay/accounts.js";
+import { applyEffort, splitEffort, EFFORTS, type EffortLevel } from "../relay/effort.js";
 import { readOnlyCmd } from "../relay/wall.js";
-import { binBasename } from "../relay/doctor.js";
 import { redactSecrets } from "../forge/redact.js";
 import { mcpRegistration } from "../relay/doctor.js";
-import { parseModelRef, history, historyText, takesEntry } from "./roster.js";
+import { parseModelRef, history, historyText, isSdkLane, takesEntry } from "./roster.js";
 import { recallBlock } from "../services/recall.js";
 import { fenceUntrusted, UNTRUSTED_CLAUSE } from "../relay/prompts.js";
 import { captureMemory } from "../services/memory-capture.js";
@@ -304,6 +304,17 @@ const capInput = (input: unknown) => {
   return s.length > FIELD_CAP ? s.slice(0, FIELD_CAP) : input;
 };
 
+function cmdEffort(cmd: string[]): EffortLevel | undefined {
+  let found: EffortLevel | undefined;
+  for (let i = 0; i < cmd.length; i++) {
+    let raw: string | undefined;
+    if (cmd[i] === "--effort") raw = cmd[++i];
+    else if (cmd[i].startsWith("--effort=")) raw = cmd[i].slice("--effort=".length);
+    if (raw && (EFFORTS as readonly string[]).includes(raw)) found = raw as EffortLevel;
+  }
+  return found;
+}
+
 type LaneResult = { ok: boolean; text: string; error?: string; usage?: { tokens: number; cost: number }; use?: Meta["use"]; windowReported?: number };
 
 export async function runTurn(
@@ -451,7 +462,7 @@ export async function runTurn(
 
     const config = agentName ? loadRelayConfig(process.env.VIBEOPS_RELAY_CONFIG) : undefined;
     const agentDef = agentName ? config!.agents[agentName] : undefined;
-    const lane = !agentName || agentDef?.type === "sdk" ? "sdk" as const : agentDef?.type === "http" || (agentDef?.local && agentDef?.baseUrl) ? "http" as const : agentDef ? "cli" as const : undefined;
+    const lane = !agentName || (agentDef && isSdkLane(agentDef)) ? "sdk" as const : agentDef?.type === "http" || (agentDef?.local && agentDef?.baseUrl) ? "http" as const : agentDef ? "cli" as const : undefined;
     meta.lane = lane;
 
     const writes = (lane === "sdk" || lane === "http") && session.freedom !== "read" && !!session.projectId;
@@ -507,56 +518,64 @@ export async function runTurn(
     let res: LaneResult;
 
     if (lane === "sdk") {
-      // SDK lane: tool-capable, resumable. Legacy 'sonnet'/'opus' land here (no '::').
+      // SDK lane (and non-local claude CLI lanes): tool-capable, resumable. Legacy 'sonnet'/'opus' land here (no '::').
       // Resume only when the SDK session saw everything: the last answer was this lane's, in this project.
-      const before = prior.filter((m) => m.role === "assistant").at(-1)?.meta;
-      const resume = before?.status === "ok" && before.lane === "sdk" && (before.project ?? null) === session.projectId ? session.sdkSessionId ?? undefined : undefined;
-      const withHistory = () => {
-        omit();
-        return earlier.length
-          ? `Earlier messages of this chat:\n${historyText({ messages: earlier, omitted: all.omitted })}\n\nuser: ${userBody}`
-          : userBody;
-      };
-      if (writes) work = await beginWork(sessionId, session.projectId!);
-      const folder = work ? work.copy : await projectFolder(session.projectId);
-      const instr = work ? projectInstructions(work.copy) : "";
-      const caps = work
-        ? CHAT_CAPABILITIES.replace(BUILD_GUIDANCE, WORK_CAPABILITIES) + (instr ? `\n\n${instr}` : "")
-        : CHAT_CAPABILITIES;
-      const stepIds = new Map<string, number>();
-      const sdkApplied = applyEffort(agentDef ?? { cmd: [], roles: ["work"], type: "sdk" }, agentName ?? "sdk", modelName, agentDef?.cmd ?? []);
-      const base = {
-        tools: tools(), model: cleanModel, ...(sdkApplied.effort ? { effort: sdkApplied.effort } : {}),
-        systemPrompt: sysBase + caps, images, folder,
-        level: session.freedom,
-        decide: (tool: string, input: unknown) => decide({ sessionId, turnId: state.turn, tool, input }),
-        onData, onAbort: onStop, turnStart: started,
-        onTool: (name: string, input: unknown, parentToolUseId?: string | null, toolUseId?: string) => {
-          const parent = parentToolUseId ? stepIds.get(parentToolUseId) : undefined;
-          const rec = recordStep(name, input, parent);
-          if (toolUseId && rec.id !== undefined) stepIds.set(toolUseId, rec.id);
-          return (done: { state: "ok" | "failed"; summary: string; result?: string }) =>
-            rec.done({ ...done, summary: formatStepSummary(name, input, done) });
-        },
-        onSession: (id: string) => { noted = noted.then(() => store.rememberSdkSession(sessionId, id)).catch((e) => console.warn(`chat: could not note the SDK session of ${sessionId}: ${errorReason(e)}`)); },
-      };
-      let noted: Promise<unknown> = Promise.resolve();
-      let out: ChatTurnResult | undefined;
-      try {
-        out = await agentImpl({ ...base, userBody: resume ? userBody : withHistory(), resume });
-      } catch (e) {
-        if (ac.signal.aborted || !resume) throw e;
+      const acct = agentDef ? await chooseAccount(agentDef) : undefined;
+      if (acct?.allExhaustedUntil) {
+        res = { ok: false, text: "", error: allExhaustedResult(acct.allExhaustedUntil).output.trim() };
+      } else {
+        const before = prior.filter((m) => m.role === "assistant").at(-1)?.meta;
+        const resume = before?.status === "ok" && before.lane === "sdk" && before.agent === meta.agent && (before.project ?? null) === session.projectId ? session.sdkSessionId ?? undefined : undefined;
+        const withHistory = () => {
+          omit();
+          return earlier.length
+            ? `Earlier messages of this chat:\n${historyText({ messages: earlier, omitted: all.omitted })}\n\nuser: ${userBody}`
+            : userBody;
+        };
+        if (writes) work = await beginWork(sessionId, session.projectId!);
+        const folder = work ? work.copy : await projectFolder(session.projectId);
+        const instr = work ? projectInstructions(work.copy) : "";
+        const caps = work
+          ? CHAT_CAPABILITIES.replace(BUILD_GUIDANCE, WORK_CAPABILITIES) + (instr ? `\n\n${instr}` : "")
+          : CHAT_CAPABILITIES;
+        const stepIds = new Map<string, number>();
+        const sdkApplied = applyEffort(agentDef ?? { cmd: [], roles: ["work"], type: "sdk" }, agentName ?? "sdk", modelName, agentDef?.cmd ?? []);
+        const effort = sdkApplied.effort ?? (agentDef && agentDef.type !== "sdk" ? cmdEffort(agentDef.cmd) : undefined);
+        const base = {
+          tools: tools(), model: cleanModel, ...(effort ? { effort } : {}),
+          ...(agentDef ? { agent: agentDef } : {}),
+          ...(acct ? { accountEnv: acct.env } : {}),
+          systemPrompt: sysBase + caps, images, folder,
+          level: session.freedom,
+          decide: (tool: string, input: unknown) => decide({ sessionId, turnId: state.turn, tool, input }),
+          onData, onAbort: onStop, turnStart: started,
+          onTool: (name: string, input: unknown, parentToolUseId?: string | null, toolUseId?: string) => {
+            const parent = parentToolUseId ? stepIds.get(parentToolUseId) : undefined;
+            const rec = recordStep(name, input, parent);
+            if (toolUseId && rec.id !== undefined) stepIds.set(toolUseId, rec.id);
+            return (done: { state: "ok" | "failed"; summary: string; result?: string }) =>
+              rec.done({ ...done, summary: formatStepSummary(name, input, done) });
+          },
+          onSession: (id: string) => { noted = noted.then(() => store.rememberSdkSession(sessionId, id)).catch((e) => console.warn(`chat: could not note the SDK session of ${sessionId}: ${errorReason(e)}`)); },
+        };
+        let noted: Promise<unknown> = Promise.resolve();
+        let out: ChatTurnResult | undefined;
+        try {
+          out = await agentImpl({ ...base, userBody: resume ? userBody : withHistory(), resume });
+        } catch (e) {
+          if (ac.signal.aborted || !resume) throw e;
+        }
+        // C3: a stale resume gives nothing -> one fresh retry
+        if (!out || (resume && !out.ok && !out.text && !text && !ac.signal.aborted)) {
+          out = await agentImpl({ ...base, userBody: withHistory() });
+        }
+        if (out.sessionId) {
+          base.onSession(out.sessionId);
+          await noted;
+          await store.updateSessionRuntime(sessionId, { sdkSessionId: out.sessionId });
+        }
+        res = out;
       }
-      // C3: a stale resume gives nothing -> one fresh retry
-      if (!out || (resume && !out.ok && !out.text && !text && !ac.signal.aborted)) {
-        out = await agentImpl({ ...base, userBody: withHistory() });
-      }
-      if (out.sessionId) {
-        base.onSession(out.sessionId);
-        await noted;
-        await store.updateSessionRuntime(sessionId, { sdkSessionId: out.sessionId });
-      }
-      res = out;
     } else if (!agentDef) {
       res = { ok: false, text: "", error: `unknown agent "${agentName}" in relay config` };
     } else if (lane === "http") {
@@ -653,9 +672,8 @@ export async function runTurn(
         }
       }
     } else {
-      // CLI lane: one-shot process. claude and codex get the shared MCP tools from
-      // the turn itself (chatEntry), without asking the CLI: `claude mcp list` times
-      // out on a busy computer. Every other mcp-wired lane reaches them through its
+      // CLI lane: one-shot process. codex gets the shared MCP tools from the turn
+      // itself (chatEntry). Every other mcp-wired lane reaches them through its
       // own MCP client config; see docs/AGENT_CLIS.md. But a lane whose CLI has
       // NO vibeops server registered has silently no tools (live incident
       // 2026-08-26: agy mcp:true, `agy mcp list` empty). Consult the doctor's
@@ -677,15 +695,12 @@ export async function runTurn(
       cmd = cliApplied.cmd;
       const folder = await projectFolder(session.projectId);
       const readOnly = readOnlyCmd(cmd);
-      // claude keeps transcripts on disk, which the session sync would take in.
       if (readOnly) cmd = readOnly;
-      else if (binBasename(cmd[0]).toLowerCase() === "claude") cmd = [...cmd, "--no-session-persistence"];
       const turnId = randomUUID();
       const entry = wired ? await chatEntry(cmd, turnId) : undefined;
       const mergedEnv = (cliApplied.env || entry) ? { ...agentDef.env, ...cliApplied.env, ...entry?.env } : agentDef.env;
       const cliAgent = { ...agentDef, cmd: entry?.cmd ?? cmd, ...(mergedEnv ? { env: mergedEnv } : {}), write: false, projectId, timeoutMs: limitMs + 5_000 };
-      // Only a program that has the tools gets a sink. claude has none without the entry.
-      const actorId = !entry && (wired || reg?.registered) && binBasename(cmd[0]).toLowerCase() !== "claude" ? await laneActor(cmd[0]) : undefined;
+      const actorId = !entry && (wired || reg?.registered) ? await laneActor(cmd[0]) : undefined;
       omit();
       const transcript = historyText(all);
       const sys = wired ? `${sysBase}${CLI_CAPABILITIES}` : `${sysBase}${NO_TOOLS_CLAUSE}`;

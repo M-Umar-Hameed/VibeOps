@@ -1,10 +1,11 @@
 import { existsSync, realpathSync } from "node:fs";
-import { homedir } from "node:os";
 import path from "node:path";
 import { query, createSdkMcpServer, type SdkMcpToolDefinition, type SDKUserMessage } from "@anthropic-ai/claude-agent-sdk";
 import { guard } from "../relay/risk.js";
 import { DENY_RULES, SECRET_FILE_RULES } from "../relay/wall.js";
-import { denyBackground, sdkEnv } from "../relay/invoke-sdk.js";
+import { denyBackground, hasCredentials, sdkEnv } from "../relay/invoke-sdk.js";
+import { findExecutable } from "../relay/win-bin.js";
+import type { RelayAgent } from "../relay/config.js";
 import type { EffortLevel } from "../relay/effort.js";
 import type { ChatFreedom, Meta } from "../db/schema.js";
 
@@ -23,12 +24,6 @@ export function chatTools(level: ChatFreedom): string[] {
     "TodoWrite",
     "Task",
   ];
-}
-
-// Credential check copied from invoke-sdk.ts — env token OR the CLI login file.
-function hasCredentials(): boolean {
-  if (process.env.CLAUDE_CODE_OAUTH_TOKEN) return true;
-  return existsSync(path.join(homedir(), ".claude", ".credentials.json"));
 }
 
 // Links and junctions resolved, also for a path whose last parts do not exist yet.
@@ -72,13 +67,22 @@ export function fileToolRefusal(folder: string, tool: string, input: unknown): s
 
 const CLAUDE_LOGIN = new Set(["CLAUDE_CODE_OAUTH_TOKEN", "ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN"]);
 const TEST_HOME = new Set(["VIBEOPS_HOME", "VIBEOPS_TEST_EMBEDDED"]);
+const SERVER_SECRET_RE = /^VIBEOPS_|KEY|TOKEN|SECRET|PASSWORD|DATABASE_URL/i;
+
+function filterEnv(env: Record<string, string>, keep: ReadonlySet<string>, login = true): Record<string, string> {
+  return Object.fromEntries(Object.entries(env).filter(([k]) =>
+    TEST_HOME.has(k) || keep.has(k) || (login && CLAUDE_LOGIN.has(k)) || !SERVER_SECRET_RE.test(k)));
+}
 
 // The commands of a turn inherit this: no key or setting of the server, never its live home, database or port.
 // Claude itself needs its login; a local or API model never does.
 export function turnEnv(folder: string, login = true): Record<string, string> {
-  const env = sdkEnv({ type: "sdk", roles: [], cmd: [] }, folder, {});
-  return Object.fromEntries(Object.entries(env).filter(([k]) =>
-    TEST_HOME.has(k) || (login && CLAUDE_LOGIN.has(k)) || !/^VIBEOPS_|KEY|TOKEN|SECRET|PASSWORD|DATABASE_URL/i.test(k)));
+  return filterEnv(sdkEnv({ type: "sdk", roles: [], cmd: [] }, folder, {}), new Set(), login);
+}
+
+function laneEnv(agent: RelayAgent | undefined, folder: string, accountEnv: Record<string, string>): Record<string, string> {
+  const keep = new Set([...Object.keys(agent?.env ?? {}), ...Object.keys(accountEnv)]);
+  return filterEnv(sdkEnv(agent ?? { type: "sdk", roles: [], cmd: [] }, folder, accountEnv), keep, true);
 }
 
 export type ChatTurnResult = {
@@ -100,6 +104,8 @@ export async function runChatTurn(params: {
   tools: SdkMcpToolDefinition<any>[];
   model: string; // "sonnet" | "opus"
   effort?: EffortLevel;
+  agent?: RelayAgent;
+  accountEnv?: Record<string, string>;
   systemPrompt?: string;
   resume?: string;
   images?: { mediaType: string; data: string }[];
@@ -113,7 +119,22 @@ export async function runChatTurn(params: {
   ephemeral?: boolean; // no transcript on disk
   turnStart?: number;
 }): Promise<ChatTurnResult> {
-  if (!hasCredentials()) {
+  const agent = params.agent;
+  const isCliLane = !!agent && agent.type !== "sdk" && !!agent.cmd?.[0];
+  const executable = isCliLane
+    ? findExecutable(agent.cmd[0])
+    : agent?.executable && existsSync(agent.executable) ? agent.executable : undefined;
+  if (isCliLane && !executable) {
+    return {
+      ok: false,
+      text: "",
+      error: `Claude Code was not found: ${agent.cmd[0]}. Install it or set the full path of the program in the lane.`,
+    };
+  }
+
+  const folder = params.folder;
+  const env: Record<string, string> = { ...laneEnv(agent, folder ?? "", params.accountEnv ?? {}), ...(params.effort ? { CLAUDE_CODE_EFFORT_LEVEL: params.effort } : {}) };
+  if (!env.CLAUDE_CODE_OAUTH_TOKEN && !env.ANTHROPIC_API_KEY && !env.ANTHROPIC_AUTH_TOKEN && !hasCredentials(env.CLAUDE_CONFIG_DIR)) {
     return { ok: false, text: "", error: "SDK lane has no Claude credentials on this machine. Run `claude setup-token` (or `claude login`) and retry." };
   }
 
@@ -138,7 +159,6 @@ export async function runChatTurn(params: {
   const prompt = images?.length ? withImages() : params.userBody;
 
   const server = createSdkMcpServer({ name: "chat", tools: params.tools });
-  const folder = params.folder;
   const level: ChatFreedom = params.level ?? "read";
   // Memoize per tool_use_id so PreToolUse and canUseTool do not ask the owner twice for one call.
   const decided = new Map<string, Promise<string | null>>();
@@ -209,8 +229,9 @@ export async function runChatTurn(params: {
         ...(params.ephemeral ? { persistSession: false } : {}),
         includePartialMessages: true,
         maxTurns: MAX_TURNS,
-        model: params.model,
-        env: { ...turnEnv(folder ?? ""), ...(params.effort ? { CLAUDE_CODE_EFFORT_LEVEL: params.effort } : {}) },
+        ...(params.model ? { model: params.model } : {}),
+        ...(executable ? { pathToClaudeCodeExecutable: executable } : {}),
+        env,
         ...(params.systemPrompt ? { systemPrompt: params.systemPrompt } : {}),
         ...(params.resume ? { resume: params.resume } : {}),
         abortController: controller,

@@ -12,7 +12,7 @@ it("says per lane what a chat turn can do with files", () => {
   expect(laneFiles(lane([], "http"))).toBe("none");
   expect(laneFiles(lane(["claude", "{prompt}"]))).toBe("read");
   expect(laneFiles(lane(["codex", "exec", "{prompt}"]))).toBe("read");
-  expect(laneFiles(lane(["claude", "{prompt}", "--dangerously-skip-permissions"]))).toBe("write");
+  expect(laneFiles(lane(["claude", "{prompt}", "--dangerously-skip-permissions"]))).toBe("read");
   expect(laneFiles(lane(["codex", "exec", "--sandbox", "read-only", "{prompt}"]))).toBe("read");
   expect(laneFiles(lane(["agy", "{prompt}"]))).toBe("write");
 });

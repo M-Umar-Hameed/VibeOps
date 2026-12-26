@@ -6,10 +6,19 @@ import { effortLevels, type EffortLevel } from "../relay/effort.js";
 export type RosterModel = { name: string; toolCapable?: boolean; efforts: EffortLevel[] };
 export type RosterEntry = { agent: string; toolCapable: boolean; models: RosterModel[] };
 
+export function isSdkLane(agent: RelayAgent): boolean {
+  return agent.type === "sdk" || (
+    agent.type !== "http" &&
+    !agent.local &&
+    !!agent.cmd?.[0] &&
+    binBasename(agent.cmd[0]).toLowerCase() === "claude"
+  );
+}
+
 // Every relay agent that holds any role, with its models. toolCapable is true for
-// the sdk lane and for any CLI lane flagged mcp:true (reaches the shared MCP tools
-// via its own MCP client config; see docs/AGENT_CLIS.md). A CLI lane without a
-// verified tool mechanism stays false so the picker never over-promises.
+// the sdk lane (and non-local claude CLI lanes) and for any CLI lane flagged mcp:true
+// (reaches the shared MCP tools via its own MCP client config; see docs/AGENT_CLIS.md).
+// A CLI lane without a verified tool mechanism stays false so the picker never over-promises.
 export function buildRoster(config: RelayConfig): RosterEntry[] {
   const roster: RosterEntry[] = [];
   for (const [name, agent] of Object.entries(config.agents)) {
@@ -21,7 +30,7 @@ export function buildRoster(config: RelayConfig): RosterEntry[] {
     const fixed = agent.type !== "sdk" && agent.type !== "http" && !agent.cmd.some((p) => p.includes("{model}"));
     roster.push({
       agent: name,
-      toolCapable: agent.type === "sdk" || agent.mcp === true || (agent.mcp !== false && takesEntry(agent)),
+      toolCapable: isSdkLane(agent) || agent.mcp === true || (agent.mcp !== false && takesEntry(agent)),
       models: fixed
         ? [{ name: "", efforts: effortLevels(agent, undefined, name) }]
         : (agent.models ?? []).map((m) => ({ name: m.name, efforts: effortLevels(agent, m.name, name) })),
@@ -34,11 +43,11 @@ export function buildRoster(config: RelayConfig): RosterEntry[] {
 // the relay work folder, not the project's, and nothing holds it to reading.
 export function laneFiles(agent: RelayAgent): "read" | "write" | "none" {
   if (agent.type === "http") return "none";
-  return agent.type === "sdk" || readOnlyCmd(agent.cmd) ? "read" : "write";
+  return isSdkLane(agent) || readOnlyCmd(agent.cmd) ? "read" : "write";
 }
 
-// claude and codex get the VibeOps entry from the chat turn itself (cli-mcp.ts), whatever their own config holds.
-export const takesEntry = (agent: Pick<RelayAgent, "cmd">) => ["claude", "codex"].includes(binBasename(agent.cmd?.[0] ?? "").toLowerCase());
+// codex gets the VibeOps entry from the chat turn itself (cli-mcp.ts), whatever its own config holds.
+export const takesEntry = (agent: Pick<RelayAgent, "cmd">) => binBasename(agent.cmd?.[0] ?? "").toLowerCase() === "codex";
 
 export const laneReadsSecrets = (agent: RelayAgent) => laneFiles(agent) === "read" && !!agent.cmd && binBasename(agent.cmd[0] ?? "").toLowerCase() === "codex";
 

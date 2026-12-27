@@ -18,6 +18,7 @@ const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/
 const MAX_RULES = 10;
 const MAX_DECISIONS = 5;
 const MAX_KNOWLEDGE = 5;
+const MAX_CHATS = 2; // of them
 export const RECALL_MAX_CHARS = 2400;
 export const RECALL_MIN_SCORE = 0.44;
 // A text that only shares a name with the question ("GitHub") helps from here on: on ten real questions what helped had 0.37 and more, the rest 0.32 and less.
@@ -154,7 +155,7 @@ export async function recall(
   const { rules, rulesLeftOut, domains } = await rulesFor(query, opts);
   if (!asksForSomething(query)) return { rules, rulesLeftOut, decisions: [], knowledge: [], domains };
 
-  const found = await searchKnowledge(query, { limit: opts.limit ?? 10, projectId: opts.projectId ?? undefined, caller: "recall", waitMs: opts.waitMs, minScore: MIN_SCORE, runId: opts.runId }, embedder);
+  const found = await searchKnowledge(query, { limit: opts.limit ?? 20, projectId: opts.projectId ?? undefined, caller: "recall", waitMs: opts.waitMs, minScore: MIN_SCORE, runId: opts.runId }, embedder);
   const named = identifiers(query).length > 0;
   const hits = opts.excludeChat
     ? found.filter((h) => h.sourceKind !== "chat" || !h.sourceRef.endsWith(opts.excludeChat!))
@@ -182,6 +183,27 @@ export async function recall(
   return { rules, rulesLeftOut, decisions: decided.slice(0, MAX_DECISIONS), knowledge, domains };
 }
 
+// The question a piece of a chat begins with; a later piece of an answer stands for its chat.
+const askedIn = (h: KnowledgeHit) => /^user: ([\s\S]*?)(?:\n\nassistant: |$)/.exec(h.content)?.[1].trim().slice(0, 300) || h.sourceRef;
+
+// A task that was tried in five chats is no fivefold proof, and the wrong tries lead the next one: of the same question only the
+// newest chat speaks, each chat once, and all chats together leave room for notes and documents.
+function fewChats(hits: KnowledgeHit[]): KnowledgeHit[] {
+  const newest = new Map<string, KnowledgeHit>();
+  for (const h of hits) {
+    if (h.sourceKind !== "chat") continue;
+    const old = newest.get(askedIn(h));
+    if (!old || h.createdAt > old.createdAt) newest.set(askedIn(h), h);
+  }
+  const chats = new Set<string>();
+  return hits.filter((h) => {
+    if (h.sourceKind !== "chat") return true;
+    if (newest.get(askedIn(h)) !== h || chats.has(h.sourceRef) || chats.size >= MAX_CHATS) return false;
+    chats.add(h.sourceRef);
+    return true;
+  });
+}
+
 // A note that was chunked into multiple embeddings can surface as several
 // hits sharing one sourceRef; dedupe on note id so a chunked decision is
 // never pushed twice. Pure and exported so the dedup is testable without a
@@ -193,7 +215,7 @@ export function partitionHits(
   const decisions: Note[] = [];
   const knowledge: KnowledgeHit[] = [];
   const seenDecisionIds = new Set<string>();
-  for (const h of hits) {
+  for (const h of fewChats(hits)) {
     const n = h.sourceKind === "note" ? byId.get(h.sourceRef) : undefined;
     if (n && n.status && n.status !== "active") continue;
     if (n?.kind === "decision") {
@@ -233,7 +255,7 @@ export function formatRecall(r: Recall, maxChars = RECALL_MAX_CHARS): string {
   const head = `Memory (rules fire for: ${r.domains.length ? r.domains.join(", ") : "global only"}): evidence from prior work, verify against live state before acting;`;
   const rules = r.rules.map(ruleLine);
   if (r.rulesLeftOut > 0) rules.push(leftOutLine(r.rulesLeftOut));
-  const decisions = r.decisions.map((n) => line(n.domain ?? "global", n.rationale ? `${n.body}. Rationale: ${n.rationale}` : n.body) + provenanceTag(n));
+  const decisions = r.decisions.map((n) => line(n.domain ?? n.scope, n.rationale ? `${n.body}. Rationale: ${n.rationale}` : n.body) + provenanceTag(n));
   const knowledge = r.knowledge.map((h) => line(`${h.sourceKind} ${h.exact ? "exact" : h.score.toFixed(2)} ${h.createdAt.slice(0, 10)}`, titled(h).slice(0, 400)));
   const render = (d: string[], k: string[]) => [
     head,

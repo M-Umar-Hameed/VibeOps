@@ -188,6 +188,21 @@ test("a rule alone is never truncated, even past maxChars", () => {
   expect(out).toContain("R".repeat(300));
 });
 
+test("the same question asked in many chats speaks once, with its newest chat, and chats leave room for the rest", () => {
+  const hit = (sourceKind: string, sourceRef: string, content: string, createdAt: string) =>
+    ({ sourceKind, sourceRef, content, createdAt, score: 0.9, citation: sourceRef }) as unknown as Parameters<typeof partitionHits>[0][number];
+  const ask = (n: number, answer: string) => hit("chat", `c${n}`, `user: Add a weight.\n\nassistant: ${answer}`, `2026-12-0${n}T00:00:00Z`);
+  const { knowledge } = partitionHits([
+    ask(1, "wrong"), ask(3, "newest"), ask(2, "wrong too"),
+    hit("chat", "c3", "a later piece of the same answer", "2026-12-03T00:00:00Z"),
+    hit("chat", "c4", "user: Something else.\n\nassistant: yes", "2026-12-04T00:00:00Z"),
+    hit("chat", "c5", "user: A third thing.\n\nassistant: no", "2026-12-05T00:00:00Z"),
+    hit("doc", "readme", "how it works", "2026-12-01T00:00:00Z"),
+  ], new Map());
+  expect(knowledge.map((h) => h.sourceRef)).toEqual(["c3", "c4", "readme"]);
+  expect(knowledge[0].content).toContain("newest");
+});
+
 test("partitionHits dedupes a decision that was chunked into multiple hits", () => {
   const decision = { id: "note-1", kind: "decision", body: "chunked decision", domain: "x", rationale: null } as any;
   const byId = new Map([["note-1", decision]]);

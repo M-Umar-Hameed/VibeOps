@@ -167,6 +167,25 @@ test("subscription accounts show runs and limit hits per account", async () => {
   expect(screen.getByText("3 runs, 1 limit hits")).toBeInTheDocument();
 });
 
+test("with no agent connected and nothing counted, the head says there are no logs and an idle agent says No logs", async () => {
+  apiFetch.mockReset().mockImplementation((path: string) => Promise.resolve(path !== "/system/agents" ? { agents: [] } : {
+    sinceDays: 7,
+    counting: false,
+    agents: [{
+      agent: "codex",
+      connected: false,
+      account: null,
+      authMode: "unknown",
+      tokens: { inputTokens: 0, outputTokens: 0, totalTokens: 0, sessions: 0, freshTokens: 0, cacheReadTokens: 0 },
+    }],
+  }));
+  render(wrap(<AIUsageTab />));
+  expect(await screen.findByText("No session logs of coding agents found on this computer")).toBeInTheDocument();
+  expect(screen.queryByText(/Tokens observed/)).toBeNull();
+  expect(screen.getByText("No logs")).toBeInTheDocument();
+  expect(screen.queryByText("0 fresh / 0 cache")).toBeNull();
+});
+
 test("a failed usage fetch shows an unavailable state instead of zero tokens", async () => {
   apiFetch.mockReset().mockRejectedValue(new Error("Failed to fetch"));
   render(<QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}><AIUsageTab /></QueryClientProvider>);

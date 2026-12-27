@@ -53,6 +53,8 @@ export function LocalNodeTab({ rejected }: { rejected: boolean }) {
   const [testing, setTesting] = useState(false);
   const [keyCopied, setKeyCopied] = useState(false);
   const [keyError, setKeyError] = useState<string | null>(null);
+  const [commandCopied, setCommandCopied] = useState(false);
+  const [commandError, setCommandError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
   const [saved, setSaved] = useState(false);
   const [notifyOn, setNotifyOn] = useState(() => getNotifyEnabled());
@@ -91,6 +93,17 @@ export function LocalNodeTab({ rejected }: { rejected: boolean }) {
       setTimeout(() => setKeyCopied(false), 2000);
     } catch (e) {
       setKeyError(e instanceof Error ? e.message : "Could not copy the key");
+    }
+  }
+
+  async function copyCreateCommand() {
+    setCommandError(null);
+    try {
+      await navigator.clipboard.writeText("npm run key");
+      setCommandCopied(true);
+      setTimeout(() => setCommandCopied(false), 1500);
+    } catch (e) {
+      setCommandError(e instanceof Error ? e.message : "Could not copy the command");
     }
   }
 
@@ -170,14 +183,17 @@ export function LocalNodeTab({ rejected }: { rejected: boolean }) {
             </button>
           </div>
 
-          <div className="border-t border-white/10 pt-4 flex flex-col gap-2">
-            <h4 className="text-sm font-semibold text-on-surface">Need a key?</h4>
-            <p className="text-xs text-on-surface-variant">On the computer of the server, create a new key in a terminal:</p>
-            <div className="flex items-center gap-2">
-              <code className="h-9 flex items-center px-3 rounded-lg bg-surface-container-lowest border border-white/10 text-xs font-code-sm text-on-surface">npm run key</code>
-              <button type="button" className={BTN} onClick={() => navigator.clipboard.writeText("npm run key")}>Copy</button>
+          {status !== "ok" && (
+            <div className="border-t border-white/10 pt-4 flex flex-col gap-2">
+              <h4 className="text-sm font-semibold text-on-surface">Need a key?</h4>
+              <p className="text-xs text-on-surface-variant">On the computer of the server, create a new key in a terminal:</p>
+              <div className="flex items-center gap-2">
+                <code className="h-9 flex items-center px-3 rounded-lg bg-surface-container-lowest border border-white/10 text-xs font-code-sm text-on-surface">npm run key</code>
+                <button type="button" className={BTN} onClick={copyCreateCommand}>{commandCopied ? "Copied" : "Copy"}</button>
+              </div>
+              {commandError && <div className="text-xs text-error">{commandError}</div>}
             </div>
-          </div>
+          )}
 
           <div className="border-t border-white/10 pt-4 flex items-center justify-between text-sm">
             <span className="text-on-surface-variant">Connection</span>

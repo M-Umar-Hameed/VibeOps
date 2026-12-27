@@ -87,10 +87,14 @@ export function AIUsageTab() {
   return (
     <div className="space-y-6 max-w-4xl">
       
-      <div className="flex items-baseline gap-3">
-        <span className="text-xs text-outline">Tokens observed ({sinceDays}d)</span>
-        <span className="text-[20px] font-semibold text-on-surface tabular-nums">{counting ? "Counting" : formatTokens(observedTotal)}</span>
-      </div>
+      {!counting && observedTotal === 0 && !agents.some((a) => a.connected) ? (
+        <p className="text-sm text-outline">No session logs of coding agents found on this computer</p>
+      ) : (
+        <div className="flex items-baseline gap-3">
+          <span className="text-xs text-outline">Tokens observed ({sinceDays}d)</span>
+          <span className="text-[20px] font-semibold text-on-surface tabular-nums">{counting ? "Counting" : formatTokens(observedTotal)}</span>
+        </div>
+      )}
 
       {sessionCounts.total > 0 && (
         <>
@@ -114,6 +118,7 @@ export function AIUsageTab() {
         ) : (
           agents.map((agent) => {
             const accountLine = !agent.connected ? "Not connected" : agent.account || agent.note || "Signed in";
+            const noLogs = !agent.connected && agent.tokens?.totalTokens === 0;
             return (
               <div key={agent.agent} className="py-3 flex items-center justify-between gap-4">
                 <div>
@@ -134,9 +139,9 @@ export function AIUsageTab() {
                 </div>
                 <div className="text-right">
                   <div className="text-sm font-semibold text-on-surface font-code-sm">
-                    {agent.tokens ? formatTokens(agent.tokens.totalTokens) : counting ? "Counting" : "None"}
+                    {noLogs ? "No logs" : agent.tokens ? formatTokens(agent.tokens.totalTokens) : counting ? "Counting" : "None"}
                   </div>
-                  {agent.tokens && agent.tokens.freshTokens !== undefined && agent.tokens.cacheReadTokens !== undefined ? (
+                  {!noLogs && (agent.tokens && agent.tokens.freshTokens !== undefined && agent.tokens.cacheReadTokens !== undefined ? (
                     <div className="text-xs text-on-surface-variant/70 font-code-sm mt-0.5">
                       {formatTokens(agent.tokens.freshTokens)} fresh / {formatTokens(agent.tokens.cacheReadTokens)} cache
                     </div>
@@ -146,7 +151,7 @@ export function AIUsageTab() {
                     </div>
                   ) : (
                     <div className="text-xs text-on-surface-variant/70 font-code-sm mt-0.5">last {sinceDays}d</div>
-                  )}
+                  ))}
                   {!!agent.tokens?.today && <div className="text-xs text-on-surface-variant/70 font-code-sm mt-0.5">today {formatTokens(agent.tokens.today)}</div>}
                 </div>
               </div>

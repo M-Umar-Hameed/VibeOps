@@ -76,17 +76,17 @@ test("the member key is not in the page before and after Copy, and what is copie
   Object.defineProperty(navigator, "clipboard", { value: { writeText }, configurable: true });
 
   const { container } = render(wrap(<McpConnectCard />));
-  const input = await screen.findByLabelText<HTMLInputElement>("Claude Code command");
-  expect(input.value).toContain("Bearer <your key>");
+  const command = await screen.findByLabelText("Claude Code command");
+  expect(command.textContent).toContain("Bearer <your key>");
   expect(container.textContent).not.toContain(MEMBER_KEY);
-  expect(input.value).not.toContain(MEMBER_KEY);
+  expect(command.textContent).not.toContain(MEMBER_KEY);
 
   fireEvent.click(screen.getByRole("button", { name: /Copy/ }));
   await waitFor(() => expect(writeText).toHaveBeenCalledWith(FULL_CMD));
   expect(apiFetch).toHaveBeenCalledWith("/mcp/command", {});
   expect(await screen.findByRole("button", { name: /Copied/ })).toBeInTheDocument();
   expect(container.textContent).not.toContain(MEMBER_KEY);
-  expect(input.value).not.toContain(MEMBER_KEY);
+  expect(command.textContent).not.toContain(MEMBER_KEY);
 });
 
 test("a failed copy shows an error and not Copied", async () => {

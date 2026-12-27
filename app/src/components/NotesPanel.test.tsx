@@ -5,6 +5,8 @@ import { QueryClientProvider, QueryClient } from "@tanstack/react-query";
 const list = vi.fn();
 const remove = vi.fn();
 vi.mock("../api/notes.js", () => ({ notes: { list: (...a: any[]) => list(...a), remove: (...a: any[]) => remove(...a), save: vi.fn(), update: vi.fn() } }));
+const project = { projects: [] as { id: string; name: string }[], activeProjectId: null as string | null };
+vi.mock("../context/project.js", () => ({ useProject: () => project }));
 
 import { NotesPanel } from "./NotesPanel.js";
 
@@ -13,6 +15,8 @@ const realConfirm = window.confirm;
 const wrap = () => <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}><NotesPanel /></QueryClientProvider>;
 
 beforeEach(() => {
+  project.projects = [];
+  project.activeProjectId = null;
   list.mockReset().mockResolvedValue([note]);
   remove.mockReset().mockResolvedValue({ ok: true });
   // What the dialog plugin of the desktop window does.
@@ -74,6 +78,27 @@ test("automatic notes stay out until the button shows them, and carry the word",
   fireEvent.click(screen.getByRole("button", { name: "Hide automatic ones" }));
   await waitFor(() => expect(screen.queryByText("Auto line")).toBeNull());
   expect(screen.getByRole("button", { name: "Show automatic ones" })).toBeInTheDocument();
+});
+
+test("a note names its project, and a chosen project shows only its own notes", async () => {
+  project.projects = [{ id: "p1", name: "Alpha" }, { id: "p2", name: "Beta" }];
+  const alpha = { ...note, id: "n2", body: "Alpha line", scope: "project", refId: "p1" };
+  list.mockResolvedValue([note, alpha]);
+  const { unmount } = render(wrap());
+  expect(await screen.findByText("Alpha line")).toBeInTheDocument();
+  expect(screen.getByText("Alpha line").closest("button")).toHaveTextContent("Alpha");
+  expect(screen.getByText("First line").closest("button")).toHaveTextContent("Global");
+  expect(list).toHaveBeenCalledWith(expect.not.objectContaining({ scope: "project" }));
+  expect(screen.queryByText(/^Notes of /)).toBeNull();
+  unmount();
+
+  project.activeProjectId = "p1";
+  list.mockReset().mockResolvedValue([alpha]);
+  render(wrap());
+  expect(await screen.findByText("Alpha line")).toBeInTheDocument();
+  expect(list).toHaveBeenCalledWith(expect.objectContaining({ scope: "project", refId: "p1" }));
+  expect(screen.queryByText("First line")).toBeNull();
+  expect(screen.getByText("Notes of Alpha. Global notes stand under All projects.")).toBeInTheDocument();
 });
 
 test("a failed list says so", async () => {

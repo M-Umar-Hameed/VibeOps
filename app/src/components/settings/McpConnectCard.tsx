@@ -1,4 +1,4 @@
-import { BTN, FIELD } from "../../lib/ui.js";
+import { BTN } from "../../lib/ui.js";
 import { useState } from "react";
 import { useQuery, useMutation } from "@tanstack/react-query";
 import { apiFetch } from "../../api/client.js";
@@ -90,13 +90,14 @@ export function McpConnectCard() {
 
             <div>
               <label className="text-xs text-on-surface-variant mb-1 block">Claude Code</label>
-              <div className="flex gap-2">
-                <input
-                  type="text"
-                  readOnly
-                  className={`${FIELD} flex-1 min-w-0 font-code-sm`}
-                  aria-label="Claude Code command" value={configQ.data.claudeCode.command}
-                />
+              <div className="flex gap-2 items-start">
+                <code
+                  role="group"
+                  aria-label="Claude Code command"
+                  className="flex-1 min-w-0 bg-surface-container-lowest border border-white/10 rounded-lg px-3 py-2 text-sm text-on-surface font-code-sm break-all"
+                >
+                  {configQ.data.claudeCode.command}
+                </code>
                 <button
                   className={BTN}
                   onClick={copyCommand}
@@ -105,6 +106,7 @@ export function McpConnectCard() {
                   {copied ? "Copied" : "Copy"}
                 </button>
               </div>
+              <p className="text-xs text-on-surface-variant mt-1">Copy puts your key into the command.</p>
               {copyError && <div className="text-xs text-error mt-1">{copyError}</div>}
             </div>
 

@@ -15,9 +15,12 @@ export function NotesPanel({ seed }: { seed?: { text: string; n: number } | null
   const qc = useQueryClient();
   // Automatic notes come from chat turns; they stay out of the list until asked for, and only while this page is open.
   const [showAutomatic, setShowAutomatic] = useState(false);
+  const { projects, activeProjectId } = useProject();
+  const activeProject = projects.find((p) => p.id === activeProjectId);
+  const scoped = activeProjectId ? { scope: "project", refId: activeProjectId } : {};
   const listQ = useInfiniteQuery({
-    queryKey: ["notes", showAutomatic ? "all" : "manual"],
-    queryFn: ({ pageParam }) => notes.list({ limit: 50, before: pageParam, source: showAutomatic ? undefined : "manual" }),
+    queryKey: ["notes", showAutomatic ? "all" : "manual", scoped],
+    queryFn: ({ pageParam }) => notes.list({ ...scoped, limit: 50, before: pageParam, source: showAutomatic ? undefined : "manual" }),
     initialPageParam: undefined as string | undefined,
     getNextPageParam: (last) => (last.length === 50 ? last[49].createdAt : undefined),
   });
@@ -31,7 +34,6 @@ export function NotesPanel({ seed }: { seed?: { text: string; n: number } | null
   const [editRuleId, setEditRuleId] = useState<string | null>(null);
   const [editRuleBody, setEditRuleBody] = useState("");
   const [ruleError, setRuleError] = useState<{ id: string; msg: string } | null>(null);
-  const { projects, activeProjectId } = useProject();
   const orderedProjects = activeProjectId
     ? [...projects].sort((a, b) => (a.id === activeProjectId ? -1 : b.id === activeProjectId ? 1 : 0))
     : projects;
@@ -56,6 +58,7 @@ export function NotesPanel({ seed }: { seed?: { text: string; n: number } | null
     bodyRef.current?.scrollIntoView?.({ block: "center" });
   }, [seed?.n]);
 
+  const scopeLabel = (n: Note) => (n.scope === "project" ? projects.find((p) => p.id === n.refId)?.name ?? "Project" : statusLabel(n.scope));
   const current = allNotes.find((n) => n.id === expandedId);
   const dirty = !!current && (draftBody !== current.body || draftTitle !== (current.title ?? ""));
 
@@ -244,6 +247,9 @@ export function NotesPanel({ seed }: { seed?: { text: string; n: number } | null
           {showAutomatic ? "Hide automatic ones" : "Show automatic ones"}
         </button>
       </div>
+      {activeProject && (
+        <p className="text-xs text-on-surface-variant">{`Notes of ${activeProject.name}. Global notes stand under All projects.`}</p>
+      )}
 
       <div className="divide-y divide-white/5">
         {listQ.isError && <div className="text-error text-xs">Failed to load notes</div>}
@@ -256,7 +262,7 @@ export function NotesPanel({ seed }: { seed?: { text: string; n: number } | null
               onClick={() => handleRowClick(n)}
             >
               <span className="text-sm text-on-surface truncate">{n.title || n.body.split("\n")[0]}</span>
-              <span className={badgeClass}>{n.source === "auto" && "automatic "}{statusLabel(n.scope)}</span>
+              <span className={`${badgeClass} max-w-[40%] truncate`} title={scopeLabel(n)}>{n.source === "auto" && "automatic "}{scopeLabel(n)}</span>
             </button>
 
             {((pendingTarget === "close" && expandedId === n.id) || (pendingTarget !== "close" && pendingTarget?.id === n.id)) && (

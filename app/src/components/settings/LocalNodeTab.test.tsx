@@ -2,6 +2,7 @@ import { expect, test, vi, beforeEach } from "vitest";
 import { render, screen, fireEvent, waitFor } from "@testing-library/react";
 
 const apiFetch = vi.fn();
+const projectsList = vi.fn();
 vi.mock("../../api/client.js", () => ({ apiFetch: (...a: any[]) => apiFetch(...a) }));
 vi.mock("../../settings.js", () => ({
   getSettings: async () => ({ baseUrl: "http://localhost:8787", apiKey: "owner-key" }),
@@ -9,7 +10,7 @@ vi.mock("../../settings.js", () => ({
   saveSettings: async () => {},
   detectLocalNode: async () => null,
 }));
-vi.mock("../../api/projects.js", () => ({ projects: { list: async () => [] } }));
+vi.mock("../../api/projects.js", () => ({ projects: { list: (...a: any[]) => projectsList(...a) } }));
 vi.mock("./BrowserGrantsCard.js", () => ({ BrowserGrantsCard: () => null }));
 vi.mock("./ActorsCard.js", () => ({ ActorsCard: () => null }));
 vi.mock("./StorageSection.js", () => ({ StorageSection: () => null }));
@@ -20,7 +21,42 @@ import { queryClient } from "../../lib/queryClient.js";
 beforeEach(() => {
   localStorage.clear();
   apiFetch.mockReset();
+  projectsList.mockReset().mockResolvedValue([]);
   queryClient.removeQueries();
+});
+
+test("Need a key is shown only while the connection is not ok", async () => {
+  projectsList.mockRejectedValue(new Error("down"));
+  render(<LocalNodeTab rejected={false} />);
+  expect(await screen.findByText("Not connected")).toBeInTheDocument();
+  expect(screen.getByText("Need a key?")).toBeInTheDocument();
+});
+
+test("Need a key is hidden while the connection is ok", async () => {
+  render(<LocalNodeTab rejected={false} />);
+  expect(await screen.findByText("Connected")).toBeInTheDocument();
+  expect(screen.queryByText("Need a key?")).toBeNull();
+});
+
+test("Copy of the key command says Copied for a moment", async () => {
+  projectsList.mockRejectedValue(new Error("down"));
+  const writeText = vi.fn(async (_text: string) => {});
+  Object.defineProperty(navigator, "clipboard", { value: { writeText }, configurable: true });
+  render(<LocalNodeTab rejected={false} />);
+  fireEvent.click(await screen.findByRole("button", { name: "Copy" }));
+  expect(writeText).toHaveBeenCalledWith("npm run key");
+  expect(await screen.findByRole("button", { name: "Copied" })).toBeInTheDocument();
+  await waitFor(() => expect(screen.getByRole("button", { name: "Copy" })).toBeInTheDocument(), { timeout: 3000 });
+});
+
+test("a clipboard that refuses the key command says why", async () => {
+  projectsList.mockRejectedValue(new Error("down"));
+  const writeText = vi.fn(async () => { throw new Error("Clipboard is blocked"); });
+  Object.defineProperty(navigator, "clipboard", { value: { writeText }, configurable: true });
+  render(<LocalNodeTab rejected={false} />);
+  fireEvent.click(await screen.findByRole("button", { name: "Copy" }));
+  expect(await screen.findByText("Clipboard is blocked")).toBeInTheDocument();
+  expect(screen.getByRole("button", { name: "Copy" })).toBeInTheDocument();
 });
 
 test("the extension button copies the member key from /mcp/extension-key, not the settings key", async () => {

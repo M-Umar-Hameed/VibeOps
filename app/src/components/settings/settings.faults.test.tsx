@@ -110,7 +110,8 @@ describe("settings and usage faults", () => {
     });
 
     wrap(<AIUsageTab />);
-    await screen.findByText("Tokens observed (7d)");
+    await screen.findByText("No session logs of coding agents found on this computer");
+    expect(screen.queryByText("Tokens observed (7d)")).not.toBeInTheDocument();
     expect(screen.queryByText(/in 7 days/)).not.toBeInTheDocument();
     expect(screen.queryByText(/No agent sessions recorded yet/)).not.toBeInTheDocument();
   });

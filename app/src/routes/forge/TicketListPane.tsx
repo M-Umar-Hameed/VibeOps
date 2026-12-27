@@ -27,6 +27,7 @@ type TicketListPaneProps = {
   lessonInUseCount?: number;
   lessonsSelected?: boolean;
   onOpenLessons?: () => void;
+  projectNames?: Record<string, string>;
 };
 
 const rowClass = (selected: boolean) =>
@@ -56,6 +57,7 @@ export const TicketListPane = memo(function TicketListPane({
   lessonInUseCount = 0,
   lessonsSelected = false,
   onOpenLessons,
+  projectNames = {},
 }: TicketListPaneProps) {
   const queryClient = useQueryClient();
   const [cleaningSandboxes, setCleaningSandboxes] = useState(false);
@@ -79,12 +81,14 @@ export const TicketListPane = memo(function TicketListPane({
     }
   };
 
+  // Tickets that wait for the person come first.
   const groups = {
-    open: tickets.filter(t => t.status === "open"),
-    planned: tickets.filter(t => t.status === "planned"),
-    in_progress: tickets.filter(t => t.status === "in_progress"),
     review: tickets.filter(t => t.status === "review"),
+    in_progress: tickets.filter(t => t.status === "in_progress"),
+    planned: tickets.filter(t => t.status === "planned"),
+    open: tickets.filter(t => t.status === "open"),
   };
+  const shownGroups = Object.entries(groups).filter(([, list]) => list.length > 0);
 
   return (
     <div className="w-64 xl:w-80 shrink-0 border-r border-white/10 overflow-y-auto flex flex-col">
@@ -139,7 +143,7 @@ export const TicketListPane = memo(function TicketListPane({
       </div>
       {ticketsError && <div role="alert" className="text-error text-xs p-4">{ticketsError}</div>}
       <div className="flex-1 p-4 space-y-6">
-        {Object.entries(groups).map(([status, list]) => (
+        {shownGroups.map(([status, list]) => (
           <div key={status} className="space-y-1">
             <h3 className="text-xs font-semibold text-outline tabular-nums">{statusLabel(status)} ({list.length})</h3>
             <div className="space-y-0.5">
@@ -153,7 +157,7 @@ export const TicketListPane = memo(function TicketListPane({
                   className={rowClass(selectedTicketId === t.id)}
                 >
                   <div className="flex items-center gap-2 min-w-0">
-                    <span className="text-sm truncate" title={t.title}>{t.title}</span>
+                    <span className="text-sm line-clamp-2" title={t.title}>{t.title}</span>
                     {(() => {
                       const open = (t.blockedBy ?? []).filter((b) => b.status !== "closed");
                       return open.length > 0 ? (
@@ -161,6 +165,7 @@ export const TicketListPane = memo(function TicketListPane({
                       ) : null;
                     })()}
                   </div>
+                  {!activeProjectId && <div className="text-xs text-outline truncate">{projectNames[t.projectId ?? ""]}</div>}
                   {t.activeRun && (
                     <div className="text-xs text-outline truncate">
                       {`${t.activeRun.stage} running${t.activeRun.agent ? ` - ${shownModel(t.activeRun.agent)}` : ""}`}
@@ -171,10 +176,10 @@ export const TicketListPane = memo(function TicketListPane({
                   )}
                 </div>
               )} />
-              {!ticketsError && list.length === 0 && <div className="text-xs text-on-surface-variant/50 ">None</div>}
             </div>
           </div>
         ))}
+        {!ticketsError && shownGroups.length === 0 && <div className="text-xs text-on-surface-variant/50">No open tickets</div>}
         <div className="space-y-2">
           <button
             type="button"

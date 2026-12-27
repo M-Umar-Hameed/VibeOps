@@ -1069,6 +1069,34 @@ test("rejected run shows the reason and Continue triggers rework", async () => {
   ));
 });
 
+test("the reason of a refusal stands above the ticket's text", async () => {
+  apiFetch.mockImplementation(async (path: string) => {
+    if (path === "/tickets") return [{ id: "t1", title: "My Ticket", status: "review", version: 1, body: "The spec text of the ticket." }];
+    if (path === "/forge/agents") return [{ name: "MultiGPT", roles: ["plan", "work", "review"] }];
+    if (path === "/forge/skills") return [];
+    if (path === "/actors") return [];
+    if (path === "/forge/doctor") return [];
+    if (path.includes("/sandbox/activity")) return { stage: "review", files: [] };
+    if (path.includes("/sandbox")) return { exists: true, branch: "forge/t1", lastVerdict: "fail" };
+    if (path.split("?")[0] === "/forge/runs") return [{
+      id: "runR", ticketId: "t1", status: "rejected", stage: "review",
+      agents: { plan: "a", work: "b", review: "c" }, startedAt: new Date().toISOString(),
+      finishedAt: new Date().toISOString(), rejectionReason: "The widget crashes on empty input.",
+    }];
+    if (path.includes("/output")) return { chunk: "review output", next: 13, stage: "review", status: "rejected" };
+    if (path.includes("/comments")) return [];
+    return {};
+  });
+
+  render(wrap(<ForgeScreen />));
+  await waitFor(() => expect(screen.getByText("My Ticket")).toBeInTheDocument());
+  fireEvent.click(screen.getByText("My Ticket"));
+
+  const reason = await screen.findByTestId("run-reason");
+  const spec = await screen.findByText("The spec text of the ticket.");
+  expect(reason.compareDocumentPosition(spec) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+});
+
 test("Closed section shows count and lists titles when expanded", async () => {
   apiFetch.mockImplementation(async (path: string) => {
     if (path.includes("status=closed")) return [{ id: "c1", title: "Old Order", status: "closed" }];

@@ -96,20 +96,53 @@ test("Add project offers git init when the folder is not a repository", async ()
   expect(await screen.findByRole("button", { name: "Initialize git" })).toBeInTheDocument();
 });
 
-test("the folder stands beside a project only when it says something new", () => {
+// Adapted: the folder used to show whenever it differed from the name; now it shows only for a name that another project shares.
+test("a folder stands beside a name only when another project has that name too", () => {
   shown.projects = [
     { id: "1", name: "monorepo", repoPath: "/work/monorepo" },
     { id: "2", name: "clip-forge: grid", repoPath: "/work/Grid" },
     { id: "3", name: "Shop", repoPath: "C:\\work\\tickets" },
-    { id: "4", name: "No folder", repoPath: null },
+    { id: "4", name: "shop", repoPath: "/work/shop-b" },
+    { id: "5", name: "No folder", repoPath: null },
   ];
   try {
     render(<Sidebar />);
     const rowOf = (name: string) => screen.getByText(name).closest("button")!.textContent;
     expect(rowOf("monorepo")).toBe("foldermonorepo");
     expect(rowOf("clip-forge: grid")).toBe("folderclip-forge: grid");
-    expect(rowOf("Shop")).toBe("folderShoptickets");
     expect(rowOf("No folder")).toBe("folderNo folder");
+    expect(rowOf("Shop")).toBe("folderShoptickets");
+    expect(rowOf("shop")).toBe("foldershopshop-b");
+  } finally {
+    shown.projects = [];
+  }
+});
+
+test("the tooltip of a project is its name and, when there is one, its folder on a second line", () => {
+  shown.projects = [
+    { id: "1", name: "monorepo", repoPath: "/work/monorepo" },
+    { id: "2", name: "No folder", repoPath: null },
+  ];
+  try {
+    render(<Sidebar />);
+    expect(screen.getByText("monorepo").closest("button")!.getAttribute("title")).toBe("monorepo\n/work/monorepo");
+    expect(screen.getByText("No folder").closest("button")!.getAttribute("title")).toBe("No folder");
+  } finally {
+    shown.projects = [];
+  }
+});
+
+test("the actions button of a project row is in the tab order and shows on focus", () => {
+  shown.projects = [{ id: "1", name: "monorepo", repoPath: "/work/monorepo" }];
+  try {
+    render(<Sidebar />);
+    const actions = screen.getByRole("button", { name: "Actions for monorepo" });
+    expect(actions.tabIndex).toBe(0);
+    expect(actions.className).toContain("opacity-0");
+    expect(actions.className).toContain("group-hover:opacity-100");
+    expect(actions.className).toContain("focus:opacity-100");
+    actions.focus();
+    expect(document.activeElement).toBe(actions);
   } finally {
     shown.projects = [];
   }

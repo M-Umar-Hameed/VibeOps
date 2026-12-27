@@ -27,10 +27,11 @@ const row = (active: boolean) =>
     active ? "bg-surface-container-highest text-on-surface" : "text-on-surface-variant hover:bg-white/5 hover:text-on-surface"
   }`;
 
-// The folder stands beside the name only when it says something new; the names need the room.
-function folderHint(p: Project): string {
-  const folder = p.repoPath?.split(/[\\/]/).pop() ?? "";
-  return p.name.toLowerCase().includes(folder.toLowerCase()) ? "" : folder;
+// The folder stands beside the name only when another project has that name too (case aside): then only the folder tells them apart.
+function folderHint(p: Project, all: Project[]): string {
+  const name = p.name.toLowerCase();
+  const twin = all.some((q) => q.id !== p.id && q.name.toLowerCase() === name);
+  return twin ? (p.repoPath?.split(/[\\/]/).pop() ?? "") : "";
 }
 
 // A long list folds to its first projects (they are the ones in use); the active one stays visible.
@@ -164,18 +165,20 @@ export function Sidebar({ setIsOpen = (_v: boolean) => {} }) {
             All projects
           </button>
 
-          {shownProjects.map(p => (
-            <div key={p.id} className="relative flex items-center gap-0.5">
+          {shownProjects.map(p => {
+            const hint = folderHint(p, projects);
+            return (
+            <div key={p.id} className="group relative flex items-center gap-0.5">
               <button
                 onClick={() => { setActiveProject(p.id); setIsOpen(false); }}
                 onContextMenu={(e) => { e.preventDefault(); setMenu({ project: p, x: e.clientX, y: e.clientY }); }}
                 aria-pressed={activeProjectId === p.id}
-                title={p.repoPath ?? p.name}
+                title={p.repoPath ? `${p.name}\n${p.repoPath}` : p.name}
                 className={`flex-1 min-w-0 ${row(activeProjectId === p.id)}`}
               >
                 <span className={ICON}>folder</span>
                 <span className="truncate">{p.name}</span>
-                {folderHint(p) && <span className="ml-auto text-xs text-outline truncate max-w-[45%]">{folderHint(p)}</span>}
+                {hint && <span className="ml-auto text-xs text-outline truncate max-w-[45%]">{hint}</span>}
               </button>
               <button
                 type="button"
@@ -184,12 +187,13 @@ export function Sidebar({ setIsOpen = (_v: boolean) => {} }) {
                   const r = e.currentTarget.getBoundingClientRect();
                   setMenu({ project: p, x: r.right, y: r.bottom });
                 }}
-                className="shrink-0 w-7 h-9 flex items-center justify-center rounded-lg text-outline hover:text-on-surface hover:bg-white/5 transition-colors duration-150 cursor-pointer"
+                className="absolute right-0 top-0 w-7 h-9 flex items-center justify-center rounded-lg text-outline hover:text-on-surface hover:bg-white/5 transition-colors duration-150 cursor-pointer opacity-0 group-hover:opacity-100 focus:opacity-100"
               >
                 <span className="material-symbols-outlined text-[18px]">more_vert</span>
               </button>
             </div>
-          ))}
+            );
+          })}
 
           {projects.length > FOLD_OVER && (
             <button type="button" onClick={toggleShowAll} className={`w-full ${row(false)}`}>

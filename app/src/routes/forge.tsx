@@ -22,7 +22,8 @@ import { RunHistoryPane } from "./forge/RunHistoryPane.js";
 import { LessonsPane, type ProjectLessons } from "./forge/LessonsPane.js";
 
 export function ForgeScreen() {
-  const { activeProjectId } = useProject();
+  const { activeProjectId, projects } = useProject();
+  const projectNames = useMemo(() => Object.fromEntries(projects.map((p) => [p.id, p.name])), [projects]);
   const queryClient = useQueryClient();
   const streamConnected = useStreamConnected();
   const [selectedTicket, setSelectedTicket] = useState<Ticket | null>(null);
@@ -205,6 +206,7 @@ export function ForgeScreen() {
         lessonInUseCount={lessonInUseCount}
         lessonsSelected={showLessons}
         onOpenLessons={handleOpenLessons}
+        projectNames={projectNames}
       />
 
       <div className="flex-1 min-w-0 flex flex-col overflow-y-auto">
@@ -219,8 +221,16 @@ export function ForgeScreen() {
               })}
               agents={shownAgents(activeRunAgents ?? latestRun?.agents)} durations={run.runStatus === "running" ? undefined : latestRun?.stageDurationsMs}
             />
+            <RunStatusPane
+              activeRunId={run.activeRunId} runChunks={run.runChunks} runOutput={run.runOutput} runStage={run.runStage} runAgent={runAgent}
+              runStatus={run.runStatus} runError={run.runError} outputUnavailable={run.outputUnavailable}
+              showDetails={run.showDetails} setShowDetails={run.setShowDetails} runStartedAt={run.runStartedAt}
+              nowMs={run.nowMs} sandboxActivity={run.sandboxActivity} rejectionReason={ticketRuns[0]?.rejectionReason}
+              failureReason={ticketRuns[0]?.failureReason}
+              onOpenActivityFile={handleOpenActivityFile}
+            />
             {agentsError && <div className="text-error text-sm">{agentsError}</div>}
-            
+
             <SpecEditor
               ticket={selectedTicket} 
               onSave={(t) => { setSelectedTicket(t); queryClient.invalidateQueries({ queryKey: ["forge", "tickets"] }); }}
@@ -238,15 +248,6 @@ export function ForgeScreen() {
               onRun={run.handleRun} onRunAnyway={run.handleRunAnyway} onTakeBack={run.handleTakeBack} waitingFor={run.waitingFor} onStop={run.handleStop} onResume={run.handleResume}
               autoPicks={autoPicksQ.data} runAgents={activeRunAgents}
               runMain={sandboxQ.data?.lastVerdict !== "pass"}
-            />
-
-            <RunStatusPane
-              activeRunId={run.activeRunId} runChunks={run.runChunks} runOutput={run.runOutput} runStage={run.runStage} runAgent={runAgent}
-              runStatus={run.runStatus} runError={run.runError} outputUnavailable={run.outputUnavailable}
-              showDetails={run.showDetails} setShowDetails={run.setShowDetails} runStartedAt={run.runStartedAt}
-              nowMs={run.nowMs} sandboxActivity={run.sandboxActivity} rejectionReason={ticketRuns[0]?.rejectionReason}
-              failureReason={ticketRuns[0]?.failureReason}
-              onOpenActivityFile={handleOpenActivityFile}
             />
 
             <SandboxPane key={selectedTicket.id}

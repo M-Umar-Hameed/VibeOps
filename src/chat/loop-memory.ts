@@ -47,13 +47,16 @@ export function memoryLines(memory: string): number {
   return items(memory.split("\n")).length;
 }
 
+export type InForce = Pick<ReadonlySet<string>, "has">;
+
 // The part of a memory block the session has not been given yet. Without a session that holds the earlier lines, the whole block.
-export function onceMemory(chatId: string, key: string | undefined, memory: string): { text: string; count: number } {
+// inForce: the rules that hold now, whether they fire for this message or not.
+export function onceMemory(chatId: string, key: string | undefined, memory: string, inForce: InForce): { text: string; count: number } {
   const known = key !== undefined ? seen.get(chatId) : undefined;
   if (!known || known.key !== key) return { text: memory, count: memoryLines(memory) };
   const secs = sectionsOf(memory);
   // Only rules are named when they go: decisions and knowledge come from a search per message, so a missing one says nothing.
-  const gone = [...known.rules].filter((r) => !items(secs.get("Rules")).includes(r));
+  const gone = [...known.rules].filter((r) => !inForce.has(r) && !items(secs.get("Rules")).includes(r));
   const out: string[] = [];
   for (const [name, lines] of secs) {
     const had = name === "Rules" ? known.rules : known.other;
@@ -70,16 +73,17 @@ export function onceMemory(chatId: string, key: string | undefined, memory: stri
   return { text: [...head, ...named, ...out].join("\n"), count: sent + gone.length };
 }
 
-// After a turn gave memory to a session: the session holds the rules of this block and the lines it held before, when it is the same one.
-export function keepMemory(chatId: string, key: string, memory: string, same: boolean): void {
-  const prior = same ? seen.get(chatId) : undefined;
+// After a turn gave memory to a session: the session holds the lines of this block and those it held before, when it is the same one.
+export function keepMemory(chatId: string, key: string, memory: string, same: boolean, inForce: InForce): void {
+  const before = same ? seen.get(chatId) : undefined;
+  const prior = before?.key === key ? before : undefined;
   const secs = sectionsOf(memory);
   const other = [...secs].filter(([name]) => name !== "Rules").flatMap(([, lines]) => items(lines));
   seen.delete(chatId);
   seen.set(chatId, {
     key,
-    rules: new Set(items(secs.get("Rules"))),
-    other: new Set([...(prior?.key === key ? prior.other : []), ...other]),
+    rules: new Set([...[...(prior?.rules ?? [])].filter((r) => inForce.has(r)), ...items(secs.get("Rules"))]),
+    other: new Set([...(prior?.other ?? []), ...other]),
   });
   while (seen.size > MAX_CHATS) seen.delete(seen.keys().next().value!);
 }

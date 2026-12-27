@@ -18,7 +18,7 @@ import { getEmbedder } from "../knowledge/embedder.js";
 import { runAgent, killTree, dropTestHome } from "../relay/invoke.js";
 import { homeTemp, newTestHome } from "../runtime/test-home.js";
 import { runAgentLoop, LOOP_INSTRUCTIONS, findContextWindow, DEFAULT_CONTEXT_TOKENS, type ChatMessage } from "./loop.js";
-import { forgetLoop, keepLoop, keepMemory, memoryLines, onceMemory, recallLoop } from "./loop-memory.js";
+import { forgetLoop, keepLoop, keepMemory, memoryLines, onceMemory, recallLoop, type InForce } from "./loop-memory.js";
 import { contextWindow } from "./context-window.js";
 import { buildFileTools, type TodoItem } from "./file-tools.js";
 import { buildProgramTool, touchPrograms } from "./program.js";
@@ -35,7 +35,7 @@ import { redactSecrets } from "../forge/redact.js";
 import { mcpRegistration } from "../relay/doctor.js";
 import { chatHistoryMessages, needsSummary, parseModelRef, history, historyText, isSdkLane, runsOwnLoop, isCodexLane, isAgyLane, takesEntry, CODEX_NO_ASK_REASON } from "./roster.js";
 import { DEFAULT_PORT } from "../runtime/port.js";
-import { recallBlock } from "../services/recall.js";
+import { recallBlock, rulesInForce } from "../services/recall.js";
 import { fenceUntrusted, UNTRUSTED_CLAUSE } from "../relay/prompts.js";
 import { captureMemory } from "../services/memory-capture.js";
 import { HANDOFF_RE, saveHandoff } from "../services/handoff.js";
@@ -513,9 +513,13 @@ export async function runTurn(
     // Speak-first memory: rules and decisions the model would otherwise have
     // to remember to search for. Fail-open: a dead index must not block a turn.
     let memory = "";
+    let inForce: InForce = { has: () => true }; // not known: no rule is called gone
     try {
       // A free model reads what it is asked to read, but nothing is sent along unasked.
-      if (!isFreeModel(cleanModel)) memory = await recallBlock(userBody, { projectId, excludeChat: sessionId, waitMs: 3_000 });
+      if (!isFreeModel(cleanModel)) {
+        memory = await recallBlock(userBody, { projectId, excludeChat: sessionId, waitMs: 3_000 });
+        inForce = await rulesInForce(projectId);
+      }
     } catch (e) {
       console.warn(`chat: recall failed for ${sessionId}: ${errorReason(e)}`);
     }
@@ -622,7 +626,7 @@ export async function runTurn(
         const skillIndex = chatSkillIndex(skills, "");
         const skillsFront = inlineSkills(userBody, skills);
         // A resumed session holds the memory it was given before: only the rest goes. A history replay starts a session and gets the whole block.
-        const once = onceMemory(sessionId, resume, memory);
+        const once = onceMemory(sessionId, resume, memory, inForce);
         sentMemory(once.count);
         let wholeSent = false;
         const withHistory = () => {
@@ -722,7 +726,7 @@ export async function runTurn(
           await noted;
           await store.updateSessionRuntime(sessionId, { sdkSessionId: out.sessionId });
           // A new session that was given only the rest of the memory holds less than the block: it is not recorded as holding all of it.
-          if (wholeSent || out.sessionId === resume) keepMemory(sessionId, out.sessionId, memory, out.sessionId === resume);
+          if (wholeSent || out.sessionId === resume) keepMemory(sessionId, out.sessionId, memory, out.sessionId === resume, inForce);
         }
         res = copyNote ? { ...out, text: copyNote + out.text } : out;
       }
@@ -856,7 +860,7 @@ export async function runTurn(
             const atFileBlock = !modelHasTools ? await atFileFront(sessionId, userBody) : "";
             if (goOn) {
               sentSystem = mem.system;
-              const once = onceMemory(sessionId, "loop", memory);
+              const once = onceMemory(sessionId, "loop", memory, inForce);
               sentMemory(once.count);
               const front = [atFileBlock, fencedMemory(once.text), skillBlock !== mem.skillBlock ? skillBlock : "", projInstr !== mem.projInstr ? projInstr : ""].filter(Boolean).join("\n\n");
               // Older chats stand in the memory block: the owner's own words must not blend with them.
@@ -886,7 +890,7 @@ export async function runTurn(
                 answerId: row, agent: agentName, model: useModelName, project: session.projectId, group,
                 system: sentSystem, memBlock, skillBlock, projInstr, context: loopRes.use?.context, messages: loopRes.messages,
               });
-              keepMemory(sessionId, "loop", memory, goOn);
+              keepMemory(sessionId, "loop", memory, goOn, inForce);
             }
             const mappedLoopRes = loopRes.error?.startsWith("agent loop exceeded")
               ? { ...loopRes, error: `Stopped after ${maxRounds} rounds` }
@@ -1011,7 +1015,7 @@ export async function runTurn(
             : undefined;
           // A stopped turn before its session answers must not leave the old session active.
           if (session.sdkSessionId) await store.updateSessionRuntime(sessionId, { sdkSessionId: null });
-          const once = onceMemory(sessionId, resumeId, memory);
+          const once = onceMemory(sessionId, resumeId, memory, inForce);
           const resumeFront = [atFileBlock, fencedMemory(once.text), inlineSkills(userBody, cliSkills)].filter(Boolean).join("\n\n");
 
           const stripPrompt = (s: string, p: string) => (p ? s.split(p).join("") : s);
@@ -1140,7 +1144,7 @@ export async function runTurn(
               await store.setProgramSessionGroup(sessionId, group);
               await store.updateSessionRuntime(sessionId, { sdkSessionId: attempt.stream.sessionId });
               // The same rule as the SDK lane: a new session given only the rest of the memory is not recorded as holding all of it.
-              if (!attempt.resumed || attempt.stream.sessionId === resumeId) keepMemory(sessionId, attempt.stream.sessionId, memory, attempt.stream.sessionId === resumeId);
+              if (!attempt.resumed || attempt.stream.sessionId === resumeId) keepMemory(sessionId, attempt.stream.sessionId, memory, attempt.stream.sessionId === resumeId, inForce);
             }
             if (attempt.refused) {
               res = { ok: false, text: "", error: attempt.refused };

@@ -163,6 +163,15 @@ export function line(prefix: string, body: string): string {
   return `- [${prefix}] ${body.replace(/\r?\n/g, " ").trim()}`;
 }
 
+const provenanceTag = (n: Note) => (n.provenance === "owner" || n.provenance === "auto") ? ` (${n.provenance})` : "";
+const ruleLine = (n: Note) => line(n.domain ?? "global", n.body) + provenanceTag(n);
+
+// Every rule in force for a project, as the lines of a block: a rule that does not fire for one message still holds.
+export async function rulesInForce(projectId?: string | null): Promise<Set<string>> {
+  const rows = await db.select().from(notes).where(and(eq(notes.kind, "rule"), memoryWhere(projectId)));
+  return new Set(rows.map(ruleLine));
+}
+
 // The rules that recall gives are never cut here; knowledge is cut first, then decisions, until the block
 // fits. A truncated rule would be a wrong rule: once knowledge and decisions
 // are both exhausted, an over-long rules section is returned whole, uncut,
@@ -171,10 +180,9 @@ export function line(prefix: string, body: string): string {
 export function formatRecall(r: Recall, maxChars = RECALL_MAX_CHARS): string {
   if (!r.rules.length && !r.decisions.length && !r.knowledge.length) return "";
   const head = `Memory (rules fire for: ${r.domains.length ? r.domains.join(", ") : "global only"}): evidence from prior work, verify against live state before acting;`;
-  const tag = (n: Note) => (n.provenance === "owner" || n.provenance === "auto") ? ` (${n.provenance})` : "";
-  const rules = r.rules.map((n) => line(n.domain ?? "global", n.body) + tag(n));
+  const rules = r.rules.map(ruleLine);
   if (r.rulesLeftOut > 0) rules.push(leftOutLine(r.rulesLeftOut));
-  const decisions = r.decisions.map((n) => line(n.domain ?? "global", n.rationale ? `${n.body}. Rationale: ${n.rationale}` : n.body) + tag(n));
+  const decisions = r.decisions.map((n) => line(n.domain ?? "global", n.rationale ? `${n.body}. Rationale: ${n.rationale}` : n.body) + provenanceTag(n));
   const knowledge = r.knowledge.map((h) => line(`${h.sourceKind} ${h.exact ? "exact" : h.score.toFixed(2)} ${h.createdAt.slice(0, 10)}`, titled(h).slice(0, 400)));
   const render = (d: string[], k: string[]) => [
     head,

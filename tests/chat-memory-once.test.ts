@@ -42,6 +42,8 @@ import { CATALOG_CACHE } from "../src/chat/catalog.js";
 import { forgetLoop } from "../src/chat/loop-memory.js";
 import { LOOP_INSTRUCTIONS } from "../src/chat/loop.js";
 import { UNTRUSTED_CLAUSE } from "../src/relay/prompts.js";
+import { deleteNote, saveNote } from "../src/services/notes.js";
+import { rulesInForce } from "../src/services/recall.js";
 
 process.env.EMBED_PROVIDER = "fake";
 
@@ -157,6 +159,24 @@ describe("chat memory goes to a program session once", () => {
     expect(calls[1].userBody).toContain(`No longer valid:\n${DROP}`);
     expect((await assistants(sess.id))[1].meta?.memory).toBe(1);
     expect(calls[2].userBody).toBe("third question");
+  });
+
+  it("a rule that does not fire for the next question still holds; it is named when it is deleted", async () => {
+    fakeClaude();
+    const { proj, actor } = await setup();
+    const sess = await store.createSession("once in force", "sonnet", proj.id, "read");
+    const rule = await saveNote(actor.id, { body: "RULE_FOR_TESTS_ONLY run one file at a time", kind: "rule", domain: "testing", scope: "project", refId: proj.id });
+    const [LINE] = [...await rulesInForce(proj.id)].filter((l) => l.includes("RULE_FOR_TESTS_ONLY"));
+
+    await turn(actor, sess.id, "first question", block(rules(KEEP, LINE)));
+    await turn(actor, sess.id, "second question", block(rules(KEEP)));
+    await turn(actor, sess.id, "third question", "");
+    expect(calls[1].userBody).toBe("second question");
+    expect(calls[2].userBody).not.toContain("RULE_FOR_TESTS_ONLY");
+
+    await deleteNote(actor.id, rule.id, rule.version);
+    await turn(actor, sess.id, "fourth question", block(rules(KEEP)));
+    expect(calls[3].userBody).toContain(`No longer valid:\n${LINE}`);
   });
 
   it("a stale program session gets everything again: the refused resume is followed by a full retry", async () => {

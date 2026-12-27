@@ -30,6 +30,10 @@ Anything clickable is a `<button type="button">` or a router `<Link>`, never a `
 
 Collapsible sections default closed, toggle with a `material-symbols-outlined` `expand_more` icon that rotates 180 degrees when open, and show their count in the heading.
 
+## States
+
+What waits for the person stands first on its page and says so. A ring turns only while something runs, never while the app waits for an answer. A sentence about a state goes when the state goes: an ended run is "Last run: Review, passed", a promoted build is in the project. A control has a visible name ("Work model: auto", not "Auto"). A list that is cut says so ("The newest 50 sessions"), and names that begin alike show the word that differs. An error names the next press, in the words of the place where it stands: a chat has a copy, no ticket and no sandbox.
+
 ## Copy
 
 Sentence case, plain short words about VibeOps. No emojis, exclamation marks, all capitals, marketing words, or full stop after a label or a single short line. A status is shown through `statusLabel` (`in_progress` reads "In progress"). Priority "normal" is not shown. Never promise what the code does not do.

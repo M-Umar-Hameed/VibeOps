@@ -1,7 +1,7 @@
 import { expect, test } from "vitest";
 import { mkdtempSync, writeFileSync, mkdirSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { makeClaudeCodeSource } from "../src/ingest/sessions/claude-code.js";
 
 test("claude-code source skips sessions whose cwd is inside the Forge sandbox root", async () => {
@@ -79,6 +79,24 @@ test("skip dirs are skipped", async () => {
     expect(docs.map((d) => d.ref)).toEqual(["session"]);
   } finally {
     rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("a session that a program started in the temporary folder is no memory", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "ccode-temp-"));
+  const projects = join(dir, "projects");
+  const folder = (d: string) => join(projects, d.replace(/[^a-zA-Z0-9]/g, "-"));
+  const write = (d: string, name: string) => {
+    mkdirSync(folder(d), { recursive: true });
+    writeFileSync(join(folder(d), `${name}.jsonl`), JSON.stringify({ type: "user", message: { content: "make the start bigger" } }));
+  };
+  write(join(tmpdir(), "some-program-4711"), "asked-by-a-program");
+  write(join(dirname(tmpdir()), "work"), "asked-by-a-person");
+  try {
+    const docs = await makeClaudeCodeSource(projects).listSessionDocs(30);
+    expect(docs.map((d) => d.ref)).toEqual(["asked-by-a-person"]);
+  } finally {
+    rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   }
 });
 

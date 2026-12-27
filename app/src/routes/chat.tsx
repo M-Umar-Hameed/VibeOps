@@ -630,7 +630,7 @@ export function ChatScreen() {
       {planable && (
         <button type="button" aria-pressed={!!draft.plan} title="The next message makes a plan and changes nothing"
           onClick={() => patchDraft(key, { plan: !draft.plan })}
-          className={`px-2 py-1 rounded text-xs ${draft.plan ? "bg-white/10 text-on-surface" : "text-on-surface-variant hover:text-on-surface"}`}>
+          className={`h-7 px-2 rounded-md border border-white/10 text-xs ${draft.plan ? "bg-white/10 text-on-surface" : "text-on-surface-variant hover:text-on-surface"}`}>
           Plan first
         </button>
       )}

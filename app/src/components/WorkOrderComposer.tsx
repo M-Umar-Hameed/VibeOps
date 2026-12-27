@@ -111,7 +111,8 @@ export function WorkOrderComposer({ createTicket, launchPipeline, onCreated, sub
       />
       {noAgent && <p className="text-xs text-on-surface-variant">No agent is set up yet. <AgentSetupLink /></p>}
       <div className="flex items-center flex-wrap gap-2">
-        <div className="flex items-center gap-1" role="group" aria-label="Routing">
+        <div className="flex items-center gap-1" role="group" aria-label="Models">
+          <span className="text-xs text-outline">Models</span>
           {(["quick", "standard", "max"] as const).map(lvl => (
             <button
               key={lvl}
@@ -138,7 +139,7 @@ export function WorkOrderComposer({ createTicket, launchPipeline, onCreated, sub
               title="Model for the work role; plan and review use their defaults"
               className="bg-surface-container-lowest border border-white/10 rounded-lg px-2 py-1 text-xs text-on-surface outline-none focus-visible:ring-1 focus-visible:ring-primary-fixed-dim cursor-pointer"
             >
-              <option value="">Auto</option>
+              <option value="">Work model: auto</option>
               {modelOptions!.map(o => <option key={o.value} value={o.value}>{o.label}</option>)}
             </select>
             <EffortSelect
@@ -158,6 +159,7 @@ export function WorkOrderComposer({ createTicket, launchPipeline, onCreated, sub
         <button
           onClick={runIt}
           disabled={creating || submitDisabled || noAgent || !text.trim()}
+          title={text.trim() ? undefined : "Describe the work first"}
           className={`${quiet ? BTN : BTN_MAIN} flex-1`}
         >
           Run it
@@ -173,6 +175,7 @@ export function WorkOrderComposer({ createTicket, launchPipeline, onCreated, sub
       <button
         onClick={saveDraft}
         disabled={creating || submitDisabled || !text.trim()}
+        title={text.trim() ? undefined : "Describe the work first"}
         className="w-full px-3 py-1 text-on-surface-variant/70 hover:text-on-surface text-xs cursor-pointer disabled:opacity-50"
       >
         Save as draft

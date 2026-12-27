@@ -373,10 +373,10 @@ try {
   });
 
   await runStep("3. the three ways are shown", async () => {
-    for (const text of ["A program with your own subscription:", "A model on this computer:", "An API key, for example from OpenRouter:"]) {
+    for (const text of ["A program with your own subscription:", "A model on this computer:", "An API key, for example from OpenRouter"]) {
       await page.getByText(text).first().waitFor({ state: "visible", timeout: 30_000 });
     }
-    await page.getByRole("button", { name: "Open the chat" }).waitFor({ state: "visible", timeout: 10_000 });
+    await page.getByRole("button", { name: "Do this later" }).waitFor({ state: "visible", timeout: 10_000 });
     await shot(page, "03-three-ways.png");
   });
 

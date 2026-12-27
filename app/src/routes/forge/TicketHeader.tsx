@@ -53,7 +53,7 @@ export function TicketHeader({ selectedTicket, runActiveForTicket, onTicketUpdat
         {statusError && <span className="text-error text-xs">{statusError}</span>}
         <Link to="/tickets/$id" params={{ id: selectedTicket.id }} className={BTN}>Open ticket</Link>
         {selectedTicket.status === "review" ? (
-          <span className="text-sm text-on-surface-variant">{statusLabel(selectedTicket.status)}</span>
+          <span className="text-sm text-on-surface-variant">Status: {statusLabel(selectedTicket.status)}</span>
         ) : (
           <select
             aria-label="Ticket status"

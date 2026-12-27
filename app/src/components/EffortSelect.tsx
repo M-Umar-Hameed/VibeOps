@@ -32,7 +32,7 @@ export function EffortSelect({ model, levels, onChange, error, label = "Effort",
         onChange={(e) => onChange(withEffort(model, e.target.value || undefined))}
         className={quiet ? QUIET_SELECT : FIELD}
       >
-        <option value="">Default</option>
+        <option value="">{quiet ? "Default effort" : "Default"}</option>
         {list.map((lvl) => (
           <option key={lvl} value={lvl}>{EFFORT_WORDS[lvl as keyof typeof EFFORT_WORDS] ?? lvl}</option>
         ))}

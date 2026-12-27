@@ -275,7 +275,7 @@ export function LocalModelsCard() {
                   <span className="font-code-sm text-xs text-on-surface-variant">{server.baseUrl}</span>
                 </div>
                 {server.models.length === 0 && (
-                  <div className="text-xs text-on-surface-variant">{server.program} runs here and has no model yet.</div>
+                  <div className="text-xs text-on-surface-variant">{server.program} runs here and has no model yet. Load one there, then press "Look again".</div>
                 )}
                 {server.models.map((foundModel) => (
                   <div key={foundModel.id} className="flex items-center gap-3 flex-wrap pl-3">
@@ -304,7 +304,7 @@ export function LocalModelsCard() {
           </div>
         )}
         <div>
-          <button type="button" onClick={() => lookAgain()} className="text-xs text-primary hover:underline">
+          <button type="button" onClick={() => lookAgain()} className="text-xs underline underline-offset-2 hover:text-on-surface">
             Look again
           </button>
         </div>
@@ -339,7 +339,7 @@ export function LocalModelsCard() {
           </div>
           <div className="flex flex-col gap-1">
             <label htmlFor="local-lane-name" className="text-xs font-semibold text-on-surface-variant">
-              Lane name
+              Name in VibeOps
             </label>
             <input
               id="local-lane-name"
@@ -401,7 +401,7 @@ export function LocalModelsCard() {
           </div>
           <div className="flex flex-col gap-1">
             <label htmlFor="engine-lane-name" className="text-xs font-semibold text-on-surface-variant">
-              Lane name
+              Name in VibeOps
             </label>
             <input
               id="engine-lane-name"

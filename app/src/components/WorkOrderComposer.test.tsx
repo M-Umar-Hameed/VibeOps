@@ -56,7 +56,25 @@ test("defaultModel preselects the control", async () => {
   await waitFor(() => expect((screen.getByLabelText("Model") as HTMLSelectElement).value).toBe("fake:smart"));
 });
 
-test("preset group is labelled Routing and effort select sends level, keeps/drops on model change, disables without levels, and shows 400 error", async () => {
+test("an empty text gives Run it and Save as draft the title, a text takes it away; the list begins with Work model: auto", () => {
+  render(
+    <WorkOrderComposer
+      createTicket={createTicket}
+      launchPipeline={launchPipeline}
+      onCreated={onCreated}
+      modelOptions={OPTS}
+      defaultModel=""
+    />,
+  );
+  expect((screen.getByLabelText("Model") as HTMLSelectElement).options[0].text).toBe("Work model: auto");
+  expect(screen.getByRole("button", { name: /Run it/i })).toHaveAttribute("title", "Describe the work first");
+  expect(screen.getByRole("button", { name: /Save as draft/i })).toHaveAttribute("title", "Describe the work first");
+  fireEvent.change(screen.getByPlaceholderText(/Describe the work/i), { target: { value: "Do it" } });
+  expect(screen.getByRole("button", { name: /Run it/i })).not.toHaveAttribute("title");
+  expect(screen.getByRole("button", { name: /Save as draft/i })).not.toHaveAttribute("title");
+});
+
+test("preset group is labelled Models and effort select sends level, keeps/drops on model change, disables without levels, and shows 400 error", async () => {
   const opts = [
     { value: "fake:model-a", label: "fake / model-a", efforts: ["low", "medium", "high"] },
     { value: "fake:model-b", label: "fake / model-b", efforts: ["low", "high"] },
@@ -72,7 +90,7 @@ test("preset group is labelled Routing and effort select sends level, keeps/drop
       defaultModel=""
     />,
   );
-  expect(screen.getByRole("group", { name: "Routing" })).toBeInTheDocument();
+  expect(screen.getByRole("group", { name: "Models" })).toBeInTheDocument();
   expect(screen.queryByLabelText("Effort")).toBeNull();
 
   fireEvent.change(screen.getByLabelText("Model"), { target: { value: "fake:model-a" } });

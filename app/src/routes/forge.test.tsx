@@ -1393,10 +1393,10 @@ test("Forge effort 400 error is shown at the role effort select", async () => {
   expect(screen.getByLabelText("Work effort").parentElement).toHaveTextContent('has no effort level "high"');
 });
 
-test("Forge composer preset group is labelled Routing", async () => {
+test("Forge composer preset group is labelled Models", async () => {
   composerMocks();
   render(wrap(<ForgeScreen />));
-  expect(await screen.findByRole("group", { name: "Routing" })).toBeInTheDocument();
+  expect(await screen.findByRole("group", { name: "Models" })).toBeInTheDocument();
 });
 
 test("selecting a waiting ticket keeps Waits for row with Run anyway and Take back", async () => {

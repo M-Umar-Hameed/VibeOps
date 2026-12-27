@@ -9,7 +9,7 @@ export function AgentSetupLink({ children = "Set one up" }: { children?: ReactNo
         e.preventDefault();
         go("/settings?tab=ai");
       }}
-      className="text-primary hover:underline"
+      className="underline underline-offset-2 hover:text-on-surface"
     >
       {children}
     </a>

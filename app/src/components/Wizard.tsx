@@ -9,6 +9,8 @@ import { pickFolder, dialogAvailable } from "../lib/native-dialog.js";
 import { useProject } from "../context/project.js";
 import { go, openOutside } from "./Markdown.js";
 
+const WAY = "flex items-center justify-between gap-4";
+
 type DoctorStatus = { name: string; binary: string; probe: { ok: boolean; error?: string }; auth?: { known: boolean; connected: boolean | null } };
 
 // Same line as the error line of ConnectionBanner; the address in the text opens in the browser.
@@ -97,8 +99,9 @@ export function Wizard({ onComplete, gitMissing }: { onComplete: () => void; git
               <input aria-label="Project folder" placeholder="Folder (optional)" value={path} onChange={e => setPath(e.target.value)} className={`${FIELD} flex-1 min-w-0`} />
               {canBrowse && <button type="button" onClick={async () => { setCreateErr(""); try { const dir = await pickFolder(); if (dir) setPath(dir); } catch (e) { setCreateErr(e instanceof Error ? e.message : "Could not open folder picker"); } }} className={BTN}>Browse</button>}
             </div>
+            <p className="text-xs text-on-surface-variant">Without a folder the agents have no files to work on.</p>
             {createErr && <p className="text-error">{createErr}</p>}
-            <button type="submit" disabled={!name || isSubmitting} className={BTN_MAIN}>Create project</button>
+            <button type="submit" disabled={!name || isSubmitting} title={name ? undefined : "Enter a name first"} className={BTN_MAIN}>Create project</button>
           </form>
         )}
         {step === 2 && (
@@ -110,13 +113,27 @@ export function Wizard({ onComplete, gitMissing }: { onComplete: () => void; git
               <div className="flex flex-col gap-2">
                 {noAgent ? (
                   <>
-                    <p className="text-sm text-on-surface-variant">A program with your own subscription: Claude Code, Codex, Gemini or Antigravity. Install it, sign in there, then <button type="button" onClick={() => { docQ.refetch(); }} className="text-primary hover:underline">Look again</button></p>
-                    {foundServer ? (
-                      <p className="text-sm text-on-surface-variant">A model on this computer: {foundServer.program} runs here with {foundServer.models.length} {foundServer.models.length === 1 ? "model" : "models"}. <a href="/settings?tab=ai#local-models" onClick={(e) => openSettings(e, "local-models")} className="text-primary hover:underline">Use one</a></p>
-                    ) : (
-                      <p className="text-sm text-on-surface-variant">A model on this computer: <a href="/settings?tab=ai#local-models" onClick={(e) => openSettings(e, "local-models")} className="text-primary hover:underline">Local models</a></p>
-                    )}
-                    <p className="text-sm text-on-surface-variant">An API key, for example from OpenRouter: <a href="/settings?tab=ai#api-keys" onClick={(e) => openSettings(e, "api-keys")} className="text-primary hover:underline">API keys</a></p>
+                    <div className={WAY}>
+                      <p className="text-sm text-on-surface-variant">A program with your own subscription: Claude Code, Codex, Gemini or Antigravity. Install it and sign in there.</p>
+                      <button type="button" onClick={() => { docQ.refetch(); }} disabled={docQ.isFetching} className={`${BTN} shrink-0`}>{docQ.isFetching ? "Looking..." : "Look again"}</button>
+                    </div>
+                    <div className={WAY}>
+                      {foundServer ? (
+                        <>
+                          <p className="text-sm text-on-surface-variant">A model on this computer: {foundServer.program} runs here with {foundServer.models.length} {foundServer.models.length === 1 ? "model" : "models"}.</p>
+                          <a href="/settings?tab=ai#local-models" onClick={(e) => openSettings(e, "local-models")} className={`${BTN} shrink-0`}>Use one</a>
+                        </>
+                      ) : (
+                        <>
+                          <p className="text-sm text-on-surface-variant">A model on this computer: Ollama, LM Studio or a model file.</p>
+                          <a href="/settings?tab=ai#local-models" onClick={(e) => openSettings(e, "local-models")} className={`${BTN} shrink-0`}>Local models</a>
+                        </>
+                      )}
+                    </div>
+                    <div className={WAY}>
+                      <p className="text-sm text-on-surface-variant">An API key, for example from OpenRouter</p>
+                      <a href="/settings?tab=ai#api-keys" onClick={(e) => openSettings(e, "api-keys")} className={`${BTN} shrink-0`}>API keys</a>
+                    </div>
                   </>
                 ) : ((docQ.data as DoctorStatus[]) || []).map((s: DoctorStatus) => (
                   <div key={s.name} className="flex items-center gap-2">
@@ -127,7 +144,7 @@ export function Wizard({ onComplete, gitMissing }: { onComplete: () => void; git
               </div>
             )}
             {bootstrapErr && <p className="text-error">{bootstrapErr}</p>}
-            <button onClick={handleBootstrap} disabled={isSubmitting || docQ.isLoading} className={BTN_MAIN}>Open the chat</button>
+            <button onClick={handleBootstrap} disabled={isSubmitting || docQ.isLoading} className={noAgent ? BTN : BTN_MAIN}>{noAgent ? "Do this later" : "Open the chat"}</button>
           </div>
         )}
     </dialog>

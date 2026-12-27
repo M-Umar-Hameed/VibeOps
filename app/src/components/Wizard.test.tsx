@@ -16,6 +16,7 @@ vi.mock("../lib/native-dialog.js", () => ({ dialogAvailable: async () => false, 
 vi.mock("../context/project.js", () => ({ useProject: () => ({ setActiveProject: vi.fn(), refreshProjects: async () => {} }) }));
 vi.mock("@tanstack/react-router", () => ({ useNavigate: () => navigate }));
 
+import { BTN } from "../lib/ui.js";
 import { Wizard } from "./Wizard.js";
 import { LocalModelsCard } from "./settings/LocalModelsCard.js";
 
@@ -81,18 +82,49 @@ test("Open the chat sets up the lanes, ends the dialog, opens the chat and makes
   expect(createTicket).not.toHaveBeenCalled();
 });
 
-test("with no program the three ways are shown, and Look again asks the doctor again", async () => {
+test("with no program the three ways can be pressed, and the last button says that it can wait", async () => {
   get.mockResolvedValue([{ name: "claude", binary: "claude", probe: { ok: false } }]);
   show();
   await toStep2();
-  expect(await screen.findByText(/A program with your own subscription: Claude Code, Codex, Gemini or Antigravity\. Install it, sign in there, then/)).toBeInTheDocument();
-  expect(screen.getByText(/A model on this computer:/)).toBeInTheDocument();
-  expect(screen.getByText(/An API key, for example from OpenRouter:/)).toBeInTheDocument();
+  expect(await screen.findByText("A program with your own subscription: Claude Code, Codex, Gemini or Antigravity. Install it and sign in there.")).toBeInTheDocument();
+  expect(screen.getByText("A model on this computer: Ollama, LM Studio or a model file.")).toBeInTheDocument();
+  expect(screen.getByText("An API key, for example from OpenRouter")).toBeInTheDocument();
   expect(screen.queryByText("claude (claude)")).toBeNull();
-  expect(screen.getByRole("button", { name: "Open the chat" })).toBeInTheDocument();
+  for (const el of [screen.getByRole("button", { name: "Look again" }), screen.getByRole("link", { name: "Local models" }), screen.getByRole("link", { name: "API keys" })]) {
+    expect(el).toHaveClass(...BTN.split(" "));
+  }
+  expect(screen.getByRole("button", { name: "Do this later" })).toHaveClass(...BTN.split(" "));
+  expect(screen.queryByRole("button", { name: "Open the chat" })).toBeNull();
+
+  // The next answer of the doctor is held back, so the press is seen.
+  let answer!: (v: unknown) => void;
+  get.mockImplementation((path: string) => path === "/forge/doctor?fresh=true"
+    ? new Promise((r) => { answer = r; })
+    : Promise.resolve({ servers: [] }));
   const before = doctorCalls();
   fireEvent.click(screen.getByRole("button", { name: "Look again" }));
   await waitFor(() => expect(doctorCalls()).toBe(before + 1));
+  const looking = await screen.findByRole("button", { name: "Looking..." });
+  expect(looking).toBeDisabled();
+  answer([{ name: "claude", binary: "claude", probe: { ok: false } }]);
+  expect(await screen.findByRole("button", { name: "Look again" })).toBeEnabled();
+});
+
+test("step 1 says what a missing folder costs, and the empty name explains the button", () => {
+  show();
+  expect(screen.getByText("Without a folder the agents have no files to work on.")).toBeInTheDocument();
+  expect(screen.getByRole("button", { name: "Create project" })).toHaveAttribute("title", "Enter a name first");
+  fireEvent.change(screen.getByLabelText("Project name"), { target: { value: "My app" } });
+  expect(screen.getByRole("button", { name: "Create project" })).not.toHaveAttribute("title");
+});
+
+test("Do this later does what Open the chat does", async () => {
+  get.mockResolvedValue([{ name: "claude", binary: "claude", probe: { ok: false } }]);
+  show();
+  await toStep2();
+  fireEvent.click(await screen.findByRole("button", { name: "Do this later" }));
+  await waitFor(() => expect(navigate).toHaveBeenCalledWith({ to: "/chat" }));
+  expect(onComplete).toHaveBeenCalledTimes(1);
 });
 
 test.each([
@@ -166,6 +198,6 @@ test("the local models card shows the server the dialog has already found", asyn
   view.unmount();
 
   render(<QueryClientProvider client={client}><LocalModelsCard /></QueryClientProvider>);
-  expect(await screen.findByText("Ollama runs here and has no model yet.")).toBeInTheDocument();
+  expect(await screen.findByText(/Ollama runs here and has no model yet\./)).toBeInTheDocument();
   expect(get.mock.calls.filter((c) => c[0] === "/relay/agents/local/found")).toHaveLength(1);
 });

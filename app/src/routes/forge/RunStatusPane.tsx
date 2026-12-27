@@ -1,4 +1,3 @@
-import { statusLabel } from "../../lib/status.js";
 import { memo } from "react";
 import { stageLabel, parseChecks, elapsedLabel, failureLine } from "../../lib/run-summary.js";
 import { OutputPane } from "../../components/OutputPane.js";
@@ -149,7 +148,6 @@ export const RunStatusPane = memo(function RunStatusPane({
                 <span className="text-green-400">+{sandboxActivity.totalAdditions ?? 0}</span>{" "}
                 <span className="text-red-400">-{sandboxActivity.totalDeletions ?? 0}</span>
               </span>
-              <span className="text-xs text-on-surface-variant">{statusLabel(sandboxActivity.stage)}</span>
             </div>
           </div>
           {(sandboxActivity.files ?? []).length === 0 ? (

@@ -135,7 +135,7 @@ test("submit with blank context size creates lane and immediately calls check", 
 
   render(wrap(<LocalModelsCard />));
   const serverForm = within(screen.getByRole("group", { name: "Add server" }));
-  fireEvent.change(serverForm.getByLabelText("Lane name"), { target: { value: "local-a" } });
+  fireEvent.change(serverForm.getByLabelText("Name in VibeOps"), { target: { value: "local-a" } });
   fireEvent.change(serverForm.getByLabelText("Server URL"), { target: { value: "http://127.0.0.1:8080/v1" } });
   fireEvent.change(serverForm.getByLabelText("Model name"), { target: { value: "qwen" } });
   fireEvent.click(serverForm.getByRole("button", { name: "Add and check" }));
@@ -168,7 +168,7 @@ test("filled context size sends contextTokens as a number", async () => {
 
   render(wrap(<LocalModelsCard />));
   const serverForm = within(screen.getByRole("group", { name: "Add server" }));
-  fireEvent.change(serverForm.getByLabelText("Lane name"), { target: { value: "local-a" } });
+  fireEvent.change(serverForm.getByLabelText("Name in VibeOps"), { target: { value: "local-a" } });
   fireEvent.change(serverForm.getByLabelText("Server URL"), { target: { value: "http://127.0.0.1:8080/v1" } });
   fireEvent.change(serverForm.getByLabelText("Model name"), { target: { value: "qwen" } });
   fireEvent.change(serverForm.getByLabelText("Context size (optional)"), { target: { value: "32768" } });
@@ -193,7 +193,7 @@ test("create rejection shows error inline, keeps form values, and never calls ch
 
   render(wrap(<LocalModelsCard />));
   const serverForm = within(screen.getByRole("group", { name: "Add server" }));
-  const nameInput = serverForm.getByLabelText("Lane name") as HTMLInputElement;
+  const nameInput = serverForm.getByLabelText("Name in VibeOps") as HTMLInputElement;
   const urlInput = serverForm.getByLabelText("Server URL") as HTMLInputElement;
   const modelInput = serverForm.getByLabelText("Model name") as HTMLInputElement;
   fireEvent.change(nameInput, { target: { value: "x" } });
@@ -367,7 +367,7 @@ test("prefills the lane name from the model file name", () => {
   fireEvent.change(form.getByLabelText("Model file (.gguf path)"), {
     target: { value: "F:\\m\\Qwen4-35B-A3B.Q3_K.gguf" },
   });
-  expect((form.getByLabelText("Lane name") as HTMLInputElement).value).toBe("qwen4-35b-a3b-q3_k");
+  expect((form.getByLabelText("Name in VibeOps") as HTMLInputElement).value).toBe("qwen4-35b-a3b-q3_k");
 });
 
 test("shows Loading with elapsed time while loading", async () => {
@@ -492,7 +492,7 @@ test("add model file submits path, name, and idleMinutes", async () => {
   render(wrap(<LocalModelsCard />));
   const form = within(screen.getByRole("group", { name: "Add model file" }));
   fireEvent.change(form.getByLabelText("Model file (.gguf path)"), { target: { value: "F:\\m\\q4.gguf" } });
-  fireEvent.change(form.getByLabelText("Lane name"), { target: { value: "q4" } });
+  fireEvent.change(form.getByLabelText("Name in VibeOps"), { target: { value: "q4" } });
   fireEvent.click(form.getByRole("button", { name: "Add model file" }));
   await waitFor(() =>
     expect(apiFetch).toHaveBeenCalledWith("/local-engine/lanes", {
@@ -513,7 +513,7 @@ test("add model file sends the program when it is filled in", async () => {
   render(wrap(<LocalModelsCard />));
   const form = within(screen.getByRole("group", { name: "Add model file" }));
   fireEvent.change(form.getByLabelText("Model file (.gguf path)"), { target: { value: "F:\\m\\q4.gguf" } });
-  fireEvent.change(form.getByLabelText("Lane name"), { target: { value: "q4" } });
+  fireEvent.change(form.getByLabelText("Name in VibeOps"), { target: { value: "q4" } });
   fireEvent.change(form.getByLabelText("Engine program (llama-server path)"), {
     target: { value: "  F:\\llama.cpp\\llama-server.exe  " },
   });
@@ -537,7 +537,7 @@ test("without a built-in engine the program is required and the download link is
   render(wrap(<LocalModelsCard />));
   const form = within(screen.getByRole("group", { name: "Add model file" }));
   fireEvent.change(form.getByLabelText("Model file (.gguf path)"), { target: { value: "F:\\m\\q4.gguf" } });
-  fireEvent.change(form.getByLabelText("Lane name"), { target: { value: "q4" } });
+  fireEvent.change(form.getByLabelText("Name in VibeOps"), { target: { value: "q4" } });
   const link = await form.findByRole("link", { name: "llama.cpp downloads" });
   expect(link).toHaveAttribute("href", "https://github.com/ggml-org/llama.cpp/releases");
   const button = form.getByRole("button", { name: "Add model file" });
@@ -557,7 +557,7 @@ test("add model file shows server error inline under the form", async () => {
   render(wrap(<LocalModelsCard />));
   const form = within(screen.getByRole("group", { name: "Add model file" }));
   fireEvent.change(form.getByLabelText("Model file (.gguf path)"), { target: { value: "F:\\m\\bad.bin" } });
-  fireEvent.change(form.getByLabelText("Lane name"), { target: { value: "bad" } });
+  fireEvent.change(form.getByLabelText("Name in VibeOps"), { target: { value: "bad" } });
   fireEvent.click(form.getByRole("button", { name: "Add model file" }));
   expect(await form.findByText("path must be an existing .gguf file")).toBeInTheDocument();
 });
@@ -631,7 +631,7 @@ test("a model that a lane already uses says in use as, without Add", async () =>
 test("a server without a model says so", async () => {
   mockFound([ollamaWith([])]);
   render(wrap(<LocalModelsCard />));
-  expect(await screen.findByText("Ollama runs here and has no model yet.")).toBeInTheDocument();
+  expect(await screen.findByText('Ollama runs here and has no model yet. Load one there, then press "Look again".')).toBeInTheDocument();
 });
 
 test("with nothing found one line says what to start, and Look again asks again", async () => {

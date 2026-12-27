@@ -27,6 +27,7 @@ import { events } from "../src/api/events.js";
 import { db } from "../src/db/client.js";
 import { chatQuestions, projects } from "../src/db/schema.js";
 import { createActor } from "../src/services/actors.js";
+import { clearOverride, setOverride } from "../src/services/settings.js";
 import { guard } from "../src/relay/risk.js";
 import { relayConfigPath } from "../src/relay/bootstrap-config.js";
 import * as store from "../src/chat/store.js";
@@ -556,7 +557,9 @@ describe("chat gate", () => {
     const copy = await ensureChatCopy(sess.id);
     await store.updateSessionRuntime(sess.id, { freedom: "ask" });
 
-    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
+    setOverride("chat.questionWaitMinutes", "10");
+    // The clock also goes on by itself: the Postgres client waits for its own timers, and one that stands still never lets it connect again.
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"], shouldAdvanceTime: true });
     let decision: any;
     let releaseAfterQuestion!: () => void;
     const afterQuestion = new Promise<void>((r) => { releaseAfterQuestion = r; });
@@ -605,6 +608,7 @@ describe("chat gate", () => {
       expect(msgs.at(-1)?.meta?.status).toBe("ok");
     } finally {
       events.off("event", onEv);
+      clearOverride("chat.questionWaitMinutes");
     }
   });
 

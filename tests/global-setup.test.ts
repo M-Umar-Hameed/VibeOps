@@ -1,6 +1,10 @@
 import { afterAll, expect, test } from "vitest";
-import { readFileSync } from "node:fs";
+import { cpSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { randomUUID } from "node:crypto";
+import { drizzle } from "drizzle-orm/postgres-js";
+import { migrate } from "drizzle-orm/postgres-js/migrator";
 import postgres from "postgres";
 import { PG_BASE } from "../src/runtime/slice.js";
 import { ensureSharedSchema } from "./global-setup.js";
@@ -54,42 +58,24 @@ test.skipIf(EMBEDDED)("up-to-date database is untouched and does not replay 0000
 
 test.skipIf(EMBEDDED)("a tracked database behind the migration folder is brought current", async () => {
   const sql = await freshDb();
+  // The folder as it was before its last entry.
+  const older = mkdtempSync(join(tmpdir(), "drizzle-older-"));
+  const applied = async () => (await sql`SELECT count(*)::int AS count FROM drizzle.__drizzle_migrations`)[0].count;
   try {
-    await ensureSharedSchema(sql); // full provision (tracked)
-    // Simulate a database behind the folder by undoing the last entry that adds
-    // columns or indexes, together with everything after it (0036 only deletes
-    // rows): drizzle only replays migrations newer than the latest recorded row,
-    // so deleting any earlier row proves nothing. The columns to drop are read from
-    // the migration's own SQL, so a future migration that adds columns or indexes
-    // needs no edit here; one that does more than that needs a new fixture.
-    const journal = JSON.parse(readFileSync("drizzle/meta/_journal.json", "utf-8"));
-    const last = journal.entries.findLast((e: { tag: string }) => /ADD COLUMN|CREATE INDEX/.test(readFileSync(`drizzle/${e.tag}.sql`, "utf-8")));
-    const migrationSql = readFileSync(`drizzle/${last.tag}.sql`, "utf-8");
-    const added = [...migrationSql.matchAll(/ALTER TABLE "(\w+)" ADD COLUMN "(\w+)"/g)].map((m) => ({ table: m[1], column: m[2] }));
-    const indexes = [...migrationSql.matchAll(/CREATE INDEX "(\w+)"/g)].map((m) => m[1]);
-    expect(added.length + indexes.length).toBeGreaterThan(0);
-    for (const name of indexes) await sql`DROP INDEX ${sql(name)}`;
-    // An index that it dropped is not restored: the replay only drops it again.
-    const dropped = [...migrationSql.matchAll(/DROP INDEX "(\w+)"/g)].map((m) => m[1]);
-    for (const name of dropped) await sql`CREATE INDEX ${sql(name)} ON "embeddings" ("id")`;
-    for (const { table, column } of added.slice().reverse()) {
-      await sql`ALTER TABLE ${sql(table)} DROP COLUMN ${sql(column)}`;
-    }
-    await sql`DELETE FROM drizzle.__drizzle_migrations WHERE created_at >= ${last.when}`;
+    cpSync("drizzle", older, { recursive: true });
+    const file = join(older, "meta", "_journal.json");
+    const journal = JSON.parse(readFileSync(file, "utf-8"));
+    const all = journal.entries.length;
+    journal.entries.pop();
+    writeFileSync(file, JSON.stringify(journal));
+    await sql`CREATE EXTENSION IF NOT EXISTS vector`;
+    await migrate(drizzle(sql), { migrationsFolder: older });
+    expect(await applied()).toBe(all - 1);
     await ensureSharedSchema(sql);
-    for (const { table, column } of added) {
-      const [col] = await sql`SELECT EXISTS (
-        SELECT 1 FROM information_schema.columns
-        WHERE table_name = ${table} AND column_name = ${column}
-      ) AS ok`;
-      expect(col.ok).toBe(true);
-    }
-    for (const name of indexes) {
-      const [{ ok }] = await sql`SELECT to_regclass(${name}) IS NOT NULL AS ok`;
-      expect(ok).toBe(true);
-    }
+    expect(await applied()).toBe(all);
   } finally {
     await sql.end();
+    rmSync(older, { recursive: true, force: true });
   }
 });
 

@@ -459,7 +459,6 @@ export async function withReadOnlyView<T>(
   const path = join(viewsRoot(), `${ticketId}-${stage}-${randomBytes(4).toString("hex")}`);
   await must(workdir, "worktree", "add", "--detach", path, ref);
   const linked: string[] = [];
-  const linkedPrefixes = new Set<string>();
   try {
     for (const rel of deps) {
       const src = resolve(join(workdir, rel));
@@ -469,21 +468,15 @@ export async function withReadOnlyView<T>(
         mkdirSync(dirname(dest), { recursive: true });
         symlinkSync(src, dest, process.platform === "win32" ? "junction" : "dir");
         linked.push(rel);
-        linkedPrefixes.add(rel.replace(/\\/g, "/").replace(/\/+$/, ""));
       } catch (e) {
         console.warn(`withReadOnlyView: failed to link ${rel}: ${String(e)}`);
       }
     }
     const result = await fn(path);
-    const { code, out } = await git(path, "status", "--porcelain");
-    const isLinked = (p: string) => {
-      const norm = p.replace(/\\/g, "/").replace(/\/+$/, "");
-      for (const r of linkedPrefixes) if (norm === r || norm.startsWith(`${r}/`)) return true;
-      return false;
-    };
+    const { code, out } = await git(path, "status", "--porcelain", ...without(linked));
     const strayPaths = code !== 0
       ? ["(git status failed in the read-only copy)"]
-      : out.split("\n").map((l) => l.slice(3).trim()).filter((p) => p && !isLinked(p));
+      : out.split("\n").map((l) => l.slice(3).trim()).filter(Boolean);
     return { result, strayPaths };
   } finally {
     for (const rel of linked) {
@@ -529,6 +522,13 @@ export async function forgeIdentity(): Promise<string[]> {
 
 // Shared deps/scratch dirs excluded from automated commits.
 export const COMMIT_EXCLUDES = ["node_modules", "app/node_modules", ".forge"];
+
+const without = (dirs: string[]) => ["--", ".", ...dirs.map((d) => `:(exclude)${d.replace(/\\/g, "/")}`)];
+
+// The same folders and every other one that was linked into this sandbox (forge.depsDirs).
+function leftOut(key: string): string[] {
+  return [...COMMIT_EXCLUDES, ...linkedDirs(key).map((d) => d.replace(/\\/g, "/"))];
+}
 
 const DIRTY_MAX_FILE_BYTES = 5 * 1024 * 1024;
 const DIRTY_MAX_NEW_FILES = 2_000;
@@ -668,10 +668,9 @@ export async function commitAll(key: string, message: string, extraArgs: string[
   // .forge holds outputs/evidence that live outside git; never committed even if its .gitignore was removed.
   await dropReservedNames(path);
   await must(path, "add", "-A");
-  await git(path, "rm", "-r", "--cached", "--quiet", "--ignore-unmatch", ...COMMIT_EXCLUDES);
+  await git(path, "rm", "-r", "--cached", "--quiet", "--ignore-unmatch", ...leftOut(key));
   // The empty-check has to skip the deps too, or an unstaged link reads as a change.
-  const { out } = await git(path, "status", "--porcelain", "--", ".",
-    ...COMMIT_EXCLUDES.map((d) => `:(exclude)${d}`));
+  const { out } = await git(path, "status", "--porcelain", ...without(leftOut(key)));
   if (!out.trim()) return false;
   await must(path, ...extraArgs, ...(await forgeIdentity()), "commit", "-m", message);
   return true;
@@ -847,7 +846,7 @@ export async function sandboxActivity(workdir: string, ticketId: string, fresh =
   const [numstat, nameStatus, status] = await Promise.all([
     git(path, "diff", "--no-renames", "--numstat", base),
     git(path, "diff", "--no-renames", "--name-status", base),
-    git(path, "status", "--porcelain"),
+    git(path, "status", "--porcelain", ...without(leftOut(ticketId))),
   ]);
 
   const counts = new Map<string, { additions: number; deletions: number }>();
@@ -958,7 +957,10 @@ export async function promoteSandbox(workdir: string, ticketId: string, title: s
   rememberHooksUse(workdir, ticketId);
   const mergeArgs = [...hooksDisabledArgs(ticketId), "merge", "--no-ff", branchName(ticketId), "-m", subject, "-m", body];
   let merge = await git(workdir, ...mergeArgs);
-  for (let attempt = 1; merge.code !== 0 && /index\.lock/.test(merge.out) && !(await mergeHead()); attempt++) {
+  // Older versions of Git do not name the lock.
+  const locked = async () => /index\.lock/.test(merge.out) || (/Unable to write index/.test(merge.out)
+    && existsSync(resolve(workdir, (await must(workdir, "rev-parse", "--git-path", "index.lock")).trim())));
+  for (let attempt = 1; merge.code !== 0 && (await locked()) && !(await mergeHead()); attempt++) {
     if (attempt >= 5) throw new Error("repository busy: .git/index.lock held");
     await new Promise((r) => setTimeout(r, retryDelayMs));
     merge = await git(workdir, ...mergeArgs);

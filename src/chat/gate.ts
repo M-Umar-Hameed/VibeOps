@@ -237,14 +237,23 @@ function samePath(a: string, b: string): boolean {
   return normCase(path.resolve(a)) === normCase(path.resolve(b));
 }
 
+// Outside Windows a path below a file (".git/hooks" where .git is a file) is an error and not a missing entry.
+function entryAt(p: string) {
+  try {
+    return lstatSync(p, { throwIfNoEntry: false });
+  } catch (e) {
+    if ((e as NodeJS.ErrnoException).code === "ENOTDIR") return undefined;
+    throw e;
+  }
+}
+
 // Resolves symlinks through the deepest existing ancestor so non-existent edit targets
 // inside symlinked dirs are checked against their real destination. Returns null to fail closed.
 function realpathDeepest(absPath: string): string | null {
   const tail: string[] = [];
   let cur = absPath;
   while (true) {
-    const st = lstatSync(cur, { throwIfNoEntry: false });
-    if (st) {
+    if (entryAt(cur)) {
       try {
         const real = realpathSync.native(cur); // native: also turns a short name of Windows (GIT~1) into the real one
         return tail.length ? path.join(real, ...tail.reverse()) : real;

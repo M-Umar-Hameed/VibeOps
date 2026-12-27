@@ -1,5 +1,8 @@
-import { basename, relative } from "node:path";
+// The rules of Windows know both separators, on every system.
+import { win32 } from "node:path";
 import type { SessionDoc } from "./source.js";
+
+const { basename, relative } = win32;
 
 export function pathSessionKey(path: string): string {
   return basename(path, ".jsonl");

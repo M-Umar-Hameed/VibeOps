@@ -16,7 +16,7 @@ import { app } from "../src/api/app.js";
 import { db } from "../src/db/client.js";
 import { chatQuestions } from "../src/db/schema.js";
 import { createActor } from "../src/services/actors.js";
-import { getSetting, setSetting, deleteSetting } from "../src/services/settings.js";
+import { clearOverride, getSetting, setOverride } from "../src/services/settings.js";
 import * as store from "../src/chat/store.js";
 import { actAllowed, answerQuestion, decideBrowser, TIMEOUT_REFUSAL } from "../src/chat/gate.js";
 import { addActGrant } from "../src/browser/grants.js";
@@ -232,13 +232,12 @@ describe("browser question", () => {
 
   it("time out gives the owner did not answer", async () => {
     const sess = await session();
-    const before = await getSetting("chat.questionWaitMinutes");
-    await setSetting("chat.questionWaitMinutes", "0.0005");
+    setOverride("chat.questionWaitMinutes", "0.0005");
     try {
       const d = await decideBrowser({ sessionId: sess.id, turnId: randomUUID(), origin: newOrigin(), steps: click as any });
       expect(d).toEqual({ kind: "refuse", text: TIMEOUT_REFUSAL });
     } finally {
-      if (before) await setSetting("chat.questionWaitMinutes", before); else await deleteSetting("chat.questionWaitMinutes");
+      clearOverride("chat.questionWaitMinutes");
     }
   });
 
@@ -393,8 +392,11 @@ describe("command line lanes", () => {
     expect(res.content[0].text).toContain(noActGrantReason(origin));
     expect(submitBatch).not.toHaveBeenCalled();
     expect(drainBrowserCalls(sess.id).some((c) => c.grantOrigin === origin)).toBe(true);
-    const rows = await db.select().from(chatQuestions).where(eq(chatQuestions.sessionId, sess.id));
-    expect(rows.map((r) => r.status)).toEqual(["expired"]);
+    // The answer goes out first, the row follows.
+    await vi.waitFor(async () => {
+      const rows = await db.select().from(chatQuestions).where(eq(chatQuestions.sessionId, sess.id));
+      expect(rows.map((r) => r.status)).toEqual(["expired"]);
+    });
     await client.close();
   });
 

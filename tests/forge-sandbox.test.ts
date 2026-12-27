@@ -1133,6 +1133,21 @@ describe("per-project deps folders", () => {
     expect(existsSync(join(workdir, "mobile", "node_modules", "LEAK.txt"))).toBe(false);
   });
 
+  it("a linked folder is no change and is never committed", async () => {
+    // Not in .gitignore, so that it also shows on Windows, where git reads a link as a folder.
+    mkdirSync(join(workdir, "site", "packages"), { recursive: true });
+    writeFileSync(join(workdir, "site", "packages", "m.txt"), "site-marker\n");
+    const sp = await ensureSandbox(workdir, TID, false, resolveDepsDirs('["node_modules","site/packages"]'));
+    expect(readlinkSync(join(sp, "site", "packages"))).toBeTruthy();
+
+    expect((await sandboxActivity(workdir, TID, true)).files).toEqual([]);
+    expect(await forgeCommit(TID, "nothing")).toBe(false);
+    writeFileSync(join(sp, "site", "new.txt"), "n\n");
+    expect((await sandboxActivity(workdir, TID, true)).files.map((f) => f.path)).toEqual(["site/"]);
+    expect(await forgeCommit(TID, "one file")).toBe(true);
+    expect(git(sp, "show", "--name-only", "--format=", "HEAD").trim()).toBe("site/new.txt");
+  });
+
   it("copy array copies configured folders while linking others", async () => {
     mkdirSync(join(workdir, "site", "node_modules"), { recursive: true });
     writeFileSync(join(workdir, "site", "node_modules", "m.txt"), "site-marker\n");

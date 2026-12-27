@@ -241,9 +241,16 @@ describe("review command", () => {
 
     expect(report.exit).toBe(1);
     expect(report.verdict).toBe("FAIL");
-    expect(report.findings.some((f) => f.text.includes("fix y"))).toBe(true);
+    expect(report.review).toContain("fix y");
+    expect(formatReport(report, false)).toContain("fix y");
     expect(snapshotRepo(repo)).toEqual(before);
     expectNoViewsLeft();
+  });
+
+  it("only a point that names a place or a weight is a finding", () => {
+    const raw = "- **Retry** loses the plan: src/a.ts:12\n- Major: the gate reads the stored level\n- The tests cover the new path.\nVERDICT: FAIL";
+    expect(reviewFindings(raw, false).map((f) => [f.file, f.line, f.severity])).toEqual([["src/a.ts", 12, "major"], ["-", 0, "major"]]);
+    expect(reviewFindings("- see src/a.ts:12\nVERDICT: PASS", true)[0].severity).toBe("minor");
   });
 
   it("returns exit 2 for missing binary, empty output, and unknown lane", async () => {
@@ -357,7 +364,7 @@ describe("review command", () => {
       "- Critical: src/foo.ts:12 null dereference",
       "1. minor style nit",
       "VERDICT: FAIL",
-    ].join("\n"));
+    ].join("\n"), false);
     expect(parsed).toEqual([
       { file: "src/foo.ts", line: 12, severity: "critical", text: "Critical: src/foo.ts:12 null dereference" },
       { file: "-", line: 0, severity: "minor", text: "minor style nit" },

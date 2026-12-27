@@ -10,6 +10,7 @@ export function formatReport(r: ReviewReport, json: boolean, clean: (s: string) 
       base: r.base,
       head: r.head,
       findings: r.findings.map((f) => ({ ...f, text: clean(f.text) })),
+      ...(r.review ? { review: clean(r.review) } : {}),
       checks: r.checks.map((c) => ({ ...c, tail: clean(c.tail) })),
       model: r.model,
       notes: r.notes.map(clean),
@@ -17,7 +18,9 @@ export function formatReport(r: ReviewReport, json: boolean, clean: (s: string) 
     }, null, 2);
   }
   const lines: string[] = [];
-  for (const f of r.findings) lines.push(`${f.file}:${f.line}  ${f.severity}  ${f.text}`);
+  // The review itself reads better than its points taken apart; those are in the JSON.
+  for (const f of r.findings) if (f.check || !r.review) lines.push(`${f.file}:${f.line}  ${f.severity}  ${f.text}`);
+  if (r.review) lines.push(r.review);
   for (const c of r.checks) {
     if (c.code !== 0 || c.timedOut) lines.push(`check:${c.command}  critical  exit ${c.code}${c.timedOut ? " (timed out)" : ""}`);
   }

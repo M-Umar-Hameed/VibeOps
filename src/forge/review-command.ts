@@ -55,6 +55,7 @@ export type ReviewReport = {
   base?: string;
   head?: string;
   findings: ReviewFinding[];
+  review?: string; // the reviewer's own words
   checks: CheckResult[];
   model: string | null;
   notes: string[];
@@ -122,7 +123,8 @@ async function resolveBase(
   return { error: "nothing to review: no base branch found and nothing uncommitted" };
 }
 
-export function reviewFindings(raw: string): ReviewFinding[] {
+// Points of the review that name a place or a weight. The rest is explanation, often praise: it stays in the reviewer's words.
+export function reviewFindings(raw: string, pass: boolean): ReviewFinding[] {
   const out: ReviewFinding[] = [];
   for (const line of raw.split(/\r?\n/)) {
     if (/^\s*VERDICT:/i.test(line)) continue;
@@ -134,7 +136,8 @@ export function reviewFindings(raw: string): ReviewFinding[] {
     const file = loc ? loc[1].replace(/^\.?\//, "") : "-";
     const lineNo = loc ? parseInt(loc[2], 10) : 0;
     const sev = body.match(/\b(critical|major|minor)\b/i)?.[1].toLowerCase() as "critical" | "major" | "minor" | undefined;
-    out.push({ file, line: lineNo, severity: sev ?? "major", text: redactSecrets(body) });
+    if (!loc && !sev) continue;
+    out.push({ file, line: lineNo, severity: sev ?? (pass ? "minor" : "major"), text: redactSecrets(body) });
   }
   return out;
 }
@@ -344,6 +347,7 @@ export async function runReview(o: ReviewOptions): Promise<ReviewReport> {
       }
     }
 
+    let review: string | undefined;
     let modelPass = true;
     if (checkCmds.length || agent) {
       throwIfAborted(o.signal);
@@ -418,7 +422,8 @@ export async function runReview(o: ReviewOptions): Promise<ReviewReport> {
           return failReport(`reviewer failed: ${bad?.output.trim() || "empty output"}`, { base, head, findings, checks, model: modelName, notes });
         }
         const merged = mergeReviewVerdicts(viewOut.chunks, viewOut.results.map((r) => r.output), viewOut.notReviewed);
-        findings.push(...reviewFindings(merged.raw));
+        findings.push(...reviewFindings(merged.raw, merged.pass));
+        review = redactSecrets(merged.raw.replace(/^\s*VERDICT:.*$/gim, "").trim());
         modelPass = merged.pass;
       }
     }
@@ -431,6 +436,7 @@ export async function runReview(o: ReviewOptions): Promise<ReviewReport> {
       base,
       head,
       findings,
+      ...(review ? { review } : {}),
       checks,
       model: modelName,
       notes,

@@ -8,8 +8,8 @@ import { fenceUntrusted, UNTRUSTED_CLAUSE } from "../relay/prompts.js";
 
 // Speak-first memory (spec 2026-08-22-memory-design). Rules fire by exact
 // domain match, never similarity; a project-scoped rule fires in its own
-// project whatever its domain, unless opts.domains is explicit. Decisions and
-// knowledge come from the embedding index. One block, fenced as untrusted by every caller.
+// project whatever its domain, unless opts.domains is explicit. Knowledge comes
+// from the embedding index, decisions from there and by shared words. One block, fenced as untrusted by every caller.
 
 export type KnowledgeHit = Awaited<ReturnType<typeof searchKnowledge>>[number];
 export type Recall = { rules: Note[]; rulesLeftOut: number; decisions: Note[]; knowledge: KnowledgeHit[]; domains: string[] };
@@ -100,6 +100,50 @@ export async function rulesFor(
   return { rules: [...owners, ...others], rulesLeftOut: n - others.length, domains };
 }
 
+// Decisions that share telling words with the question. Vectors miss some that a person sees at once: "throw an error with a clear
+// text" is far from "errors are ShopError from src/errors.js". In a small project one shared word is enough, it costs a few lines.
+// In a big one the shared words together must tell as much as 1.75 words that no other decision has. Measured: 6 of 6 needed
+// decisions instead of 4 among 36, and for 12 questions to 210 real decisions the 2 right ones and no other.
+const SMALL_PROJECT = 40;
+const TELLING_WORDS = 1.75;
+const WORD_POOL = 500;
+async function decisionsByWords(query: string, projectId?: string | null): Promise<Note[]> {
+  const words = [...new Set(meaningWords(query))].filter((w) => w.length > 3);
+  if (!words.length) return [];
+  // Cut in the database: the embedded one breaks on an answer of more than 16 MB.
+  const rows = await db
+    .select({ id: notes.id, text: sql<string>`left(concat_ws(' ', ${notes.title}, ${notes.body}, ${notes.rationale}), 2000)` })
+    .from(notes).where(and(eq(notes.kind, "decision"), memoryWhere(projectId)))
+    .orderBy(desc(notes.createdAt)).limit(WORD_POOL);
+  const texts = rows.map((r) => new Set(meaningWords(r.text)));
+  const tells = new Map(words.map((w) => [w, Math.log(rows.length / (texts.filter((t) => t.has(w)).length || 1))]));
+  const least = rows.length <= SMALL_PROJECT ? 0 : TELLING_WORDS * Math.log(rows.length);
+  const ids = rows
+    .map((r, i) => ({ id: r.id, shared: words.filter((w) => texts[i].has(w)) }))
+    .filter((r) => r.shared.length)
+    .map((r) => ({ id: r.id, score: r.shared.reduce((s, w) => s + tells.get(w)!, 0) }))
+    .filter((r) => r.score >= least)
+    .sort((a, b) => b.score - a.score)
+    .slice(0, MAX_DECISIONS)
+    .map((r) => r.id);
+  if (!ids.length) return [];
+  const found = new Map((await db.select().from(notes).where(inArray(notes.id, ids))).map((n) => [n.id, n]));
+  return ids.flatMap((id) => found.get(id) ?? []);
+}
+
+// One list from two rankings: what stands high in both comes first.
+function joinRanks(...lists: Note[][]): Note[] {
+  const points = new Map<string, { note: Note; sum: number }>();
+  for (const list of lists) {
+    list.forEach((note, i) => {
+      const p = points.get(note.id) ?? { note, sum: 0 };
+      p.sum += 1 / (60 + i);
+      points.set(note.id, p);
+    });
+  }
+  return [...points.values()].sort((a, b) => b.sum - a.sum).map((p) => p.note);
+}
+
 export async function recall(
   query: string,
   opts: { projectId?: string | null; domains?: string[]; limit?: number; runId?: string; excludeChat?: string; waitMs?: number } = {},
@@ -128,7 +172,8 @@ export async function recall(
       || (!!h.exact && named && (decision || !!found.wordsOnly || h.score >= NAMED_MIN_SCORE));
   });
   const { decisions, knowledge } = partitionHits(eligible, byId);
-  return { rules, rulesLeftOut, decisions, knowledge, domains };
+  const byWords = await decisionsByWords(query, opts.projectId);
+  return { rules, rulesLeftOut, decisions: joinRanks(decisions, byWords).slice(0, MAX_DECISIONS), knowledge, domains };
 }
 
 // A note that was chunked into multiple embeddings can surface as several

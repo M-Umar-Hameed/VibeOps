@@ -82,7 +82,8 @@ describe("recall relevance", () => {
   it("keeps decisions at or above MIN_SCORE (0.3) and drops decisions below it", async () => {
     const { actor } = await createActor({ name: uniq("rel-d"), kind: "agent" });
     const project = await createProject({ key: uniq("k"), name: uniq("DecisionScore") });
-    const low = `${uniq("lowd")} drop old worker strategy`;
+    // No word in common with the question: shared words are a way of their own (see below).
+    const low = `${uniq("lowd")} drop old lanes`;
     const high = `${uniq("highd")} keep new worker strategy`;
     const query = "worker strategy architecture question";
 
@@ -98,6 +99,33 @@ describe("recall relevance", () => {
     const r = await recall(query, { projectId: project.id, limit: 20 }, embedder);
     expect(r.decisions.map((d) => d.body)).toContain(high);
     expect(r.decisions.map((d) => d.body)).not.toContain(low);
+  });
+
+  it("in a small project a shared word brings a decision whose vector is far away", async () => {
+    const { actor } = await createActor({ name: uniq("rel-w"), kind: "agent" });
+    const project = await createProject({ key: uniq("k"), name: uniq("SharedWord") });
+    const { embedder } = controlledEmbedder([{ test: "clear text", vec: basis(740, 741, 1) }], basis(742, 743, 1));
+    const save = (body: string) => saveNote(actor.id, { body, scope: "project", refId: project.id, kind: "decision" }, embedder);
+    const needed = await save("Every error is a ShopError from src/errors.js, never a plain Error");
+    const other = await save("The newsletter goes out on Tuesday morning");
+
+    const r = await recall("applyDiscount must throw an error with a clear text", { projectId: project.id }, embedder);
+    expect(r.decisions.map((d) => d.id)).toContain(needed.id);
+    expect(r.decisions.map((d) => d.id)).not.toContain(other.id);
+  });
+
+  it("in a big project one shared word is not enough, several telling ones are", async () => {
+    const { actor } = await createActor({ name: uniq("rel-wb"), kind: "agent" });
+    const project = await createProject({ key: uniq("k"), name: uniq("ManyDecisions") });
+    const { embedder } = controlledEmbedder([{ test: "please", vec: basis(750, 751, 1) }], basis(752, 753, 1));
+    const save = (body: string) => saveNote(actor.id, { body, scope: "project", refId: project.id, kind: "decision" }, embedder);
+    for (let i = 0; i < 44; i++) await save(`calendar entry ${uniq("filler")}`);
+    const promote = await save("Nobody may promote tickets from a machine without the switch");
+    const dark = await save("The switch for dark colours stands in the menu");
+
+    const ids = async (q: string) => (await recall(q, { projectId: project.id }, embedder)).decisions.map((d) => d.id);
+    expect(await ids("please promote the finished tickets")).toEqual([promote.id]);
+    expect(await ids("please add a switch for sounds")).not.toContain(dark.id);
   });
 
   it("ignores exact-word hits for plain words but keeps exact-word hits for identifiers", async () => {

@@ -49,6 +49,7 @@ import { getCandidates, getInUse, getLessons, getProposals, promoteCandidate, re
 export { attachmentsDir };
 
 const ATTACH_MAX_BYTES = 10 * 1024 * 1024;
+const SEND_BACK_MAX_CHARS = 40_000;
 const PROMOTE_CHECKS_NOTE = "forge: the base branch moved since the review, so promote runs the checks on the merged result";
 
 // Magic-byte sniff at the trust boundary — never trust client filename/ext.
@@ -1014,8 +1015,8 @@ export function registerForgeRoutes(app: Hono<AppEnv>): void {
     const actor = c.get("actor");
     const body = (await c.req.json().catch(() => null)) ?? {};
     const findings = body.findings;
-    if (typeof findings !== "string" || !findings.trim() || findings.length > 8000) {
-      return c.json({ error: "findings must be a non-empty string of at most 8000 characters" }, 400);
+    if (typeof findings !== "string" || !findings.trim() || findings.length > SEND_BACK_MAX_CHARS) {
+      return c.json({ error: `findings must be a non-empty string of at most ${SEND_BACK_MAX_CHARS} characters` }, 400);
     }
     const picks = agentPicks(await inheritPicks(ticketId, body, ["rejected", "passed"]));
     if ("error" in picks) return c.json({ error: picks.error }, 400);

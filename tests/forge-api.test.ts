@@ -563,11 +563,36 @@ describe("forge API", () => {
       await runToPassed(h, ticket.id);
       const before = (await listComments(ticket.id)).length;
 
-      for (const body of [{ findings: "" }, { findings: "  \n " }, {}, { findings: 5 }, { findings: "x".repeat(8001) }]) {
+      for (const body of [{ findings: "" }, { findings: "  \n " }, {}, { findings: 5 }, { findings: "x".repeat(40_001) }]) {
         expect((await sendBack(h, ticket.id, body)).status).toBe(400);
       }
       expect((await listComments(ticket.id)).length).toBe(before);
       expect((await getTicket(ticket.id)).status).toBe("review");
+    });
+
+    it("accepts 20,000-character findings", async () => {
+      const h = await adminHeaders();
+      const ticket = await seedTicket();
+      setScript("plan,work,review-pass", true);
+      await runToPassed(h, ticket.id);
+
+      rmSync(counterFile, { force: true });
+      setScript("echo-prompt,review-pass", true);
+      const res = await sendBack(h, ticket.id, { findings: "x".repeat(20_000) });
+      expect(res.status).not.toBe(400);
+      expect(res.status).toBe(201);
+      await pollUntilDone(h, (await res.json()).runId);
+    });
+
+    it("rejects 40,001-character findings with 400", async () => {
+      const h = await adminHeaders();
+      const ticket = await seedTicket();
+      setScript("plan,work,review-pass", true);
+      await runToPassed(h, ticket.id);
+
+      const res = await sendBack(h, ticket.id, { findings: "x".repeat(40_001) });
+      expect(res.status).toBe(400);
+      expect((await res.json()).error).toContain("40000");
     });
 
     it("active run returns 409", async () => {

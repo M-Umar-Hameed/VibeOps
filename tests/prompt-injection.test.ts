@@ -344,6 +344,15 @@ describe("Prompt Injection Defenses - Pipeline Level", () => {
     expect(p).not.toContain("the owner's rules");
   });
 
+  it("composeReviewPrompt includes the mechanical gate file-name line exactly once", () => {
+    const baseInput = { ticket: { title: "T", body: "B" }, plan: "P", report: "R", diff: "D" };
+    const line = "The mechanical gate has already compared the changed files with the plan and the ticket's ALLOW-FILES line, and what you see here passed it. Do not refuse a change because of a file name. When a change in a file is not needed for the ticket, say so as a finding about that change.";
+    for (const prompt of [composeReviewPrompt(baseInput), composeReviewPrompt({ ...baseInput, gate: "ok" })]) {
+      expect(prompt.split(line).length - 1).toBe(1);
+      expect(prompt.split("Do not refuse a change because of a file name.").length - 1).toBe(1);
+    }
+  });
+
   it("work prompt lists allowed commands and checks; narration names .forge/tmp", () => {
     const p = composeWorkPrompt({ ticket: { title: "T", body: "B" }, plan: "P", knowledge: [], workdir: "/sandbox",
       allowedCommands: ["npx vitest", "git rm"], checks: ["npm run typecheck"] });

@@ -5,6 +5,10 @@ import { DIFF_PROMPT_CAP } from "../src/forge/runs.js";
 const CAP = DIFF_PROMPT_CAP;
 const fileBlock = (path: string, n: number) =>
   `diff --git a/${path} b/${path}\n--- a/${path}\n+++ b/${path}\n` + `+x\n`.repeat(n);
+const sizedBlock = (path: string, size: number) => {
+  const head = `diff --git a/${path} b/${path}\n--- a/${path}\n+++ b/${path}\n+`;
+  return head + "x".repeat(size - head.length - 1) + "\n";
+};
 
 describe("chunkReviewDiff", () => {
   it("an oversized directory is split at file borders and loses nothing", () => {
@@ -89,7 +93,8 @@ describe("chunkReviewDiff", () => {
     const diff = fileBlock("src/a/x.ts", 5_000) + fileBlock("src/b/y.ts", 5_000) + fileBlock("tests/z.test.ts", 5_000);
     expect(diff.length).toBeGreaterThan(CAP);
     const chunks = chunkReviewDiff(diff, stat, CAP);
-    expect(chunks.map((c) => c.group).sort()).toEqual(["src/a", "src/b", "tests"]);
+    // small folders now share a part
+    expect(chunks.map((c) => c.group)).toEqual(["src/a, src/b", "tests"]);
   });
 });
 
@@ -100,10 +105,64 @@ describe("planReviewChunks", () => {
   });
 
   it("reviews every directory of a wide change", () => {
-    const diff = Array.from({ length: 12 }, (_, i) => fileBlock(`src/d${i}/x.ts`, 1_500)).join("");
+    const blocks = Array.from({ length: 12 }, (_, i) => fileBlock(`src/d${i}/x.ts`, 1_500));
+    const diff = blocks.join("");
     const { chunks, notReviewed } = planReviewChunks(diff, "STAT", CAP);
-    expect(chunks).toHaveLength(12);
+    // small folders now share a part
+    expect(chunks.length).toBeLessThan(12);
+    for (const b of blocks) expect(chunks.filter((c) => c.payload.includes(b))).toHaveLength(1);
     expect(notReviewed).toEqual([]);
+  });
+
+  it("nine folders of 5000 signs each and a cap of 40000 give two parts and lose nothing", () => {
+    const blocks = Array.from({ length: 9 }, (_, i) => sizedBlock(`src/f${i}/a.ts`, 5_000));
+    const { chunks, notReviewed } = planReviewChunks(blocks.join(""), "STAT", 40_000);
+    expect(chunks).toHaveLength(2);
+    expect(notReviewed).toEqual([]);
+    for (const c of chunks) expect(c.payload.length).toBeLessThanOrEqual(40_000);
+    for (const b of blocks) expect(chunks.filter((c) => c.payload.includes(b))).toHaveLength(1);
+  });
+
+  it("packs a big folder between small ones and tags only the split folder", () => {
+    const smallA = sizedBlock("docs/a.md", 30_000);
+    const big1 = sizedBlock("src/big/f1.ts", 25_000);
+    const big2 = sizedBlock("src/big/f2.ts", 25_000);
+    const smallB = sizedBlock("tests/b.ts", 5_000);
+    const blocks = [smallA, big1, big2, smallB];
+    const { chunks, notReviewed } = planReviewChunks(blocks.join(""), "STAT", CAP);
+    expect(chunks.map((c) => c.group)).toEqual(["docs", "src/big (part 1/2)", "src/big (part 2/2), tests"]);
+    expect(notReviewed).toEqual([]);
+    for (const c of chunks) expect(c.payload.length).toBeLessThanOrEqual(CAP);
+    for (const b of blocks) expect(chunks.filter((c) => c.payload.includes(b))).toHaveLength(1);
+  });
+
+  it("labels shared parts without part tags and split folders with their own part tag", () => {
+    const blocks = [
+      sizedBlock("docs/a.md", 10_000),
+      sizedBlock("drizzle/001.sql", 10_000),
+      sizedBlock("src/api/routes.ts", 10_000),
+      sizedBlock("src/forge/a.ts", 20_000),
+      sizedBlock("src/forge/b.ts", 20_000),
+    ];
+    const { chunks, notReviewed } = planReviewChunks(blocks.join(""), "STAT", CAP);
+    expect(chunks.map((c) => c.group)).toEqual(["docs, drizzle, src/api", "src/forge (part 1/2)", "src/forge (part 2/2)"]);
+    expect(chunks[0].group).not.toContain("(part");
+    expect(notReviewed).toEqual([]);
+    for (const c of chunks) expect(c.payload.length).toBeLessThanOrEqual(CAP);
+  });
+
+  it("keeps every part under the cap even with a long folder-name list", () => {
+    const blocks = Array.from({ length: 20 }, (_, i) => sizedBlock(`packages-alpha-${i}/very-long-module-name-${i}/index.ts`, 3_000));
+    const diff = blocks.join("");
+    const full = planReviewChunks(diff, "STAT", CAP);
+    expect(full.notReviewed).toEqual([]);
+    for (const c of full.chunks) expect(c.payload.length).toBeLessThanOrEqual(CAP);
+    for (const b of blocks) expect(full.chunks.filter((c) => c.payload.includes(b))).toHaveLength(1);
+
+    const capped = planReviewChunks(diff, "STAT", CAP, 1);
+    expect(capped.chunks).toHaveLength(1);
+    expect(capped.chunks[0].payload.length).toBeLessThanOrEqual(CAP);
+    expect(capped.notReviewed.length).toBeGreaterThan(0);
   });
 });
 
@@ -143,5 +202,15 @@ describe("mergeReviewVerdicts", () => {
     expect(m.raw).toContain("=== review chunk: src/a ===");
     expect(m.raw).toContain("=== review chunk: src/b ===");
     expect(m.raw).toMatch(/VERDICT:\s*FAIL\s*$/);
+  });
+
+  it("names each packed part header once in the merged report", () => {
+    const blocks = Array.from({ length: 9 }, (_, i) => sizedBlock(`src/f${i}/a.ts`, 5_000));
+    const { chunks, notReviewed } = planReviewChunks(blocks.join(""), "STAT", CAP);
+    const m = mergeReviewVerdicts(chunks, chunks.map((_, i) => `ok ${i}\nVERDICT: PASS`), notReviewed);
+    expect(m.pass).toBe(true);
+    for (const c of chunks) {
+      expect(m.raw.split(`=== review chunk: ${c.group} ===`).length - 1).toBe(1);
+    }
   });
 });

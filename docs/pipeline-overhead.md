@@ -77,5 +77,8 @@ checks and CI"). My ticket ACs overrode the lesson I wrote.
 - Optimising review or checks. They are 0–1m. There is nothing there.
 - Shrinking the review diff payload. S6's chunking was worth it for correctness
   on oversized diffs, not for speed; review was never the bottleneck.
+  A change over the prompt cap is cut into review parts, and small folders now
+  share a part in diff order. A new part starts only when a file does not fit,
+  so a wide change costs fewer reviewer calls and fewer repeated findings.
 - Parallelising stages. The stages are already cheap apart from work, and work is
   serial by nature.

@@ -2,8 +2,8 @@ import { parseVerdict } from "../relay/prompts.js";
 
 // S6: past DIFF_PROMPT_CAP the reviewer can no longer see the whole diff. Rather
 // than stat+truncate (which hides real source changes), split the diff into
-// per-directory groups and review each separately, carrying the whole-diff stat
-// into every chunk so the reviewer knows what it is NOT seeing.
+// chunks with small folders sharing a part in diff order, carrying the
+// whole-diff stat into every chunk so the reviewer knows what it is NOT seeing.
 
 export type ReviewChunk = { group: string; payload: string };
 export type ReviewPlan = { chunks: ReviewChunk[]; notReviewed: string[] };
@@ -14,8 +14,8 @@ export type ReviewPlan = { chunks: ReviewChunk[]; notReviewed: string[] };
 // or one over 20 directories leaves files without a review.
 export const MAX_REVIEW_CHUNKS = 20;
 
-// Room kept for a " (part i/n)" label suffix (i, n up to 999).
-const PART_TAG_RESERVE = " (part 999/999)".length;
+// Longest " (part i/n)" label suffix reserved per folder (i, n up to 999).
+const PART_TAG = " (part 999/999)";
 
 // Directory group for a file path: the first two segments of its DIRECTORY
 // (path minus filename). Top-level files group under "(root)".
@@ -51,11 +51,25 @@ const truncMarker = (path: string, missing: number): string =>
 export const notReviewedNote = (paths: string[]): string =>
   `[FORGE: NOT REVIEWED -- these files were beyond the review chunk limit and no reviewer saw them: ${paths.join(", ")}]`;
 
-type Packed = { group: string; body: string; paths: string[] };
+type Packed = { groups: string[]; body: string; paths: string[] };
 
-// Pack each directory group's files into chunks at file borders. A file that
-// alone exceeds the room is cut, and its chunk ends with a truncation marker.
-// `reserve` is space kept free for the not-reviewed line.
+// Label all folders in parts[idx] in diff order; a folder split across
+// multiple parts gets " (part i/n)" behind its own name.
+function partLabel(parts: Packed[], idx: number): string {
+  return parts[idx].groups
+    .map((g) => {
+      const n = parts.filter((p) => p.groups.includes(g)).length;
+      if (n === 1) return g;
+      const i = parts.slice(0, idx + 1).filter((p) => p.groups.includes(g)).length;
+      return `${g} (part ${i}/${n})`;
+    })
+    .join(", ");
+}
+
+// Pack files into chunks at file borders, keeping the open chunk across small
+// folders in diff order. A file that alone exceeds the room is cut, and its
+// chunk ends with a truncation marker. `reserve` is space kept free for the
+// not-reviewed line.
 function packGroups(files: { path: string; text: string }[], stat: string, cap: number, reserve: number): Packed[] {
   const groups = new Map<string, { path: string; text: string }[]>();
   for (const f of files) {
@@ -64,22 +78,24 @@ function packGroups(files: { path: string; text: string }[], stat: string, cap: 
     list.push(f);
     groups.set(k, list);
   }
+  const worstLabel = [...groups.keys()].map((g) => g + PART_TAG).join(", ");
+  const room = Math.max(0, cap - preamble(worstLabel, stat, "").length - reserve);
   const out: Packed[] = [];
+  let cur: Packed | undefined;
   for (const [group, fs] of groups) {
-    const room = cap - preamble(group, stat, "").length - PART_TAG_RESERVE - reserve;
-    let cur: Packed | undefined;
     for (const f of fs) {
       if (f.text.length > room) {
         const kept = Math.max(0, room - truncMarker(f.path, f.text.length).length);
         cur = undefined;
-        out.push({ group, body: f.text.slice(0, kept) + truncMarker(f.path, f.text.length - kept), paths: [f.path] });
+        out.push({ groups: [group], body: f.text.slice(0, kept) + truncMarker(f.path, f.text.length - kept), paths: [f.path] });
         continue;
       }
       if (cur && cur.body.length + f.text.length > room) cur = undefined;
       if (!cur) {
-        cur = { group, body: "", paths: [] };
+        cur = { groups: [], body: "", paths: [] };
         out.push(cur);
       }
+      if (!cur.groups.includes(group)) cur.groups.push(group);
       cur.body += f.text;
       cur.paths.push(f.path);
     }
@@ -103,13 +119,8 @@ export function planReviewChunks(elidedDiff: string, stat: string, cap: number, 
 
   const notReviewed = packed.slice(maxChunks).flatMap((c) => c.paths);
   const nr = notReviewed.length ? notReviewedLine(notReviewed, maxChunks) : "";
-  const seen = new Map<string, number>();
-  const chunks = packed.slice(0, maxChunks).map((c) => {
-    const n = packed.filter((p) => p.group === c.group).length;
-    if (n === 1) return { group: c.group, payload: preamble(c.group, stat, nr) + c.body };
-    const i = (seen.get(c.group) ?? 0) + 1;
-    seen.set(c.group, i);
-    const label = `${c.group} (part ${i}/${n})`;
+  const chunks = packed.slice(0, maxChunks).map((c, idx) => {
+    const label = partLabel(packed, idx);
     return { group: label, payload: preamble(label, stat, nr) + c.body };
   });
   return { chunks, notReviewed };

@@ -13,12 +13,16 @@ import {
 } from "../forge/sandbox.js";
 import { projectWorkdir } from "../services/projects.js";
 import { ConflictError, ForbiddenError, NotFoundError, ValidationError } from "../services/errors.js";
+import { fenceUntrusted } from "../relay/prompts.js";
 
 const MAX_TREE_FILES = 20_000;
 const MAX_CONTENT_BYTES = 1_048_576;
 const BINARY_PROBE_BYTES = 8_000;
 const MAX_SEARCH_HITS = 200;
 const MAX_SEARCH_LINE = 400;
+const MAX_AT_FILES = 5;
+const MAX_AT_FILE_CHARS = 20_000;
+const AT_MENTION_RE = /(?:^|\s)@(?:"([^"\r\n]+)"|([^\s@]+))/g;
 
 export class SearchTimeoutError extends Error {}
 
@@ -85,19 +89,15 @@ function parseChangedLines(diffText: string): [number, number][] {
   return ranges;
 }
 
-export async function listTree(sessionId: string): Promise<{
-  root: "copy" | "project";
+async function listFilesInDir(dir: string): Promise<{
   branch: string | null;
   files: string[];
   more: boolean;
-  changed: { path: string; status: "A" | "M" | "D" }[];
 }> {
-  const ctx = await resolveRoot(sessionId);
-  const [filesRes, deletedRes, branchRes, activity] = await Promise.all([
-    runGit(ctx.dir, ["-c", "core.quotepath=false", "ls-files", "-z", "--cached", "--others", "--exclude-standard"]),
-    runGit(ctx.dir, ["-c", "core.quotepath=false", "ls-files", "-z", "--deleted"]),
-    git(ctx.dir, "rev-parse", "--abbrev-ref", "HEAD"),
-    ctx.root === "copy" ? sandboxActivity(ctx.workdir, ctx.key, true) : Promise.resolve(null),
+  const [filesRes, deletedRes, branchRes] = await Promise.all([
+    runGit(dir, ["-c", "core.quotepath=false", "ls-files", "-z", "--cached", "--others", "--exclude-standard"]),
+    runGit(dir, ["-c", "core.quotepath=false", "ls-files", "-z", "--deleted"]),
+    git(dir, "rev-parse", "--abbrev-ref", "HEAD"),
   ]);
   if (filesRes.code !== 0) {
     throw new Error(filesRes.stderr.trim() || "git ls-files failed");
@@ -106,12 +106,84 @@ export async function listTree(sessionId: string): Promise<{
   const all = [...new Set(filesRes.stdout.split("\0").filter((f) => f && !deleted.has(f)))].sort();
   const more = all.length > MAX_TREE_FILES;
   return {
-    root: ctx.root,
     branch: branchRes.code === 0 ? branchRes.out.trim() || null : null,
     files: more ? all.slice(0, MAX_TREE_FILES) : all,
     more,
+  };
+}
+
+export async function listTree(sessionId: string): Promise<{
+  root: "copy" | "project";
+  branch: string | null;
+  files: string[];
+  more: boolean;
+  changed: { path: string; status: "A" | "M" | "D" }[];
+}> {
+  const ctx = await resolveRoot(sessionId);
+  const [tree, activity] = await Promise.all([
+    listFilesInDir(ctx.dir),
+    ctx.root === "copy" ? sandboxActivity(ctx.workdir, ctx.key, true) : Promise.resolve(null),
+  ]);
+  return {
+    root: ctx.root,
+    ...tree,
     changed: activity ? activity.files.map((f) => ({ path: f.path, status: f.status })) : [],
   };
+}
+
+export async function listProjectFiles(projectId: string): Promise<{
+  root: "project";
+  branch: string | null;
+  files: string[];
+  more: boolean;
+  changed: [];
+}> {
+  const workdir = await projectWorkdir(projectId);
+  if (!workdir) throw new ConflictError("this project has no folder");
+  if (!existsSync(path.join(workdir, ".git"))) {
+    throw new ConflictError("this folder is no git repository");
+  }
+  const tree = await listFilesInDir(workdir);
+  return { root: "project", ...tree, changed: [] };
+}
+
+export async function atFileFront(sessionId: string, body: string): Promise<string> {
+  if (!body.includes("@")) return "";
+  const seen = new Set<string>();
+  const targets: string[] = [];
+  for (const m of body.matchAll(AT_MENTION_RE)) {
+    const rel = m[1] ?? m[2];
+    if (!rel || !rel.trim() || rel.includes("\0") || seen.has(rel)) continue;
+    seen.add(rel);
+    if (path.isAbsolute(rel) || /^[a-zA-Z]:/.test(rel) || /^\\\\/.test(rel)) continue;
+    const parts = rel.split(/[\\/]/);
+    if (parts.includes("..") || parts.some((p) => p.toLowerCase() === ".git")) continue;
+    targets.push(rel);
+    if (targets.length >= MAX_AT_FILES) break;
+  }
+  if (!targets.length) return "";
+  const blocks: string[] = [];
+  const leftOut: string[] = [];
+  for (const rel of targets) {
+    if (isSecretFile(rel)) {
+      leftOut.push(rel);
+      continue;
+    }
+    try {
+      const content = await readContent(sessionId, rel);
+      if (content.binary) continue;
+      blocks.push(fenceUntrusted(`file:${content.path}`, content.text.slice(0, MAX_AT_FILE_CHARS)));
+    } catch (e) {
+      if (e instanceof ConflictError) return "";
+      if (e instanceof ForbiddenError && /secret/i.test(e.message)) {
+        leftOut.push(rel);
+      }
+    }
+  }
+  if (leftOut.length) {
+    blocks.push(`Files left out (secret): ${leftOut.join(", ")}`);
+  }
+  return blocks.join("\n\n");
 }
 
 export async function readContent(sessionId: string, rel: string): Promise<{

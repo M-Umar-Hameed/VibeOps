@@ -1,3 +1,5 @@
+import { PickMenu } from "./PickMenu.js";
+
 export type SkillItem = { name: string; description: string };
 
 export type SlashMatch = { start: number; end: number; query: string };
@@ -27,35 +29,20 @@ export function SkillMenu({
   onPick: (skill: SkillItem) => void;
   onHover: (index: number) => void;
 }) {
-  if (!items.length) return null;
   return (
-    <div
-      role="listbox"
-      aria-label="Skills"
-      className="max-h-56 overflow-y-auto rounded-lg border border-white/10 bg-surface-container p-1 space-y-0.5"
-    >
-      {items.map((skill, i) => {
-        const selected = i === active;
-        return (
-          <button
-            key={skill.name}
-            type="button"
-            role="option"
-            aria-selected={selected}
-            onMouseEnter={() => onHover(i)}
-            onMouseDown={(e) => {
-              e.preventDefault();
-              onPick(skill);
-            }}
-            className={`w-full h-9 px-2.5 flex items-center gap-3 rounded-lg text-left text-sm transition-colors duration-150 ${
-              selected ? "bg-surface-container-highest text-on-surface" : "text-on-surface-variant hover:bg-surface-container-high hover:text-on-surface"
-            }`}
-          >
-            <span className="font-mono text-xs text-on-surface shrink-0">/{skill.name}</span>
-            {skill.description && <span className="text-xs text-outline truncate">{skill.description}</span>}
-          </button>
-        );
-      })}
-    </div>
+    <PickMenu
+      ariaLabel="Skills"
+      items={items.map((skill) => ({
+        key: skill.name,
+        label: `/${skill.name}`,
+        hint: skill.description || undefined,
+      }))}
+      active={active}
+      onPick={(item) => {
+        const skill = items.find((s) => s.name === item.key);
+        if (skill) onPick(skill);
+      }}
+      onHover={onHover}
+    />
   );
 }

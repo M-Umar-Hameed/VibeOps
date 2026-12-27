@@ -1,11 +1,15 @@
 import type { Hono } from "hono";
 import type { Actor } from "../db/schema.js";
 import { requireAdmin } from "./auth.js";
-import { listTree, readContent, SearchTimeoutError, searchText } from "../chat/files.js";
+import { listProjectFiles, listTree, readContent, SearchTimeoutError, searchText } from "../chat/files.js";
 
 type AppEnv = { Variables: { actor: Actor } };
 
 export function registerChatFileRoutes(app: Hono<AppEnv>): void {
+  app.get("/projects/:id/files", requireAdmin, async (c) => {
+    return c.json(await listProjectFiles(c.req.param("id")));
+  });
+
   app.get("/chat/sessions/:id/files", requireAdmin, async (c) => {
     return c.json(await listTree(c.req.param("id")));
   });

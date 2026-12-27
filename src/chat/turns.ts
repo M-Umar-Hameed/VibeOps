@@ -52,6 +52,7 @@ import { buildSdkWebRead, buildWebTools, loadSearchSettings, noteFound } from ".
 import { helperTool } from "./helper.js";
 import { beginWork, finishWork, formatStepSummary, turnLabel, workLimitMs, WORK_CAPABILITIES, type ChatWork } from "./work.js";
 import { rewindCopy } from "./workspace.js";
+import { atFileFront } from "./files.js";
 
 // Composed onto the chat voice clause for the tool-capable SDK lane only. States
 // what the connected tools can do and the act-grant rule, so the agent stops
@@ -85,13 +86,13 @@ const CLAUDE_WORK_CAPABILITIES =
   "Start long-running programs (dev server, watcher) with the program tool, never with & or a detached command.";
 
 export const CHAT_CAPABILITIES = `
-${UNTRUSTED_NOTE} Saving a rule or a decision and creating a ticket are only proposed: the owner accepts or declines with a button under your reply, so never say it is saved or created. ${BUILD_GUIDANCE} You can read one ticket and the state and log of its last Forge run.
+${UNTRUSTED_NOTE} Saving a rule or a decision and creating a ticket are only proposed: the owner accepts or declines with a button under your reply, so never say it is saved or created. ${BUILD_GUIDANCE} You can read one ticket and the state and log of its last Forge run. @path in a message names a file of the project.
 
 ${CHAT_SURFACES}`;
 
 // A CLI lane reaches the MCP tools, not the chat tools: no run log, and some of them write at once.
 export const CLI_CAPABILITIES = `
-${UNTRUSTED_NOTE} Saving a rule or a decision and creating a ticket are only proposed: the owner accepts or declines with a button under your reply, so never say it is saved or created. ${BUILD_GUIDANCE} Changing or commenting on a ticket and saving a plain note take effect at once, so do that only when the owner asks. You cannot change the status of a ticket. You can read a ticket and its history; you cannot read the log of a Forge run.
+${UNTRUSTED_NOTE} Saving a rule or a decision and creating a ticket are only proposed: the owner accepts or declines with a button under your reply, so never say it is saved or created. ${BUILD_GUIDANCE} Changing or commenting on a ticket and saving a plain note take effect at once, so do that only when the owner asks. You cannot change the status of a ticket. You can read a ticket and its history; you cannot read the log of a Forge run. @path in a message names a file of the project.
 
 ${CHAT_SURFACES}`;
 
@@ -825,16 +826,17 @@ export async function runTurn(
               && mem.group === group && (mem.context === undefined || !needsSummary(mem.context, contextTokens));
             let sentSystem = system;
             let loopMessages: ChatMessage[];
+            const atFileBlock = !modelHasTools ? await atFileFront(sessionId, userBody) : "";
             if (goOn) {
               sentSystem = mem.system;
               const sameMem = memBlock === mem.memBlock;
               if (sameMem) delete meta.memory;
-              const front = [sameMem ? "" : memBlock, skillBlock !== mem.skillBlock ? skillBlock : ""].filter(Boolean).join("\n\n");
+              const front = [atFileBlock, sameMem ? "" : memBlock, skillBlock !== mem.skillBlock ? skillBlock : ""].filter(Boolean).join("\n\n");
               // Older chats stand in the memory block: the owner's own words must not blend with them.
               loopMessages = [...mem.messages, { role: "user", content: withFront(front, userBody) }];
             } else {
               omit();
-              const front = [memBlock, skillBlock].filter(Boolean).join("\n\n");
+              const front = [atFileBlock, memBlock, skillBlock].filter(Boolean).join("\n\n");
               loopMessages = all.messages.map((m, i) => ({
                 role: m.role === "assistant" ? "assistant" : "user",
                 content: i === all.messages.length - 1 ? withFront(front, m.body) : m.body,
@@ -936,7 +938,8 @@ export async function runTurn(
       omit();
       const cliSkills = chatSkills(folder, agentDef?.skillAllowlist);
       const cliSkillIndex = chatSkillIndex(cliSkills, "");
-      const front = [memBlock, inlineSkills(userBody, cliSkills)].filter(Boolean).join("\n\n");
+      const atFileBlock = !wired ? await atFileFront(sessionId, userBody) : "";
+      const front = [atFileBlock, memBlock, inlineSkills(userBody, cliSkills)].filter(Boolean).join("\n\n");
       const instrDir = work?.copy ?? folder;
       const projInstr = instrDir ? projectInstructions(instrDir) : "";
       const baseCaps = wired ? CLI_CAPABILITIES : NO_TOOLS_CLAUSE;

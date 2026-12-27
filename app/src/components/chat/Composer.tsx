@@ -5,6 +5,7 @@ import { FREEDOM, type Freedom } from "../../api/chat.js";
 import { QUIET_SELECT } from "../EffortSelect.js";
 import { patchDraft, getDraft, useDraft, endEdit, settleFile, type Attached } from "./useTurn.js";
 import { SkillMenu, filterSkills, slashMatch, type SkillItem } from "./SkillMenu.js";
+import { FileMenu, atInsert, atMatch, rankFiles } from "./FileMenu.js";
 
 const NO_PROJECT_REASON = "Pick a project to let the agent change files";
 
@@ -99,8 +100,9 @@ export function takenBack(later: number, files: number): string {
   return files ? `, and changes to ${files} ${files === 1 ? "file" : "files"} are taken back.` : "";
 }
 
-export function Composer({ chat, later, files, pending, onSend, onStop, onEditLast, onSendLater, sendLaterRef, placeholder, row }: {
+export function Composer({ chat, project, later, files, pending, onSend, onStop, onEditLast, onSendLater, sendLaterRef, placeholder, row }: {
   chat: string;
+  project?: string;
   later?: number;
   files?: number;
   pending: boolean;
@@ -144,21 +146,47 @@ export function Composer({ chat, later, files, pending, onSend, onStop, onEditLa
     staleTime: 60_000,
   });
   const skills = Array.isArray(skillsQuery.data) ? skillsQuery.data : [];
-  const match = useMemo(() => slashMatch(draft.text, caret), [draft.text, caret]);
-  const filteredSkills = useMemo(() => (match ? filterSkills(skills, match.query) : []), [match, skills]);
-  const matchKey = match ? `${match.start}:${match.query}` : undefined;
-  const menuOpen = !!match && filteredSkills.length > 0 && dismissed !== matchKey;
-  const safeActive = filteredSkills.length ? Math.min(activeIdx, filteredSkills.length - 1) : 0;
+  const skillMatch = useMemo(() => slashMatch(draft.text, caret), [draft.text, caret]);
+  const filteredSkills = useMemo(() => (skillMatch ? filterSkills(skills, skillMatch.query) : []), [skillMatch, skills]);
+  const skillKey = skillMatch ? `/:${skillMatch.start}:${skillMatch.query}` : undefined;
+  const skillMenuOpen = !!skillMatch && filteredSkills.length > 0 && dismissed !== skillKey;
+
+  const fileMatch = useMemo(() => atMatch(draft.text, caret), [draft.text, caret]);
+  const filesUrl = chat === "new"
+    ? (project ? `/projects/${encodeURIComponent(project)}/files` : null)
+    : project === "" ? null : `/chat/sessions/${encodeURIComponent(chat)}/files`;
+  const filesCacheId = chat === "new" ? `p:${project}` : chat;
+  const atTriggered = !!fileMatch && !!filesUrl;
+  const [askedFiles, setAskedFiles] = useState<string[]>([]);
+  useEffect(() => {
+    if (!atTriggered) return;
+    setAskedFiles((prev) => (prev.includes(filesCacheId) ? prev : [...prev, filesCacheId]));
+  }, [atTriggered, filesCacheId]);
+  const filesQuery = useQuery<{ files: string[] }>({
+    queryKey: ["chat", "files", filesCacheId],
+    queryFn: () => api.get(filesUrl!) as Promise<{ files: string[] }>,
+    enabled: !!filesUrl && (atTriggered || askedFiles.includes(filesCacheId)),
+    staleTime: 30_000,
+  });
+  const projectFiles = Array.isArray(filesQuery.data?.files) ? filesQuery.data.files : [];
+  const filteredFiles = useMemo(() => (fileMatch && filesUrl ? rankFiles(projectFiles, fileMatch.query, 8) : []), [fileMatch, filesUrl, projectFiles]);
+  const fileKey = fileMatch ? `@:${fileMatch.start}:${fileMatch.query}` : undefined;
+  const fileMenuOpen = !!fileMatch && !!filesUrl && filteredFiles.length > 0 && dismissed !== fileKey;
+
+  const activeKind = skillMenuOpen ? "skill" : fileMenuOpen ? "file" : null;
+  const activeMatch = activeKind === "skill" ? skillMatch : activeKind === "file" ? fileMatch : null;
+  const matchKey = activeKind === "skill" ? skillKey : activeKind === "file" ? fileKey : undefined;
+  const itemCount = activeKind === "skill" ? filteredSkills.length : activeKind === "file" ? filteredFiles.length : 0;
+  const menuOpen = activeKind !== null;
+  const safeActive = itemCount ? Math.min(activeIdx, itemCount - 1) : 0;
 
   useEffect(() => { setActiveIdx(0); setMoved(false); }, [matchKey]);
   useEffect(() => { setDismissed(undefined); setCaret(getDraft(chat).text.length); }, [chat]);
 
-  const pickSkill = (skill: SkillItem) => {
-    if (!match) return;
+  const applyInsert = (m: { start: number; end: number }, insert: string) => {
     const text = getDraft(chat).text;
-    const insert = `/${skill.name} `;
-    const next = text.slice(0, match.start) + insert + text.slice(match.end);
-    const nextCaret = match.start + insert.length;
+    const next = text.slice(0, m.start) + insert + text.slice(m.end);
+    const nextCaret = m.start + insert.length;
     patchDraft(chat, { text: next });
     setCaret(nextCaret);
     setActiveIdx(0);
@@ -168,6 +196,8 @@ export function Composer({ chat, later, files, pending, onSend, onStop, onEditLa
       box.current?.setSelectionRange(nextCaret, nextCaret);
     });
   };
+  const pickSkill = (skill: SkillItem) => { if (skillMatch) applyInsert(skillMatch, `/${skill.name} `); };
+  const pickFile = (filePath: string) => { if (fileMatch) applyInsert(fileMatch, atInsert(filePath)); };
 
   useEffect(() => { box.current?.focus(); }, [chat, draft.replaceFrom]);
   // An answer that starts or ends must not pull the owner out of another field or dialog.
@@ -237,11 +267,19 @@ export function Composer({ chat, later, files, pending, onSend, onStop, onEditLa
           ))}
         </div>
       )}
-      {menuOpen && (
+      {activeKind === "skill" && (
         <SkillMenu
           items={filteredSkills}
           active={safeActive}
           onPick={pickSkill}
+          onHover={setActiveIdx}
+        />
+      )}
+      {activeKind === "file" && (
+        <FileMenu
+          items={filteredFiles}
+          active={safeActive}
+          onPick={pickFile}
           onHover={setActiveIdx}
         />
       )}
@@ -271,18 +309,19 @@ export function Composer({ chat, later, files, pending, onSend, onStop, onEditLa
               if (e.key === "ArrowDown") {
                 e.preventDefault();
                 setMoved(true);
-                setActiveIdx((safeActive + 1) % filteredSkills.length);
+                setActiveIdx((safeActive + 1) % itemCount);
                 return;
               }
               if (e.key === "ArrowUp") {
                 e.preventDefault();
                 setMoved(true);
-                setActiveIdx((safeActive - 1 + filteredSkills.length) % filteredSkills.length);
+                setActiveIdx((safeActive - 1 + itemCount) % itemCount);
                 return;
               }
-              if (e.key === "Tab" || (e.key === "Enter" && !e.shiftKey && (match!.start === 0 || moved))) {
+              if (e.key === "Tab" || (e.key === "Enter" && !e.shiftKey && (activeMatch!.start === 0 || moved))) {
                 e.preventDefault();
-                pickSkill(filteredSkills[safeActive]);
+                if (activeKind === "skill") pickSkill(filteredSkills[safeActive]);
+                else pickFile(filteredFiles[safeActive]);
                 return;
               }
               if (e.key === "Escape") {

@@ -685,6 +685,7 @@ export function ChatScreen() {
       )}
       <Composer
         chat={key}
+        project={sid ? (session?.projectId ?? "") : newProject}
         later={edited >= 0 && draft.replaceFrom !== lastUser?.id ? messages.length - edited - 1 : 0}
         files={draft.replaceFrom && rewindQuery.data?.restorable ? rewindQuery.data.files : 0}
         pending={pending}

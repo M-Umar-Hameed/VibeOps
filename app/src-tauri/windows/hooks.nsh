@@ -1,35 +1,42 @@
 ; Inside a macro it would be the folder of the file that uses the macro.
 !define VIBEOPS_HOOKS "${__FILEDIR__}"
 
-!macro NSIS_HOOK_PREINSTALL
+; Runs one of our scripts with the install folder as its argument. The script is packed as a file, because NSIS cuts a text
+; after 1023 signs without an error. It runs as a text, because the rules of a company computer can forbid script files. The
+; folder goes along as a variable, because a quoted text would end at a name like O'Brien.
+!macro VIBEOPS_RUN SCRIPT
+  InitPluginsDir
+  SetOutPath $PLUGINSDIR
+  File "${VIBEOPS_HOOKS}\${SCRIPT}"
+  System::Call 'kernel32::SetEnvironmentVariable(t "VIBEOPS_DIR", t "$INSTDIR")'
+  nsExec::ExecToStack `powershell -NoProfile -NonInteractive -ExecutionPolicy Bypass -Command "& ([scriptblock]::Create((Get-Content -Raw ${SCRIPT}))) $$env:VIBEOPS_DIR"`
+  Pop $0
+  Pop $1
+  SetOutPath $TEMP
+!macroend
+
+!macro VIBEOPS_STOP
   ; The watchdog must not start the app while its files are replaced or removed. The next start of the app deletes this file.
   CreateDirectory "$LOCALAPPDATA\VibeOps"
   FileOpen $0 "$LOCALAPPDATA\VibeOps\stopped-by-user" w
   FileClose $0
-  nsExec::ExecToStack `powershell -NoProfile -NonInteractive -ExecutionPolicy Bypass -Command "Get-Process -Name node,vibeops-server,VibeOps -ErrorAction SilentlyContinue | Where-Object { $$_.Path -like '$LOCALAPPDATA\VibeOps\*' } | Stop-Process -Force -ErrorAction SilentlyContinue"`
-  Pop $0
-  Pop $1
+  !insertmacro VIBEOPS_RUN stop-server.ps1
+!macroend
+
+!macro NSIS_HOOK_PREINSTALL
+  !insertmacro VIBEOPS_STOP
+  SetOutPath $INSTDIR
 !macroend
 
 !macro NSIS_HOOK_POSTINSTALL
   Delete "$INSTDIR\resources\node\win-x64\node.exe"
-  ; Register the hidden crash-heal watchdog. The script is a file: NSIS cuts a text after 1023 signs without an error, so
-  ; as part of the command (v0.2.0 to v0.3.0) it never ran.
-  InitPluginsDir
-  File "/oname=$PLUGINSDIR\keepalive-setup.ps1" "${VIBEOPS_HOOKS}\keepalive-setup.ps1"
-  nsExec::ExecToStack `powershell -NoProfile -NonInteractive -ExecutionPolicy Bypass -File "$PLUGINSDIR\keepalive-setup.ps1" "$INSTDIR\VibeOps.exe"`
-  Pop $0
-  Pop $1
+  ; The hidden watchdog that starts a crashed app again.
+  !insertmacro VIBEOPS_RUN keepalive-setup.ps1
+  SetOutPath $INSTDIR
 !macroend
 
 !macro NSIS_HOOK_PREUNINSTALL
-  ; The watchdog must not start the app while its files are replaced or removed. The next start of the app deletes this file.
-  CreateDirectory "$LOCALAPPDATA\VibeOps"
-  FileOpen $0 "$LOCALAPPDATA\VibeOps\stopped-by-user" w
-  FileClose $0
-  nsExec::ExecToStack `powershell -NoProfile -NonInteractive -ExecutionPolicy Bypass -Command "Get-Process -Name node,vibeops-server,VibeOps -ErrorAction SilentlyContinue | Where-Object { $$_.Path -like '$LOCALAPPDATA\VibeOps\*' } | Stop-Process -Force -ErrorAction SilentlyContinue"`
-  Pop $0
-  Pop $1
+  !insertmacro VIBEOPS_STOP
 !macroend
 
 !macro NSIS_HOOK_POSTUNINSTALL
@@ -38,8 +45,5 @@
   ${If} $UpdateMode <> 1
     Delete "$APPDATA\${BUNDLEID}\autostart-set"
   ${EndIf}
-  ; Remove the watchdog (source: windows/keepalive-remove.ps1).
-  nsExec::ExecToStack `powershell -NoProfile -NonInteractive -ExecutionPolicy Bypass -EncodedCommand IwAgAFIAZQBtAG8AdgBlAHMAIAB0AGgAZQAgAGsAZQBlAHAALQBhAGwAaQB2AGUAIAB3AGEAdABjAGgAZABvAGcAIABvAG4AIAB1AG4AaQBuAHMAdABhAGwAbAAgACgAUABPAFMAVABVAE4ASQBOAFMAVABBAEwATAAgAGUAbQBiAGUAZABzACAAdABoAGkAcwAgAGIAYQBzAGUANgA0ACkALgAKAFUAbgByAGUAZwBpAHMAdABlAHIALQBTAGMAaABlAGQAdQBsAGUAZABUAGEAcwBrACAALQBUAGEAcwBrAE4AYQBtAGUAIAAiAFYAaQBiAGUATwBwAHMAIgAgAC0AQwBvAG4AZgBpAHIAbQA6ACQAZgBhAGwAcwBlACAALQBFAHIAcgBvAHIAQQBjAHQAaQBvAG4AIABTAGkAbABlAG4AdABsAHkAQwBvAG4AdABpAG4AdQBlAAoAUgBlAG0AbwB2AGUALQBJAHQAZQBtACAALQBMAGkAdABlAHIAYQBsAFAAYQB0AGgAIAAoAEoAbwBpAG4ALQBQAGEAdABoACAAJABlAG4AdgA6AEwATwBDAEEATABBAFAAUABEAEEAVABBACAAIgBWAGkAYgBlAE8AcABzAFwAawBlAGUAcABhAGwAaQB2AGUALgB2AGIAcwAiACkAIAAtAEYAbwByAGMAZQAgAC0ARQByAHIAbwByAEEAYwB0AGkAbwBuACAAUwBpAGwAZQBuAHQAbAB5AEMAbwBuAHQAaQBuAHUAZQAKAA==`
-  Pop $0
-  Pop $1
+  !insertmacro VIBEOPS_RUN keepalive-remove.ps1
 !macroend

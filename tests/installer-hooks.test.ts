@@ -3,23 +3,33 @@ import { readFileSync } from "node:fs";
 
 const read = (name: string) => readFileSync(new URL(`../app/src-tauri/${name}`, import.meta.url), "utf8").replace(/\r\n/g, "\n");
 
-test("the installer hooks carry the two watchdog scripts, and no text that NSIS would cut", () => {
+test("the installer hooks pack our scripts as files, and no text that NSIS would cut", () => {
   const nsh = read("windows/hooks.nsh");
-  expect(nsh).toContain('File "/oname=$PLUGINSDIR\\keepalive-setup.ps1" "${VIBEOPS_HOOKS}\\keepalive-setup.ps1"');
-  expect(nsh).toContain('-File "$PLUGINSDIR\\keepalive-setup.ps1" "$INSTDIR\\VibeOps.exe"');
-  const blocks = [...nsh.matchAll(/-EncodedCommand ([A-Za-z0-9+/=]+)/g)]
-    .map((m) => Buffer.from(m[1]!, "base64").toString("utf16le").replace(/\r\n/g, "\n"));
-  expect(blocks).toEqual([read("windows/keepalive-remove.ps1")]);
+  expect([...nsh.matchAll(/!insertmacro VIBEOPS_RUN (\S+)/g)].map((m) => m[1])).toEqual(["stop-server.ps1", "keepalive-setup.ps1", "keepalive-remove.ps1"]);
+  expect(nsh).toContain('File "${VIBEOPS_HOOKS}\\${SCRIPT}"');
+  expect(nsh).not.toMatch(/EncodedCommand|powershell [^`]*-File /);
+  // A name like O'Brien in the folder would end a quoted text.
+  expect(nsh).not.toMatch(/'\$(LOCALAPPDATA|INSTDIR|PLUGINSDIR)/);
   // The NSIS that Tauri brings has NSIS_MAX_STRLEN=1024 (makensis -HDRINFO) and cuts a longer text without an error.
   expect(Math.max(...nsh.split("\n").map((l) => l.length))).toBeLessThan(1000);
 });
 
-test("setup and uninstall keep the watchdog quiet before they end the app", () => {
+test("setup and uninstall keep the watchdog quiet before they stop a server", () => {
   const nsh = read("windows/hooks.nsh");
-  for (const hook of ["NSIS_HOOK_PREINSTALL", "NSIS_HOOK_PREUNINSTALL"]) {
-    const body = nsh.split(`!macro ${hook}\n`)[1]!.split("!macroend")[0]!;
-    expect(body).toMatch(/FileOpen \$0 "\$LOCALAPPDATA\\VibeOps\\stopped-by-user" w[\s\S]*Stop-Process/);
-  }
+  const macro = (name: string) => nsh.split(`!macro ${name}\n`)[1]!.split("!macroend")[0]!;
+  expect(macro("VIBEOPS_STOP")).toMatch(/FileOpen \$0 "\$LOCALAPPDATA\\VibeOps\\stopped-by-user" w[\s\S]*VIBEOPS_RUN stop-server\.ps1/);
+  for (const hook of ["NSIS_HOOK_PREINSTALL", "NSIS_HOOK_PREUNINSTALL"]) expect(macro(hook)).toContain("!insertmacro VIBEOPS_STOP");
+});
+
+test("the stop step leaves a server alone while its app runs, and sees 64-bit programs", () => {
+  const ps = read("windows/stop-server.ps1");
+  expect(ps).toContain('$ours.Name -notcontains "VibeOps.exe"');
+  expect(ps).toContain("Get-CimInstance Win32_Process");
+  expect(ps.replace(/^#.*$/gm, "")).not.toContain("Get-Process");
+});
+
+test("every account of a computer has its own watchdog task", () => {
+  for (const script of ["keepalive-setup.ps1", "keepalive-remove.ps1"]) expect(read(`windows/${script}`)).toContain('-TaskName "VibeOps $env:USERNAME"');
 });
 
 test("the watchdog looks for the file that Quit writes", () => {

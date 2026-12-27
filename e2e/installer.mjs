@@ -113,7 +113,7 @@ async function windows() {
   // The server starts helpers of its own under the same name.
   const running = ps("$p = Get-CimInstance Win32_Process; \"$(@($p | Where-Object Name -eq 'VibeOps.exe').Count) $(@($p | Where-Object { $_.Name -eq 'vibeops-server.exe' -and $_.CommandLine -match 'server\\.mjs' }).Count)\"");
   check("one window program and one server run", running === "1 1", running);
-  check("the watchdog is registered", ps("@(Get-ScheduledTask -TaskName VibeOps -ErrorAction SilentlyContinue).Count") === "1");
+  check("the watchdog is registered", ps("@(Get-ScheduledTask -TaskName \"VibeOps $env:USERNAME\" -ErrorAction SilentlyContinue).Count") === "1");
 
   kill("vibeops-server");
   await until("the killed server is gone", 20, async () => !(await serves(PORT)));
@@ -149,7 +149,7 @@ async function windows() {
   await until("the program is removed", 90, () => !existsSync(exe));
   check("removing the program ends the server", !(await serves(PORT)));
   // The last thing the uninstaller does; it goes on in the background.
-  await until("the watchdog goes with it", 90, () => ps("@(Get-ScheduledTask -TaskName VibeOps -ErrorAction SilentlyContinue).Count") === "0");
+  await until("the watchdog goes with it", 90, () => ps("@(Get-ScheduledTask -TaskName \"VibeOps $env:USERNAME\" -ErrorAction SilentlyContinue).Count") === "0");
   check("the watchdog goes with it", true);
   check("removing the program keeps the data", existsSync(join(home, "data", "PG_VERSION")));
   run(setup, ["/S"]);

@@ -14,5 +14,6 @@ if (run) {
   } finally {
     await admin.end();
   }
-  process.env.DATABASE_URL = own;
+  // Without table statistics Postgres compiles nearly every larger query: a third of the time of the Forge tests.
+  process.env.DATABASE_URL = `${own}?jit=off`;
 }

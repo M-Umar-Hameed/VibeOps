@@ -501,10 +501,12 @@ External Postgres mode is different. It listens on all interfaces and serves pla
 ## Advanced: external Postgres
 
 ```bash
-export DATABASE_URL="postgresql://user:password@localhost:5433/vibeops"
+export DATABASE_URL="postgresql://user:password@localhost:5433/vibeops?jit=off"
 npm run db:vector && npm run db:push && npm run db:vector:index
 npm run dev
 ```
+
+`jit=off` stops Postgres from compiling each search before it runs it; in our tests that took most of the time of a search.
 
 Run the `db:vector`, `db:push` and `db:vector:index` line again after every update, because external mode does not change the database at boot.
 

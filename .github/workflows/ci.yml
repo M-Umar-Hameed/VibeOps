@@ -24,7 +24,9 @@ jobs:
           POSTGRES_DB: tickets
         ports:
           - 5433:5432
+        # In memory: every test file gets a database of its own, and each one that goes waits for the disk.
         options: >-
+          --tmpfs /var/lib/postgresql/data
           --health-cmd "pg_isready -U tickets"
           --health-interval 10s
           --health-timeout 5s

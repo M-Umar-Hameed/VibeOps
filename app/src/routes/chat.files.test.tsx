@@ -331,3 +331,28 @@ test("the graph has its own button, also in a chat without a project", async () 
   fireEvent.click(within(panel).getByRole("button", { name: "Close files" }));
   expect(screen.queryByLabelText("File panel")).toBeNull();
 });
+
+test("opening another chat whose panel is closed does not move the focus to Files", async () => {
+  const usual = apiFetch.getMockImplementation()!;
+  const other = { ...baseSession, id: "s2", title: "Other chat" };
+  apiFetch.mockImplementation(async (path: string, opts: any) => {
+    if (path.replace("?projectId=p1", "") === "/chat/sessions" && opts.method === "GET") {
+      return { sessions: [session, other].map((s) => ({ ...s, running: false, last: null, state: null })), more: false };
+    }
+    if (path === "/chat/sessions/s2" && opts.method === "GET") return { session: other, messages: [], more: false, running: false, turn: null };
+    if (path === "/chat/sessions/s2/copy") return { exists: false };
+    if (path === "/chat/sessions/s2/questions") return { questions: [] };
+    return usual(path, opts);
+  });
+  renderChat();
+  // Both were open once, so the second visit draws the other chat at once.
+  fireEvent.click(await screen.findByText("Other chat"));
+  await screen.findByRole("heading", { name: "Other chat" });
+  fireEvent.click(screen.getByText("Files chat"));
+  await screen.findByRole("heading", { name: "Files chat" });
+  fireEvent.click(await screen.findByRole("button", { name: "Files" }));
+  await screen.findByRole("complementary", { name: "File panel" });
+  fireEvent.click(screen.getByText("Other chat"));
+  await screen.findByRole("heading", { name: "Other chat" });
+  expect(await screen.findByRole("button", { name: "Files" })).not.toHaveFocus();
+});

@@ -218,7 +218,7 @@ test("chat screen shows one quiet control row with accessible names, ring, summa
   expect(await screen.findByRole("button", { name: /2 messages summarised/ })).toBeInTheDocument();
 
   const attach = screen.getByRole("button", { name: "Attach a file" });
-  const row = attach.parentElement!;
+  const row = attach.parentElement!.parentElement!;
   expect(within(row).getByLabelText("Agent")).toBeInTheDocument();
   expect(within(row).getByLabelText("Effort")).toBeInTheDocument();
   expect(within(row).getByLabelText("Freedom")).toBeInTheDocument();

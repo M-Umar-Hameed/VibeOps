@@ -130,7 +130,8 @@ export function ChatScreen() {
     updatePanel({ open: true });
   }, [updatePanel]);
 
-  const closePanel = useCallback(() => updatePanel({ open: false }), [updatePanel]);
+  const panelClosed = useRef(false);
+  const closePanel = useCallback(() => { panelClosed.current = true; updatePanel({ open: false }); }, [updatePanel]);
 
   const rosterQ = useQuery<RosterEntry[]>({
     queryKey: ["chat", "models"],
@@ -772,6 +773,11 @@ export function ChatScreen() {
   }, [openFileInPanel, pending, live, lastAssistant?.id]);
 
   const panelShown = panel.open && (hasProject || panelView === "graph" || panelView === "preview");
+  // The button is not in the page while the panel is open. Only a closing by the person moves the focus, not another chat.
+  useEffect(() => {
+    if (!panelShown && panelClosed.current) filesBtnRef.current?.focus();
+    panelClosed.current = false;
+  }, [panelShown]);
 
   return (
     <div className="absolute inset-0 !m-0 flex">

@@ -87,7 +87,6 @@ export function ChatHeader({ session: s, projects, omitted, actions, onChats, fi
   const [trustError, setTrustError] = useState("");
   const webBtnRef = useRef<HTMLButtonElement>(null);
   const wasWebOpen = useRef(false);
-  const wasPanelOpen = useRef(false);
 
   useEffect(() => {
     setWebOpen(false);
@@ -98,12 +97,6 @@ export function ChatHeader({ session: s, projects, omitted, actions, onChats, fi
     if (!webOpen && wasWebOpen.current) webBtnRef.current?.focus();
     wasWebOpen.current = webOpen;
   }, [webOpen]);
-
-  // The buttons are not shown while the panel is open, so the focus can only go back once they are.
-  useEffect(() => {
-    if (wasPanelOpen.current && !panelOpen) files?.buttonRef?.current?.focus();
-    wasPanelOpen.current = !!panelOpen;
-  }, [panelOpen]);
 
   useEffect(() => {
     if (!webOpen) return;

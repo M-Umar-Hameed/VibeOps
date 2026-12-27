@@ -50,6 +50,8 @@ export const RunStatusPane = memo(function RunStatusPane({
   const fail = failureLine(runStatus, runError);
   const fileCount = sandboxActivity?.files?.length ?? 0;
   const reviewChecksPending = runStatus === "running" && runStage === "review" && checks.length === 0;
+  // The newest step of the agent: work is visible without opening the log.
+  const lastStep = runStatus === "running" ? runOutput.slice(-4000).match(/^ {0,2}> .+$/gm)?.at(-1)?.trim().slice(2) : undefined;
 
   return (
     <>
@@ -85,6 +87,10 @@ export const RunStatusPane = memo(function RunStatusPane({
                 </div>
               )}
             </div>
+
+            {lastStep && !showDetails && (
+              <div className="font-code-sm text-xs text-outline truncate" data-testid="run-last-step" title={lastStep}>{lastStep}</div>
+            )}
 
             {(checks.length > 0 || reviewChecksPending) && (
               <div className="flex flex-wrap items-center gap-2" data-testid="run-checks">

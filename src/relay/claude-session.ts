@@ -7,7 +7,8 @@ export function claudeProjectDirName(cwd: string): string {
 }
 
 const READ_CAP = 2 * 1024 * 1024;
-const TARGET_KEYS = ["file_path", "notebook_path", "path", "pattern", "command", "url", "query", "description", "prompt"];
+// A search is told by what it looks for, not by where.
+const TARGET_KEYS = ["file_path", "notebook_path", "pattern", "path", "command", "url", "query", "description", "prompt"];
 const PATH_KEYS = ["file_path", "notebook_path", "path"];
 const TOKEN_KEYS = ["input_tokens", "output_tokens", "cache_creation_input_tokens", "cache_read_input_tokens"];
 

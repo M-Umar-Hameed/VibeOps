@@ -69,7 +69,7 @@ it("helper lines are indented and their texts are not shown", () => {
   const s = followSession({ dir, cwd: tmp(), onLine: (l) => lines.push(l) });
   writeFileSync(join(dir, "s.jsonl"), [
     entry("m1", [text("delegating"), tool("Task", { description: "scan", prompt: "look" })]),
-    entry("h1", [text("helper text"), tool("Grep", { pattern: "foo" })], undefined, { isSidechain: true }),
+    entry("h1", [text("helper text"), tool("Grep", { path: "src", pattern: "foo" })], undefined, { isSidechain: true }),
     entry("m2", [text("done")]),
   ].join(""));
   s.stop();

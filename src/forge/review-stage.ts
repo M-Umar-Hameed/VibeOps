@@ -109,7 +109,7 @@ export async function reviewChunksIn(
     if (o.stopped?.()) break;
     const prompt = o.promptFor(chunk.payload);
     results.push(await track(o.actorId, o.ticketId, "review", o.agentName, prompt.length, () => runAgent(
-      o.agent,
+      { ...o.agent, stage: "review" },
       prompt,
       view, o.onData,
       o.onSpawn,

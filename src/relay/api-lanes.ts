@@ -2,7 +2,7 @@ import { existsSync, readFileSync } from "node:fs";
 import { getSetting } from "../services/settings.js";
 import { relayConfigPath, writeRelayConfig } from "./bootstrap-config.js";
 
-// Providers that the chat calls itself with a saved key (OpenAI-compatible addresses). Claude needs none: its program takes the key.
+// Providers that the chat and the Forge call themselves with a saved key (OpenAI-compatible addresses). Claude needs none: its program takes the key.
 export const API_LANES: Record<string, { baseUrl: string; keySetting: string }> = {
   openrouter: { baseUrl: "https://openrouter.ai/api/v1", keySetting: "openrouterApiKey" },
   "gemini-api": { baseUrl: "https://generativelanguage.googleapis.com/v1beta/openai", keySetting: "google.api_key" },

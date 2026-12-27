@@ -803,9 +803,7 @@ test("loadRelayConfig rejects an agent with non-boolean mcp", () => {
 });
 
 
-// http lanes: chat-only HTTP model providers (OpenRouter). No cmd to validate,
-// no pipeline roles - a chat/completions endpoint cannot edit files or run
-// commands, so letting it claim "work" would wedge the forge queue.
+// http lanes: HTTP model providers with a saved key (OpenRouter). No cmd to validate.
 test("loadRelayConfig accepts an http lane with baseUrl and keySetting", () => {
   const dir = mkdtempSync(join(tmpdir(), "relay-cfg-"));
   const path = join(dir, "relay.json");
@@ -822,15 +820,25 @@ test("loadRelayConfig accepts an http lane with baseUrl and keySetting", () => {
   }
 });
 
-test("loadRelayConfig rejects http lanes with the work role, bad baseUrl, or missing keySetting", () => {
+test("loadRelayConfig accepts an http lane with the work role (the own loop edits files; it costs money at the provider)", () => {
+  const dir = mkdtempSync(join(tmpdir(), "relay-cfg-"));
+  const path = join(dir, "relay.json");
+  writeFileSync(path, JSON.stringify({
+    workdir: dir,
+    agents: { or: { type: "http", baseUrl: "https://x.ai/v1", keySetting: "k", roles: ["plan", "work"] } },
+  }));
+  try {
+    expect(loadRelayConfig(path).agents.or.roles).toEqual(["plan", "work"]);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("loadRelayConfig rejects http lanes with a bad baseUrl or missing keySetting", () => {
   const dir = mkdtempSync(join(tmpdir(), "relay-cfg-"));
   const path = join(dir, "relay.json");
   const write = (agent: object) => writeFileSync(path, JSON.stringify({ workdir: dir, agents: { or: agent } }));
   try {
-    write({ type: "http", baseUrl: "https://x.ai/v1", keySetting: "k", roles: ["work"] });
-    expect(() => loadRelayConfig(path)).toThrow(/cannot take the work role/);
-    write({ type: "http", baseUrl: "https://x.ai/v1", keySetting: "k", roles: ["plan", "work"] });
-    expect(() => loadRelayConfig(path)).toThrow(/cannot take the work role/);
     write({ type: "http", baseUrl: "ftp://x.ai/v1", keySetting: "k", roles: [] });
     expect(() => loadRelayConfig(path)).toThrow(/https/);
     write({ type: "http", baseUrl: "https://x.ai/v1", roles: [] });

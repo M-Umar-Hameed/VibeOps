@@ -78,7 +78,7 @@ Multi-account subscription support lets a single relay lane use several logged-i
 
 **Lane Kind Derivation:**
 - `type: "sdk"` → `claude-sdk`
-- `type: "http"` → not supported
+- `type: "http"` → no kind. A key lane (`keySetting` names a saved API key) takes plan, work and review in the own loop; its work costs money at the provider
 - Otherwise: the lowercase base name of `cmd[0]` (e.g., `C:\x\Codex.exe` → `codex`)
 
 **Provider Config Directory:**
@@ -335,7 +335,8 @@ Generated agent shape:
 {
   "local": true,
   "baseUrl": "http://127.0.0.1:8080/v1",
-  "roles": ["work"],
+  "loop": "own",
+  "roles": ["plan", "work", "review"],
   "promptDelivery": "stdin",
   "mcp": true,
   "models": [{ "name": "qwen2.5-coder", "tier": "free", "quality": 1 }],
@@ -351,7 +352,7 @@ Generated agent shape:
 }
 ```
 
-Note: The `/local-llm` adapter requires `x-api-key` to equal the lane's `env.ANTHROPIC_API_KEY`, on top of the loopback check. Lanes with no key are allowed. When `keySetting` is set on the agent, the adapter reads the secret from that setting and sends `Authorization: Bearer <secret>` to the model server on `/messages` and `/models` (never forwarding the client `x-api-key`). Local-lane workers (including legacy `deepseek` and `qwen` lanes, which `loadRelayConfig` flags `local: true` unless `local: false` is explicit) start with inherited `CLAUDE*` and `ANTHROPIC*` env stripped.
+Note: A new lane runs every stage in the own loop (`loop: "own"`), so its `cmd` is not run and no program needs to be installed. A lane with `loop: "program"` still runs `cmd`. The `/local-llm` adapter requires `x-api-key` to equal the lane's `env.ANTHROPIC_API_KEY`, on top of the loopback check. Lanes with no key are allowed. When `keySetting` is set on the agent, the adapter reads the secret from that setting and sends `Authorization: Bearer <secret>` to the model server on `/messages` and `/models` (never forwarding the client `x-api-key`). Local-lane workers (including legacy `deepseek` and `qwen` lanes, which `loadRelayConfig` flags `local: true` unless `local: false` is explicit) start with inherited `CLAUDE*` and `ANTHROPIC*` env stripped.
 
 ### Onboarding Check
 
@@ -359,5 +360,5 @@ Note: The `/local-llm` adapter requires `x-api-key` to equal the lane's `env.ANT
   1. `server`: `GET <baseUrl>/models` within 10 s, verifying the lane's `models[0].name` is listed in `data[].id` or `models[].name`. Sends `Authorization: Bearer <key>` when `keySetting` is set.
   2. `speed`: `POST <baseUrl>/chat/completions` (~300 tokens for a fixed short coding prompt, with `Authorization: Bearer <key>` when `keySetting` is set) and checks generation speed from `timings.predicted_per_second` or `usage.completion_tokens / elapsedSeconds` against the 10 tok/s minimum (`MIN_TOK_PER_S = 10`). Reports `"model server busy or too slow: no reply within <N>s; another request may be queued, retry when the server is idle"` on timeout, and appends `(waited <N>s, queued behind another request)` when `predicted_per_second` passes but elapsed time far exceeds generation time.
   3. `tools`: `POST /local-llm/<name>/v1/messages` with the lane's `x-api-key` and a `Read` tool request (`"Read package.json"`), verifying a `Read` `tool_use` block with a string `file_path`.
-  4. `task`: creates a throwaway TypeScript project in `os.tmpdir()` with a deliberate type error in `src/add.ts`, runs the lane's worker via `runAgent` (`write: true`, `--output-format json`, 10-minute `TASK_TIMEOUT_MS`), verifies `tsc --noEmit` exits 0 with the function signature unchanged, reports turn count and seconds in `detail`, and removes the folder afterwards.
+  4. `task`: creates a throwaway TypeScript project in `os.tmpdir()` with a deliberate type error in `src/add.ts`, runs the lane's worker via `runAgent` (`write: true`; an own-loop lane runs in the loop, a program lane gets `--output-format json`; 10-minute `TASK_TIMEOUT_MS`), verifies `tsc --noEmit` exits 0 with the function signature unchanged, reports turn count and seconds in `detail`, and removes the folder afterwards.
 - The latest result is persisted in setting `forge.localCheck.<name>` as JSON (`{ ok, at, steps }`) and cleared by `DELETE /relay/agents/local/:name`.

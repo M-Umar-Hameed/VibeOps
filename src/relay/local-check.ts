@@ -8,7 +8,7 @@ import { promisify } from "node:util";
 import { readEngineLane } from "../local-llm/engine-config.js";
 import { engine } from "../local-llm/engine.js";
 import { resolveCmd, type RelayAgent } from "./config.js";
-import { runAgent } from "./invoke.js";
+import { runAgent } from "./dispatch.js";
 
 const execFileAsync = promisify(execFile);
 
@@ -300,8 +300,9 @@ async function runTaskStep(
       "utf-8",
     );
 
+    // An own-loop lane runs in the loop and never reads cmd; a program lane gets the JSON output its turn count comes from.
     const baseCmd = resolveCmd(agent);
-    const workerCmd = baseCmd.includes("--output-format")
+    const workerCmd = agent.loop === "own" || baseCmd.includes("--output-format")
       ? baseCmd
       : [...baseCmd, "--output-format", "json"];
     const workerAgent: RelayAgent = {

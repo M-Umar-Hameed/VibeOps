@@ -1600,7 +1600,8 @@ it("PATCH /relay/agents/:name with models: [] drops the models key instead of wr
   expect(() => loadRelayConfig(relayConfigPath)).not.toThrow();
 });
 
-it("PATCH /relay/agents/:name guards an http lane: work is rejected, plan/review and empty roles are accepted", async () => {
+it("PATCH /relay/agents/:name takes every role on an http lane; empty roles are accepted there only", async () => {
+  // The own loop runs work on a key lane now, so the work role is accepted (it was refused before this change).
   writeFileSync(relayConfigPath, JSON.stringify({
     workdir,
     agents: {
@@ -1610,16 +1611,12 @@ it("PATCH /relay/agents/:name guards an http lane: work is rejected, plan/review
   }));
   const h = await adminHeaders();
   const { readFileSync } = await import("node:fs");
-  const before = JSON.parse(readFileSync(relayConfigPath, "utf-8"));
 
   const withWork = await app.request("/relay/agents/openrouter", {
     method: "PATCH", headers: h, body: JSON.stringify({ roles: ["work"] }),
   });
-  expect(withWork.status).toBe(400);
-  expect((await withWork.json()).error).toBe(
-    'relay config agent "openrouter" of type http cannot take the work role: a chat completion cannot edit files or run commands',
-  );
-  expect(JSON.parse(readFileSync(relayConfigPath, "utf-8"))).toEqual(before); // relay.json unchanged
+  expect(withWork.status).toBe(200);
+  expect(JSON.parse(readFileSync(relayConfigPath, "utf-8")).agents.openrouter.roles).toEqual(["work"]);
 
   const withPlanReview = await app.request("/relay/agents/openrouter", {
     method: "PATCH", headers: h, body: JSON.stringify({ roles: ["plan", "review"] }),

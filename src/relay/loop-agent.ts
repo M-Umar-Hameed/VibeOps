@@ -9,11 +9,14 @@ import { commandRisk } from "./risk.js";
 import { loadWall } from "./wall.js";
 import { buildFileTools } from "../chat/file-tools.js";
 import { checkPathLimits, isSecretFile, type Decision } from "../chat/gate.js";
+import { fetchCatalog, type CatalogModel } from "../chat/catalog.js";
 import {
+  DEFAULT_CONTEXT_TOKENS,
   FORGE_INSTRUCTIONS,
-  resolveContextTokens,
+  findContextWindow,
   runAgentLoop,
 } from "../chat/loop.js";
+import { getSetting } from "../services/settings.js";
 import { formatStepSummary } from "../chat/work.js";
 import { engine, EngineUnavailable } from "../local-llm/engine.js";
 import { readEngineLane } from "../local-llm/engine-config.js";
@@ -45,7 +48,7 @@ function resolveLaneName(agent: RelayAgent, explicit?: string): string | undefin
   try {
     const cfg = loadRelayConfig(process.env.VIBEOPS_RELAY_CONFIG);
     for (const [name, def] of Object.entries(cfg.agents)) {
-      if (def.local === true && def.baseUrl && def.baseUrl === agent.baseUrl && JSON.stringify(def.models ?? []) === models) return name;
+      if ((def.local === true || def.type === "http") && def.baseUrl && def.baseUrl === agent.baseUrl && JSON.stringify(def.models ?? []) === models) return name;
     }
   } catch { /* no relay config file in direct unit calls */ }
   return undefined;
@@ -161,16 +164,28 @@ export async function runLoopAgent(
 
     const baseUrl = agent.baseUrl!.replace(/\/+$/, "");
     const laneName = resolveLaneName(agent, opts.name);
+    const lane = laneName ?? "unnamed";
+    // The stage ends before any request: one line that names the lane and where to repair it.
+    const stop = (text: string): AgentResult => {
+      writeLine(`[forge: ${text}]\n`);
+      return { ok: false, output: `[forge: ${text}]` };
+    };
     const applied = applyEffort(agent, laneName ?? "local", opts.model, agent.cmd ?? []);
     const defaultEffort = applied.effort ?? (agent.stage === "plan" ? "medium" : undefined);
     const useModel = applied.model || agent.models?.[0]?.name || "";
-    if (!useModel) {
-      const msg = "\n[forge: no model saved for this local loop lane; save at least one model on the lane]\n";
-      writeRaw(msg);
-      return { ok: false, output: msg };
-    }
+    if (!useModel) return stop(`lane "${lane}" has no model chosen. Pick one in Settings, Agents.`);
 
-    if (agent.local && laneName && (await readEngineLane(laneName))) {
+    let key = "";
+    let catalogEntry: CatalogModel | undefined;
+    if (agent.type === "http") {
+      key = (agent.keySetting ? await getSetting(agent.keySetting) : null) ?? "";
+      if (!key) return stop(`lane "${lane}" has no API key saved. Add it in Settings, Agents (setting ${agent.keySetting}).`);
+      catalogEntry = (await fetchCatalog(baseUrl, key)).find((m) => m.id === useModel);
+      if (catalogEntry?.tools === false) return stop(`model ${useModel} on lane "${lane}" cannot use tools. Choose another model in Settings, Agents.`);
+    }
+    const local = agent.local === true;
+
+    if (local && laneName && (await readEngineLane(laneName))) {
       try {
         releaseEngine = await engine.acquire(laneName);
       } catch (err) {
@@ -222,16 +237,16 @@ export async function runLoopAgent(
       ? allTools.filter((t) => t.name !== "todo")
       : allTools.filter((t) => t.name !== "edit_file" && t.name !== "write_file" && t.name !== "todo");
 
-    const contextTokens = await resolveContextTokens(agent, baseUrl, "", useModel);
-    const maxTokens = agent.maxTurnTokens ?? Math.min(16_384, Math.floor(contextTokens / 3));
+    const contextTokens = (await findContextWindow(agent, baseUrl, key, useModel, catalogEntry?.context)) ?? DEFAULT_CONTEXT_TOKENS;
+    const maxTokens = local ? (agent.maxTurnTokens ?? Math.min(16_384, Math.floor(contextTokens / 3))) : undefined;
     let changed = false;
 
     const runOnce = (message: string) => runAgentLoop({
       baseUrl,
-      apiKey: "",
+      apiKey: key,
       model: useModel,
       effort: defaultEffort,
-      local: true,
+      local,
       maxTokens,
       system: FORGE_INSTRUCTIONS,
       messages: [{ role: "user", content: message }],
@@ -258,10 +273,12 @@ export async function runLoopAgent(
       res = await runOnce(`You made no change in the last attempt. Make the first change now. ${prompt}`);
     }
 
+    // "failed" in the line makes the Forge take it as the failure line of the stage (failureLine).
+    const laneError = res.error ? `lane "${lane}" failed: ${res.error}` : undefined;
     const rawOut = res.ok
       ? res.text
-      : (res.error ? `${res.text}${res.text ? "\n" : ""}[forge: ${res.error}]` : res.text);
-    if (!res.ok && res.error) writeLine(`[forge: ${res.error}]\n`);
+      : (laneError ? `${res.text}${res.text ? "\n" : ""}[forge: ${laneError}]` : res.text);
+    if (!res.ok && laneError) writeLine(`[forge: ${laneError}]\n`);
     return {
       ok: res.ok,
       output: keepEnds(rawOut, OUTPUT_CAP),

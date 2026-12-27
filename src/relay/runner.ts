@@ -3,7 +3,7 @@ import { mkdirSync, readFileSync } from "node:fs";
 import { pathToFileURL } from "node:url";
 import { loadRelayConfig, type RelayAgent, type RelayConfig } from "./config.js";
 import { composePlanPrompt, composeWorkPrompt, composeReviewPrompt, parseVerdict } from "./prompts.js";
-import { runAgent } from "./invoke.js";
+import { runAgent } from "./dispatch.js";
 import { listTickets, getTicket, getComments, updateTicket, addComment, getKnowledge } from "./api.js";
 import type { Ticket, Comment } from "../db/schema.js";
 import { redactSecrets } from "../forge/redact.js";
@@ -46,7 +46,7 @@ export async function runPlan(config: RelayConfig, opts: RunOpts): Promise<void>
 
   const knowledge = await getKnowledge(config, ticket.title, 5);
   const prompt = composePlanPrompt({ ticket, knowledge });
-  const result = await runAgent(agent, prompt, config.workdir);
+  const result = await runAgent({ ...agent, stage: "plan" }, prompt, config.workdir);
   if (!result.ok) {
     console.error(`relay plan: agent failed for ticket ${ticket.id}; leaving it open`);
     return;
@@ -98,7 +98,7 @@ export async function runReview(config: RelayConfig, opts: RunOpts): Promise<voi
   const report = latestByKind(comments, "report");
   const diff = await gitDiff(config.workdir);
   const prompt = composeReviewPrompt({ ticket, plan: plan?.body ?? "", report: report?.body ?? "", diff });
-  const result = await runAgent(agent, prompt, config.workdir);
+  const result = await runAgent({ ...agent, stage: "review" }, prompt, config.workdir);
   const verdict = parseVerdict(result.output);
 
   await addComment(config, ticket.id, redactSecrets(verdict.raw), "review");

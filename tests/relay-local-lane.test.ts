@@ -1,4 +1,5 @@
 import { describe, it, expect, beforeEach, afterEach } from "vitest";
+import { createServer } from "node:http";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
@@ -7,6 +8,7 @@ import { deleteSetting, getSetting, setSetting } from "../src/services/settings.
 import { app } from "../src/api/app.js";
 import { loadRelayConfig, resolveCmd, validateRelayConfig } from "../src/relay/config.js";
 import { setRelayWriteGuard } from "../src/relay/bootstrap-config.js";
+import { runAgent } from "../src/relay/dispatch.js";
 import {
   buildLocalLane,
   LOCAL_LANE_NAME_RE,
@@ -70,6 +72,43 @@ afterEach(() => {
   rmSync(tempRoot, { recursive: true, force: true });
 });
 
+describe("a new local lane runs without any program installed", () => {
+  it("takes every stage in the own loop; a lane without loop still starts its command", async () => {
+    const server = createServer((req, res) => {
+      if (req.url?.endsWith("/models")) {
+        res.writeHead(404);
+        res.end();
+        return;
+      }
+      res.writeHead(200, { "Content-Type": "text/event-stream", Connection: "close" });
+      res.write(`data: ${JSON.stringify({ choices: [{ index: 0, delta: { content: "done" } }] })}\n\n`);
+      res.write(`data: ${JSON.stringify({ choices: [{ index: 0, delta: {}, finish_reason: "stop" }] })}\n\n`);
+      res.write("data: [DONE]\n\n");
+      res.end();
+    });
+    await new Promise<void>((r) => server.listen(0, "127.0.0.1", r));
+    try {
+      const baseUrl = `http://127.0.0.1:${(server.address() as { port: number }).port}/v1`;
+      const lane = {
+        ...buildLocalLane({ baseUrl, model: "local-test" }, "nolane", "http://127.0.0.1:1", "vo-local-test"),
+        cmd: ["definitely-not-installed"],
+      };
+      const own = await runAgent(lane, "say done", tempRoot);
+      expect(own.ok).toBe(true);
+      expect(own.output).toContain("done");
+
+      const old = await runAgent(
+        { cmd: [process.execPath, "-e", "process.stdout.write('ran')", "{prompt}"], roles: ["work"], local: true, baseUrl },
+        "x",
+        tempRoot,
+      );
+      expect(old.output).toContain("ran");
+    } finally {
+      await new Promise<void>((r) => server.close(() => r()));
+    }
+  });
+});
+
 describe("local model lanes", () => {
   it("POST /relay/agents/local creates a lane with expected agent shape and env", async () => {
     const h = await adminHeaders();
@@ -111,7 +150,9 @@ describe("local model lanes", () => {
     expect(lane1.local).toBe(true);
     expect(lane1.baseUrl).toBe("http://127.0.0.1:8080/v1");
     expect(lane1.models).toEqual([{ name: "qwen2.5-coder:32b", tier: "free", quality: 1 }]);
-    expect(lane1.roles).toEqual(["work"]);
+    // A new lane takes every stage in the own loop (it used to be work-only, running the claude program).
+    expect(lane1.loop).toBe("own");
+    expect(lane1.roles).toEqual(["plan", "work", "review"]);
     expect(lane1.promptDelivery).toBe("stdin");
     expect(lane1.mcp).toBe(true);
     expect(lane1.cmd).toEqual([

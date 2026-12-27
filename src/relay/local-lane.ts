@@ -128,7 +128,9 @@ export function buildLocalLane(
     baseUrl: input.baseUrl,
     contextTokens: input.contextTokens ?? DEFAULT_LOCAL_CONTEXT_TOKENS,
     ...(keySetting ? { keySetting } : {}),
-    roles: ["work"],
+    // The own loop runs every stage; cmd stays for a lane that is switched to loop "program".
+    loop: "own",
+    roles: ["plan", "work", "review"],
     promptDelivery: "stdin",
     mcp: true,
     models: [{ name: input.model, tier: "free", quality: 1 }],

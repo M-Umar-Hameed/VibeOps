@@ -9,7 +9,7 @@ import { vibeopsHome } from "../runtime/home.js";
 
 export type ModelTier = "free" | "cheap" | "expensive";
 export type RelayModel = { name: string; tier: ModelTier; quality: number };
-// http lanes are chat-only model providers (e.g. OpenRouter): baseUrl is an
+// http lanes are model providers with a saved key (e.g. OpenRouter): baseUrl is an
 // OpenAI-compatible API root, keySetting names the settings-table key holding
 // the user API key. cmd is unused for them.
 // write is set at call time for a stage that must edit files (forge work, relay work); relay.json never sets it. addDirs is call-time only too (extra read folders for the walled claude reviewer). liftedRules is call-time only (risk rule ids a ticket lifted with ALLOW-COMMAND).
@@ -107,12 +107,6 @@ export function validateRelayConfig(parsed: unknown, configPath: string): RelayC
       }
       if (typeof a.keySetting !== "string" || !a.keySetting) {
         throw new Error(`relay config agent "${name}" of type http needs a keySetting naming the settings key that holds the API key`);
-      }
-      if (Array.isArray(a.roles) && a.roles.includes("work")) {
-        // A chat/completions endpoint cannot edit files or run commands; letting
-        // it claim work would wedge the forge queue. plan/review are text-in/
-        // text-out, so a chat completion can serve them.
-        throw new Error(`relay config agent "${name}" of type http cannot take the work role: a chat completion cannot edit files or run commands`);
       }
     }
     if (a.mcp !== undefined && typeof a.mcp !== "boolean") {

@@ -69,12 +69,12 @@ export function AgentsConfigCard() {
 }
 
 function AgentEditor({ agent, queryClient }: { agent: AgentConfig; queryClient: any }) {
-  const chatOnly = agent.type === "http";
+  const keyLane = agent.type === "http";
   // Phase 1 sdk lanes are work-only. loadRelayConfig rejects anything else on
   // read, so offering plan/review here writes a relay.json that no longer
   // loads and takes every relay route down with it.
   const workOnly = agent.type === "sdk";
-  const roleChoices = chatOnly ? ["plan", "review"] : ["plan", "work", "review"];
+  const roleChoices = ["plan", "work", "review"];
   const sanitizeRoles = (r: string[]) => {
     if (workOnly) return ["work"];
     return (r || []).filter(choice => roleChoices.includes(choice));
@@ -99,16 +99,16 @@ function AgentEditor({ agent, queryClient }: { agent: AgentConfig; queryClient: 
   });
   const saveError = patchMutation.error ? (patchMutation.error as Error).message : "";
 
-  // Chat-only lanes (e.g. OpenRouter): models here become the picker's choices
-  // in chat, not the pipeline's. Fetched once per agent, cached by react-query.
+  // Key lanes (e.g. OpenRouter): the provider's catalog gives the model choices.
+  // Fetched once per agent, cached by react-query.
   const catalogQuery = useQuery({
     queryKey: ["relay", "catalog", agent.name],
     queryFn: () => api.get(`/relay/agents/${agent.name}/catalog`),
-    enabled: chatOnly,
+    enabled: keyLane,
   });
 
   const known = getKnownModelsForAgent(agent.name);
-  const catalogModels = chatOnly
+  const catalogModels = keyLane
     ? (catalogQuery.data?.models ?? [])
     : known.map(k => ({ id: k.id, name: k.name, tier: k.tier, quality: k.quality }));
 
@@ -164,7 +164,7 @@ function AgentEditor({ agent, queryClient }: { agent: AgentConfig; queryClient: 
         <h4 className="text-sm font-semibold text-on-surface">{agent.name}</h4>
         <button
           onClick={handleSave}
-          disabled={!isDirty || patchMutation.isPending || (!chatOnly && roles.size === 0)}
+          disabled={!isDirty || patchMutation.isPending || (!keyLane && roles.size === 0)}
           className={BTN}
         >
           {patchMutation.isPending ? "Saving..." : "Save"}
@@ -176,11 +176,6 @@ function AgentEditor({ agent, queryClient }: { agent: AgentConfig; queryClient: 
       )}
 
       <div className="mb-4">
-        {chatOnly && (
-          <div className="text-xs text-on-surface-variant mb-2">
-            Chat and text-only pipeline stages (plan, review). The work stage needs an execution harness, so it stays off for this lane.
-          </div>
-        )}
         {workOnly && (
           <div className="text-xs text-on-surface-variant mb-2">
             The SDK lane runs the work stage in-process. Plan and review stay on the CLI lanes.
@@ -206,7 +201,10 @@ function AgentEditor({ agent, queryClient }: { agent: AgentConfig; queryClient: 
             </label>
           ))}
         </div>
-        {!chatOnly && roles.size === 0 && (
+        {keyLane && (
+          <div className="text-xs text-on-surface-variant mt-2">Work with this lane costs money at the provider.</div>
+        )}
+        {!keyLane && roles.size === 0 && (
           <div className="text-xs text-on-surface-variant mt-2">Pick at least one role to save.</div>
         )}
       </div>
@@ -288,7 +286,7 @@ function AgentEditor({ agent, queryClient }: { agent: AgentConfig; queryClient: 
               </select>
             </div>
           )}
-          {!chatOnly && models.length === 0 && known.length > 0 && (
+          {!keyLane && models.length === 0 && known.length > 0 && (
             <button
               onClick={addRecommendedModels}
               className={BTN}
@@ -297,7 +295,7 @@ function AgentEditor({ agent, queryClient }: { agent: AgentConfig; queryClient: 
             </button>
           )}
         </div>
-        {chatOnly && catalogQuery.data?.reason && (
+        {keyLane && catalogQuery.data?.reason && (
           <div className="text-xs text-on-surface-variant mt-1">{catalogQuery.data.reason}</div>
         )}
       </div>

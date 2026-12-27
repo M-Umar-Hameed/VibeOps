@@ -109,13 +109,15 @@ async function createLane(
 
 const CHECK_TASK_FIXTURE = fileURLToPath(new URL("./fixtures/check-task-agent.mjs", import.meta.url));
 
+// The fake worker is a program: a new lane runs in the own loop, which never starts cmd, so these lanes keep loop "program".
 function useFakeWorker(name: string, env: Record<string, string>): void {
   const cfg = JSON.parse(readFileSync(relayConfigPath, "utf-8")) as {
-    agents: Record<string, { cmd?: string[]; env?: Record<string, string> }>;
+    agents: Record<string, { cmd?: string[]; env?: Record<string, string>; loop?: string }>;
   };
   const agent = cfg.agents[name];
   if (!agent) throw new Error(`missing agent ${name}`);
   agent.cmd = [process.execPath, CHECK_TASK_FIXTURE];
+  agent.loop = "program";
   agent.env = { ...(agent.env ?? {}), ...env };
   writeFileSync(relayConfigPath, JSON.stringify(cfg, null, 2), "utf-8");
 }

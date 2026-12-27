@@ -1101,23 +1101,16 @@ export function registerForgeRoutes(app: Hono<AppEnv>): void {
       return c.json({ error: "agent not found" }, 404);
     }
 
-    // http lanes are chat-only model providers: a chat/completions endpoint cannot
-    // edit files or run commands, so the work role is rejected. plan/review are
-    // text-in/text-out and fine; roles: [] (the shape the Agents card always
-    // sends for a chat-only lane) is fine too.
     // sdk lanes are work-only in Phase 1. loadRelayConfig enforces that on
     // read, so writing plan/review here does not fail now -- it makes the file
     // unloadable, and every relay route 500s until someone hand-edits it back.
+    // An http lane may save roles: [] (no stage runs there until a role is picked).
     const isHttp = cfg.agents[name].type === "http";
     const isSdk = cfg.agents[name].type === "sdk";
     if (roles !== undefined) {
-      if (isHttp) {
-        if (roles.includes("work")) {
-          return c.json({ error: `relay config agent "${name}" of type http cannot take the work role: a chat completion cannot edit files or run commands` }, 400);
-        }
-      } else if (isSdk && roles.some((r: string) => r !== "work")) {
+      if (isSdk && roles.some((r: string) => r !== "work")) {
         return c.json({ error: `relay config agent "${name}" of type sdk can only have the "work" role in Phase 1` }, 400);
-      } else if (roles.length === 0) {
+      } else if (roles.length === 0 && !isHttp) {
         return c.json({ error: "roles must be a non-empty array" }, 400);
       }
     }

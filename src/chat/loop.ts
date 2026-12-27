@@ -109,15 +109,6 @@ export async function findContextWindow(
   return undefined;
 }
 
-export async function resolveContextTokens(
-  agent: Pick<RelayAgent, "contextTokens" | "env">,
-  baseUrl: string,
-  apiKey: string,
-  model: string,
-): Promise<number> {
-  return (await findContextWindow(agent, baseUrl, apiKey, model)) ?? DEFAULT_CONTEXT_TOKENS;
-}
-
 export type ChatMessage = LoopMessage;
 
 export type AgentLoopParams = {

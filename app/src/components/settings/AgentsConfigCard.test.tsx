@@ -43,7 +43,8 @@ test("changing a role default persists via PATCH", async () => {
   );
 });
 
-test("a chat-only (http) agent shows exactly the plan and review role checkboxes and the updated note", async () => {
+test("a key (http) agent shows the plan, work and review role checkboxes and the cost note", async () => {
+  // The own loop runs work on a key lane too, so the work box is offered and the cost is said.
   apiFetch.mockReset().mockImplementation((path: string, opts?: any) => {
     if (path === "/forge/agents" && !opts) {
       return Promise.resolve([{ name: "openrouter", type: "http", roles: [], models: [] }]);
@@ -55,17 +56,38 @@ test("a chat-only (http) agent shows exactly the plan and review role checkboxes
   });
   render(wrap(<AgentsConfigCard />));
   await waitFor(() => screen.getByText("openrouter"));
-  const checkboxes = screen.getAllByRole("checkbox");
-  expect(checkboxes).toHaveLength(2);
+  expect(screen.getAllByRole("checkbox")).toHaveLength(3);
   expect(screen.getByRole("checkbox", { name: "plan" })).toBeInTheDocument();
+  expect(screen.getByRole("checkbox", { name: "work" })).toBeInTheDocument();
   expect(screen.getByRole("checkbox", { name: "review" })).toBeInTheDocument();
-  expect(screen.queryByRole("checkbox", { name: "work" })).not.toBeInTheDocument();
-  expect(screen.getByText(
-    "Chat and text-only pipeline stages (plan, review). The work stage needs an execution harness, so it stays off for this lane.",
-  )).toBeInTheDocument();
+  expect(screen.getByText("Work with this lane costs money at the provider.")).toBeInTheDocument();
 });
 
-test("saving a chat-only agent with plan ticked PATCHes roles: ['plan'] and its models", async () => {
+test("saving a key agent with work ticked PATCHes roles: ['work']", async () => {
+  const patchCalls: any[] = [];
+  apiFetch.mockReset().mockImplementation((path: string, opts?: any) => {
+    if (path === "/forge/agents" && !opts) {
+      return Promise.resolve([{ name: "openrouter", type: "http", roles: [], models: [] }]);
+    }
+    if (path === "/relay/agents/openrouter/catalog" && !opts) {
+      return Promise.resolve({ models: [{ id: "a/b", tools: true, vision: false }] });
+    }
+    if (path === "/relay/agents/openrouter" && opts?.method === "PATCH") {
+      patchCalls.push(opts.body);
+      return Promise.resolve({ name: "openrouter", roles: opts.body.roles, models: opts.body.models });
+    }
+    return Promise.resolve({ value: "" });
+  });
+  render(wrap(<AgentsConfigCard />));
+  await waitFor(() => screen.getByText("openrouter"));
+  fireEvent.change(await screen.findByLabelText("Add model from dropdown for openrouter"), { target: { value: "a/b" } });
+  fireEvent.click(screen.getByRole("checkbox", { name: "work" }));
+  fireEvent.click(screen.getByText("Save"));
+  await waitFor(() => expect(patchCalls).toHaveLength(1));
+  expect(patchCalls[0].roles).toEqual(["work"]);
+});
+
+test("saving a key agent with plan ticked PATCHes roles: ['plan'] and its models", async () => {
   const patchCalls: any[] = [];
   apiFetch.mockReset().mockImplementation((path: string, opts?: any) => {
     if (path === "/forge/agents" && !opts) {
@@ -93,7 +115,7 @@ test("saving a chat-only agent with plan ticked PATCHes roles: ['plan'] and its 
   });
 });
 
-test("a chat-only agent offers catalog ids in the add-model dropdown", async () => {
+test("a key agent offers catalog ids in the add-model dropdown", async () => {
   apiFetch.mockReset().mockImplementation((path: string, opts?: any) => {
     if (path === "/forge/agents" && !opts) {
       return Promise.resolve([{ name: "openrouter", type: "http", roles: [], models: [] }]);

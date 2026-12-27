@@ -4,7 +4,7 @@ import { QueryClientProvider, QueryClient } from "@tanstack/react-query";
 
 const list = vi.fn();
 const remove = vi.fn();
-vi.mock("../api/notes.js", () => ({ notes: { list: () => list(), remove: (...a: any[]) => remove(...a), save: vi.fn(), update: vi.fn() } }));
+vi.mock("../api/notes.js", () => ({ notes: { list: (...a: any[]) => list(...a), remove: (...a: any[]) => remove(...a), save: vi.fn(), update: vi.fn() } }));
 
 import { NotesPanel } from "./NotesPanel.js";
 
@@ -55,6 +55,25 @@ test("the second button deletes", async () => {
   await openDelete();
   fireEvent.click(screen.getByRole("button", { name: "Delete note" }));
   await waitFor(() => expect(remove).toHaveBeenCalledWith("n1", 1));
+});
+
+test("automatic notes stay out until the button shows them, and carry the word", async () => {
+  const auto = { ...note, id: "n2", body: "Auto line", source: "auto" };
+  list.mockImplementation(async (f: any) => (f?.source === "manual" ? [note] : [note, auto]));
+  render(wrap());
+  expect(await screen.findByText("First line")).toBeInTheDocument();
+  expect(list).toHaveBeenCalledWith(expect.objectContaining({ source: "manual" }));
+  expect(screen.queryByText("Auto line")).toBeNull();
+
+  fireEvent.click(screen.getByRole("button", { name: "Show automatic ones" }));
+  expect(await screen.findByText("Auto line")).toBeInTheDocument();
+  expect(screen.getByRole("button", { name: "Hide automatic ones" })).toBeInTheDocument();
+  expect(screen.getByText("Auto line").closest("button")).toHaveTextContent("automatic");
+  expect(screen.getByText("First line").closest("button")).not.toHaveTextContent("automatic");
+
+  fireEvent.click(screen.getByRole("button", { name: "Hide automatic ones" }));
+  await waitFor(() => expect(screen.queryByText("Auto line")).toBeNull());
+  expect(screen.getByRole("button", { name: "Show automatic ones" })).toBeInTheDocument();
 });
 
 test("a failed list says so", async () => {

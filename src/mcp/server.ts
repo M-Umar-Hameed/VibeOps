@@ -242,10 +242,10 @@ export async function buildServer(apiKey: string, turn?: string, browserWaitMs =
     });
 
   server.registerTool("list_notes",
-    { description: "List saved notes, decisions, rules and handoffs. Includes rules saved by agents that wait for the owner with status \"proposed\".",
-      inputSchema: { scope: z.enum(["global", "project", "ticket"]).optional(), refId: z.string().optional(), limit: z.number().optional() } },
-    async (f) => {
-      return { content: [{ type: "text", text: JSON.stringify(await listNotes({ ...f, refId: await refOf(f.scope, f.refId) })) }] };
+    { description: "List saved notes, decisions, rules and handoffs. Notes captured automatically from chat are left out unless automatic is true. Includes rules saved by agents that wait for the owner with status \"proposed\".",
+      inputSchema: { scope: z.enum(["global", "project", "ticket"]).optional(), refId: z.string().optional(), limit: z.number().optional(), automatic: z.boolean().optional() } },
+    async ({ automatic, ...f }) => {
+      return { content: [{ type: "text", text: JSON.stringify(await listNotes({ ...f, refId: await refOf(f.scope, f.refId), source: automatic ? undefined : "manual" })) }] };
     });
 
   server.registerTool("laya_decide",

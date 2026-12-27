@@ -1,11 +1,12 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
-import { copyFileSync, mkdtempSync, writeFileSync, existsSync, rmSync } from "node:fs";
+import { mkdtempSync, writeFileSync, existsSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { execFileSync } from "node:child_process";
 import { and, eq, like } from "drizzle-orm";
-import { startPipeline, awaitRun } from "../src/forge/runs.js";
+import { startPipeline } from "../src/forge/runs.js";
+import { awaitRun, latestRunStatus } from "../src/forge/run-queries.js";
 import { diskSpaceReader } from "../src/forge/sandbox.js";
 import { createActor } from "../src/services/actors.js";
 import { createProject } from "../src/services/projects.js";
@@ -138,25 +139,7 @@ describe("forge memory capture", () => {
     expect(lane([], { type: "sdk", env: { ANTHROPIC_API_KEY: "k" } })).toBe(false);
   });
 
-  it("the report of a Claude lane may go to the Claude account", async () => {
-    const spy = spyExtractor(uniq("claude"));
-    setMemoryExtractor(spy);
-    const { actorId, ticket } = await seedTicket("Claude capture");
-    setScript("plan,work,review-pass");
-    // A program named claude that is really node running the fake agent.
-    const claude = join(counterDir, process.platform === "win32" ? "claude.exe" : "claude");
-    copyFileSync(process.execPath, claude);
-    const config = relayConfig();
-    config.agents.work = { cmd: [claude, FAKE_AGENT, "{prompt}"], roles: ["work"] };
-
-    const { runId } = await startPipeline(actorId, config, {
-      ticketId: ticket.id, planAgent: "fake", workAgent: "work", reviewAgent: "fake",
-    });
-    await awaitRun(runId);
-    await vi.waitFor(() => expect(spy).toHaveBeenCalledWith(expect.any(String), true), { timeout: 20_000 });
-  });
-
-  it("a passed run saves its decisions", async () => {
+  it("a passed run calls the extractor no more and saves no automatic notes", async () => {
     const marker = uniq("pass");
     const spy = spyExtractor(marker);
     setMemoryExtractor(spy);
@@ -167,30 +150,9 @@ describe("forge memory capture", () => {
       ticketId: ticket.id, planAgent: "fake", workAgent: "fake", reviewAgent: "fake",
     });
     await awaitRun(runId);
-
-    const start = Date.now();
-    let rows = await autoNotesFor(marker, ticket.projectId!);
-    while (rows.length === 0 && Date.now() - start < 20_000) {
-      await new Promise((r) => setTimeout(r, 50));
-      rows = await autoNotesFor(marker, ticket.projectId!);
-    }
-    expect(rows).toHaveLength(1);
-    expect(spy).toHaveBeenCalledWith(expect.any(String), false);
-  });
-
-  it("replay projects save nothing", async () => {
-    const marker = uniq("replay");
-    const spy = spyExtractor(marker);
-    setMemoryExtractor(spy);
-    const { actorId, ticket } = await seedTicket("Replay capture", uniq("replay"));
-    setScript("plan,work,review-pass");
-
-    const { runId } = await startPipeline(actorId, relayConfig(), {
-      ticketId: ticket.id, planAgent: "fake", workAgent: "fake", reviewAgent: "fake",
-    });
-    await awaitRun(runId);
     await settleCapture();
 
+    expect(await latestRunStatus(ticket.id)).toBe("passed");
     expect(spy).not.toHaveBeenCalled();
     expect(await autoNotesFor(marker, ticket.projectId!)).toHaveLength(0);
   });

@@ -310,7 +310,7 @@ export async function acceptNote(
 }
 
 export async function listNotes(
-  filter: { scope?: "global" | "project" | "ticket"; refId?: string; title?: string; actorIds?: string[]; kind?: NoteKind; status?: NoteStatus; limit?: number; before?: Date } = {},
+  filter: { scope?: "global" | "project" | "ticket"; refId?: string; title?: string; actorIds?: string[]; kind?: NoteKind; status?: NoteStatus; source?: NoteSource; limit?: number; before?: Date } = {},
 ): Promise<Note[]> {
   if (filter.actorIds && !filter.actorIds.length) return [];
   const conds = [isNull(notes.deletedAt)];
@@ -320,6 +320,7 @@ export async function listNotes(
   if (filter.actorIds) conds.push(inArray(notes.actorId, filter.actorIds));
   if (filter.kind) conds.push(eq(notes.kind, filter.kind));
   if (filter.status) conds.push(eq(notes.status, filter.status));
+  if (filter.source) conds.push(eq(notes.source, filter.source));
   if (filter.before) conds.push(lt(notes.createdAt, filter.before));
   return db.select().from(notes).where(and(...conds))
     .orderBy(desc(notes.createdAt)).limit(filter.limit ?? 50);

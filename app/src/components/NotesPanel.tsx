@@ -13,9 +13,11 @@ const inputClass = "w-full bg-surface-container-lowest border border-white/5 px-
 
 export function NotesPanel({ seed }: { seed?: { text: string; n: number } | null } = {}) {
   const qc = useQueryClient();
+  // Automatic notes come from chat turns; they stay out of the list until asked for, and only while this page is open.
+  const [showAutomatic, setShowAutomatic] = useState(false);
   const listQ = useInfiniteQuery({
-    queryKey: ["notes"],
-    queryFn: ({ pageParam }) => notes.list({ limit: 50, before: pageParam }),
+    queryKey: ["notes", showAutomatic ? "all" : "manual"],
+    queryFn: ({ pageParam }) => notes.list({ limit: 50, before: pageParam, source: showAutomatic ? undefined : "manual" }),
     initialPageParam: undefined as string | undefined,
     getNextPageParam: (last) => (last.length === 50 ? last[49].createdAt : undefined),
   });
@@ -232,8 +234,15 @@ export function NotesPanel({ seed }: { seed?: { text: string; n: number } | null
           )}
         </div>
       )}
-      <div>
+      <div className="flex items-baseline justify-between gap-3">
         <h3 className="text-[15px] font-semibold text-on-surface">Notes</h3>
+        <button
+          type="button"
+          className="text-xs text-on-surface-variant hover:text-on-surface cursor-pointer"
+          onClick={() => setShowAutomatic((on) => !on)}
+        >
+          {showAutomatic ? "Hide automatic ones" : "Show automatic ones"}
+        </button>
       </div>
 
       <div className="divide-y divide-white/5">
@@ -247,7 +256,7 @@ export function NotesPanel({ seed }: { seed?: { text: string; n: number } | null
               onClick={() => handleRowClick(n)}
             >
               <span className="text-sm text-on-surface truncate">{n.title || n.body.split("\n")[0]}</span>
-              <span className={badgeClass}>{statusLabel(n.scope)}</span>
+              <span className={badgeClass}>{n.source === "auto" && "automatic "}{statusLabel(n.scope)}</span>
             </button>
 
             {((pendingTarget === "close" && expandedId === n.id) || (pendingTarget !== "close" && pendingTarget?.id === n.id)) && (

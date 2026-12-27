@@ -173,7 +173,10 @@ export async function recall(
   });
   const { decisions, knowledge } = partitionHits(eligible, byId);
   const byWords = await decisionsByWords(query, opts.projectId);
-  return { rules, rulesLeftOut, decisions: joinRanks(decisions, byWords).slice(0, MAX_DECISIONS), knowledge, domains };
+  // Written on purpose first: the cut to MAX_DECISIONS must not fall on them.
+  const ranked = joinRanks(decisions, byWords);
+  const decided = [...ranked.filter((n) => n.source !== "auto"), ...ranked.filter((n) => n.source === "auto")];
+  return { rules, rulesLeftOut, decisions: decided.slice(0, MAX_DECISIONS), knowledge, domains };
 }
 
 // A note that was chunked into multiple embeddings can surface as several
@@ -193,7 +196,7 @@ export function partitionHits(
     if (n?.kind === "decision") {
       if (seenDecisionIds.has(h.sourceRef)) continue;
       seenDecisionIds.add(h.sourceRef);
-      if (decisions.length < MAX_DECISIONS) decisions.push(n);
+      decisions.push(n);
       continue;
     }
     if (n?.kind === "rule") continue; // rules fire by domain above, never by similarity

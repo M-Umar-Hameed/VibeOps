@@ -25,9 +25,8 @@ import { getSetting } from "../services/settings.js";
 import { getProjectSettings } from "../services/projects.js";
 import { StaleVersionError, errorReason } from "../services/errors.js";
 import { listActors } from "../services/actors.js";
-import { captureMemory, reportTail } from "../services/memory-capture.js";
-import { onClaudeLogin } from "../relay/accounts.js";
-import { type Ticket, projects, syncLinks } from "../db/schema.js";
+import { reportTail } from "../services/memory-capture.js";
+import { type Ticket, syncLinks } from "../db/schema.js";
 import { db } from "../db/client.js";
 import { eq } from "drizzle-orm";
 import { resolveChecks, runChecks, formatChecks, selectChecks, filterCheckOutputToChanged, environmentFailure, resolveRequiredTools, missingRequiredTools, resolveCheckTimeoutMs, type CheckResult } from "./checks.js";
@@ -331,8 +330,6 @@ export async function pipeline(
     if (gate.ended || await settleIfInterrupted("WIP")) return;
     if (ticket.status !== "review") ticket = await setStatus(actorId, ticket.id, "review");
     await reviewStage(run, actorId, agents.review, workdir, sandbox, ticket, plan, report, styleSetting, config, undefined, resumeSkills.bodies, operatorEvidence, gate.text, run.fastPath);
-    // The report is from an earlier run, whose work lane is not known here.
-    await captureOnPass(run, actorId, ticket, report, false);
     return;
   }
 
@@ -1052,7 +1049,6 @@ export async function pipeline(
   } finally {
     run.abort = undefined;
   }
-  await captureOnPass(run, actorId, ticket, workReport, onClaudeLogin(agents.work));
 }
 
 // Failures that count against the ticket. A red test counts when the worker wrote it or the change broke it.
@@ -1216,21 +1212,6 @@ async function acceptanceGate(
   setCause(run, out.cause ?? "acceptance_test", out.reason);
   settle(run, "rejected");
   return { ended: true };
-}
-
-// Automatic decisions come only from a run that passed review. Replay projects
-// (benchmark runs) are excluded, as search already excludes them. Fail-open.
-async function captureOnPass(run: Run, actorId: string, ticket: Ticket, report: string, claude: boolean): Promise<void> {
-  if (run.status !== "passed") return;
-  try {
-    if (ticket.projectId) {
-      const [proj] = await db.select({ key: projects.key }).from(projects).where(eq(projects.id, ticket.projectId));
-      if (proj?.key.startsWith("replay-")) return;
-    }
-    void captureMemory({ actorId, text: redactSecrets(reportTail(report)), projectId: ticket.projectId ?? undefined, claude });
-  } catch (e) {
-    console.warn(`memory capture skipped: ${(e as Error).message}`);
-  }
 }
 
 // Known-benign SDK worker errors: matched only on the supervisor marker lines from invoke-sdk.ts, never worker text.

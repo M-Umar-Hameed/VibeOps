@@ -483,6 +483,10 @@ app.get("/notes", async (c) => {
   if (status && !(NOTE_STATUSES as readonly string[]).includes(status)) {
     return c.json({ error: "invalid status" }, 400);
   }
+  const source = c.req.query("source");
+  if (source && source !== "manual" && source !== "auto") {
+    return c.json({ error: "invalid source" }, 400);
+  }
   const beforeRaw = c.req.query("before");
   let before: Date | undefined;
   if (beforeRaw) {
@@ -493,7 +497,7 @@ app.get("/notes", async (c) => {
   const n = Number(c.req.query("limit"));
   const list = await listNotes({
     scope: scope as never, refId: c.req.query("refId"),
-    kind: kind as never, status: status as never,
+    kind: kind as never, status: status as never, source: source as never,
     limit: Number.isFinite(n) && n > 0 ? Math.min(Math.floor(n), NOTES_LIST_MAX) : undefined,
     before,
   });

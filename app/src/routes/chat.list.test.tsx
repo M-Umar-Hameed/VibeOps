@@ -62,6 +62,20 @@ test("session list shows active-project and global sessions, hides other project
   expect(screen.queryByText("Other P2")).not.toBeInTheDocument();
 });
 
+test("a title takes up to two lines, so titles that differ only at the end read apart", async () => {
+  const shared = "plan ".repeat(12);
+  apiFetch.mockImplementation(async (path: string) => {
+    if (path.replace("?projectId=p1", "") === "/chat/sessions")
+      return { sessions: [sess("s1", `${shared}alpha`, "p1"), sess("s2", `${shared}beta`, "p1")], more: false };
+    if (path === "/chat/models") return [];
+    return {};
+  });
+
+  render(wrap(<ChatScreen />));
+  expect((await screen.findByText(`${shared}alpha`)).className).toContain("line-clamp-2");
+  expect(screen.getByText(`${shared}beta`).className).toContain("line-clamp-2");
+});
+
 test("the effort level of a chat never shows with its hash", async () => {
   apiFetch.mockImplementation(async (path: string) => {
     if (path.replace("?projectId=p1", "") === "/chat/sessions")

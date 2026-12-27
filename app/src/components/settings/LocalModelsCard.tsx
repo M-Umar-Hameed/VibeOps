@@ -242,6 +242,28 @@ export function LocalModelsCard() {
         </p>
       </div>
 
+      {error && <div className="text-error text-xs">{(error as Error).message}</div>}
+
+      {localLanes.length > 0 && (
+        <div className="space-y-2">
+          <h4 className="text-xs font-semibold text-on-surface-variant">Your models</h4>
+          {localLanes.map((lane) => (
+            <LaneRow
+              key={lane.name}
+              lane={lane}
+              engine={engine}
+              checking={checking}
+              onCheck={() => checkMutation.mutate(lane.name)}
+              checkError={
+                !checkMutation.isPending && checkMutation.variables === lane.name && checkMutation.error
+                  ? (checkMutation.error as Error).message
+                  : null
+              }
+            />
+          ))}
+        </div>
+      )}
+
       <div className="space-y-3 border-t border-white/10 pt-4">
         {servers.length > 0 ? (
           <>
@@ -451,28 +473,6 @@ export function LocalModelsCard() {
             <span className="text-error text-xs">{(createEngineMutation.error as Error).message}</span>
           )}
         </div>
-      </div>
-
-      {error && <div className="text-error text-xs">{(error as Error).message}</div>}
-
-      <div className="space-y-2">
-        {localLanes.length === 0 && !error && (
-          <div className="text-sm text-on-surface-variant ">None</div>
-        )}
-        {localLanes.map((lane) => (
-          <LaneRow
-            key={lane.name}
-            lane={lane}
-            engine={engine}
-            checking={checking}
-            onCheck={() => checkMutation.mutate(lane.name)}
-            checkError={
-              !checkMutation.isPending && checkMutation.variables === lane.name && checkMutation.error
-                ? (checkMutation.error as Error).message
-                : null
-            }
-          />
-        ))}
       </div>
     </div>
   );

@@ -144,6 +144,24 @@ test("active-run badge: renders stage for a live run, absent otherwise; one list
   expect((apiFetch as any).mock.calls.every((c: any[]) => !String(c[0]).match(/^\/tickets\/[^/]+/))).toBe(true);
 });
 
+test("the Assignee column is there only when a ticket of the page has an assignee", async () => {
+  (tickets.list as any).mockResolvedValue([
+    { id: "t1", title: "Nobody yet", status: "open", priority: "normal", assigneeId: null },
+  ]);
+  const first = render(<TestHarness />);
+  await waitFor(() => expect(screen.getByText("Nobody yet")).toBeInTheDocument());
+  expect(screen.queryByText("Assignee")).toBeNull();
+  first.unmount();
+
+  (tickets.list as any).mockResolvedValue([
+    { id: "t1", title: "Nobody yet", status: "open", priority: "normal", assigneeId: null },
+    { id: "t2", title: "Taken", status: "open", priority: "normal", assigneeId: "a1" },
+  ]);
+  render(<TestHarness />);
+  await waitFor(() => expect(screen.getByText("Taken")).toBeInTheDocument());
+  expect(screen.getByText("Assignee")).toBeInTheDocument();
+});
+
 test("dashboard shows server uptime and no hard-coded ping or health", async () => {
   apiFetch.mockImplementation((path: string) => {
     if (path === "/system/metrics") return Promise.resolve({ uptimeMs: (3 * 3600 + 12 * 60) * 1000, cpuLoad: 1, memoryUsed: 2 });

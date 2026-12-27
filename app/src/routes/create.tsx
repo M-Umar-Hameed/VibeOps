@@ -686,7 +686,11 @@ function CouncilList({ rows, activeCount, max, onOpen, onRowMenu }: {
   rows: CouncilRow[]; activeCount: number; max: number; onOpen: (id: string) => void;
   onRowMenu: (row: CouncilRow, x: number, y: number) => void;
 }) {
+  const [showAll, setShowAll] = useState(false);
   if (rows.length === 0) return null;
+  const isLive = (r: CouncilRow) => r.status === "running" || r.status === "awaiting-answers";
+  const hidden = rows.filter((r) => !isLive(r)).slice(3);
+  const shown = showAll ? rows : rows.filter((r) => !hidden.includes(r));
   return (
     <div className="space-y-2">
       <div className="flex items-center justify-between">
@@ -694,8 +698,9 @@ function CouncilList({ rows, activeCount, max, onOpen, onRowMenu }: {
         <div className="text-xs text-on-surface-variant">{activeCount}/{max} active</div>
       </div>
       <ul className="space-y-1">
-        {rows.map((r) => {
+        {shown.map((r) => {
           const awaiting = r.status === "awaiting-answers";
+          const tone = awaiting ? "bg-amber-500/20 text-amber-400" : r.status === "failed" ? "bg-surface-container-highest text-error" : "bg-surface-container-highest text-on-surface-variant";
           return (
             <li key={r.id} className="relative">
               <button
@@ -704,7 +709,7 @@ function CouncilList({ rows, activeCount, max, onOpen, onRowMenu }: {
                 onContextMenu={(e) => { e.preventDefault(); onRowMenu(r, e.clientX, e.clientY); }}
                 className={`w-full text-left flex items-center gap-3 px-3 py-2 pr-9 rounded-sm border cursor-pointer ${awaiting ? "border-amber-500/40 bg-amber-500/10" : "border-white/10 bg-surface-container-lowest"}`}
               >
-                <span className={`px-2 py-0.5 rounded-sm text-xs ${awaiting ? "bg-amber-500/20 text-amber-400" : "bg-surface-container-highest text-on-surface-variant"}`}>{statusLabel(r.status)}</span>
+                <span className={`px-2 py-0.5 rounded-sm text-xs ${tone}`}>{statusLabel(r.status)}</span>
                 <span className="text-xs text-on-surface-variant">R{r.round}</span>
                 <span className="flex-1 truncate text-sm text-on-surface">{r.promptPreview}</span>
                 {awaiting && <span className="text-xs text-amber-400">Answer</span>}
@@ -721,6 +726,9 @@ function CouncilList({ rows, activeCount, max, onOpen, onRowMenu }: {
           );
         })}
       </ul>
+      {!showAll && hidden.length > 0 && (
+        <button type="button" onClick={() => setShowAll(true)} className="text-xs text-primary-fixed-dim hover:underline cursor-pointer">Show all {rows.length}</button>
+      )}
     </div>
   );
 }

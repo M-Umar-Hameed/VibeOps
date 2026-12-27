@@ -313,13 +313,13 @@ export async function sweepUnindexedChats(): Promise<number> {
   return done;
 }
 
-function titleFrom(body: string): string {
+export function titleFrom(body: string): string {
   const words = body.replace(/!\[[^\]]*\]\([^)]*\)/g, "").trim();
   const image = /!\[([^\]]*)\]\(([^)]*)\)/.exec(body);
   const line = (words || (image ? image[1] || path.basename(image[2]) : body.trim())).split("\n")[0].replace(/\s+/g, " ").trim();
-  if (line.length <= 60) return line;
-  const cut = line.slice(0, 61).lastIndexOf(" ");
-  return line.slice(0, cut > 0 ? cut : 60);
+  if (line.length <= 80) return line;
+  const cut = line.slice(0, 81).lastIndexOf(" ");
+  return `${line.slice(0, cut > 0 ? cut : 80)}...`;
 }
 
 async function projectFolder(projectId: string | null): Promise<string | undefined> {

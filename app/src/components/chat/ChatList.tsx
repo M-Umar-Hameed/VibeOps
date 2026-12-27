@@ -126,7 +126,7 @@ export function ChatList({ openId, activeProjectId, projects, options, actions, 
     const unread = s.id !== openId && !works && !needs && s.last === "assistant" && stamp(s) > (seen.get(s.id) ?? "");
     const what = editing?.id === s.id ? editing.what : null;
     return (
-      <div key={s.id} className={`group relative h-14 rounded-lg ${s.id === openId ? "bg-surface-container-high" : "hover:bg-surface-container"}`}
+      <div key={s.id} className={`group relative min-h-14 py-1.5 rounded-lg ${s.id === openId ? "bg-surface-container-high" : "hover:bg-surface-container"}`}
         onContextMenu={(e) => { e.preventDefault(); setMenu({ s, x: e.clientX, y: e.clientY }); }}>
         {what === "rename" ? (
           <div className="h-full flex items-center px-2"><RenameInput session={s} onDone={(t) => { setEditing(null); if (t) actions.rename(s, t); }} /></div>
@@ -138,7 +138,7 @@ export function ChatList({ openId, activeProjectId, projects, options, actions, 
           <>
             <button type="button" data-row aria-current={s.id === openId || undefined} onClick={() => onOpen(s.id)}
               className="w-full h-full text-left pl-2 pr-9 rounded-lg">
-              <span className="block truncate text-sm font-medium">{s.title}</span>
+              <span className="line-clamp-2 text-sm font-medium">{s.title}</span>
               <span className="block truncate text-xs text-outline">{meta}</span>
             </button>
             {works && <span role="status" aria-label="Answer running" className="absolute right-3 bottom-3 size-3 rounded-full border border-outline border-t-transparent animate-spin motion-reduce:animate-none" />}

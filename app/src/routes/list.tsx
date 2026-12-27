@@ -74,6 +74,8 @@ export function ListScreen() {
   ] : [];
 
   const pagedTickets = usePaged(rows ?? [], `${activeProjectId}|${projectId}|${status}|${debouncedQ}`);
+  const showAssignee = pagedTickets.rows.some((t) => t.assigneeId);
+  const cols = showAssignee ? 5 : 4;
   const actorName = (id: string | null) => actQ.data?.find((a) => a.id === id)?.name ?? "Unassigned";
 
   const projectName = (id: string) => projQ.data?.find((p) => p.id === id)?.name ?? "";
@@ -152,19 +154,19 @@ export function ListScreen() {
                 <th className="px-3 font-medium">Subject</th>
                 <th className="px-3 font-medium w-36">Status</th>
                 <th className="px-3 font-medium w-28">Project</th>
-                <th className="px-3 font-medium w-36 hidden lg:table-cell">Assignee</th>
+                {showAssignee && <th className="px-3 font-medium w-36 hidden lg:table-cell">Assignee</th>}
                 <th className="px-3 font-medium w-20">ID</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-white/5 border-t border-white/5">
               {listQ.isError && (
-                <tr><td colSpan={5} className="px-3 py-8 text-center text-error">Failed to load tickets</td></tr>
+                <tr><td colSpan={cols} className="px-3 py-8 text-center text-error">Failed to load tickets</td></tr>
               )}
               {listQ.isLoading && (
-                <tr><td colSpan={5} className="px-3 py-8 text-center text-outline">Loading tickets</td></tr>
+                <tr><td colSpan={cols} className="px-3 py-8 text-center text-outline">Loading tickets</td></tr>
               )}
               {listQ.isSuccess && rows?.length === 0 && (
-                <tr><td colSpan={5} className="px-3 py-12 text-center text-outline">{boardQ.isSuccess && board.length === 0 ? "No tickets yet" : "No tickets match"}</td></tr>
+                <tr><td colSpan={cols} className="px-3 py-12 text-center text-outline">{boardQ.isSuccess && board.length === 0 ? "No tickets yet" : "No tickets match"}</td></tr>
               )}
               {pagedTickets.rows.map((t) => (
                 <tr key={t.id} className="h-11 hover:bg-white/[0.03] transition-colors duration-150">
@@ -190,12 +192,14 @@ export function ListScreen() {
                     </div>
                   </td>
                   <td className="px-3 truncate">{projectName(t.projectId)}</td>
-                  <td className="px-3 hidden lg:table-cell">
-                    <div className="flex items-center gap-2 min-w-0">
-                      {t.assigneeId && <Avatar actorId={t.assigneeId} size="sm" />}
-                      <span className={`text-xs truncate ${t.assigneeId ? "" : "text-outline"}`}>{t.assigneeId ? actorName(t.assigneeId) : "Unassigned"}</span>
-                    </div>
-                  </td>
+                  {showAssignee && (
+                    <td className="px-3 hidden lg:table-cell">
+                      <div className="flex items-center gap-2 min-w-0">
+                        {t.assigneeId && <Avatar actorId={t.assigneeId} size="sm" />}
+                        <span className={`text-xs truncate ${t.assigneeId ? "" : "text-outline"}`}>{t.assigneeId ? actorName(t.assigneeId) : "Unassigned"}</span>
+                      </div>
+                    </td>
+                  )}
                   <td className="px-3 font-code-sm text-code-sm text-outline">{t.id.substring(0, 8)}</td>
                 </tr>
               ))}

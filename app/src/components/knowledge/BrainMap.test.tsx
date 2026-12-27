@@ -29,12 +29,17 @@ vi.mock("../../api/knowledge.js", () => ({ knowledge: {
 } }));
 
 import { BrainMap } from "./BrainMap.js";
-import { clashes, layoutBrains } from "./layoutBrains.js";
+import { clashes, cutName, layoutBrains } from "./layoutBrains.js";
 import { layoutPoints, pointAt } from "./layoutPoints.js";
 
 const projectsOf = (n: number) => Array.from({ length: n }, (_, i) => ({
   id: `p${i}`, name: `Project number ${i} with a long name`, documents: 1 + ((i * 37) % 400),
 }));
+
+test("a name keeps 28 characters on the map; a longer one is cut to 28 and …", () => {
+  expect(cutName("a".repeat(28))).toBe("a".repeat(28));
+  expect(cutName("a".repeat(29))).toBe(`${"a".repeat(28)}…`);
+});
 
 test.each([0, 1, 12, 13, 40, 60])("layoutBrains keeps %i projects apart and inside the frame", (n) => {
   const { w, h, main, nodes } = layoutBrains(projectsOf(n));
@@ -156,7 +161,8 @@ test("the first level shows every brain with its count, its documents as dots, a
   const map1 = within(svg());
   expect(map1.getByRole("button", { name: "Main brain, 9 documents" })).toBeInTheDocument();
   expect(map1.getByRole("button", { name: "Shop, 214 documents" })).toBeInTheDocument();
-  expect(map1.getByText("Store with a reall…")).toBeInTheDocument();
+  // The name is cut at 28 characters now (it was 18).
+  expect(map1.getByText("Store with a really long nam…")).toBeInTheDocument();
   expect(map1.getByText("Store with a really long name", { selector: "title" })).toBeInTheDocument();
   expect(screen.getByText("2 projects have no knowledge and are not shown")).toBeInTheDocument();
   const dots = [...container.querySelectorAll("path")].map((p) => (p.getAttribute("d")!.match(/M/g) ?? []).length);

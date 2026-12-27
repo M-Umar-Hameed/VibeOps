@@ -17,7 +17,7 @@ const COPY_R = 5;
 const COPY_STEP = 13;
 const MIN_W = 520;
 const MIN_H = 400;
-export const NAME_MAX = 18;
+export const NAME_MAX = 28;
 
 // A brain is drawn as its documents: one dot each, a sunflower; the circle is what the dots need.
 export const DOT_R = 0.9;

@@ -366,8 +366,14 @@ export function getCouncilOutput(id: string, after: number) {
   return { chunk: session.output.slice(from), next: session.output.length, status: session.status };
 }
 
+function previewOf(text: string): string {
+  if (text.length <= 80) return text;
+  const cut = text.slice(0, 81).lastIndexOf(" ");
+  return `${text.slice(0, cut > 0 ? cut : 80)}...`;
+}
+
 export function listCouncils() {
   return [...sessions.values()]
     .sort((a, b) => b.startedAt.localeCompare(a.startedAt))
-    .map((s) => ({ id: s.id, status: s.status, round: s.round, startedAt: s.startedAt, promptPreview: s.prompt.slice(0, 80) }));
+    .map((s) => ({ id: s.id, status: s.status, round: s.round, startedAt: s.startedAt, promptPreview: previewOf(s.prompt) }));
 }

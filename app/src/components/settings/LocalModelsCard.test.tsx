@@ -22,7 +22,7 @@ beforeEach(() => {
   });
 });
 
-test("only local: true lanes render; non-local is hidden; empty or non-array shows None", async () => {
+test("only local: true lanes render; non-local is hidden; empty or non-array shows no list", async () => {
   apiFetch.mockReset().mockImplementation((path: string, opts?: any) => {
     if (path === "/forge/agents" && !opts) {
       return Promise.resolve([
@@ -43,8 +43,28 @@ test("only local: true lanes render; non-local is hidden; empty or non-array sho
     }
     return Promise.resolve({ value: "" });
   });
+  // "None" is gone: with no lane the list has no place on the card at all.
+  const second = render(wrap(<LocalModelsCard />));
+  await waitFor(() => expect(apiFetch.mock.calls.some(([p]) => p === "/forge/agents")).toBe(true));
+  expect(within(second.container).queryByText("None")).toBeNull();
+  expect(within(second.container).queryByText("Your models")).toBeNull();
+});
+
+test("the models already added stand first under Your models, above the forms", async () => {
+  apiFetch.mockReset().mockImplementation((path: string, opts?: any) => {
+    if (path === "/forge/agents" && !opts) {
+      return Promise.resolve([
+        { name: "local-qwen", roles: ["work"], models: [{ name: "qwen2.5-coder", tier: "free", quality: 1 }], local: true, baseUrl: "http://127.0.0.1:8080/v1" },
+      ]);
+    }
+    return Promise.resolve({ value: "" });
+  });
+
   render(wrap(<LocalModelsCard />));
-  await waitFor(() => expect(screen.getByText("None")).toBeInTheDocument());
+  const heading = await screen.findByText("Your models");
+  expect(heading.tagName).toBe("H4");
+  expect(screen.getByText("local-qwen")).toBeInTheDocument();
+  expect(heading.compareDocumentPosition(screen.getByText("Another server")) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
 });
 
 test("lane shows model, URL, and latest stored check steps with pass/fail, detail, and ms", async () => {

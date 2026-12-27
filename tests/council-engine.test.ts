@@ -230,6 +230,18 @@ describe("council engine", () => {
     expect(missing.status).toBe(404);
   });
 
+  it("(g2) GET /council cuts a long prompt at a word and adds ...", async () => {
+    const { actor, apiKey } = await createActor({ name: uniq("council-actor"), kind: "human", role: "admin" });
+    const adminH = { Authorization: `Bearer ${apiKey}` };
+    setScript("persona,persona,persona,chairman-go");
+
+    const { councilId } = await startCouncil(actor.id, relayConfig(), { prompt: `${"word ".repeat(20)}end` });
+    await waitForStatus(councilId, ["decided"]);
+
+    const list = await (await app.request("/council", { headers: adminH })).json() as any[];
+    expect(list.find((r) => r.id === councilId).promptPreview).toBe(`${"word ".repeat(15)}word...`);
+  });
+
   it("(i) persona-running block exists in exactly one place", () => {
     const src = readFileSync(join(__dirname, "..", "src", "council", "runs.ts"), "utf-8");
     expect(src.match(/runPersona\("believer"\)/g) ?? []).toHaveLength(1);

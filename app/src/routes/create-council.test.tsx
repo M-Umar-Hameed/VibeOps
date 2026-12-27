@@ -360,6 +360,30 @@ test("session list renders each session with status and round; awaiting is disti
   expect(screen.getByText("Answer")).toBeInTheDocument();
 });
 
+test("old sessions fold behind Show all: live ones and the three newest others show; a failed mark is red", async () => {
+  apiFetch.mockImplementation(async (path: string) => {
+    if (path === "/council") return [
+      { id: "n1", status: "running", round: 1, startedAt: "2026-08-06T00:00:00Z", promptPreview: "live one" },
+      { id: "o1", status: "decided", round: 1, startedAt: "2026-08-05T00:00:00Z", promptPreview: "old one" },
+      { id: "o2", status: "failed", round: 1, startedAt: "2026-08-04T00:00:00Z", promptPreview: "old two" },
+      { id: "o3", status: "decided", round: 1, startedAt: "2026-08-03T00:00:00Z", promptPreview: "old three" },
+      { id: "o4", status: "stopped", round: 1, startedAt: "2026-08-02T00:00:00Z", promptPreview: "old four" },
+      { id: "o5", status: "decided", round: 1, startedAt: "2026-08-01T00:00:00Z", promptPreview: "old five" },
+    ];
+    return {};
+  });
+  render(wrap(<CreateScreen />));
+  await waitFor(() => expect(screen.getByText("live one")).toBeInTheDocument());
+  expect(screen.getByText("old three")).toBeInTheDocument();
+  expect(screen.queryByText("old four")).toBeNull();
+  expect(screen.getByText("Failed").className).toContain("text-error");
+
+  fireEvent.click(screen.getByRole("button", { name: "Show all 6" }));
+  expect(screen.getByText("old four")).toBeInTheDocument();
+  expect(screen.getByText("old five")).toBeInTheDocument();
+  expect(screen.queryByRole("button", { name: /Show all/ })).toBeNull();
+});
+
 test("awaiting-answers session reopens from the list and answers submit", async () => {
   apiFetch.mockImplementation(async (path: string) => {
     if (path === "/council") return [

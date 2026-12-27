@@ -19,6 +19,8 @@ const MAX_DECISIONS = 5;
 const MAX_KNOWLEDGE = 5;
 export const RECALL_MAX_CHARS = 2400;
 export const RECALL_MIN_SCORE = 0.44;
+// A text that only shares a name with the question ("GitHub") helps from here on: on ten real questions what helped had 0.37 and more, the rest 0.32 and less.
+export const NAMED_MIN_SCORE = 0.35;
 const SMALL_TALK = new Set(["ok", "okay", "thanks", "please", "go", "continue", "yes", "sure", "done", "next", "now", "say", "only"]);
 
 // Languages written without spaces: a whole question is one "word" there.
@@ -120,7 +122,9 @@ export async function recall(
   const eligible = hits.filter((h) => {
     const n = h.sourceKind === "note" ? byId.get(h.sourceRef) : undefined;
     if (n?.kind === "rule") return false;
-    return h.score >= (n?.kind === "decision" ? MIN_SCORE : RECALL_MIN_SCORE) || (!!h.exact && named);
+    const decision = n?.kind === "decision";
+    return h.score >= (decision ? MIN_SCORE : RECALL_MIN_SCORE)
+      || (!!h.exact && named && (decision || !!found.wordsOnly || h.score >= NAMED_MIN_SCORE));
   });
   const { decisions, knowledge } = partitionHits(eligible, byId);
   return { rules, rulesLeftOut, decisions, knowledge, domains };

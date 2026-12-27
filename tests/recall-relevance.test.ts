@@ -3,7 +3,7 @@ import type { Embedder } from "../src/knowledge/embedder.js";
 import { createActor } from "../src/services/actors.js";
 import { createProject } from "../src/services/projects.js";
 import { saveNote } from "../src/services/notes.js";
-import { asksForSomething, recall, RECALL_MIN_SCORE, meaningWords } from "../src/services/recall.js";
+import { asksForSomething, recall, NAMED_MIN_SCORE, RECALL_MIN_SCORE, meaningWords } from "../src/services/recall.js";
 import { upsertSourceDoc } from "../src/services/knowledge.js";
 
 const DIM = 1024;
@@ -106,6 +106,7 @@ describe("recall relevance", () => {
     const ident = `checkFooBar${Date.now()}`;
     const plainDoc = `unrelated note containing ${plainWord} somewhere inside`;
     const identDoc = `configuration reference documenting ${ident} timeout behavior`;
+    const nameOnlyDoc = `release guide that mentions ${ident} in passing`;
     const plainQuery = `about ${plainWord} details question`;
     const identQuery = `find where ${ident} configured`;
 
@@ -113,16 +114,24 @@ describe("recall relevance", () => {
       { test: plainQuery, vec: basis(720, 721, 1) },
       { test: identQuery, vec: basis(720, 721, 1) },
       { test: plainDoc, vec: basis(722, 723, 1) },
-      { test: identDoc, vec: basis(724, 725, 1) },
+      { test: identDoc, vec: basis(720, 725, NAMED_MIN_SCORE + 0.01) },
+      { test: nameOnlyDoc, vec: basis(720, 728, NAMED_MIN_SCORE - 0.05) },
     ], basis(726, 727, 1));
 
     await upsertSourceDoc("vault", `${project.id}:plain.md`, plainDoc, embedder, undefined, project.id);
     await upsertSourceDoc("vault", `${project.id}:ident.md`, identDoc, embedder, undefined, project.id);
+    await upsertSourceDoc("vault", `${project.id}:name-only.md`, nameOnlyDoc, embedder, undefined, project.id);
 
     const rPlain = await recall(plainQuery, { projectId: project.id, limit: 20 }, embedder);
     expect(rPlain.knowledge.some((h) => h.content.includes(plainDoc))).toBe(false);
 
     const rIdent = await recall(identQuery, { projectId: project.id, limit: 20 }, embedder);
     expect(rIdent.knowledge.some((h) => h.content.includes(identDoc))).toBe(true);
+    expect(rIdent.knowledge.some((h) => h.content.includes(nameOnlyDoc))).toBe(false);
+
+    // Without a vector there is no score to go by: the name decides.
+    const noVector = { ...embedder, embed: async () => { throw new Error("no model"); } };
+    const rWords = await recall(identQuery, { projectId: project.id, limit: 20 }, noVector);
+    expect(rWords.knowledge.some((h) => h.content.includes(nameOnlyDoc))).toBe(true);
   });
 });

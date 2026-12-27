@@ -104,22 +104,29 @@ export async function reviewChunksIn(
     logPath?: string;
     after?: (r: AgentResult) => AgentResult;
     onPart?: (part: string) => void; // only when the change is read in several parts
+    atOnce?: number; // how many parts are read at the same time, 1 when not given
   },
 ): Promise<AgentResult[]> {
   const results: AgentResult[] = [];
-  for (const [i, chunk] of o.chunks.entries()) {
-    if (o.stopped?.()) break;
-    if (o.chunks.length > 1) o.onPart?.(`review, part ${i + 1} of ${o.chunks.length}: ${chunk.group}`);
-    const prompt = o.promptFor(chunk.payload);
-    results.push(await track(o.actorId, o.ticketId, "review", o.agentName, prompt.length, () => runAgent(
-      { ...o.agent, stage: "review" },
-      prompt,
-      view, o.onData,
-      o.onSpawn,
-      undefined, modelOf(o.agentName), o.logPath,
-    ).then((r) => (o.after ? o.after(r) : r))));
-  }
-  return results;
+  let next = 0;
+  const reader = async () => {
+    while (next < o.chunks.length && !o.stopped?.()) {
+      const i = next++;
+      const chunk = o.chunks[i];
+      if (o.chunks.length > 1) o.onPart?.(`review, part ${i + 1} of ${o.chunks.length}: ${chunk.group}`);
+      const prompt = o.promptFor(chunk.payload);
+      results[i] = await track(o.actorId, o.ticketId, "review", o.agentName, prompt.length, () => runAgent(
+        { ...o.agent, stage: "review" },
+        prompt,
+        view, o.onData,
+        o.onSpawn,
+        undefined, modelOf(o.agentName), o.logPath,
+      ).then((r) => (o.after ? o.after(r) : r)));
+    }
+  };
+  await Promise.all(Array.from({ length: Math.min(o.atOnce ?? 1, o.chunks.length) }, reader));
+  // A stop leaves the parts that were not started as holes.
+  return results.filter((r) => r !== undefined);
 }
 
 // Extracted for resume-to-review: runs the review stage against an existing sandbox.

@@ -2,7 +2,7 @@ import type { ChildProcess } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { realpathSync } from "node:fs";
 import { resolve } from "node:path";
-import { loadRelayConfig, resolveCmd, type RelayAgent, type RelayConfig } from "../relay/config.js";
+import { isLocalAgent, loadRelayConfig, resolveCmd, type RelayAgent, type RelayConfig } from "../relay/config.js";
 import { applyEffort } from "../relay/effort.js";
 import { killTree } from "../relay/invoke.js";
 import { composeReviewPrompt } from "../relay/prompts.js";
@@ -73,11 +73,11 @@ function throwIfAborted(signal?: AbortSignal): void {
 
 function withAbortKill<T>(signal: AbortSignal | undefined, fn: (onSpawn: (c: ChildProcess) => void) => Promise<T>): Promise<T> {
   if (!signal) return fn(() => {});
-  let active: ChildProcess | undefined;
-  const onAbort = () => { if (active) void killTree(active); };
+  const active = new Set<ChildProcess>();
+  const onAbort = () => { for (const c of active) void killTree(c); };
   signal.addEventListener("abort", onAbort, { once: true });
   return fn((c) => {
-    active = c;
+    active.add(c);
     if (signal.aborted) void killTree(c);
   }).finally(() => {
     signal.removeEventListener("abort", onAbort);
@@ -377,6 +377,7 @@ export async function runReview(o: ReviewOptions): Promise<ReviewReport> {
         o.onPhase?.("review");
         const { chunks, notReviewed } = planReviewChunks(elideGeneratedDiffs(diff), stat, DIFF_PROMPT_CAP);
         if (notReviewed.length) notes.push(notReviewedNote(notReviewed));
+        if (notReviewed.length) o.onPhase?.(`review, ${notReviewed.length} files are left out: the change is too big for one review`);
         const checksText = checks.length ? redactSecrets(formatChecks(checks)) : undefined;
         const checksFailed = checks.some((r) => r.code !== 0 || r.timedOut);
         const gateText = formatGateForPrompt(gate);
@@ -403,6 +404,8 @@ export async function runReview(o: ReviewOptions): Promise<ReviewReport> {
             actorId,
             onSpawn,
             onPart: o.onPhase,
+            // A local model answers one question at a time; a hosted one takes three.
+            atOnce: (agentToRun.local ?? isLocalAgent(compositeName)) ? 1 : 3,
             stopped: () => Boolean(o.signal?.aborted),
           })),
           modelOf(compositeName) ?? agentToRun.models?.[0]?.name,

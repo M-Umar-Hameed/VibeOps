@@ -204,7 +204,7 @@ test("planner and reviewer see exactly the seven read tools", { timeout: 120_000
     delete process.env.STAGE_PROBE_QUERY;
     rmSync(workdir, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
     rmSync(scratch, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
-    try { rmSync(claude.dir, { recursive: true, force: true }); } catch { /* locked on win32 */ }
+    try { rmSync(claude.dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 }); } catch { /* locked on win32 */ }
   }
 });
 
@@ -265,7 +265,7 @@ test("codex lane gets stage entry for plan and review, nothing for work", { time
     delete process.env.STAGE_PROBE_QUERY;
     rmSync(workdir, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
     rmSync(scratch, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
-    try { rmSync(codex.dir, { recursive: true, force: true }); } catch { /* locked on win32 */ }
+    try { rmSync(codex.dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 }); } catch { /* locked on win32 */ }
   }
 });
 
@@ -335,7 +335,7 @@ test("stage token is dead after a failed stage and after a stopped run", { timeo
     delete process.env.STAGE_PROBE_READY;
     rmSync(workdir, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
     rmSync(scratch, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
-    try { rmSync(claude.dir, { recursive: true, force: true }); } catch { /* locked on win32 */ }
+    try { rmSync(claude.dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 }); } catch { /* locked on win32 */ }
   }
 });
 

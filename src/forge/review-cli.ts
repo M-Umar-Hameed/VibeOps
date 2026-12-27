@@ -1,5 +1,4 @@
 import { existsSync, readFileSync, statSync } from "node:fs";
-import { homedir } from "node:os";
 import { join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import { vibeopsHome } from "../runtime/home.js";
@@ -132,12 +131,8 @@ function sleep(ms: number, signal?: AbortSignal): Promise<void> {
 
 export async function findServer(): Promise<ServerCreds | null> {
   try {
-    const homeEnv = process.env.VIBEOPS_HOME;
-    const credsPath = [
-      process.env.VIBEOPS_CREDENTIALS,
-      homeEnv && join(homeEnv, ".vibeops", "credentials.json"),
-      join(homedir(), ".vibeops", "credentials.json"),
-    ].find((p): p is string => Boolean(p && existsSync(p)));
+    const credsPath = [process.env.VIBEOPS_CREDENTIALS, join(vibeopsHome(), ".vibeops", "credentials.json")]
+      .find((p): p is string => Boolean(p && existsSync(p)));
     if (!credsPath) return null;
     const parsed = JSON.parse(readFileSync(credsPath, "utf-8")) as { baseUrl?: unknown; apiKey?: unknown };
     if (typeof parsed.baseUrl !== "string" || !parsed.baseUrl || typeof parsed.apiKey !== "string" || !parsed.apiKey) {

@@ -117,13 +117,14 @@ export function parseEvidence(body: string): string[] {
   return out;
 }
 
-// Minimatch-style, full-path anchored. * and ? do not cross "/"; ** does.
+// Minimatch-style, full-path anchored. * and ? do not cross "/"; ** does, and "**/" also stands for no folder at all.
 function globToRegExp(glob: string): RegExp {
   let re = "";
   for (let i = 0; i < glob.length; i++) {
     const c = glob[i];
     if (c === "*") {
-      if (glob[i + 1] === "*") { re += ".*"; i++; }
+      if (glob[i + 1] === "*" && glob[i + 2] === "/") { re += "(?:.*/)?"; i += 2; }
+      else if (glob[i + 1] === "*") { re += ".*"; i++; }
       else re += "[^/]*";
     } else if (c === "?") {
       re += "[^/]";

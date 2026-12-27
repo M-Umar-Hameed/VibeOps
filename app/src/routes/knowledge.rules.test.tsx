@@ -40,7 +40,7 @@ const proposedRule = (id: string, body: string) => ({
 beforeEach(() => {
   notesList.mockReset().mockImplementation(async (filter?: { kind?: string; status?: string }) => {
     if (filter?.kind === "rule" && filter?.status === "proposed") {
-      return [proposedRule("r1", "Always run checks"), proposedRule("r2", "Never push force")];
+      return [{ ...proposedRule("r1", "Always run checks"), replaces: "Run checks when you like" }, proposedRule("r2", "Never push force")];
     }
     return [];
   });
@@ -60,6 +60,7 @@ test("shows the waiting line closed by default and opens the three actions", asy
   fireEvent.click(toggle);
   expect(toggle).toHaveAttribute("aria-expanded", "true");
   const row = (await screen.findByText("Always run checks")).closest("li")!;
+  expect(within(row).getByText("Takes the place of: Run checks when you like")).toBeInTheDocument();
   expect(within(row).getByRole("button", { name: "Accept" })).toBeInTheDocument();
   expect(within(row).getByRole("button", { name: "Edit" })).toBeInTheDocument();
   expect(within(row).getByRole("button", { name: "Discard" })).toBeInTheDocument();

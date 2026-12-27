@@ -194,6 +194,7 @@ export function NotesPanel({ seed }: { seed?: { text: string; n: number } | null
                     ) : (
                       <>
                         <p className="text-sm text-on-surface whitespace-pre-wrap break-words">{r.body}</p>
+                        {r.replaces && <p className="text-xs text-on-surface-variant whitespace-pre-wrap break-words">Takes the place of: {r.replaces}</p>}
                         <div className="flex flex-wrap items-center gap-2">
                           <button
                             type="button"

@@ -1,7 +1,7 @@
 import { describe, it, expect, vi } from "vitest";
 import {
   DEFAULT_PROTECTED_GLOBS, resolveProtectedPaths, parseAllowProtected, evaluateProtectedPaths,
-  gateDirectiveLines, parseAllowCommand, stripGateDirectives, parseExportTo, parseEvidence, parseFastPath,
+  gateDirectiveLines, parseAllowCommand, stripGateDirectives, parseExportTo, parseEvidence, parseFastPath, matchAny,
 } from "../src/forge/policy.js";
 
 describe("forge protected-path policy", () => {
@@ -119,4 +119,14 @@ describe("parseFastPath", () => {
     expect(stripped).toContain("header");
     expect(stripped).toContain("footer");
   });
+});
+
+it("**/ in a pattern also stands for no folder at all", () => {
+  const globs = ["app/src/components/**/*.test.tsx", "**/secrets.json"];
+  expect(matchAny("app/src/components/NotesPanel.test.tsx", globs)).toBe(true);
+  expect(matchAny("app/src/components/a/b/X.test.tsx", globs)).toBe(true);
+  expect(matchAny("app/src/componentsX/NotesPanel.test.tsx", globs)).toBe(false);
+  expect(matchAny("secrets.json", globs)).toBe(true);
+  expect(matchAny("deep/er/secrets.json", globs)).toBe(true);
+  expect(matchAny("mysecrets.json", globs)).toBe(false);
 });

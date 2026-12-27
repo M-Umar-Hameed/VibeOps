@@ -384,7 +384,7 @@ test("agent editing its own active rule saves a proposal and keeps the active ru
     expect(mcpProp.id).not.toBe(active.id);
     expect(mcpProp.status).toBe("proposed");
     expect(mcpProp.provenance).toBe("agent");
-    expect(mcpProp.body.split("\n")[0]).toContain(active.id);
+    expect(mcpProp.body).toBe(mcpBody);
 
     const httpRes = await app.request(`/notes/${active.id}`, {
       method: "PATCH",
@@ -396,7 +396,7 @@ test("agent editing its own active rule saves a proposal and keeps the active ru
     expect(httpProp.id).not.toBe(active.id);
     expect(httpProp.status).toBe("proposed");
     expect(httpProp.provenance).toBe("agent");
-    expect(httpProp.body.split("\n")[0]).toContain(active.id);
+    expect(httpProp.body).toBe(httpBody);
 
     const stillActive = await getNote(active.id);
     expect(stillActive.status).toBe("active");
@@ -424,6 +424,15 @@ test("agent editing its own active rule saves a proposal and keeps the active ru
     expect(adminUpdated.id).toBe(active.id);
     expect(adminUpdated.status).toBe("active");
     expect(adminUpdated.body).toBe(adminBody);
+
+    // The owner sees which rule gives way, and after the yes only the new one holds.
+    const waiting = await (await app.request(`/notes?scope=project&refId=${project.id}&kind=rule&status=proposed`, { headers: { Authorization: `Bearer ${agentKey}` } })).json();
+    expect(waiting.find((n: any) => n.id === mcpProp.id).replaces).toBe(adminBody);
+    await acceptNote(owner.id, stayedProp.id, stayedProp.version, emb);
+    expect((await getNote(active.id)).status).toBe("superseded");
+    const now = await recallBlock(adminBody, { projectId: project.id }, emb);
+    expect(now).toContain(mcpBody);
+    expect(now).not.toContain(adminBody);
   } finally {
     await close();
   }

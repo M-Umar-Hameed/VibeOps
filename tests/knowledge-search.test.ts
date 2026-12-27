@@ -442,7 +442,7 @@ test("with a Voyage key a search question stays on this computer", async () => {
   try {
     const hybrid = new HybridEmbedder(local);
     await searchKnowledge("where is it", {}, hybrid);
-    await recallBlock("where is it", {}, hybrid);
+    await recallBlock("where is the deployment script", {}, hybrid); // a question without content starts no search
     expect(fetchMock).not.toHaveBeenCalled();
     expect(asked.mock.calls.length).toBe(2);
     for (const [, as] of asked.mock.calls) expect(as).toBe("query");

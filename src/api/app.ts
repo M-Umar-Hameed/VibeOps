@@ -8,7 +8,7 @@ import { addComment, listComments } from "../services/comments.js";
 import { getTicket, getTicketHistory, listTickets, searchTickets, withBlockedBy } from "../services/history.js";
 import { hasWaitingStart, waitingTicketIds } from "../forge/waiting.js";
 import { assertTicketId, sandboxExists } from "../forge/sandbox.js";
-import { acceptNote, saveNote, updateNote, deleteNote, listNotes, getNote, NOTE_KINDS, NOTE_STATUSES } from "../services/notes.js";
+import { acceptNote, saveNote, updateNote, deleteNote, listNotes, getNote, rulesReplacedBy, NOTE_KINDS, NOTE_STATUSES } from "../services/notes.js";
 import { searchKnowledge, getKnowledgeSource, upsertSourceDoc, listSessionDocs, listSources, similarSources, indexRepoDocs, titled, searchCaveat } from "../services/knowledge.js";
 import { newestDecisions, recallBlock, rulesFor, startBlock } from "../services/recall.js";
 import { listKnowledgeQueries } from "../services/usage.js";
@@ -491,12 +491,15 @@ app.get("/notes", async (c) => {
     before = new Date(ms);
   }
   const n = Number(c.req.query("limit"));
-  return c.json(await listNotes({
+  const list = await listNotes({
     scope: scope as never, refId: c.req.query("refId"),
     kind: kind as never, status: status as never,
     limit: Number.isFinite(n) && n > 0 ? Math.min(Math.floor(n), NOTES_LIST_MAX) : undefined,
     before,
-  }));
+  });
+  if (status !== "proposed") return c.json(list);
+  const old = await rulesReplacedBy(list.map((x) => x.id));
+  return c.json(list.map((x) => (old.has(x.id) ? { ...x, replaces: old.get(x.id)!.body } : x)));
 });
 app.post("/notes/:id/accept", requireAdmin, async (c) => {
   const { expectedVersion } = await c.req.json().catch(() => ({}));

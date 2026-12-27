@@ -195,9 +195,7 @@ export async function updateNote(
     const needsProposal = !isHumanAdmin(actor) && finalKind === "rule" && (contentChanged || activating || becomingRule);
 
     if (needsProposal && current.kind === "rule" && current.status === "active" && !becomingRule && !(changes.status && changes.status.to !== "active")) {
-      const nextBody = typeof clean.body === "string" ? clean.body : current.body;
-      const prefix = `Replaces rule ${current.id}`;
-      const body = nextBody.startsWith(prefix) ? nextBody : `${prefix}\n${nextBody}`;
+      const body = typeof clean.body === "string" ? clean.body : current.body;
       assertNoteSize(body, (clean.title as string | undefined) ?? current.title);
       const [proposal] = await tx.insert(notes).values({
         actorId,
@@ -214,7 +212,7 @@ export async function updateNote(
         provenance: "agent",
         indexed: false,
       }).returning();
-      await tx.insert(events).values({ actorId, noteId: proposal.id, action: "note.saved" });
+      await tx.insert(events).values({ actorId, noteId: proposal.id, action: "note.saved", changes: { replaces: { from: null, to: current.id } } });
       return proposal;
     }
 
@@ -262,6 +260,16 @@ export async function deleteNote(actorId: string, id: string, expectedVersion: n
   });
 }
 
+// The active rule that a proposal takes the place of. The link stands in the event the server wrote, never in text an agent can change.
+export async function rulesReplacedBy(ids: string[], executor: Pick<typeof db, "select"> = db): Promise<Map<string, { id: string; body: string }>> {
+  if (!ids.length) return new Map();
+  const old = sql<string>`${events.changes} #>> '{replaces,to}'`;
+  const rows = await executor.select({ proposal: events.noteId, id: notes.id, body: notes.body }).from(events)
+    .innerJoin(notes, sql`${notes.id}::text = ${old}`)
+    .where(and(inArray(events.noteId, ids), eq(events.action, "note.saved"), eq(notes.kind, "rule"), eq(notes.status, "active"), isNull(notes.deletedAt)));
+  return new Map(rows.map((r) => [r.proposal!, { id: r.id, body: r.body }]));
+}
+
 export async function acceptNote(
   actorId: string,
   id: string,
@@ -290,6 +298,11 @@ export async function acceptNote(
         provenance: { from: current.provenance, to: "owner" },
       },
     });
+    const old = (await rulesReplacedBy([id], tx)).get(id);
+    if (old) {
+      await tx.update(notes).set({ status: "superseded", version: sql`${notes.version} + 1` }).where(eq(notes.id, old.id));
+      await tx.insert(events).values({ actorId, noteId: old.id, action: "note.superseded" });
+    }
     return updated;
   });
 

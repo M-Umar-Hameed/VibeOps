@@ -16,7 +16,7 @@ export type Project = { id: string; key: string; name: string; createdAt: string
 export type Actor = { id: string; name: string; kind: string; role: string; revoked?: boolean };
 export type Note = {
   id: string; actorId: string; body: string; title: string | null; scope: string; refId: string | null;
-  kind?: string; status?: string;
+  kind?: string; status?: string; replaces?: string;
   indexed: boolean; version: number; deletedAt: string | null; createdAt: string;
 };
 export type Hit = { content: string; sourceKind: string; sourceRef: string; score: number; citation: string; createdAt?: string; exact?: boolean };

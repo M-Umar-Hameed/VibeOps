@@ -119,9 +119,8 @@ export async function recall(
   const byId = new Map(typed.map((n) => [n.id, n]));
   const eligible = hits.filter((h) => {
     const n = h.sourceKind === "note" ? byId.get(h.sourceRef) : undefined;
-    if (n?.kind === "decision") return h.score >= MIN_SCORE;
     if (n?.kind === "rule") return false;
-    return h.score >= RECALL_MIN_SCORE || (!!h.exact && named);
+    return h.score >= (n?.kind === "decision" ? MIN_SCORE : RECALL_MIN_SCORE) || (!!h.exact && named);
   });
   const { decisions, knowledge } = partitionHits(eligible, byId);
   return { rules, rulesLeftOut, decisions, knowledge, domains };

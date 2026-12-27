@@ -625,6 +625,41 @@ describe("protected paths named in the plan", () => {
       }
     });
 
+    it("a title made at run time in a file the worker changed is judged by the old file on the old code", async () => {
+      const { actorId, ticket } = await seedTicket("Whole file made title in a changed file");
+      await addComment(actorId, ticket.id, plan.replace("forge-made.txt", "tests/made.test.ts"), "plan");
+      await updateTicket(actorId, ticket.id, ticket.version, { status: "planned" });
+      mkdirSync(join(workdir, "tests"));
+      writeFileSync(join(workdir, "package.json"), JSON.stringify({ devDependencies: { vitest: "1" } }));
+      writeFileSync(join(workdir, "tests", "made.test.ts"), 'for (const k of ["a"]) it(`works for ${k}`, () => {});\n');
+      execFileSync("git", ["add", "-A"], { cwd: workdir });
+      execFileSync("git", ["commit", "-m", "old test"], { cwd: workdir });
+      process.env.FAKE_WRITE_PATH = "tests/made.test.ts";
+      const acc = vi.spyOn(acceptanceMod, "runAcceptanceTest")
+        .mockResolvedValueOnce(red).mockResolvedValueOnce(green).mockResolvedValueOnce(red).mockResolvedValueOnce(green);
+      const seen: string[] = [];
+      const whole = vi.spyOn(acceptanceMod, "failingTests").mockImplementation(async (cwd, paths) => {
+        if (!paths.includes("tests/made.test.ts")) return { failed: [], passed: 5 };
+        const text = readFileSync(join(cwd, "tests", "made.test.ts"), "utf8");
+        seen.push(text.includes("works for") ? "old file" : "changed file");
+        return { failed: [fail("works for a", "tests/made.test.ts"), ...(text.includes("works for") ? [] : [fail("works for new", "tests/made.test.ts")])], passed: 0 };
+      });
+      setScript("work,work,review-pass");
+      try {
+        const { runId } = await startPipeline(actorId, relayConfig(), { ticketId: ticket.id, ...picks });
+        const persisted = await waitForPersistedRun(runId);
+        const chunk = getRunOutput(runId, 0)?.chunk ?? "";
+        expect(seen.slice(0, 3)).toEqual(["changed file", "changed file", "old file"]);
+        expect(chunk).toContain("already red before: works for a");
+        expect(chunk).toContain("1 other test fails on the work branch: works for new");
+        expect(persisted.cause).toBe("acceptance_test");
+        expect(readFileSync(join(sandboxPath(ticket.id), "tests", "made.test.ts"), "utf8")).toContain("edited by fake agent");
+      } finally {
+        whole.mockRestore();
+        acc.mockRestore();
+      }
+    });
+
     it("a test that was red before is only logged", async () => {
       const { actorId, ticket } = await start("Whole file red before");
       const acc = vi.spyOn(acceptanceMod, "runAcceptanceTest").mockResolvedValueOnce(red).mockResolvedValueOnce(green);

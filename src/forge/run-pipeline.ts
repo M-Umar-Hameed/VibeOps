@@ -1086,16 +1086,15 @@ async function countAgainstBase(
   const own = new Set<FailingTest>();
   for (const p of files(red)) {
     const shown = await git(workdir, "show", `${base}:${dir ? `${dir}/` : ""}${p}`);
-    const lf = (s: string) => s.replace(/\r\n/g, "\n").trimEnd();
     let now = "";
-    try { now = lf(readFileSync(join(cwd, p), "utf8")); } catch { /* counted as changed */ }
-    for (const f of red) if (f.path === p && writtenByWorker(f.title, shown.code === 0 ? lf(shown.out) : undefined, now)) own.add(f);
+    try { now = readFileSync(join(cwd, p), "utf8"); } catch { /* names no title */ }
+    for (const f of red) if (f.path === p && writtenByWorker(f.title, shown.code === 0 ? shown.out : undefined, now)) own.add(f);
   }
-  // Only tests that already stood in the base file need the base-source run.
+  // The others run in their old files on the old code: red there is red before, a title that is not there is new.
   const old = red.filter((f) => !own.has(f));
   if (old.length) step(run, `the ${old.length} red tests on the old code`);
   const onBase = old.length
-    ? await withBaseSource(workdir, ticketId, () => failingTests(cwd, files(old), onSpawn, timeoutMs, runner)).catch(() => undefined)
+    ? await withBaseSource(workdir, ticketId, () => failingTests(cwd, files(old), onSpawn, timeoutMs, runner), true).catch(() => undefined)
     : undefined;
   const before = old.filter((f) => !onBase || !!onBase.why || isIn(onBase.failed, f));
   for (const f of failed) {

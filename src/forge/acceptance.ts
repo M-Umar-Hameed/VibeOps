@@ -367,10 +367,10 @@ export async function relatedTestPaths(
   };
 }
 
-// A red test is the worker's own when its file is new, or when the file was changed and did not name the title before.
-// In a file that stayed as it was, a title that is not written out ("works for ${kind}") is an old one put together at run time.
+// A red test that is plainly the worker's own: its file is new, or its title stands in the file now and did not before.
+// A title put together at run time ("works for ${kind}") stands in neither: the old file on the old code tells.
 export function writtenByWorker(title: string, was: string | undefined, now: string): boolean {
-  return was === undefined || (was !== now && !was.includes(title));
+  return was === undefined || (!was.includes(title) && now.includes(title));
 }
 
 // Reporter of Node's test runner: one JSON line for each test that ran, not for suites and not for a test that only failed through its subtests.
@@ -566,9 +566,10 @@ export async function healBaseSource(ticketId: string): Promise<void> {
   rmSync(list, { force: true });
 }
 
-export async function withBaseSource<T>(workdir: string, ticketId: string, fn: () => Promise<T>): Promise<T> {
+// `oldTests`: changed test files go back too, to ask how the tests stood before the change.
+export async function withBaseSource<T>(workdir: string, ticketId: string, fn: () => Promise<T>, oldTests = false): Promise<T> {
   const diff = await sandboxDiffNameStatus(workdir, ticketId);
-  const modified = diff.filter((d) => d.status === "M" && !isTestPath(d.path)).map((d) => d.path);
+  const modified = diff.filter((d) => d.status === "M" && (oldTests || !isTestPath(d.path))).map((d) => d.path);
   const added = diff.filter((d) => d.status === "A" && !isTestPath(d.path)).map((d) => d.path);
   // ponytail: D (deleted) source files are not reverted; upgrade path: restore them from base too.
 

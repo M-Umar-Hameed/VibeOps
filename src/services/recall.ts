@@ -184,7 +184,7 @@ export async function recall(
 }
 
 // The question a piece of a chat begins with; a later piece of an answer stands for its chat.
-const askedIn = (h: KnowledgeHit) => /^user: ([\s\S]*?)(?:\n\nassistant: |$)/.exec(h.content)?.[1].trim().slice(0, 300) || h.sourceRef;
+const askedIn = (h: KnowledgeHit) => /^user: ([\s\S]*?)(?:\n\nassistant: |$)/.exec(h.content)?.[1].trim() || h.sourceRef;
 
 // A task that was tried in five chats is no fivefold proof, and the wrong tries lead the next one: of the same question only the
 // newest chat speaks, each chat once, and all chats together leave room for notes and documents.

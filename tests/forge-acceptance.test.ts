@@ -569,13 +569,14 @@ describe("failingTests", () => {
 });
 
 describe("writtenByWorker", () => {
-  it("a new file or a title that a changed file did not name before, never one of a file that stayed as it was", () => {
+  it("a new file or a title that stands there now and did not before; one made at run time is left to the old code", () => {
     const old = "it('old one', () => {})";
     expect(writtenByWorker("new one", undefined, "it('new one', () => {})")).toBe(true);
     expect(writtenByWorker("new one", old, old + "\nit('new one', () => {})")).toBe(true);
     expect(writtenByWorker("old one", old, old + "\nit('new one', () => {})")).toBe(false);
     const made = "for (const k of kinds) it(`works for ${k}`, () => {})";
     expect(writtenByWorker("works for a", made, made)).toBe(false);
+    expect(writtenByWorker("works for a", made, made + "\nit('new one', () => {})")).toBe(false);
   });
 });
 

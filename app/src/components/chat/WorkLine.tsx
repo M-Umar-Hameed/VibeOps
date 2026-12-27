@@ -98,7 +98,7 @@ export function AnswerChangedLine({ sessionId, changed, checkpoint, copy, pendin
         ) : diffQuery.isPending ? (
           <p className="text-xs text-outline">Loading diff...</p>
         ) : (
-          <SandboxDiffViewer diff={diffText} diffParsed={parsed.files} onError={setError} />
+          <SandboxDiffViewer diffParsed={parsed.files} onError={setError} />
         )
       )}
     </div>
@@ -185,7 +185,7 @@ export function WorkLine({ sessionId, pending, changedAnswersCount }: {
             ) : diffQuery.isPending ? (
               <p className="text-xs text-outline">Loading diff...</p>
             ) : (
-              <SandboxDiffViewer diff={diffText} diffParsed={parsed.files} onError={setError} />
+              <SandboxDiffViewer diffParsed={parsed.files} onError={setError} />
             )
           )}
         </>

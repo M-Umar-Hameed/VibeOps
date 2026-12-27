@@ -14,10 +14,9 @@ export function parseUnifiedDiff(text: string): { files: DiffFile[] } {
     const line = lines[i];
 
     if (line.startsWith("diff --git")) {
-      const parts = line.split(" ");
-      let path = parts[parts.length - 1];
-      if (path.startsWith("b/")) path = path.slice(2);
-      
+      const at = line.lastIndexOf(" b/");
+      const path = at >= 0 ? line.slice(at + 3) : line.slice(line.lastIndexOf(" ") + 1);
+
       currentFile = { path, additions: 0, deletions: 0, hunks: [] };
       files.push(currentFile);
       currentHunk = null;
@@ -31,7 +30,7 @@ export function parseUnifiedDiff(text: string): { files: DiffFile[] } {
       continue;
     }
 
-    if (line.startsWith("--- ") || line.startsWith("+++ ")) continue;
+    if (!currentHunk && (line.startsWith("--- ") || line.startsWith("+++ "))) continue;
 
     if (line.startsWith("@@ ")) {
       // @@ -leftStart,leftCount +rightStart,rightCount @@

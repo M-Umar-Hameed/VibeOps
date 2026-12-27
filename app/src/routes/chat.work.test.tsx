@@ -260,7 +260,8 @@ test("each kind of question card renders detail and answers with exact bodies", 
   expect(within(cards[0]).getByText("+const a = 2;")).toBeInTheDocument();
   expect(within(cards[0]).getByText("and 2 more edits")).toBeInTheDocument();
   expect(within(cards[0]).getByText("Updating entry point")).toBeInTheDocument();
-  expect(within(cards[0]).getByRole("button", { name: "Always: all file changes" })).toBeInTheDocument();
+  expect(within(cards[0]).getByText("Change this file?")).toBeInTheDocument();
+  expect(within(cards[0]).getByRole("button", { name: "Always in this chat: all file changes" })).toBeInTheDocument();
 
   // Write card: new file, size, capped at 20 lines
   expect(within(cards[1]).getByText("src/new.ts")).toBeInTheDocument();
@@ -273,14 +274,14 @@ test("each kind of question card renders detail and answers with exact bodies", 
   const cmdEl = within(cards[2]).getByText("npm test -- --run");
   expect(cmdEl.className).toContain("font-mono");
   expect(within(cards[2]).getByText("in the chat's copy of Shop")).toBeInTheDocument();
-  expect(within(cards[2]).getByRole("button", { name: "Always: commands that begin with npm test" })).toBeInTheDocument();
+  expect(within(cards[2]).getByRole("button", { name: "Always in this chat: commands that begin with npm test" })).toBeInTheDocument();
 
   // Chained command, other, and legacy card without detail.always have no Always button
-  expect(within(cards[3]).queryByRole("button", { name: /^Always:/ })).toBeNull();
+  expect(within(cards[3]).queryByRole("button", { name: /^Always in this chat:/ })).toBeNull();
   expect(within(cards[4]).getByText("{\"target\":\"stage\"}")).toBeInTheDocument();
-  expect(within(cards[4]).queryByRole("button", { name: /^Always:/ })).toBeNull();
+  expect(within(cards[4]).queryByRole("button", { name: /^Always in this chat:/ })).toBeNull();
   expect(within(cards[5]).getByText("edit_file legacy.ts")).toBeInTheDocument();
-  expect(within(cards[5]).queryByRole("button", { name: /^Always:/ })).toBeNull();
+  expect(within(cards[5]).queryByRole("button", { name: /^Always in this chat:/ })).toBeNull();
 
   // Allow once
   fireEvent.click(within(cards[0]).getByRole("button", { name: "Allow once" }));
@@ -298,7 +299,7 @@ test("each kind of question card renders detail and answers with exact bodies", 
 
   // Always
   const cmdCard = screen.getAllByRole("group", { name: "Question from the agent" }).find((c) => c.textContent?.includes("npm test -- --run"))!;
-  fireEvent.click(within(cmdCard).getByRole("button", { name: "Always: commands that begin with npm test" }));
+  fireEvent.click(within(cmdCard).getByRole("button", { name: "Always in this chat: commands that begin with npm test" }));
   await waitFor(() => expect(calls("/chat/questions/q-cmd", "POST")[0]?.[1].body).toEqual({ answer: "always" }));
 
   // No with reason
@@ -321,6 +322,22 @@ test("write card shows replaces the file when exists is true", async () => {
   const card = await screen.findByRole("group", { name: "Question from the agent" });
   expect(within(card).getByText("replaces the file")).toBeInTheDocument();
   expect(within(card).getByText("2.0 KB")).toBeInTheDocument();
+  expect(within(card).getByText("Replace this file?")).toBeInTheDocument();
+});
+
+test("with an open question the line says it waits for the answer", async () => {
+  questions = [{
+    id: "q-wait", sessionId: "s1", turnId: "t1", tool: "bash",
+    summary: "npm run lint",
+    detail: { kind: "command", command: "npm run lint" },
+    lastSentence: null, origins: [], status: "open", answerText: null,
+  }];
+  running = true;
+  turn = "t1";
+  renderChat();
+  await screen.findByRole("group", { name: "Question from the agent" });
+  expect(await screen.findByText("Waiting for your answer")).toBeInTheDocument();
+  expect(screen.queryByText("Working...")).toBeNull();
 });
 
 test("No without a reason sends answer no with no text field", async () => {
@@ -348,7 +365,7 @@ test("marked chat shows Read from the web, origins, no Always, and lifting trust
   renderChat();
   const card = await screen.findByRole("group", { name: "Question from the agent" });
   expect(within(card).getByText(/https:\/\/example\.com/)).toBeInTheDocument();
-  expect(within(card).queryByRole("button", { name: /^Always:/ })).toBeNull();
+  expect(within(card).queryByRole("button", { name: /^Always in this chat:/ })).toBeNull();
 
   const webBtn = screen.getByRole("button", { name: "Read from the web" });
   fireEvent.click(webBtn);
@@ -426,7 +443,8 @@ test("changes attach to each answer, Undo only on newest checkpoint, plain text 
   // Clicking newest answer line opens commit diff in place
   const newestBtn = screen.getByRole("button", { name: "2 files changed, +30 -10" });
   fireEvent.click(newestBtn);
-  expect(await screen.findByText("Unified")).toBeInTheDocument();
+  expect(await screen.findByText("b2")).toBeInTheDocument();
+  expect(screen.queryByText("Unified")).toBeNull();
   expect(calls(`/chat/sessions/s1/copy/diff?commit=${hash2}`, "GET")).toHaveLength(1);
 
   // Multiple answers changed files -> total line appears above Take over / Throw away

@@ -46,4 +46,28 @@ Binary files /dev/null and b/app/src/lib/binary.png differ`;
     expect(files[2].binary).toBe(true);
     expect(files[2].hunks.length).toBe(0);
   });
+
+  it("a deleted line that starts with two dashes stays, and a file name keeps its space", () => {
+    const diffText = [
+      "diff --git a/db/my schema.sql b/db/my schema.sql",
+      "index 1111111..2222222 100644",
+      "--- a/db/my schema.sql",
+      "+++ b/db/my schema.sql",
+      "@@ -1,2 +1,2 @@",
+      " keep",
+      "--- old note",
+      "+++ x",
+    ].join("\n");
+
+    const { files } = parseUnifiedDiff(diffText);
+    expect(files.length).toBe(1);
+    expect(files[0].path).toBe("db/my schema.sql");
+    expect(files[0].additions).toBe(1);
+    expect(files[0].deletions).toBe(1);
+    expect(files[0].hunks[0].rows).toEqual([
+      { left: 1, right: 1, type: "ctx", text: "keep" },
+      { left: 2, right: null, type: "del", text: "-- old note" },
+      { left: null, right: 2, type: "add", text: "++ x" },
+    ]);
+  });
 });

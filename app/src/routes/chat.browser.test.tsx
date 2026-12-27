@@ -80,7 +80,7 @@ test("the card of a free model asks about the own data and offers one button for
   render(<Wrap><QuestionList sessionId="s1" pending /></Wrap>);
   expect(await screen.findByText("This model is free, and its host may keep what it reads. Let it see your own data?")).toBeInTheDocument();
   expect(screen.getByText("knowledge_search {\"query\":\"rules\"}")).toBeInTheDocument();
-  expect(screen.getByRole("button", { name: "Always: notes, tickets and browser pages" })).toBeInTheDocument();
+  expect(screen.getByRole("button", { name: "Always in this chat: notes, tickets and browser pages" })).toBeInTheDocument();
   expect(screen.queryByRole("button", { name: "Always allow" })).toBeNull();
 });
 

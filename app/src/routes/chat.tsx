@@ -874,11 +874,16 @@ export function ChatScreen() {
                       )}
                       <LiveText turn={turn} />
                       {live?.proposals.map((p, n) => <ProposalCard key={n} proposal={p} project={scope} />)}
-                      <p data-testid="chat-pending" className="flex items-center gap-2 text-xs text-on-surface-variant">
-                        <span className="size-3 rounded-full border border-outline border-t-transparent animate-spin motion-reduce:animate-none" />
-                        <span>{lost ? "Connection lost, trying again" : draft.stopping ? "Stopping..." : "Working..."}</span>
-                        <RunningInfoLine />
-                      </p>
+                      {(() => {
+                        const waiting = !lost && !draft.stopping && !!questionsQ.data?.questions?.length;
+                        return (
+                          <p data-testid="chat-pending" className="flex items-center gap-2 text-xs text-on-surface-variant">
+                            {!waiting && <span className="size-3 rounded-full border border-outline border-t-transparent animate-spin motion-reduce:animate-none" />}
+                            <span>{lost ? "Connection lost, trying again" : draft.stopping ? "Stopping..." : waiting ? "Waiting for your answer" : "Working..."}</span>
+                            <span className={waiting ? "hidden" : undefined}><RunningInfoLine /></span>
+                          </p>
+                        );
+                      })()}
                     </div>
                   )}
                   {sid && <WorkLine sessionId={sid} pending={pending} changedAnswersCount={changedAnswersCount} />}

@@ -658,8 +658,8 @@ try {
     await card.locator("button", { hasText: "Allow once" }).click();
 
     const cmdCard = page.locator('section[aria-label="Question from the agent"]').last();
-    await cmdCard.locator("button", { hasText: /^Always:/ }).waitFor({ state: "visible", timeout: 30_000 });
-    await cmdCard.locator("button", { hasText: /^Always:/ }).click();
+    await cmdCard.locator("button", { hasText: /^Always in this chat:/ }).waitFor({ state: "visible", timeout: 30_000 });
+    await cmdCard.locator("button", { hasText: /^Always in this chat:/ }).click();
 
     await waitTurnDone(page);
     const sid = sessionIdFromUrl(page.url());
@@ -667,8 +667,6 @@ try {
     await changedBtn.waitFor({ state: "visible", timeout: 15_000 });
     await changedBtn.click();
     await page.getByText("hello chat").first().waitFor({ state: "visible", timeout: 15_000 });
-    await page.locator("button", { hasText: /^Unified$/ }).click();
-    await page.getByText("+hello chat").waitFor({ state: "visible", timeout: 15_000 });
     await shot(page, "01-diff-open.png");
 
     const beforeProject = readFileSync(join(projectDir, "greet.txt"), "utf8");
@@ -747,7 +745,7 @@ try {
 
     const cardText = await card.innerText();
     if (!cardText.includes(siteOrigin)) return `card did not name site origin ${siteOrigin}: ${cardText}`;
-    if (await card.locator("button", { hasText: /^Always:/ }).count() > 0) return "card offered Always button after foreign read";
+    if (await card.locator("button", { hasText: /^Always in this chat:/ }).count() > 0) return "card offered Always button after foreign read";
 
     const sid = sessionIdFromUrl(page.url());
     await sleep(600);

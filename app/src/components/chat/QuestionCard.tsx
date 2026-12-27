@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { api } from "../../lib/api.js";
-import { FIELD } from "../../lib/ui.js";
+import { BTN_MAIN, FIELD } from "../../lib/ui.js";
 import type { Question, QuestionDetail } from "../../api/chat.js";
 import { button, done } from "./ProposalCard.js";
 
@@ -90,6 +90,17 @@ function QuestionBody({ detail, summary, projectName }: {
   );
 }
 
+function heading(detail?: QuestionDetail | null): string | null {
+  switch (detail?.kind) {
+    case "edit": return "Change this file?";
+    case "write": return detail.exists ? "Replace this file?" : "Create this file?";
+    case "command": return "Run this command?";
+    case "browser":
+    case "own-data": return null;
+    default: return "Allow this?";
+  }
+}
+
 function QuestionItem({ question: q, projectName, onAnswered }: {
   question: Question;
   projectName?: string;
@@ -131,6 +142,7 @@ function QuestionItem({ question: q, projectName, onAnswered }: {
   return (
     <section role="group" aria-label="Question from the agent" className="rounded-xl border border-white/10 bg-surface-container p-3 space-y-2">
       <span role="status" className="sr-only">Question from the agent waiting for your answer</span>
+      {heading(q.detail) && <p className="font-medium">{heading(q.detail)}</p>}
       <QuestionBody detail={q.detail} summary={q.summary} projectName={projectName} />
       {q.lastSentence && <p className="text-xs text-on-surface-variant">{q.lastSentence}</p>}
       {marked && (
@@ -138,7 +150,7 @@ function QuestionItem({ question: q, projectName, onAnswered }: {
       )}
       {!askingNo ? (
         <div className="flex flex-wrap items-center gap-2">
-          <button type="button" className={button} disabled={busy} onClick={() => void submit("once")}>
+          <button type="button" className={BTN_MAIN} disabled={busy} onClick={() => void submit("once")}>
             Allow once
           </button>
           {browser && (
@@ -158,7 +170,7 @@ function QuestionItem({ question: q, projectName, onAnswered }: {
               disabled={busy}
               onClick={() => void submit("always")}
             >
-              Always: {alwaysWhat}
+              Always in this chat: {alwaysWhat}
             </button>
           )}
           <button ref={noBtnRef} type="button" className={button} disabled={busy} onClick={() => { setAskingNo(true); setError(""); }}>

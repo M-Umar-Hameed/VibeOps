@@ -217,7 +217,6 @@ export function SandboxPane({
           {viewDiff && diff && diff !== "" && (
             <SandboxDiffViewer
               ticketId={selectedTicket.id}
-              diff={diff}
               diffParsed={diffParsed}
               selectedActivityFile={selectedActivityFile}
               onActivityFileConsumed={onActivityFileConsumed}

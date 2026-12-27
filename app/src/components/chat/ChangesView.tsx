@@ -65,7 +65,7 @@ export function ChangesView({ sessionId, pending }: { sessionId: string; pending
       ) : diffQuery.isPending ? (
         <p className="text-xs text-outline">Loading diff...</p>
       ) : (
-        <SandboxDiffViewer diff={diffText} diffParsed={parsed.files} onError={setError} />
+        <SandboxDiffViewer diffParsed={parsed.files} onError={setError} />
       )}
       <div className="flex flex-wrap items-center gap-2 shrink-0">
         {count > 0 && (

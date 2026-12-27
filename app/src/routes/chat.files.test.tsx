@@ -287,7 +287,8 @@ test("Changes view shows the diff viewer, Take over, and Throw away", async () =
   fireEvent.click(await screen.findByRole("button", { name: "Files" }));
   const panel = screen.getByRole("complementary", { name: "File panel" });
   fireEvent.click(within(panel).getByRole("button", { name: "Changes" }));
-  expect(await within(panel).findByText("Unified")).toBeInTheDocument();
+  expect(await within(panel).findByText("new")).toBeInTheDocument();
+  expect(within(panel).queryByText("Unified")).toBeNull();
   expect(within(panel).getByRole("button", { name: "Take over" })).toBeInTheDocument();
   expect(within(panel).getByRole("button", { name: "Throw away" })).toBeInTheDocument();
 });

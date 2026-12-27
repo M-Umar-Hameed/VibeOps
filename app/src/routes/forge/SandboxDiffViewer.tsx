@@ -4,7 +4,6 @@ import type { DiffFile } from "../../lib/diff-parse.js";
 
 type SandboxDiffViewerProps = {
   ticketId?: string;
-  diff: string;
   diffParsed: DiffFile[];
   selectedActivityFile?: string | null;
   onActivityFileConsumed?: () => void;
@@ -13,20 +12,19 @@ type SandboxDiffViewerProps = {
 
 export function SandboxDiffViewer({
   ticketId,
-  diff,
   diffParsed,
   selectedActivityFile,
   onActivityFileConsumed,
   onError,
 }: SandboxDiffViewerProps) {
-  const [diffMode, setDiffMode] = useState<"sbs" | "unified" | "explain">("sbs");
+  const [diffMode, setDiffMode] = useState<"changes" | "explain">("changes");
   const [diffExplain, setDiffExplain] = useState<string | null>(null);
   const [explaining, setExplaining] = useState(false);
   const [selectedDiffFile, setSelectedDiffFile] = useState<DiffFile | null>(() => diffParsed[0] || null);
 
   useEffect(() => {
     setDiffExplain(null);
-    setDiffMode("sbs");
+    setDiffMode("changes");
   }, [ticketId]);
 
   useEffect(() => {
@@ -57,13 +55,12 @@ export function SandboxDiffViewer({
 
   return (
     <div className="flex flex-col border border-white/10 rounded-lg overflow-hidden bg-background/50">
-      <div className="flex items-center gap-1 border-b border-white/10 bg-surface-container-highest p-1">
-        <button onClick={() => setDiffMode("sbs")} className={`px-3 py-1.5 text-xs font-semibold rounded ${diffMode === "sbs" ? "bg-surface-container-highest text-on-surface" : "text-on-surface hover:bg-white/5"}`}>Side-by-side</button>
-        <button onClick={() => setDiffMode("unified")} className={`px-3 py-1.5 text-xs font-semibold rounded ${diffMode === "unified" ? "bg-surface-container-highest text-on-surface" : "text-on-surface hover:bg-white/5"}`}>Unified</button>
-        {ticketId && (
-          <button onClick={() => { setDiffMode("explain"); if (!diffExplain && !explaining) fetchExplain(); }} className={`px-3 py-1.5 text-xs font-semibold rounded ${diffMode === "explain" ? "bg-surface-container-highest text-on-surface" : "text-on-surface hover:bg-white/5"}`}>Explain</button>
-        )}
-      </div>
+      {ticketId && (
+        <div className="flex items-center gap-1 border-b border-white/10 bg-surface-container p-1">
+          <button aria-pressed={diffMode === "changes"} onClick={() => setDiffMode("changes")} className={`px-3 py-1.5 text-xs font-semibold rounded ${diffMode === "changes" ? "bg-surface-container-highest text-on-surface" : "text-on-surface-variant hover:text-on-surface hover:bg-white/5"}`}>Changes</button>
+          <button aria-pressed={diffMode === "explain"} onClick={() => { setDiffMode("explain"); if (!diffExplain && !explaining) fetchExplain(); }} className={`px-3 py-1.5 text-xs font-semibold rounded ${diffMode === "explain" ? "bg-surface-container-highest text-on-surface" : "text-on-surface-variant hover:text-on-surface hover:bg-white/5"}`}>Explain</button>
+        </div>
+      )}
 
       {diffMode === "explain" && (
         <div className="p-4 flex flex-col gap-4">
@@ -81,30 +78,15 @@ export function SandboxDiffViewer({
         </div>
       )}
 
-      {diffMode === "unified" && (
-        <pre className="p-4 text-code-sm font-mono overflow-x-auto">
-          {diff.split(/\r?\n/).map((line, i) => {
-            const cls = /^(diff |index |--- |\+\+\+ |@@)/.test(line)
-              ? "text-on-surface-variant"
-              : line.startsWith("+")
-                ? "bg-green-500/10 text-green-300"
-                : line.startsWith("-")
-                  ? "bg-red-500/10 text-red-300"
-                  : "text-on-surface";
-            return <div key={i} className={`whitespace-pre ${cls}`}>{line}</div>;
-          })}
-        </pre>
-      )}
-
-      {diffMode === "sbs" && (
-        <div className="flex flex-col md:flex-row h-[600px] overflow-hidden">
+      {diffMode === "changes" && (
+        <div className="flex flex-col md:flex-row max-h-[600px] overflow-hidden">
           {diffParsed.length > 1 && (
           <div className="w-full md:w-64 border-r border-white/10 overflow-y-auto bg-surface-container-lowest">
             {diffParsed.map(f => (
               <button
                 key={f.path}
                 onClick={() => setSelectedDiffFile(f)}
-                className={`w-full text-left p-2 text-xs font-mono border-b border-white/5 truncate flex items-center justify-between ${selectedDiffFile?.path === f.path ? "bg-primary/20 text-primary" : "text-on-surface hover:bg-white/5"}`}
+                className={`w-full text-left p-2 text-xs font-mono border-b border-white/5 truncate flex items-center justify-between ${selectedDiffFile?.path === f.path ? "bg-surface-container-highest text-on-surface" : "text-on-surface hover:bg-white/5"}`}
               >
                 <span className="truncate" title={f.path}>{f.path.split("/").pop()}</span>
                 <span className="flex-shrink-0 flex gap-1 ml-2">
@@ -122,19 +104,22 @@ export function SandboxDiffViewer({
                 {selectedDiffFile.binary ? (
                   <div className="text-on-surface-variant text-center p-8">Binary file differs</div>
                 ) : selectedDiffFile.hunks.length === 0 ? (
-                  <div className="text-on-surface-variant text-center p-8">Empty file or no hunks</div>
+                  <div className="text-on-surface-variant text-center p-8">No line changed (new empty file, new name or new rights)</div>
                 ) : (
                   selectedDiffFile.hunks.map((h, i) => (
                     <div key={i} className="mb-4">
-                      <div className="text-blue-400 bg-blue-900/20 px-2 py-1 select-none">{h.header}</div>
-                      <div className="grid grid-cols-[30px_30px_1fr_1fr] md:grid-cols-[40px_40px_1fr_1fr] bg-surface-container-lowest border border-white/5">
-                        {h.rows.map((r, j) => (
-                          <div key={j} className={`contents ${r.type === "add" ? "bg-green-500/10 text-green-300" : r.type === "del" ? "bg-red-500/10 text-red-300" : "text-on-surface hover:bg-white/5"}`}>
-                            <div className="text-right pr-2 select-none border-r border-white/10 opacity-50">{r.left || ""}</div>
-                            <div className="text-right pr-2 select-none border-r border-white/10 opacity-50">{r.right || ""}</div>
-                            <div className="col-span-2 px-2 whitespace-pre overflow-x-auto">{r.text}</div>
-                          </div>
-                        ))}
+                      <div className="px-2 py-1 text-outline bg-surface-container select-none">{h.header}</div>
+                      <div className="overflow-x-auto bg-surface-container-lowest border border-white/5">
+                        <div className="w-max min-w-full">
+                          {h.rows.map((r, j) => (
+                            <div key={j} className={`flex ${r.type === "add" ? "bg-green-500/10 text-green-300" : r.type === "del" ? "bg-red-500/10 text-red-300" : "text-on-surface hover:bg-white/5"}`}>
+                              <span className="w-10 shrink-0 pr-2 text-right select-none text-outline">{r.left ?? ""}</span>
+                              <span className="w-10 shrink-0 pr-2 text-right select-none text-outline">{r.right ?? ""}</span>
+                              <span className="w-4 shrink-0 select-none">{r.type === "add" ? "+" : r.type === "del" ? "-" : ""}</span>
+                              <span className="whitespace-pre">{r.text}</span>
+                            </div>
+                          ))}
+                        </div>
                       </div>
                     </div>
                   ))

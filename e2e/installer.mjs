@@ -115,7 +115,10 @@ async function windows() {
   check("a crashed server starts again by itself, nothing is lost", await holds());
 
   kill("VibeOps", "vibeops-server");
-  await up("after a crash of the whole program", 180);
+  await up("after a crash of the whole program", 180).catch((e) => {
+    console.log(ps(`query user; whoami; Get-ScheduledTask VibeOps | Format-List State,Author,Principal,Triggers | Out-String; (Get-ScheduledTask VibeOps).Principal | Format-List | Out-String; (Get-ScheduledTask VibeOps).Triggers | Format-List | Out-String; Get-ScheduledTaskInfo VibeOps | Format-List | Out-String; Get-Date; Test-Path "$env:LOCALAPPDATA\\VibeOps\\stopped-by-user"; Get-ChildItem "$env:LOCALAPPDATA\\VibeOps" | Select-Object Name,Length | Out-String; cscript //Nologo "$env:LOCALAPPDATA\\VibeOps\\keepalive.vbs"; Start-Sleep 8; (Get-Process VibeOps -ErrorAction SilentlyContinue | Out-String); Start-ScheduledTask VibeOps; Start-Sleep 8; Get-ScheduledTaskInfo VibeOps | Format-List | Out-String`));
+    throw e;
+  });
   check("the watchdog starts a crashed program again", await holds());
 
   start();

@@ -1,4 +1,4 @@
-import { WorkspacesCard, ProjectWorkspaceRow } from "./WorkspacesCard.js";
+import { ProjectWorkspaceRow } from "./WorkspacesCard.js";
 import { ObsidianIntegrationCard } from "./ObsidianIntegrationCard.js";
 import { PlatformIntegrationCard } from "./PlatformIntegrationCard.js";
 import { ProjectBindingsCard } from "./ProjectBindingsCard.js";
@@ -85,7 +85,6 @@ export function IntegrationsTab() {
       </div>
 
       <div className="grid grid-cols-1 @3xl:grid-cols-2 gap-6 max-w-5xl">
-        <WorkspacesCard />
         <ObsidianIntegrationCard />
 
         <PlatformIntegrationCard

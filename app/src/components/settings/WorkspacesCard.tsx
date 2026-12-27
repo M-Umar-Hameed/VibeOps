@@ -7,6 +7,7 @@ import { indexSummary } from "../../lib/index-summary.js";
 import { pickFolder, dialogAvailable } from "../../lib/native-dialog.js";
 import { saveProjectBriefFiles, briefFilesNotice } from "../../lib/notebooklm.js";
 import { StaleVersionError } from "../../api/errors.js";
+import { useProject } from "../../context/project.js";
 import { useJobs, isActive, JobProgress } from "../JobProgress.js";
 
 const INDEX_FIRST = 'Export failed. Use "Index docs" first, then retry.';
@@ -15,7 +16,7 @@ function briefError(e: unknown): string {
   return `Export failed: ${e instanceof Error ? e.message : "unknown error"}`;
 }
 
-export function ProjectWorkspaceRow({ project }: { project: Project }) {
+export function ProjectWorkspaceRow({ project, hideName = false }: { project: Project; hideName?: boolean }) {
   const queryClient = useQueryClient();
   const [editValue, setEditValue] = useState("");
   const [error, setError] = useState("");
@@ -140,10 +141,12 @@ export function ProjectWorkspaceRow({ project }: { project: Project }) {
 
   return (
     <div className="flex flex-col gap-2 pb-6 border-b border-white/5 last:border-0 last:pb-0">
-      <div className="flex items-center gap-3">
-        <span className="text-sm text-on-surface font-medium">{project.name}</span>
-        <span className="text-xs text-on-surface-variant">{project.key}</span>
-      </div>
+      {!hideName && (
+        <div className="flex items-center gap-3">
+          <span className="text-sm text-on-surface font-medium">{project.name}</span>
+          <span className="text-xs text-on-surface-variant">{project.key}</span>
+        </div>
+      )}
 
       <form onSubmit={handleSave} className="flex gap-2">
         <input
@@ -265,7 +268,9 @@ export function ProjectWorkspaceRow({ project }: { project: Project }) {
               Scripts may promote
             </label>
             <div className="text-xs text-outline">
-              Off: only a click in the app merges a reviewed ticket into this project.
+              {scriptPromote
+                ? "On: a script with your key can merge a reviewed ticket into this project without a click."
+                : "Off: only a click in the app merges a reviewed ticket into this project."}
             </div>
           </>
         ) : null}
@@ -295,34 +300,88 @@ export function ProjectWorkspaceRow({ project }: { project: Project }) {
   );
 }
 
-export function WorkspacesCard() {
+function ProjectRow({ project, startOpen }: { project: Project; startOpen: boolean }) {
+  const [open, setOpen] = useState(startOpen);
+  const folder = project.repoPath || "Default folder";
+  return (
+    <details
+      open={open}
+      onToggle={(e) => setOpen(e.currentTarget.open)}
+      className="border-b border-white/5 last:border-0"
+    >
+      <summary className="flex items-center gap-3 py-3 cursor-pointer list-none rounded-lg focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-primary-fixed-dim">
+        <span className={`material-symbols-outlined text-[18px] text-on-surface-variant transition-transform duration-150 ${open ? "rotate-180" : ""}`}>expand_more</span>
+        <div className="flex-1 min-w-0">
+          <div className="text-sm text-on-surface font-medium truncate" title={project.name}>{project.name}</div>
+          <div className="text-xs text-on-surface-variant truncate" title={folder}>{folder}</div>
+        </div>
+        {project.folderMissing ? (
+          <span className="inline-flex items-center gap-1.5 text-xs text-error shrink-0"><span className="w-2 h-2 rounded-full bg-error" />This folder is gone</span>
+        ) : project.isGit ? (
+          <span className="inline-flex items-center gap-1.5 text-xs text-on-surface-variant shrink-0"><span className="w-2 h-2 rounded-full bg-green-500" />Git repository</span>
+        ) : project.repoPath ? (
+          <span className="inline-flex items-center gap-1.5 text-xs text-on-surface-variant shrink-0"><span className="w-2 h-2 rounded-full bg-outline" />Not a git repository</span>
+        ) : null}
+      </summary>
+      {open && (
+        <div className="pb-4">
+          <ProjectWorkspaceRow project={project} hideName />
+        </div>
+      )}
+    </details>
+  );
+}
+
+export function ProjectsTab() {
+  const { activeProjectId } = useProject();
+  const [filter, setFilter] = useState("");
   const { data: projects = [], isLoading, error: fetchError } = useQuery<Project[]>({
     queryKey: ["projects"],
     queryFn: async () => await api.get("/projects"),
   });
 
+  const needle = filter.trim().toLowerCase();
+  const shown = needle
+    ? projects.filter((p) => [p.name, p.key, p.repoPath ?? ""].some((s) => s.toLowerCase().includes(needle)))
+    : projects;
+
   return (
-    <div className="card rounded-xl p-6 flex flex-col gap-4">
-      <div>
-        <h3 className="text-[15px] font-semibold text-on-surface">Workspaces</h3>
-        <p className="text-xs text-on-surface-variant">Local repositories for projects</p>
+    <div>
+      <div className="mb-8 border-b border-white/10 pb-6">
+        <h2 className="text-[15px] font-semibold text-on-surface mb-2">Projects</h2>
+        <p className="text-on-surface-variant text-sm max-w-2xl">
+          The folder of each project, and what may happen in it
+        </p>
       </div>
 
-      <div className="flex-1 flex flex-col gap-4">
+      <div className="card rounded-xl p-6 flex flex-col gap-4 max-w-5xl">
         {fetchError && (
           <div className="bg-error-container/20 border border-error p-4 rounded-lg text-error text-sm">
             {fetchError instanceof Error ? fetchError.message : "Failed to load projects"}
           </div>
         )}
 
+        {projects.length > 10 && (
+          <input
+            type="text"
+            className={FIELD}
+            aria-label="Filter by name or folder"
+            placeholder="Filter by name or folder"
+            value={filter}
+            onChange={(e) => setFilter(e.target.value)}
+          />
+        )}
+
         {isLoading ? (
-          <div className="flex-1 flex items-center justify-center py-8">
+          <div className="flex items-center justify-center py-8">
             <span className="material-symbols-outlined animate-spin text-on-surface-variant/30">progress_activity</span>
           </div>
+        ) : shown.length === 0 && projects.length > 0 ? (
+          <div className="text-sm text-on-surface-variant">No project matches</div>
         ) : (
-          <div className="flex flex-col gap-6">
-            {projects.map((p) => (
-              <ProjectWorkspaceRow key={p.id} project={p} />
+          <div className="flex flex-col">
+            {shown.map((p) => (
+              <ProjectRow key={p.id} project={p} startOpen={p.id === activeProjectId} />
             ))}
           </div>
         )}

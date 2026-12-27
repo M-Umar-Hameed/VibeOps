@@ -1,10 +1,21 @@
 import { expect, test, vi, beforeEach } from "vitest";
 import { render, screen, waitFor, fireEvent } from "@testing-library/react";
 import { QueryClientProvider, QueryClient } from "@tanstack/react-query";
-import { WorkspacesCard } from "./WorkspacesCard.js";
+import { ProjectsTab } from "./WorkspacesCard.js";
 
 const apiFetch = vi.fn();
 vi.mock("../../api/client.js", () => ({ apiFetch: (...a: any[]) => apiFetch(...a) }));
+let activeProjectId: string | null = null;
+vi.mock("../../context/project.js", () => ({
+  useProject: () => ({ projects: [], activeProjectId, setActiveProject: () => {}, refreshProjects: async () => {} }),
+}));
+
+// The toggle event of a details element comes after the click, so wait for it.
+const openRows = async () => {
+  const rows = document.querySelectorAll("details");
+  rows.forEach((d) => { if (!d.open) fireEvent.click(d.querySelector("summary")!); });
+  await waitFor(() => expect(document.querySelectorAll("details[open] [aria-label='Workspace folder']")).toHaveLength(rows.length));
+};
 
 const wrap = (ui: any) => <QueryClientProvider client={new QueryClient()}>{ui}</QueryClientProvider>;
 
@@ -18,6 +29,7 @@ const mockProjects = [
 ];
 
 beforeEach(() => {
+  activeProjectId = null;
   apiFetch.mockReset().mockImplementation(async (path: string, options?: any) => {
     if (path === "/projects" && (!options || options.method === "GET" || !options.method)) {
       return mockProjects;
@@ -27,14 +39,16 @@ beforeEach(() => {
 });
 
 test("renders rows and status chips", async () => {
-  render(wrap(<WorkspacesCard />));
-  
+  render(wrap(<ProjectsTab />));
+
   await waitFor(() => expect(screen.getByText("Git Project")).toBeInTheDocument());
-  
+
   expect(screen.getByText("Git repository")).toBeInTheDocument();
   expect(screen.getByText("Not a git repository")).toBeInTheDocument();
   expect(screen.getByText("Default folder")).toBeInTheDocument();
-  
+  expect(screen.queryByText("Initialize git")).toBeNull();
+
+  await openRows();
   const initButtons = screen.getAllByText("Initialize git");
   expect(initButtons).toHaveLength(1);
 });
@@ -46,8 +60,10 @@ test("a project whose folder is gone says so and offers no folder actions", asyn
     return {};
   });
 
-  render(wrap(<WorkspacesCard />));
+  render(wrap(<ProjectsTab />));
   await waitFor(() => expect(screen.getByText("Gone Project")).toBeInTheDocument());
+  expect(screen.getByText("This folder is gone")).toBeInTheDocument();
+  await openRows();
 
   expect(screen.getByText("This folder is gone. Choose another one above, or delete the project.")).toBeInTheDocument();
   expect(screen.queryByText("Not a git repository")).toBeNull();
@@ -60,11 +76,12 @@ test("a project whose folder is gone says so and offers no folder actions", asyn
 });
 
 test("Save PATCHes edited row and refreshes", async () => {
-  render(wrap(<WorkspacesCard />));
+  render(wrap(<ProjectsTab />));
   await waitFor(() => expect(screen.getByText("Default Project")).toBeInTheDocument());
-  
+  await openRows();
+
   apiFetch.mockClear();
-  
+
   const inputs = screen.getAllByPlaceholderText("Choose a folder...");
   fireEvent.change(inputs[2], { target: { value: "/new/path" } });
   
@@ -80,12 +97,13 @@ test("Save PATCHes edited row and refreshes", async () => {
 });
 
 test("Initialize git POSTs correct project and refreshes", async () => {
-  render(wrap(<WorkspacesCard />));
+  render(wrap(<ProjectsTab />));
   await waitFor(() => expect(screen.getByText("Not Git Project")).toBeInTheDocument());
-  
+  await openRows();
+
   apiFetch.mockClear();
-  
-  const initButton = screen.getByText("Initialize git");
+
+  const initButton = await screen.findByText("Initialize git");
   fireEvent.click(initButton);
   
   await waitFor(() => {
@@ -96,9 +114,10 @@ test("Initialize git POSTs correct project and refreshes", async () => {
 });
 
 test("Failed PATCH shows inline error", async () => {
-  render(wrap(<WorkspacesCard />));
+  render(wrap(<ProjectsTab />));
   await waitFor(() => expect(screen.getByText("Default Project")).toBeInTheDocument());
-  
+  await openRows();
+
   apiFetch.mockImplementation(async (path: string, options?: any) => {
     if (path === "/projects/3" && options?.method === "PATCH") {
       throw new Error("Permission denied");
@@ -134,11 +153,12 @@ test("Failed initGit invalidates projects query on error", async () => {
     return {};
   });
 
-  render(wrapWithClient(<WorkspacesCard />, client));
+  render(wrapWithClient(<ProjectsTab />, client));
   await waitFor(() => expect(screen.getByText("Not Git Project")).toBeInTheDocument());
+  await openRows();
 
   spy.mockClear();
-  fireEvent.click(screen.getByText("Initialize git"));
+  fireEvent.click(await screen.findByText("Initialize git"));
 
   await waitFor(() => {
     expect(spy).toHaveBeenCalledWith({ queryKey: ["projects"] });
@@ -160,8 +180,9 @@ test("Failed savePath invalidates projects query on error", async () => {
     return {};
   });
 
-  render(wrapWithClient(<WorkspacesCard />, client));
+  render(wrapWithClient(<ProjectsTab />, client));
   await waitFor(() => expect(screen.getByText("Default Project")).toBeInTheDocument());
+  await openRows();
 
   spy.mockClear();
   const inputs = screen.getAllByPlaceholderText("Choose a folder...");
@@ -176,8 +197,9 @@ test("Failed savePath invalidates projects query on error", async () => {
 
 
 test("project with repoPath shows caption text for Index docs", async () => {
-  render(wrap(<WorkspacesCard />));
+  render(wrap(<ProjectsTab />));
   await waitFor(() => expect(screen.getByText("Git Project")).toBeInTheDocument());
+  await openRows();
 
   const captions = screen.getAllByText("Index docs: re-read this project's docs into knowledge search");
   expect(captions.length).toBeGreaterThan(0);
@@ -212,8 +234,9 @@ test("running index-repo job shows progress and disables Index docs button", asy
     return {};
   });
 
-  render(wrap(<WorkspacesCard />));
+  render(wrap(<ProjectsTab />));
   await waitFor(() => expect(screen.getByText("Git Project")).toBeInTheDocument());
+  await openRows();
 
   expect(await screen.findByText("3 of 714")).toBeInTheDocument();
   const indexBtns = screen.getAllByRole("button", { name: /Index docs/ });
@@ -227,7 +250,9 @@ test("Index docs says how many documents failed, on click and for a finished job
   apiFetch.mockImplementation(async (path: string) =>
     path === "/projects" ? mockProjects : path === "/jobs" ? [job] : path === "/projects/1/index-repo" ? result : {});
 
-  render(wrap(<WorkspacesCard />));
+  render(wrap(<ProjectsTab />));
+  await screen.findByText("Git Project");
+  await openRows();
   expect(await screen.findAllByText(line)).toHaveLength(1);
   fireEvent.click(screen.getAllByRole("button", { name: /Index docs/ })[0]);
   await waitFor(() => expect(screen.getAllByText(line)).toHaveLength(2));
@@ -251,9 +276,10 @@ test("Scripts may promote switch loads state, shows help text, and PATCHes true 
     return {};
   });
 
-  render(wrapWithClient(<WorkspacesCard />, client));
+  render(wrapWithClient(<ProjectsTab />, client));
+  await screen.findByText("Git Project");
+  await openRows();
   const toggle = await screen.findByRole("switch", { name: "Scripts may promote" });
-  expect(screen.getByText("Off: only a click in the app merges a reviewed ticket into this project.")).toBeInTheDocument();
   await waitFor(() => expect(toggle).toBeChecked());
 
   apiFetch.mockClear();
@@ -289,7 +315,9 @@ test("Scripts may promote switch shows inline error on failed PATCH", async () =
     return {};
   });
 
-  render(wrap(<WorkspacesCard />));
+  render(wrap(<ProjectsTab />));
+  await screen.findByText("Git Project");
+  await openRows();
   const toggle = await screen.findByRole("switch", { name: "Scripts may promote" });
   fireEvent.click(toggle);
   await waitFor(() => {
@@ -305,8 +333,9 @@ test("Scripts may promote hides switch until loaded and shows error text when se
     return Promise.resolve({});
   });
 
-  const { unmount } = render(wrap(<WorkspacesCard />));
+  const { unmount } = render(wrap(<ProjectsTab />));
   await screen.findByText("Git Project");
+  await openRows();
   expect(screen.queryByRole("switch", { name: "Scripts may promote" })).toBeNull();
   resolveSettings({});
   expect(await screen.findByRole("switch", { name: "Scripts may promote" })).toBeInTheDocument();
@@ -317,8 +346,70 @@ test("Scripts may promote hides switch until loaded and shows error text when se
     if (path === "/projects/1/settings") throw new Error("settings boom");
     return {};
   });
-  render(wrapWithClient(<WorkspacesCard />, new QueryClient({ defaultOptions: { queries: { retry: false } } })));
+  render(wrapWithClient(<ProjectsTab />, new QueryClient({ defaultOptions: { queries: { retry: false } } })));
+  await screen.findByText("Git Project");
+  await openRows();
   const err = await screen.findByText(/Scripts may promote.*settings boom/);
   expect(err).toBeInTheDocument();
   expect(screen.queryByRole("switch", { name: "Scripts may promote" })).toBeNull();
+});
+
+test("every project is one closed row, the chosen one is open", async () => {
+  activeProjectId = "2";
+  apiFetch.mockImplementation(async (path: string) =>
+    path === "/projects" ? mockProjects.slice(0, 2) : path === "/projects/2/settings" ? {} : {});
+
+  render(wrap(<ProjectsTab />));
+  await screen.findByText("Git Project");
+  const [first, second] = Array.from(document.querySelectorAll("details"));
+  expect(first.open).toBe(false);
+  expect(second.open).toBe(true);
+  expect(await screen.findAllByRole("switch", { name: "Scripts may promote" })).toHaveLength(1);
+  expect(apiFetch).not.toHaveBeenCalledWith("/projects/1/settings", expect.anything());
+});
+
+test("the filter finds a project by name and by folder", async () => {
+  const many = Array.from({ length: 12 }, (_, i) => ({
+    id: `p${i}`, key: `K${i}`, name: `Project ${i}`, createdAt: "2023", repoPath: `/work/dir${i}`, isGit: true,
+  }));
+  many[3].name = "Zebra Shop";
+  many[7].repoPath = "/work/Giraffe";
+  apiFetch.mockImplementation(async (path: string) => (path === "/projects" ? many : {}));
+
+  render(wrap(<ProjectsTab />));
+  const filter = await screen.findByRole("textbox", { name: "Filter by name or folder" });
+  expect(document.querySelectorAll("details")).toHaveLength(12);
+
+  fireEvent.change(filter, { target: { value: "zEBRA" } });
+  expect(document.querySelectorAll("details")).toHaveLength(1);
+  expect(screen.getByText("Zebra Shop")).toBeInTheDocument();
+
+  fireEvent.change(filter, { target: { value: "giraffe" } });
+  expect(document.querySelectorAll("details")).toHaveLength(1);
+  expect(screen.getByText("Project 7")).toBeInTheDocument();
+
+  fireEvent.change(filter, { target: { value: "nothing like this" } });
+  expect(screen.getByText("No project matches")).toBeInTheDocument();
+});
+
+test("the line below the switch follows the switch", async () => {
+  let settings: Record<string, string> = {};
+  apiFetch.mockImplementation(async (path: string, options?: any) => {
+    if (path === "/projects") return [mockProjects[0]];
+    if (path === "/projects/1/settings") return settings;
+    if (path === "/settings/forge.scriptPromote.1" && options?.method === "PATCH") {
+      settings = options.body?.value === "true" ? { "forge.scriptPromote": "true" } : {};
+    }
+    return {};
+  });
+
+  render(wrap(<ProjectsTab />));
+  await screen.findByText("Git Project");
+  await openRows();
+  const toggle = await screen.findByRole("switch", { name: "Scripts may promote" });
+  expect(screen.getByText("Off: only a click in the app merges a reviewed ticket into this project.")).toBeInTheDocument();
+
+  fireEvent.click(toggle);
+  expect(await screen.findByText("On: a script with your key can merge a reviewed ticket into this project without a click.")).toBeInTheDocument();
+  expect(screen.queryByText(/^Off:/)).toBeNull();
 });

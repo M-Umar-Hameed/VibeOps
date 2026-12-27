@@ -29,7 +29,7 @@ vi.mock("../../api/projects.js", () => ({
 import { McpConnectCard } from "./McpConnectCard.js";
 import { MCPTab } from "./MCPTab.js";
 import { AIModelsTab } from "./AIModelsTab.js";
-import { WorkspacesCard } from "./WorkspacesCard.js";
+import { ProjectsTab } from "./WorkspacesCard.js";
 import { BrowserGrantsCard } from "./BrowserGrantsCard.js";
 import { ConnectionsCard } from "./ConnectionsCard.js";
 import { AgentDoctorCard } from "./AgentDoctorCard.js";
@@ -158,8 +158,8 @@ test("removed duplicate places are gone and AI models links to /usage", async ()
   expect(usageLink).toHaveAttribute("href", "/usage");
   unmount();
 
-  render(wrap(<WorkspacesCard />));
-  await screen.findByRole("heading", { name: "Workspaces" });
+  render(wrap(<ProjectsTab />));
+  await screen.findByRole("heading", { name: "Projects" });
   expect(screen.queryByText(/Import from folder/)).not.toBeInTheDocument();
 });
 

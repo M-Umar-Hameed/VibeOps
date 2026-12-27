@@ -34,12 +34,11 @@ function folderHint(p: Project, all: Project[]): string {
   return twin ? (p.repoPath?.split(/[\\/]/).pop() ?? "") : "";
 }
 
-// Names that begin alike differ at their end, so a long one is cut in the middle and keeps its end.
-function shortName(p: Project, all: Project[]): string {
+// Names that begin alike differ at their end, so the end of a long one always shows and its middle gives way.
+function nameEnd(p: Project, all: Project[]): string {
   const head = p.name.slice(0, 12).toLowerCase();
   const twin = all.some((q) => q.id !== p.id && q.name.slice(0, 12).toLowerCase() === head);
-  if (p.name.length <= 26 || !twin) return p.name;
-  return `${p.name.slice(0, 13).trimEnd()}...${p.name.slice(-10).trimStart()}`;
+  return twin && p.name.length > 24 ? p.name.slice(-12).replace(/^\S*\s+/, "") : "";
 }
 
 // A long list folds to its first projects (they are the ones in use); the active one stays visible.
@@ -175,6 +174,7 @@ export function Sidebar({ setIsOpen = (_v: boolean) => {} }) {
 
           {shownProjects.map(p => {
             const hint = folderHint(p, projects);
+            const end = nameEnd(p, projects);
             return (
             <div key={p.id} className="group relative flex items-center gap-0.5">
               <button
@@ -186,7 +186,10 @@ export function Sidebar({ setIsOpen = (_v: boolean) => {} }) {
                 className={`flex-1 min-w-0 ${row(activeProjectId === p.id)}`}
               >
                 <span className={ICON}>folder</span>
-                <span className="truncate">{shortName(p, projects)}</span>
+                <span className="flex min-w-0 whitespace-pre">
+                  <span className="overflow-hidden text-ellipsis">{p.name.slice(0, p.name.length - end.length)}</span>
+                  <span className="shrink-0">{end}</span>
+                </span>
                 {hint && <span className="ml-auto text-xs text-outline truncate max-w-[45%]">{hint}</span>}
               </button>
               <button

@@ -1,4 +1,3 @@
-import { ProjectWorkspaceRow } from "./WorkspacesCard.js";
 import { ObsidianIntegrationCard } from "./ObsidianIntegrationCard.js";
 import { PlatformIntegrationCard } from "./PlatformIntegrationCard.js";
 import { ProjectBindingsCard } from "./ProjectBindingsCard.js";
@@ -20,11 +19,6 @@ export function IntegrationsTab() {
         </div>
 
         <div className="grid grid-cols-1 @3xl:grid-cols-2 gap-6 max-w-5xl">
-          <div className="card rounded-xl p-6 flex flex-col gap-4">
-            <h3 className="text-[15px] font-semibold text-on-surface">Workspace</h3>
-            <ProjectWorkspaceRow project={activeProject} />
-          </div>
-
           <ProjectVaultCard projectId={activeProject.id} projectName={activeProject.name} />
 
           <ProjectBindingsCard

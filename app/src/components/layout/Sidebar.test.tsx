@@ -140,10 +140,10 @@ test("projects that begin alike are told apart by their end", () => {
   ];
   try {
     render(<Sidebar />);
-    const shownText = (name: string) => screen.getByRole("button", { name }).querySelector(".truncate")!.textContent;
-    expect(shownText("clip-forge, repairs by eye: cloth-tear")).toBe("clip-forge, r...cloth-tear");
-    expect(shownText("clip-forge, repairs by eye: arena-3d")).toBe("clip-forge, r...: arena-3d");
-    expect(shownText("A long name that no other project shares")).toBe("A long name that no other project shares");
+    const parts = (name: string) => [...screen.getByRole("button", { name }).querySelectorAll(".whitespace-pre > span")].map((s) => s.textContent);
+    expect(parts("clip-forge, repairs by eye: cloth-tear")).toEqual(["clip-forge, repairs by eye: ", "cloth-tear"]);
+    expect(parts("clip-forge, repairs by eye: arena-3d")).toEqual(["clip-forge, repairs by eye: ", "arena-3d"]);
+    expect(parts("A long name that no other project shares")).toEqual(["A long name that no other project shares", ""]);
   } finally {
     shown.projects = [];
   }

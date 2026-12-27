@@ -16,7 +16,8 @@ function briefError(e: unknown): string {
   return `Export failed: ${e instanceof Error ? e.message : "unknown error"}`;
 }
 
-export function ProjectWorkspaceRow({ project, hideName = false }: { project: Project; hideName?: boolean }) {
+// The body of a row of the list; name, folder and state stand in the line above it.
+export function ProjectWorkspaceRow({ project }: { project: Project }) {
   const queryClient = useQueryClient();
   const [editValue, setEditValue] = useState("");
   const [error, setError] = useState("");
@@ -140,14 +141,7 @@ export function ProjectWorkspaceRow({ project, hideName = false }: { project: Pr
   const folderActions = !!project.repoPath && !project.folderMissing;
 
   return (
-    <div className="flex flex-col gap-2 pb-6 border-b border-white/5 last:border-0 last:pb-0">
-      {!hideName && (
-        <div className="flex items-center gap-3">
-          <span className="text-sm text-on-surface font-medium">{project.name}</span>
-          <span className="text-xs text-on-surface-variant">{project.key}</span>
-        </div>
-      )}
-
+    <div className="flex flex-col gap-2 pb-4">
       <form onSubmit={handleSave} className="flex gap-2">
         <input
           type="text"
@@ -186,23 +180,16 @@ export function ProjectWorkspaceRow({ project, hideName = false }: { project: Pr
       <div className="flex flex-wrap items-center gap-2 mt-1">
         {project.folderMissing ? (
           <span className="inline-flex items-center gap-1.5 text-xs text-error"><span className="w-2 h-2 rounded-full bg-error" />This folder is gone. Choose another one above, or delete the project.</span>
-        ) : project.isGit ? (
-          <span className="inline-flex items-center gap-1.5 text-xs text-on-surface-variant"><span className="w-2 h-2 rounded-full bg-green-500" />Git repository</span>
-        ) : project.repoPath ? (
-          <>
-            <span className="inline-flex items-center gap-1.5 text-xs text-on-surface-variant"><span className="w-2 h-2 rounded-full bg-outline" />Not a git repository</span>
-            <button
-              type="button"
-              onClick={handleInitGit}
-              disabled={initGit.isPending}
-              className={BTN}
-            >
-              Initialize git
-            </button>
-          </>
-        ) : (
-          <span className="text-xs text-on-surface-variant">Default folder</span>
-        )}
+        ) : project.repoPath && !project.isGit ? (
+          <button
+            type="button"
+            onClick={handleInitGit}
+            disabled={initGit.isPending}
+            className={BTN}
+          >
+            Initialize git
+          </button>
+        ) : null}
         {folderActions && (
           <>
             <button
@@ -326,11 +313,7 @@ function ProjectRow({ project, chosen }: { project: Project; chosen: boolean }) 
           <span className="inline-flex items-center gap-1.5 text-xs text-on-surface-variant shrink-0"><span className="w-2 h-2 rounded-full bg-outline" />Not a git repository</span>
         ) : null}
       </summary>
-      {(open || seen) && (
-        <div className="pb-4">
-          <ProjectWorkspaceRow project={project} hideName />
-        </div>
-      )}
+      {(open || seen) && <ProjectWorkspaceRow project={project} />}
     </details>
   );
 }

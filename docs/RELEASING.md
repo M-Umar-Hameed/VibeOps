@@ -31,6 +31,9 @@ node e2e/upgrade.mjs ../old-package ../new-package
 
 It fills a home with the old version, opens it with the new one, goes back to the old one and forward again, and does it once more after the old server was killed while it wrote. It takes about 20 seconds, works in a temporary folder and ends with PASS or FAIL. Last run on 2026-12-27: from v0.1.9, v0.2.0, v0.2.1 and v0.2.2 to `d2cc6a20`, all PASS (the first three run from their source, because their packages need the libraries of their own lockfile).
 
+## The text of the release
+It stands in `docs/releases/<tag>.md`. The workflow publishes the release without a text; add it afterwards with `gh release edit <tag> --notes-file docs/releases/<tag>.md`.
+
 ## Running the Unsigned App
 The current CI pipeline builds an unsigned `.app` bundle for macOS. When you download the artifact and attempt to run it, macOS Gatekeeper may block it.
 To open the unsigned app:

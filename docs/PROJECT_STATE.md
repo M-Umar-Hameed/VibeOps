@@ -1,6 +1,6 @@
 # VibeOps - what it is, what we set out to build, where it stands
 
-Last updated 2026-12-27. This file describes master at commit `18e81c43`. This is the one document to read first. It says what the app is for, what the intended scope was, what has actually shipped, and what is still open. Detailed architecture lives in `VibeOps.md`; per-feature designs live in `docs/superpowers/specs/`; the end-user walkthrough is `docs/USER_GUIDE.md`.
+Last updated 2026-12-27. This file describes master at commit `99456e0c`. This is the one document to read first. It says what the app is for, what the intended scope was, what has actually shipped, and what is still open. Detailed architecture lives in `VibeOps.md`; per-feature designs live in `docs/superpowers/specs/`; the end-user walkthrough is `docs/USER_GUIDE.md`.
 
 ## What the app is
 
@@ -49,7 +49,7 @@ Phases 1 to 4 were the original plan (ticket engine, knowledge/RAG, desktop app,
 ## What we have achieved, by the numbers
 
 - 2188 commits over 173 days; tags v0.1.0 through v0.2.2. The app version is stamped from the tag by `.github/workflows/release-build.yml`; the committed version fields (`package.json`, `app/package.json`, `tauri.conf.json` at 0.1.8, `Cargo.toml` at 0.1.0) lag the tags. The next release needs a version above 0.2.3, because test builds carry that number.
-- Test suite on 2026-12-27 at `18e81c43`: about 3,650 server tests, 1,005 app tests, and two browser runs (`e2e/chat.mts` 12 steps, `e2e/first-run.mts` 7 steps), all green.
+- Test suite on 2026-12-27 at `99456e0c`: 3,675 server tests, 1,026 app tests, and two browser runs (`e2e/chat.mts` 12 steps, `e2e/first-run.mts` 7 steps), all green.
 - 35 design specs under `docs/superpowers/specs/`, each implemented through the forge or, where the pipeline was too slow for the slice, directly with the same review discipline.
 - The board is the record: every incident this project hit (stalled runs, orphaned agents, corrupted embedded DB, release mismatches, extension disconnects, silent chat failures) exists as a ticket with its diagnosis and fix.
 

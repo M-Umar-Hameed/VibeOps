@@ -122,11 +122,9 @@ export function LocalModelsCard() {
   });
 
   const { data: found, refetch: lookAgain } = useQuery({
+    // The welcome dialog asks the same: what stands in the cache is the plain answer, in one shape for both.
     queryKey: ["local", "found"],
-    queryFn: async () => {
-      const res = await api.get("/relay/agents/local/found");
-      return (Array.isArray(res?.servers) ? res.servers : []) as FoundServer[];
-    },
+    queryFn: () => api.get("/relay/agents/local/found") as Promise<{ servers?: FoundServer[] }>,
   });
 
   const { data: engine } = useQuery({
@@ -232,7 +230,7 @@ export function LocalModelsCard() {
 
   const localLanes = (agents ?? []).filter((a) => a.local === true);
   const checking = checkMutation.isPending ? checkMutation.variables : null;
-  const servers = found ?? [];
+  const servers = Array.isArray(found?.servers) ? found.servers : [];
 
   return (
     <div id="local-models" className="card rounded-xl p-6 flex flex-col gap-4">

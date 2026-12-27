@@ -17,6 +17,7 @@ vi.mock("../context/project.js", () => ({ useProject: () => ({ setActiveProject:
 vi.mock("@tanstack/react-router", () => ({ useNavigate: () => navigate }));
 
 import { Wizard } from "./Wizard.js";
+import { LocalModelsCard } from "./settings/LocalModelsCard.js";
 
 beforeEach(() => {
   get.mockReset().mockResolvedValue([{ name: "claude", binary: "claude", probe: { ok: true } }]);
@@ -137,4 +138,24 @@ test("with no program and a model server found without models, the line is the u
   expect(await screen.findByRole("link", { name: "Local models" })).toHaveAttribute("href", "/settings?tab=ai#local-models");
   expect(screen.queryByRole("link", { name: "Use one" })).toBeNull();
   view.unmount();
+});
+
+// Both ask the same address under one cache name: the card must show what the dialog found.
+test("the local models card shows the server the dialog has already found", async () => {
+  get.mockImplementation((path: string) =>
+    Promise.resolve(
+      path === "/relay/agents/local/found"
+        ? { servers: [{ program: "Ollama", baseUrl: "http://127.0.0.1:11434/v1", models: [] }] }
+        : [],
+    ),
+  );
+  const client = new QueryClient({ defaultOptions: { queries: { staleTime: 60_000 } } });
+  const view = render(<QueryClientProvider client={client}><Wizard onComplete={onComplete} /></QueryClientProvider>);
+  await toStep2();
+  await waitFor(() => expect(client.getQueryData(["local", "found"])).toBeTruthy());
+  view.unmount();
+
+  render(<QueryClientProvider client={client}><LocalModelsCard /></QueryClientProvider>);
+  expect(await screen.findByText("Ollama runs here and has no model yet.")).toBeInTheDocument();
+  expect(get.mock.calls.filter((c) => c[0] === "/relay/agents/local/found")).toHaveLength(1);
 });

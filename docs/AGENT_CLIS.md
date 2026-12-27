@@ -333,7 +333,8 @@ Admin endpoints create and remove local-model worker lanes in `relay.json` witho
 
 - `POST /relay/agents/local` with `{ name, baseUrl, model, contextTokens?, upstreamKey? }` validates `name` (`^[A-Za-z0-9][A-Za-z0-9_-]{0,31}$`), an `http(s)` `baseUrl` without credentials, a non-empty `model`, an optional positive-integer `contextTokens` (default `65536`), and an optional `upstreamKey` (non-empty string up to 512 chars with no control characters). When `upstreamKey` is given, it is stored in setting `local-lane.<name>.upstreamKey` and referenced by `keySetting` on the agent (never written to `relay.json`). It creates `~/.vibeops/local-lanes/<name>/claude`, writes the agent via `writeRelayConfig`, and returns `201 { name, baseUrl, model }` (never returning the generated key or `upstreamKey`).
 - `DELETE /relay/agents/local/:name` removes a lane with `local: true` (refusing non-local or legacy lanes without `local: true` with `400`), deletes its `~/.vibeops/local-lanes/<name>` directory and its `local-lane.<name>.upstreamKey` setting if set, and returns `200 { name }`.
-- `GET /forge/agents` includes `local: true` and `baseUrl` for lanes flagged `local`, and never `env` or `cmd`.
+- `PATCH /relay/agents/:name` (admin only) takes `loop` (`"own"` or `"program"`; other values give `400 loop must be "own" or "program"`) beside `roles` and `models`. Only a lane with `local: true` and a `baseUrl` can change its loop (any other lane gives `400 only a local lane can change its loop`), and `"program"` needs a non-empty `cmd` (without one `400 this lane has no program to go back to`). The answer carries `loop` for a local lane.
+- `GET /forge/agents` includes `local: true`, `baseUrl` and `loop` (`"own"`, or `"program"` when the lane has none) for lanes flagged `local`, and never `env` or `cmd`.
 
 Generated agent shape:
 
@@ -358,7 +359,7 @@ Generated agent shape:
 }
 ```
 
-Note: A new lane runs every stage in the own loop (`loop: "own"`), so its `cmd` is not run and no program needs to be installed. A lane with `loop: "program"` still runs `cmd`. The `/local-llm` adapter requires `x-api-key` to equal the lane's `env.ANTHROPIC_API_KEY`, on top of the loopback check. Lanes with no key are allowed. When `keySetting` is set on the agent, the adapter reads the secret from that setting and sends `Authorization: Bearer <secret>` to the model server on `/messages` and `/models` (never forwarding the client `x-api-key`). Local-lane workers (including legacy `deepseek` and `qwen` lanes, which `loadRelayConfig` flags `local: true` unless `local: false` is explicit) start with inherited `CLAUDE*` and `ANTHROPIC*` env stripped.
+Note: A new lane runs every stage in the own loop (`loop: "own"`), so its `cmd` is not run and no program needs to be installed. A lane with `loop: "program"` still runs `cmd`. A local lane made before `loop` existed has none and still runs through the Claude program; its row in the Local models card says so and offers **Use VibeOps' own loop**, which sends the PATCH with `loop: "own"` and checks the lane again. The `/local-llm` adapter requires `x-api-key` to equal the lane's `env.ANTHROPIC_API_KEY`, on top of the loopback check. Lanes with no key are allowed. When `keySetting` is set on the agent, the adapter reads the secret from that setting and sends `Authorization: Bearer <secret>` to the model server on `/messages` and `/models` (never forwarding the client `x-api-key`). Local-lane workers (including legacy `deepseek` and `qwen` lanes, which `loadRelayConfig` flags `local: true` unless `local: false` is explicit) start with inherited `CLAUDE*` and `ANTHROPIC*` env stripped.
 
 ### Onboarding Check
 

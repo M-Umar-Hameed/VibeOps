@@ -209,7 +209,7 @@ export function registerForgeRoutes(app: Hono<AppEnv>): void {
         roles: a.roles,
         models: models.map((m) => ({ ...m, efforts: effortLevels(a, m.name, name) })),
         type: a.type ?? "cli",
-        ...(a.local === true ? { local: true, baseUrl: a.baseUrl } : {}),
+        ...(a.local === true ? { local: true, baseUrl: a.baseUrl, loop: a.loop ?? "program" } : {}),
       };
     }));
   });
@@ -1021,9 +1021,12 @@ export function registerForgeRoutes(app: Hono<AppEnv>): void {
   app.patch("/relay/agents/:name", requireAdmin, async (c) => {
     const name = c.req.param("name");
     const body = await c.req.json().catch(() => ({}));
-    const { roles, models, ...extra } = body;
-    
+    const { roles, models, loop, ...extra } = body;
+
     if (Object.keys(extra).length > 0) return c.json({ error: "extra fields not allowed" }, 400);
+    if (loop !== undefined && loop !== "own" && loop !== "program") {
+      return c.json({ error: 'loop must be "own" or "program"' }, 400);
+    }
 
     if (roles !== undefined) {
       if (!Array.isArray(roles)) return c.json({ error: "roles must be a non-empty array" }, 400);
@@ -1076,7 +1079,18 @@ export function registerForgeRoutes(app: Hono<AppEnv>): void {
       }
     }
 
+    if (loop !== undefined) {
+      const lane = cfg.agents[name];
+      if (lane.local !== true || typeof lane.baseUrl !== "string" || !lane.baseUrl.trim()) {
+        return c.json({ error: "only a local lane can change its loop" }, 400);
+      }
+      if (loop === "program" && (!Array.isArray(lane.cmd) || lane.cmd.length === 0)) {
+        return c.json({ error: "this lane has no program to go back to" }, 400);
+      }
+    }
+
     if (roles !== undefined) cfg.agents[name].roles = roles;
+    if (loop !== undefined) cfg.agents[name].loop = loop;
     // loadRelayConfig rejects a present-but-empty models array on the next load
     // (models must be a non-empty array if present) -- so an empty save must
     // drop the key entirely, not write [].
@@ -1108,7 +1122,13 @@ export function registerForgeRoutes(app: Hono<AppEnv>): void {
       return c.json({ error: publicMessage(e) }, 400);
     }
 
-    return c.json({ name, roles: cfg.agents[name].roles, models: cfg.agents[name].models ?? [] });
+    const lane = cfg.agents[name];
+    return c.json({
+      name,
+      roles: lane.roles,
+      models: lane.models ?? [],
+      ...(lane.local === true ? { loop: lane.loop ?? "program" } : {}),
+    });
   });
 
   app.post("/relay/agents/local", requireAdmin, async (c) => {

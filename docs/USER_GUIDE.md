@@ -24,7 +24,7 @@ Optional: **Settings > AI models** also has provider API-key fields under *Optio
 
 **Found on this computer** (also under **Settings > AI models > Local models**) lists the models of Ollama, LM Studio or a llama.cpp server that runs on this computer; **Add** makes a lane for one of them and checks it. Ollama gives a model only 4,096 tokens on a graphics card with less than 24 GB unless the context is set: start Ollama with `OLLAMA_CONTEXT_LENGTH=65536` (or use the slider in the Ollama app). The check's **context** step says so when the context is below 16,384 tokens.
 
-A model file (.gguf) under **Settings > AI models > Local models** needs a llama.cpp program (`llama-server`) built for your graphics card. Enter its full path when you add the model file; VibeOps starts and stops it by itself when work needs it. The built-in engine is only for old NVIDIA cards and is not part of the installer.
+A model file (.gguf) under **Settings > AI models > Local models** needs a llama.cpp program (`llama-server`) built for your graphics card. Enter its full path when you add the model file; VibeOps starts and stops it by itself when work needs it. The built-in engine is only for old NVIDIA cards and is not part of the installer. A local lane made before 27 December 2026 works through the Claude program until you press **Use VibeOps' own loop** on its row, which switches it and checks it again.
 
 After an update from an older version, old parts of the search index are converted in the background, with a key through Voyage. The **System status** list on the **Board** shows how many parts are still to be read. Until then only exact words find notes and documents of that time, and nothing finds old session text.
 

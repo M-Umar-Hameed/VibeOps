@@ -629,3 +629,61 @@ test("the two forms have titles", async () => {
   expect(await screen.findByText("Another server")).toBeInTheDocument();
   expect(screen.getByText("A model file that VibeOps starts")).toBeInTheDocument();
 });
+
+const LOOP_LANE = {
+  name: "old-local",
+  roles: ["work"],
+  models: [{ name: "qwen", tier: "free", quality: 1 }],
+  local: true,
+  baseUrl: "http://127.0.0.1:8080/v1",
+};
+const USE_OWN = "Use VibeOps' own loop for old-local";
+
+function mockLoop(loop: "own" | "program", patchError?: string) {
+  apiFetch.mockReset().mockImplementation((path: string, opts?: any) => {
+    if (path === "/forge/agents" && !opts) return Promise.resolve([{ ...LOOP_LANE, loop }]);
+    if (path === "/relay/agents/old-local" && opts?.method === "PATCH") {
+      return patchError ? Promise.reject(new Error(patchError)) : Promise.resolve({ name: "old-local", roles: ["work"], models: LOOP_LANE.models, loop: "own" });
+    }
+    if (path === "/relay/agents/local/old-local/check" && opts?.method === "POST") return Promise.resolve({ ok: true, steps: [] });
+    return Promise.resolve({ value: "" });
+  });
+}
+
+test("a lane on the Claude program shows the line and the button; a lane on own shows nothing", async () => {
+  mockLoop("program");
+  const { unmount } = render(wrap(<LocalModelsCard />));
+  expect(await screen.findByText("Works through the Claude program.")).toBeInTheDocument();
+  expect(screen.getByRole("button", { name: USE_OWN })).toBeInTheDocument();
+  unmount();
+
+  mockLoop("own");
+  render(wrap(<LocalModelsCard />));
+  expect(await screen.findByRole("button", { name: "Check again old-local" })).toBeInTheDocument();
+  expect(screen.queryByText("Works through the Claude program.")).toBeNull();
+  expect(screen.queryByRole("button", { name: USE_OWN })).toBeNull();
+});
+
+test("the button sends the PATCH with own, asks the lanes again, then starts the check", async () => {
+  mockLoop("program");
+  render(wrap(<LocalModelsCard />));
+  fireEvent.click(await screen.findByRole("button", { name: USE_OWN }));
+
+  await waitFor(() =>
+    expect(apiFetch).toHaveBeenCalledWith("/relay/agents/old-local", { method: "PATCH", body: { loop: "own" } }),
+  );
+  await waitFor(() =>
+    expect(apiFetch).toHaveBeenCalledWith("/relay/agents/local/old-local/check", { method: "POST", body: undefined }),
+  );
+  const paths = apiFetch.mock.calls.map((c) => c[0]);
+  expect(paths.indexOf("/relay/agents/local/old-local/check")).toBeGreaterThan(paths.indexOf("/relay/agents/old-local"));
+  expect(paths.lastIndexOf("/forge/agents")).toBeGreaterThan(paths.indexOf("/relay/agents/old-local"));
+});
+
+test("an error of the PATCH shows under the line and no check starts", async () => {
+  mockLoop("program", "only a local lane can change its loop");
+  render(wrap(<LocalModelsCard />));
+  fireEvent.click(await screen.findByRole("button", { name: USE_OWN }));
+  expect(await screen.findByText("only a local lane can change its loop")).toBeInTheDocument();
+  expect(apiFetch).not.toHaveBeenCalledWith("/relay/agents/local/old-local/check", expect.anything());
+});

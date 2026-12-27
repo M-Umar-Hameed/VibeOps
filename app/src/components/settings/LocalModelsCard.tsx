@@ -13,6 +13,7 @@ type AgentConfig = {
   type?: "cli" | "sdk" | "http";
   local?: boolean;
   baseUrl?: string;
+  loop?: "own" | "program";
 };
 
 type CheckStep = { name: string; ok: boolean; detail: string; ms: number };
@@ -568,6 +569,14 @@ function LaneRow({
     },
   });
 
+  const loopMutation = useMutation({
+    mutationFn: () => api.patch("/relay/agents/" + encodeURIComponent(lane.name), { loop: "own" }),
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ["forge", "agents"] });
+      onCheck();
+    },
+  });
+
   const isChecking = checking === lane.name;
   const checkDisabled = checking !== null;
   const checkTitle = isChecking
@@ -672,6 +681,24 @@ function LaneRow({
           )}
         </div>
       </div>
+
+      {lane.loop === "program" && (
+        <div className="space-y-1">
+          <div className="flex items-center gap-2 flex-wrap text-xs text-on-surface-variant">
+            <span>Works through the Claude program.</span>
+            <button
+              type="button"
+              aria-label={"Use VibeOps' own loop for " + lane.name}
+              onClick={() => loopMutation.mutate()}
+              disabled={loopMutation.isPending}
+              className={BTN}
+            >
+              {"Use VibeOps' own loop"}
+            </button>
+          </div>
+          {loopMutation.error && <div className="text-error text-xs">{(loopMutation.error as Error).message}</div>}
+        </div>
+      )}
 
       {engineLane && (
         <div className="flex items-center gap-2 flex-wrap text-xs text-on-surface-variant">

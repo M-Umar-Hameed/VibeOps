@@ -4,13 +4,10 @@ import { drizzle } from "drizzle-orm/postgres-js";
 import { migrate } from "drizzle-orm/postgres-js/migrator";
 import { PG_BASE, ensureTemplate } from "../src/runtime/slice.js";
 
-const alive = (pid: number) => { try { process.kill(pid, 0); return true; } catch { return false; } };
-
-// The databases of this run, and those that a killed run left behind.
-async function dropRunDatabases(admin: ReturnType<typeof postgres>): Promise<void> {
+// The databases of a run carry the time of its start.
+async function dropRuns(admin: ReturnType<typeof postgres>, which: (started: number) => boolean): Promise<void> {
   for (const { datname } of await admin`SELECT datname FROM pg_database WHERE datname ~ '^vibeops_test_[0-9]+'`) {
-    const pid = Number(datname.split("_")[2]);
-    if (pid === process.pid || !alive(pid)) await admin.unsafe(`DROP DATABASE IF EXISTS ${datname} WITH (FORCE)`);
+    if (which(Number(datname.split("_")[2]))) await admin.unsafe(`DROP DATABASE IF EXISTS ${datname} WITH (FORCE)`);
   }
 }
 
@@ -25,9 +22,11 @@ export default async function setup() {
   }
   // Files that run at the same time must not see each other's rows: one empty database per run, and every worker
   // copies it for itself (worker-db.ts).
-  const name = `vibeops_test_${process.pid}`;
+  const started = Date.now();
+  const name = `vibeops_test_${started}`;
   const admin = postgres(`${PG_BASE}/postgres`, { max: 1 });
-  await dropRunDatabases(admin);
+  // A run that was killed cannot clean up after itself: what it left goes a day later.
+  await dropRuns(admin, (t) => started - t > 86_400_000);
   await admin.unsafe(`CREATE DATABASE ${name}`);
   const sql = postgres(`${PG_BASE}/${name}`, { max: 1 });
   try {
@@ -43,7 +42,7 @@ export default async function setup() {
   // expensive migration. This avoids timeouts when many files run in parallel.
   await ensureTemplate(admin);
   return async () => {
-    await dropRunDatabases(admin);
+    await dropRuns(admin, (t) => t === started);
     await admin.end();
   };
 }

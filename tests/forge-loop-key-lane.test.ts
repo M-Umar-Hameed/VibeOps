@@ -206,7 +206,7 @@ describe("forge pipeline with a key lane (type http) in the own loop", () => {
     const { out, row } = await runTicket(writeRelayConfig());
 
     expect(out?.status).toBe("failed");
-    expect(out?.chunk).toContain(`lane "or" has no API key saved. Add it in Settings, Agents (setting ${KEY_SETTING}).`);
+    expect(out?.chunk).toContain(`lane "or" has no API key saved. Add it under Settings, AI models (${KEY_SETTING}).`);
     expect(row?.cause).toBe("planner");
     expect(chat).toHaveLength(0);
   });
@@ -215,7 +215,7 @@ describe("forge pipeline with a key lane (type http) in the own loop", () => {
     const { out, row } = await runTicket(writeRelayConfig([{ name: "no-tools-model", tier: "cheap", quality: 3 }]));
 
     expect(out?.status).toBe("failed");
-    expect(out?.chunk).toContain('model no-tools-model on lane "or" cannot use tools. Choose another model in Settings, Agents.');
+    expect(out?.chunk).toContain('model no-tools-model on lane "or" cannot use tools. Choose another one under Settings, AI models, Agents.');
     expect(row?.cause).toBe("planner");
     expect(chat).toHaveLength(0);
   });

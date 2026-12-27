@@ -173,15 +173,15 @@ export async function runLoopAgent(
     const applied = applyEffort(agent, laneName ?? "local", opts.model, agent.cmd ?? []);
     const defaultEffort = applied.effort ?? (agent.stage === "plan" ? "medium" : undefined);
     const useModel = applied.model || agent.models?.[0]?.name || "";
-    if (!useModel) return stop(`lane "${lane}" has no model chosen. Pick one in Settings, Agents.`);
+    if (!useModel) return stop(`lane "${lane}" has no model chosen. Pick one under Settings, AI models, Agents.`);
 
-    let key = "";
+    // A local server can ask for a key too, one on another machine for example.
+    const key = (agent.keySetting ? await getSetting(agent.keySetting) : null) ?? "";
     let catalogEntry: CatalogModel | undefined;
     if (agent.type === "http") {
-      key = (agent.keySetting ? await getSetting(agent.keySetting) : null) ?? "";
-      if (!key) return stop(`lane "${lane}" has no API key saved. Add it in Settings, Agents (setting ${agent.keySetting}).`);
+      if (!key) return stop(`lane "${lane}" has no API key saved. Add it under Settings, AI models (${agent.keySetting}).`);
       catalogEntry = (await fetchCatalog(baseUrl, key)).find((m) => m.id === useModel);
-      if (catalogEntry?.tools === false) return stop(`model ${useModel} on lane "${lane}" cannot use tools. Choose another model in Settings, Agents.`);
+      if (catalogEntry?.tools === false) return stop(`model ${useModel} on lane "${lane}" cannot use tools. Choose another one under Settings, AI models, Agents.`);
     }
     const local = agent.local === true;
 

@@ -10,6 +10,7 @@ import { refusedPart, runLoopAgent } from "../src/relay/loop-agent.js";
 import { NO_PROGRESS_STOP_TEXT } from "../src/chat/loop.js";
 import { engine, EngineUnavailable } from "../src/local-llm/engine.js";
 import * as engineCfgMod from "../src/local-llm/engine-config.js";
+import { setSetting } from "../src/services/settings.js";
 
 process.env.EMBED_PROVIDER = "fake";
 
@@ -88,6 +89,7 @@ describe("runLoopAgent", () => {
   let base = "";
   let round = 0;
   let bodies: any[] = [];
+  let auth: (string | undefined)[] = [];
   let handler: (r: number, body: any, res: any) => void;
   const temps: string[] = [];
 
@@ -110,6 +112,7 @@ describe("runLoopAgent", () => {
   beforeEach(async () => {
     round = 0;
     bodies = [];
+    auth = [];
     handler = (_r, _b, res) => writeSse(res, { content: "ok" });
     server = createServer((req, res) => {
       if (req.url === "/v1/models") {
@@ -121,6 +124,7 @@ describe("runLoopAgent", () => {
       req.on("data", (c) => { raw += c; });
       req.on("end", () => {
         round++;
+        auth.push(req.headers.authorization);
         const body = JSON.parse(raw);
         bodies.push(body);
         handler(round, body, res);
@@ -355,6 +359,16 @@ describe("runLoopAgent", () => {
     const r4 = await runLoopAgent(makeAgent({ write: true }), "hi", sandbox);
     expect(r4.ok).toBe(false);
     expect(r4.output).toContain("out of memory");
+  });
+
+  it("a local server that asks for a key gets the saved one, another gets none", async () => {
+    const sandbox = track(makeSandbox());
+    const keySetting = `test.localKey.${Date.now()}`;
+    await setSetting(keySetting, "local" + "-upstream-key");
+    await runLoopAgent(makeAgent({ keySetting }), "do this", sandbox);
+    await runLoopAgent(makeAgent(), "do this", sandbox);
+    expect(auth[0]).toBe("Bearer local" + "-upstream-key");
+    expect(auth[1] ?? "").not.toContain("upstream");
   });
 
   it("plan and review stages do not receive edit_file, write_file, or todo", async () => {

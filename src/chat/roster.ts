@@ -29,9 +29,8 @@ export const runsOwnLoop = (agent: RelayAgent): boolean =>
 export function buildRoster(config: RelayConfig): RosterEntry[] {
   const roster: RosterEntry[] = [];
   for (const [name, agent] of Object.entries(config.agents)) {
-    // http lanes are chat-only, so they carry no pipeline roles; roles gate
-    // only the process lanes. Their models come from the provider catalog at
-    // request time, not relay.json.
+    // Roles say what a lane may do in the Forge. A key lane is offered in the chat without any; its models
+    // come from the provider's catalog at request time, not relay.json.
     if (agent.type !== "http" && !agent.roles?.length) continue;
     // A command without {model} cannot be told which one: one entry under the agent's own name.
     const fixed = agent.type !== "sdk" && agent.type !== "http" && !agent.cmd.some((p) => p.includes("{model}"));

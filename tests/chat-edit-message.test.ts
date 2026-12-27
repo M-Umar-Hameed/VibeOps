@@ -44,6 +44,32 @@ test("one line too many: the message names it, and no edit is written", async ()
   expect(readFileSync(file, "utf8")).toBe(text);
 });
 
+test("blank lines and spaces at line ends do not stop an edit when only one place fits", async () => {
+  // One blank line too many, as small models write it.
+  expect(await run({ old: 'import { a } from "./a.js";\n\n\ntest("one"', new: 'import { b } from "./b.js";\n\ntest("one"' })).toBe("edited cart.test.js (1 edit)");
+  expect(readFileSync(file, "utf8")).toBe(text.replace('import { a } from "./a.js";', 'import { b } from "./b.js";'));
+
+  // A blank line missing, spaces at a line end of the file, and line ends of Windows.
+  writeFileSync(file, text.replace("check(a(1), 2);", "check(a(1), 2);  ").replace(/\n/g, "\r\n"));
+  expect(await run({ old: '  check(a(1), 2);\n});\ntest("two", () => {\n', new: '  check(a(1), 1);\n});\n\ntest("zwei", () => {\n' })).toContain("edited");
+  expect(readFileSync(file, "utf8")).toBe(text.replace("check(a(1), 2);", "check(a(1), 1);").replace('"two"', '"zwei"').replace(/\n/g, "\r\n"));
+
+  // Taken out: no empty line stays behind.
+  writeFileSync(file, text);
+  await run({ old: 'import { a } from "./a.js";\n\n\ntest("one", () => {\n  check(a(1), 2);\n});\n', new: "" });
+  expect(readFileSync(file, "utf8")).toBe('\ntest("two", () => {\n  check(a(2), 3);\n});\n');
+});
+
+test("two places that fit only without their blank lines stay untouched", async () => {
+  const twice = "one();\n\nlast();\n\none();\n\nlast();\n";
+  writeFileSync(file, twice);
+  expect(await run({ old: "one();\nlast();", new: "x" })).toContain("nothing was written.");
+  // Brackets alone name no place.
+  writeFileSync(file, "a {\n}\n\n}\n");
+  expect(await run({ old: "}\n}", new: "x" })).toContain("nothing was written.");
+  expect(readFileSync(file, "utf8")).toBe("a {\n}\n\n}\n");
+});
+
 test("only the spaces differ: the message says which lines to copy", async () => {
   const said = await run({ old: 'test("one", () => {\n    check(a(1), 2);\n});', new: "x" });
   expect(said).toContain("Only the spaces differ: copy lines 3 to 5 exactly.");

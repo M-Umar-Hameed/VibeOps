@@ -129,6 +129,15 @@ function tokenSet(s: string): Set<string> {
   return new Set(s.toLowerCase().split(/[^a-z0-9_]+/).filter((t) => t.length >= 2));
 }
 
+// The one place that differs from an old text only in blank lines or in spaces at line ends: small models add and lose those.
+function looseMatch(content: string, old: string): { at: number; end: number } | undefined {
+  const lines = old.split("\n").map((l) => l.trimEnd()).filter(Boolean);
+  if (!lines.some((l) => l.trim().length > 3)) return undefined;
+  const literal = lines.map((l) => l.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"));
+  const found = [...content.matchAll(new RegExp(literal.join("[ \\t]*\\n(?:[ \\t]*\\n)*"), "g"))];
+  return found.length === 1 ? { at: found[0].index, end: found[0].index + found[0][0].length } : undefined;
+}
+
 // Where the old text of an edit stops to match: a small model often has all of it right but one line, and tries the same again.
 function whereItStops(content: string, old: string): string {
   const file = content.split("\n");
@@ -518,6 +527,15 @@ export function buildFileTools(opts: FileToolsOpts): LoopTool[] {
         const oldText = crlf ? edit.old.replace(/\r\n/g, "\n") : edit.old;
         const newText = crlf ? edit.new.replace(/\r\n/g, "\n") : edit.new;
         const count = countOccurrences(content, oldText);
+        const near = count === 0 ? looseMatch(content, oldText) : undefined;
+        if (near) {
+          let text = newText;
+          if (oldText.startsWith("\n")) text = text.replace(/^\n+/, "");
+          if (oldText.endsWith("\n")) text = text.replace(/\n+$/, "");
+          const rest = content.slice(near.end);
+          content = content.slice(0, near.at) + text + (text ? rest : rest.replace(/^[ \t]*\n/, ""));
+          continue;
+        }
         if (count === 0) {
           return `edit_file: text not found for edit ${i + 1} in ${rel}, nothing was written.${whereItStops(content, oldText)} Nearest lines:\n${nearestLines(content, oldText)}`;
         }

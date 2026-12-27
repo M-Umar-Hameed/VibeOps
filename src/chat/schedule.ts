@@ -252,6 +252,7 @@ export type CreateScheduleInput = {
   timezone?: unknown;
   model?: unknown;
   freedom?: unknown;
+  plan?: unknown;
 };
 
 export async function createSchedule(sessionId: string, input: CreateScheduleInput, now = new Date()): Promise<ChatSchedule> {
@@ -280,6 +281,7 @@ export async function createSchedule(sessionId: string, input: CreateScheduleInp
   if (freedom !== "read" && !session.projectId) {
     throw new ValidationError("a chat without a project must stay at read");
   }
+  if (input.plan !== undefined && typeof input.plan !== "boolean") throw new ValidationError("plan must be true or false");
 
   const nextAt = computeNextAt({ kind: input.kind, timeOfDay: input.timeOfDay, weekday: weekday as number | null, timezone, day }, now);
   const [row] = await db.insert(chatSchedules).values({
@@ -287,6 +289,7 @@ export async function createSchedule(sessionId: string, input: CreateScheduleInp
     projectId: session.projectId,
     model,
     freedom,
+    plan: input.plan === true,
     body,
     kind: input.kind,
     timeOfDay: input.timeOfDay,
@@ -311,6 +314,7 @@ export type UpdateScheduleInput = {
   timezone?: unknown;
   model?: unknown;
   freedom?: unknown;
+  plan?: unknown;
   enabled?: unknown;
 };
 
@@ -350,6 +354,8 @@ export async function updateSchedule(id: string, patch: UpdateScheduleInput, now
   if (patch.enabled !== undefined && typeof patch.enabled !== "boolean") {
     throw new ValidationError("enabled must be true or false");
   }
+  if (patch.plan !== undefined && typeof patch.plan !== "boolean") throw new ValidationError("plan must be true or false");
+  const plan = patch.plan !== undefined ? patch.plan === true : existing.plan;
   const enabled = patch.enabled !== undefined ? patch.enabled : existing.enabled;
 
   const timingChanged =
@@ -377,6 +383,7 @@ export async function updateSchedule(id: string, patch: UpdateScheduleInput, now
     timezone,
     model,
     freedom,
+    plan,
     enabled,
     nextAt,
     missedNote,
@@ -571,7 +578,7 @@ export async function tickSchedules(opts: {
         const done = (async () => {
           if (onceCapped) store.setCap(targetId, fresh.freedom);
           try {
-            await run(actor, targetId, msgBody, row.model);
+            await (row.plan ? run(actor, targetId, msgBody, row.model, { plan: true }) : run(actor, targetId, msgBody, row.model));
             const status = await latestAssistantStatus(targetId);
             if (recorded) await patchRunStatus(row.id, { at: runAt, sessionId: runEntry.sessionId }, status);
           } catch (e) {

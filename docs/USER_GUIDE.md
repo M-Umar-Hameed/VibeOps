@@ -42,6 +42,7 @@ Click **Chat** in the sidebar.
 - The list on the left is ordered by day. **Search chats** looks in titles and texts. The menu of a chat (three dots, or right-click) renames it, moves it to another project or deletes it.
 - While an answer runs you see its steps; click one for details. **Stop** ends the answer, and what is written so far stays. You can go on typing: waiting messages go out one after the other.
 - **Try again** repeats the last answer. When an agent fails, **Use another agent** lets another one answer the same question. **Edit** on your own message sends it again from there; the messages after it are deleted, and the line above the field says how many.
+- **Plan first** under the box makes the next message a plan only, with nothing changed. Then **Do it** carries it out.
 - **Attach** adds pictures and text files, and `@` names a file.
 - **Keys**: `Ctrl+Shift+O` starts a new chat, `Ctrl+Shift+F` searches chats, `Ctrl+P` finds a file in the chat, `ArrowUp` edits the last message, and `Esc` leaves an edit or closes a menu (press twice within two seconds in an empty box to stop an answer).
 - When an agent wants to save a rule or a decision or to create a ticket, a card shows the complete text. Nothing is saved before you click. Outside a chat, rules that an agent saves through MCP wait in **Knowledge** above **Notes** until you accept them. **Make a ticket** under an answer opens the ticket form with its text.

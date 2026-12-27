@@ -257,6 +257,7 @@ export function registerChatRoutes(app: Hono<AppEnv>): void {
       return c.json({ error: "body required" }, 400);
     }
     if (body.body.length > MESSAGE_MAX) return c.json({ error: `message must be at most ${MESSAGE_MAX} characters` }, 400);
+    if (body.plan !== undefined && typeof body.plan !== "boolean") return c.json({ error: "plan must be true or false" }, 400);
     const model = typeof body.model === "string" && body.model ? body.model : undefined;
     try {
       checkChatModelEffort(model ?? session.model);
@@ -277,7 +278,7 @@ export function registerChatRoutes(app: Hono<AppEnv>): void {
     // Answered once the question is stored, so a reload shows it; the turn itself is polled via /output.
     let stored = false;
     await new Promise<void>((done) => {
-      runTurn(c.get("actor"), id, body.body, model, { turn, replaceFrom, ready: () => { stored = true; done(); } }).catch(() => {}).finally(done);
+      runTurn(c.get("actor"), id, body.body, model, { turn, replaceFrom, plan: body.plan === true, ready: () => { stored = true; done(); } }).catch(() => {}).finally(done);
     });
     if (!stored) return c.json({ error: "the message could not be stored" }, 500);
     emitEvent("chat.changed", { id });

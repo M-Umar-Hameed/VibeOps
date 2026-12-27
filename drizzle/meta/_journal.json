@@ -295,6 +295,13 @@
       "when": 1798500000000,
       "tag": "0041_ticket_blockers",
       "breakpoints": true
+    },
+    {
+      "idx": 42,
+      "version": "7",
+      "when": 1798600000000,
+      "tag": "0042_chat_schedule_plan",
+      "breakpoints": true
     }
   ]
 }

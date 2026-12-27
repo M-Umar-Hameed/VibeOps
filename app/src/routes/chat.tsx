@@ -302,9 +302,12 @@ export function ChatScreen() {
     void postMessage(queryClient, made.id, out, chosen);
   };
 
+  // "Plan first" is offered only where the chat can change something.
+  const planable = !!sid && !!session?.projectId && session.freedom !== "read";
+
   // Every message goes through here: typed, starter, grant answer, retry.
-  const send = (body: string, replaceFrom?: string, chosen = model) => {
-    const out: Outgoing = { key: nextKey(), body, replaceFrom, model: chosen || undefined };
+  const send = (body: string, replaceFrom?: string, chosen = model, plan?: boolean) => {
+    const out: Outgoing = { key: nextKey(), body, replaceFrom, model: chosen || undefined, ...(plan ? { plan: true } : {}) };
     const d = getDraft(key);
     if (d.sending || (sid && (turn || d.queue.length))) patchDraft(key, { queue: [...d.queue, out] });
     else if (sid) void postMessage(queryClient, sid, out, chosen);
@@ -328,8 +331,8 @@ export function ChatScreen() {
     }
     if (d.replaceFrom) endEdit(key);
     else patchDraft(key, { text: "", files: [] });
-    patchDraft(key, { fileError: undefined });
-    send(body, d.replaceFrom);
+    patchDraft(key, { fileError: undefined, plan: false });
+    send(body, d.replaceFrom, model, planable && !!d.plan);
   };
 
   const server = detail?.messages ?? [];
@@ -624,6 +627,12 @@ export function ChatScreen() {
           </select>
         </>
       )}
+      {planable && (
+        <button type="button" aria-pressed={!!draft.plan} onClick={() => patchDraft(key, { plan: !draft.plan })}
+          className={draft.plan ? "text-xs text-on-surface font-medium" : "text-xs text-on-surface-variant hover:text-on-surface"}>
+          Plan first
+        </button>
+      )}
       {sid && (
         <ContextRing
           sessionId={sid}
@@ -660,12 +669,13 @@ export function ChatScreen() {
         timezone,
         ...(model ? { model } : {}),
         freedom: currentFreedom,
+        ...(planable && getDraft(key).plan ? { plan: true } : {}),
       });
     } catch (err) {
       if (createdId) await api.del(`/chat/sessions/${createdId}`).catch(() => {});
       throw err;
     }
-    patchDraft(key, { text: "" });
+    patchDraft(key, { text: "", plan: false });
     setScheduleOpen(false);
     await queryClient.invalidateQueries({ queryKey: ["chat", "session", targetId, "schedules"] });
     if (!sid) openChat(targetId);
@@ -838,6 +848,12 @@ export function ChatScreen() {
                         )}
                         {grants(m, isLast)}
                         {connect(m, isLast)}
+                        {isLast && !pending && m.meta?.plan && m.meta.status === "ok" && (
+                          <p className="flex items-center gap-2 text-xs text-on-surface-variant">
+                            <button type="button" className={button} onClick={() => send("Do it as planned.")}>Do it</button>
+                            <span>or write what should be different</span>
+                          </p>
+                        )}
                         {m.meta?.proposals?.map((p, n) => (
                           <ProposalCard key={n} proposal={p} project={scope} hasProject={!!session?.projectId} busy={busy} onAnswer={(a, b) => void answer(m, n, a, b)} />
                         ))}

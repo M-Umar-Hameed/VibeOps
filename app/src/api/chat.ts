@@ -42,6 +42,7 @@ export type Meta = { status: "ok" | "failed" | "stopped" | "timeout" | "interrup
   summary?: { upTo: string; count: number; from?: { title: string; program: string } };
   lane?: "sdk" | "http" | "cli";
   error?: string; omitted?: number; memory?: number; steps?: Step[]; proposals?: Proposal[];
+  plan?: boolean;
   changed?: { files: number; additions: number; deletions: number }; checkpoint?: string;
   build?: { ticketId: string; runId: string; status: string } };
 export type BuildRun = {
@@ -166,6 +167,7 @@ export type ChatSchedule = {
   projectId?: string | null;
   model: string;
   freedom: Freedom;
+  plan: boolean;
   body: string;
   kind: ScheduleKind;
   timeOfDay: string;

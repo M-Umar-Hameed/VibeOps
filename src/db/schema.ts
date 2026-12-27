@@ -291,6 +291,8 @@ export type Meta = { status: "ok" | "failed" | "stopped" | "timeout" | "interrup
   use?: { in?: number; out?: number; cached?: number; firstMs?: number; genMs?: number; waitMs?: number; context?: number; window?: number };
   summary?: { upTo: string; count: number; from?: { title: string; program: string } };
   error?: string; omitted?: number; memory?: number; steps?: Step[]; proposals?: Proposal[];
+  // the answer to a plan-first turn: nothing was changed, and "Do it" may follow
+  plan?: boolean;
   changed?: { files: number; additions: number; deletions: number }; checkpoint?: string; // the commit in the chat's copy
   build?: { ticketId: string; runId: string; status: string };
   // server only: the lane and project of this answer, for the SDK resume rule
@@ -373,6 +375,7 @@ export const chatSchedules = pgTable("chat_schedules", {
   projectId: uuid("project_id").references(() => projects.id),
   model: text("model").notNull(),
   freedom: text("freedom").$type<ChatFreedom>().notNull().default("read"),
+  plan: boolean("plan").notNull().default(false),
   body: text("body").notNull(),
   kind: text("kind").$type<ChatScheduleKind>().notNull(),
   timeOfDay: text("time_of_day").notNull(),

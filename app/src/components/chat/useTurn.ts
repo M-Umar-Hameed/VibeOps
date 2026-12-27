@@ -4,7 +4,7 @@ import type { QueryClient } from "@tanstack/react-query";
 import { MODEL_KEY, type Freedom, type Output, type Proposal, type Step } from "../../api/chat.js";
 
 export type Attached = { id: string; name: string; markdown: string; previewUrl?: string; loading?: boolean };
-export type Outgoing = { key: number; body: string; replaceFrom?: string; model?: string };
+export type Outgoing = { key: number; body: string; replaceFrom?: string; model?: string; plan?: boolean };
 export type Draft = {
   text: string;
   files: Attached[];
@@ -17,6 +17,8 @@ export type Draft = {
   model?: string;
   project?: string;
   freedom?: Freedom;
+  // "Plan first" for the next message only; not kept across a reload.
+  plan?: boolean;
   queue: Outgoing[];
   notSent: (Outgoing & { error: string })[];
   sending?: Outgoing;
@@ -143,6 +145,7 @@ export async function postMessage(client: QueryClient, id: string, out: Outgoing
       body: out.body,
       ...(chosen ? { model: chosen } : {}),
       ...(out.replaceFrom ? { replaceFrom: out.replaceFrom } : {}),
+      ...(out.plan ? { plan: true } : {}),
     })) as { turn?: string; error?: string };
     if (res.error) throw new Error(res.error);
     await client.invalidateQueries({ queryKey: ["chat", "session", id], refetchType: "all" }, { throwOnError: true }).catch(() => {});

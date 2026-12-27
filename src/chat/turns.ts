@@ -116,6 +116,7 @@ const TEXT_CAP = 300_000;
 const SAVE_EVERY_MS = 3_000;
 const KEEP_LIVE_MS = 10 * 60_000;
 const STEP_CAP = 200;
+const PLAN_FRONT = "Make a plan only. Look at whatever you need, change nothing. End with: the steps in order with the files they touch, how you will check each, what is unclear.";
 const FIELD_CAP = 4_000;
 
 export const CHAT_MAX_ROUNDS = 200;
@@ -356,7 +357,7 @@ export async function runTurn(
   sessionId: string,
   userBody: string,
   model?: string,
-  opts: { turn?: string; replaceFrom?: string; ready?: () => void } = {},
+  opts: { turn?: string; replaceFrom?: string; ready?: () => void; plan?: boolean } = {},
 ): Promise<void> {
   if (running.has(sessionId)) {
     throw new ChatBusyError("a turn is already running for this session");
@@ -465,6 +466,8 @@ export async function runTurn(
       prior = await store.getMessages(sessionId);
       session = (await store.getSession(sessionId)) ?? session;
     }
+    // A plan turn runs with the rights of Read; the stored level of the chat stays as it is.
+    if (opts.plan) session = { ...session, freedom: "read" };
     turnNumber = prior.filter((m) => m.role === "user" && !m.meta?.summary).length + 1;
     if (!prior.length && session.title === "New chat") {
       await store.updateSessionRuntime(sessionId, { title: titleFrom(userBody) });
@@ -474,7 +477,7 @@ export async function runTurn(
     const { agent: agentName, model: modelName } = parseModelRef(useModel);
     const { model: bareModel } = splitEffort(modelName);
     const cleanModel = bareModel ?? "";
-    Object.assign(meta, { agent: agentName ?? "sdk", model: modelName, project: session.projectId });
+    Object.assign(meta, { agent: agentName ?? "sdk", model: modelName, project: session.projectId, ...(opts.plan ? { plan: true } : {}) });
     row = (await store.appendMessage({ sessionId, role: "assistant", body: "", meta }))?.id;
     if (row) writing.add(row);
     opts.ready?.();
@@ -510,6 +513,7 @@ export async function runTurn(
     }
     if (memory) meta.memory = memory.split("\n").filter((l) => l.startsWith("- [")).length;
     const memBlock = memory ? `${fenceUntrusted("memory", memory)}\n${UNTRUSTED_CLAUSE}` : "";
+    if (opts.plan) userBody = `${PLAN_FRONT}\n\n${userBody}`;
 
     const config = agentName ? loadRelayConfig(process.env.VIBEOPS_RELAY_CONFIG) : undefined;
     const agentDef = agentName ? config!.agents[agentName] : undefined;

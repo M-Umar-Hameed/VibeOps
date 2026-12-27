@@ -1,6 +1,6 @@
 import net from "node:net";
 import { spawnSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readdirSync, rmSync, statSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -23,6 +23,11 @@ function probe(host, port, timeoutMs) {
 // Every mkdtemp in the suite lands under one throwaway root that is removed
 // when the run ends, so tests cannot litter the real TEMP (100 dirs / 480 MB
 // were found there). Node reads TEMP/TMP on Windows and TMPDIR elsewhere.
+// A lane that was killed cannot clean up after itself: what it left goes a day later.
+for (const name of readdirSync(tmpdir()).filter((n) => n.startsWith("vibeops-tests-"))) {
+  const old = join(tmpdir(), name);
+  try { if (Date.now() - statSync(old).mtimeMs > 86_400_000) rmSync(old, { recursive: true, force: true }); } catch { /* another lane was faster, or a program still holds it */ }
+}
 const tmpRoot = mkdtempSync(join(tmpdir(), "vibeops-tests-"));
 const tmpEnv = { TMPDIR: tmpRoot, TEMP: tmpRoot, TMP: tmpRoot };
 // A test that starts the real Claude or Codex must not find the developer's login: it would spend the subscription.

@@ -888,7 +888,7 @@ export async function runTurn(
             if (row && loopRes.messages.length) {
               keepLoop(sessionId, {
                 answerId: row, agent: agentName, model: useModelName, project: session.projectId, group,
-                system: sentSystem, memBlock, skillBlock, projInstr, context: loopRes.use?.context, messages: loopRes.messages,
+                system: sentSystem, skillBlock, projInstr, context: loopRes.use?.context, messages: loopRes.messages,
               });
               keepMemory(sessionId, "loop", memory, goOn, inForce);
             }

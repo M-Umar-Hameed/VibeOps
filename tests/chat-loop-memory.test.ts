@@ -107,7 +107,6 @@ function makeEntry(answerId: string, over: Partial<LoopEntry> = {}): LoopEntry {
     project: null,
     group: "read",
     system: "sys",
-    memBlock: "",
     skillBlock: "",
     projInstr: "",
     messages: [{ role: "user", content: "hi" }, { role: "assistant", content: "hello" }],

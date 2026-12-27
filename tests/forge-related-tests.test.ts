@@ -299,12 +299,20 @@ describe("related tests in the whole-file gate", () => {
     const { runId } = await startPipeline(actorId, relayConfig(), { ticketId: ticket.id, ...picks });
     const persisted = await waitForPersistedRun(runId);
     expect(persisted.status).toBe("passed");
-    expect(getRunOutput(runId, 0)?.chunk ?? "").toContain("related tests: not finished in 5 minutes (1 files)");
+    expect(getRunOutput(runId, 0)?.chunk ?? "").toContain("related tests: not finished in time (1 files)");
     const relatedCall = whole.mock.calls.find(([, paths]) => paths.includes(OLD));
     expect(relatedCall?.[3]).toBeGreaterThan(acceptanceMod.RELATED_TIMEOUT_MS - 10_000);
     expect(relatedCall?.[3]).toBeLessThanOrEqual(acceptanceMod.RELATED_TIMEOUT_MS);
     whole.mockRestore();
     acc.mockRestore();
+  });
+
+  it("a folder with slow tests leaves time for the folders after it", () => {
+    const minutes = (n: number) => n * 60_000;
+    expect(acceptanceMod.relatedShare(minutes(5), 0)).toBe(minutes(5));
+    expect(acceptanceMod.relatedShare(minutes(5), 1)).toBe(minutes(3.5));
+    expect(acceptanceMod.relatedShare(minutes(5), 4)).toBe(minutes(1));
+    expect(acceptanceMod.relatedShare(minutes(1), 1)).toBe(minutes(0.5));
   });
 
   it("a slow file costs only the group it runs in", async () => {

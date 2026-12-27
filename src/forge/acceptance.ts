@@ -331,6 +331,9 @@ export function extraTestPaths(root: string, diff: { status: string; path: strin
 }
 
 export const RELATED_TIMEOUT_MS = 5 * 60_000;
+// The folders share that time: 90 seconds are kept for each folder that follows, or an equal part when less is left. Slow
+// server tests in the first folder left nothing for the tests of the app, and a broken one was seen only after the merge.
+export const relatedShare = (leftMs: number, after: number): number => Math.max(leftMs / (after + 1), leftMs - after * 90_000);
 export const RELATED_MAX = 20;
 export const RELATED_GROUP = 4;
 const IMPORT_RE = /(?:\bfrom\s*|\bimport\s*\(\s*|\bvi\.mock\s*\(\s*|\brequire\s*\(\s*)["'`](\.{1,2}\/[^"'`]+)["'`]/g;

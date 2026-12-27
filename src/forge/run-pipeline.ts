@@ -33,7 +33,7 @@ import { eq } from "drizzle-orm";
 import { resolveChecks, runChecks, formatChecks, selectChecks, filterCheckOutputToChanged, environmentFailure, resolveRequiredTools, missingRequiredTools, resolveCheckTimeoutMs, type CheckResult } from "./checks.js";
 import { declaredFullPaths, overlappingDeclared, plannedFiles, missingPlannedFiles, filesOutsidePlan, parseNeedsFiles } from "./gate.js";
 import { isImpactOn, buildImpactBlock } from "./impact-list.js";
-import { BASE_TIMEOUT_MS, acceptanceLabel, parseAcceptanceTest, withTicketAcceptance, checkAcceptance, runAcceptanceTest, resolveAcceptanceRunner, testRunner, type AcceptanceRunner, titleInFile, acceptanceTarget, packageDirs, extraTestPaths, relatedTestPaths, RELATED_GROUP, RELATED_TIMEOUT_MS, writtenByWorker, failingTests, type FailingTest, withBaseSource, healBaseSource, type AcceptanceSpec, type AcceptanceOutcome } from "./acceptance.js";
+import { BASE_TIMEOUT_MS, acceptanceLabel, parseAcceptanceTest, withTicketAcceptance, checkAcceptance, runAcceptanceTest, resolveAcceptanceRunner, testRunner, type AcceptanceRunner, titleInFile, acceptanceTarget, packageDirs, extraTestPaths, relatedShare, relatedTestPaths, RELATED_GROUP, RELATED_TIMEOUT_MS, writtenByWorker, failingTests, type FailingTest, withBaseSource, healBaseSource, type AcceptanceSpec, type AcceptanceOutcome } from "./acceptance.js";
 import { type Run, type Stage, append, step, enterStage, recordSpawn, recordChecksSpawn, setCause, settle, bounce, setStatus, activeRuns } from "./run-state.js";
 import { track, noteAccount, modelOf, applyVerification, plannerFailure, stageModel, withFailureLine } from "./run-agents.js";
 import { knowledgeQuery, getKnowledgeSafe, getMemorySafe } from "./run-knowledge.js";
@@ -1142,7 +1142,7 @@ async function relatedFiles(
   const note = left ? ` (${left} left out)` : "";
   const { failed, passed, missing } = await runGroups(run, cwd, paths, RELATED_GROUP, end, onSpawn, runner);
   const ran = paths.length - missing.length;
-  if (!ran) return { line: `related tests: not finished in 5 minutes (${paths.length} files)`, counting: [] };
+  if (!ran) return { line: `related tests: not finished in time (${paths.length} files)`, counting: [] };
   const files = ran < paths.length ? `${ran} of ${paths.length} files` : `${ran} files`;
   if (!failed.length) return { line: `related tests: ${files}, ${passed} passed${note}`, counting: [] };
   const { counting, rest } = await countAgainstBase(run, workdir, ticket.id, cwd, dir, failed, onSpawn, RELATED_TIMEOUT_MS, runner);
@@ -1189,7 +1189,7 @@ async function wholeFile(
       if (counting.length) break;
       if (relatedOff) continue;
       const began = Date.now();
-      const related = await relatedFiles(run, ticket, workdir, sandbox, spec?.path ?? "", dir, cwd, diff, onSpawn, began + relatedMs, runner).catch((e: unknown) => ({
+      const related = await relatedFiles(run, ticket, workdir, sandbox, spec?.path ?? "", dir, cwd, diff, onSpawn, began + relatedShare(relatedMs, dirs.length - 1 - i), runner).catch((e: unknown) => ({
         line: `related tests: not run (${e instanceof Error ? e.message : String(e)})`, counting: [] as FailingTest[],
       }));
       relatedMs -= Date.now() - began;

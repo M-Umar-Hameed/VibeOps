@@ -193,8 +193,11 @@ export function ForgeScreen() {
   const handleActivityFileConsumed = useCallback(() => setSelectedActivityFile(null), []);
   const handleResumeRun = useCallback((runId: string) => run.setActiveRunId(runId), [run.setActiveRunId]);
 
-  // One element at one of two places of the same parent: its state survives the move.
-  const sandboxFirst = selectedTicket?.status === "review" && !run.runActiveForTicket;
+  // One element at one of two places of the same parent: its state survives the move. Once in front it stays there for
+  // this ticket, so that "Promoted" is read where the button was pressed.
+  const decidedOn = useRef<string | null>(null);
+  if (selectedTicket?.status === "review") decidedOn.current = selectedTicket.id;
+  const sandboxFirst = !!selectedTicket && decidedOn.current === selectedTicket.id && !run.runActiveForTicket;
   const sandboxPane = selectedTicket && (
     <SandboxPane key={selectedTicket.id}
       selectedTicket={selectedTicket} sandbox={sandboxQ.data ?? null}

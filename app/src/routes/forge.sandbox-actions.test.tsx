@@ -135,3 +135,23 @@ test("a promote refused for another branch can go into that branch with a second
   expect(apiFetch).toHaveBeenCalledWith("/forge/tickets/t2/promote", expect.objectContaining({ body: { into: "trial" } }));
   expect(screen.queryByRole("button", { name: "Merge into trial instead" })).not.toBeInTheDocument();
 });
+
+test("after a promote the confirmation stands where the button was, above the ticket text", async () => {
+  let closed = false;
+  const ticket = (status: string) => ({ id: "t2", title: "Review Ticket", status, version: status === "closed" ? 2 : 1, body: "b" });
+  mockReviewTicket((path) => {
+    if (path === "/forge/tickets/t2/promote") { closed = true; return {}; }
+    if (path === "/tickets") return closed ? [] : [ticket("review")];
+    if (path.startsWith("/tickets?status=closed")) return closed ? [ticket("closed")] : [];
+    if (path === "/forge/tickets/t2/sandbox" && closed) return { exists: false };
+    return undefined;
+  });
+  render(wrap(<ForgeScreen />));
+  fireEvent.click(await screen.findByText("Review Ticket"));
+  const promote = await screen.findByRole("button", { name: /Promote/i });
+  await waitFor(() => expect(promote).not.toBeDisabled());
+  fireEvent.click(promote);
+  const said = await screen.findByTestId("promote-done");
+  await screen.findByText("Closed, no sandbox");
+  expect(said.compareDocumentPosition(screen.getByRole("heading", { name: "Spec" })) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+});

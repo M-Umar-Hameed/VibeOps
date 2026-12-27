@@ -1,6 +1,6 @@
 // Converts the SDK chat tools (zod v4 raw-shape input) into OpenAI-compatible
 // function schemas for the http (OpenRouter) lane's tool-calling loop.
-// ponytail: hand-rolled for the subset buildChatTools uses (string/number/array/any/optional);
+// ponytail: hand-rolled for the subset buildChatTools uses (string/enum/number/array/any/optional);
 // z.toJSONSchema adds safe-int min/max bounds the OpenAI schema does not need.
 import { z } from "zod";
 import type { buildChatTools } from "./tools.js";
@@ -15,6 +15,8 @@ function zodToJsonSchema(schema: any): unknown {
       return zodToJsonSchema(def.innerType);
     case "string":
       return { type: "string" };
+    case "enum":
+      return { type: "string", enum: schema.options };
     case "number": {
       const out: Record<string, unknown> = { type: schema.isInt ? "integer" : "number" };
       const min = schema.minValue;

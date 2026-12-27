@@ -23,7 +23,7 @@ describe("toOpenAiTools", () => {
     expect(knowledge.parameters.required).toEqual(["query"]);
 
     const board = toOpenAiTools(tools).find((s) => s.name === "board_tickets")!;
-    expect(board.parameters.properties.status).toEqual({ type: "string" });
+    expect(board.parameters.properties.status).toEqual({ type: "string", enum: ["open", "in_progress", "closed", "planned", "review"] });
     expect(board.parameters.required).toEqual([]);
 
     const tabs = toOpenAiTools(tools).find((s) => s.name === "browser_tabs")!;

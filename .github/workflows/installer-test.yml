@@ -1,0 +1,64 @@
+name: Installer test
+
+# Installs the packages as a person does (e2e/installer.mjs): on Windows the last public version and then the update to
+# the new one, on macOS and Linux the package and its window. release-build.yml runs it before it publishes; from the
+# Actions tab it tests a release that is already public.
+on:
+  workflow_call:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: The public release to test, for example v0.3.0
+        required: true
+
+permissions:
+  contents: read
+
+jobs:
+  install:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, macos-latest, ubuntu-22.04]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    env:
+      GH_TOKEN: ${{ github.token }}
+      TAG: ${{ inputs.tag }}
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: The packages of this run
+        if: env.TAG == ''
+        uses: actions/download-artifact@v4
+        with:
+          name: vibeops-${{ matrix.os }}
+          path: new
+
+      - name: The packages of the public release
+        if: env.TAG != ''
+        run: gh release download "$TAG" --dir new --pattern '*-setup.exe' --pattern '*.dmg' --pattern '*.deb' --pattern '*.AppImage'
+
+      - name: The version before
+        if: runner.os == 'Windows'
+        run: |
+          before=$(gh release list --exclude-drafts --exclude-pre-releases --json tagName --jq '.[].tagName' | grep -vx "${TAG:-none}" | head -1)
+          echo "the version before is $before"
+          gh release download "$before" --dir before --pattern '*-setup.exe'
+
+      - name: Install, crash, update, remove
+        run: node e2e/installer.mjs new $([ -d before ] && echo before)
+
+      - name: Pictures of the windows
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: windows-of-${{ matrix.os }}
+          path: shots
+          if-no-files-found: ignore

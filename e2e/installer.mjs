@@ -1,0 +1,207 @@
+// Installer test: node e2e/installer.mjs <folder with the new package> [<folder with the version before, Windows only>]
+// It installs VibeOps for real, crashes it and removes it again, so it runs only on GitHub's throwaway machines
+// (.github/workflows/installer-test.yml). Windows: the version before, then the new one the way the updater does it.
+// macOS and Linux: the package is installed and the window opens. Pictures go to ./shots.
+import { spawn, spawnSync } from "node:child_process";
+import { existsSync, mkdirSync, openSync, readFileSync, readdirSync } from "node:fs";
+import { homedir } from "node:os";
+import { basename, join, resolve } from "node:path";
+
+if (process.env.GITHUB_ACTIONS !== "true") throw new Error("this installs, crashes and removes VibeOps on this computer; it is for throwaway machines only");
+const [newDir, oldDir] = process.argv.slice(2);
+const PORT = 41787;
+const PORT_BEFORE_0_3 = 8787;
+const home = join(homedir(), ".vibeops");
+mkdirSync("shots", { recursive: true });
+
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+const find = (dir, end) => {
+  const name = readdirSync(dir, { recursive: true }).map(String).find((n) => n.endsWith(end) && !n.includes(".app"));
+  if (!name) throw new Error(`no *${end} in ${dir}`);
+  return resolve(dir, name);
+};
+const versionOf = (file) => basename(file).match(/_(\d+\.\d+\.\d+)_/)[1];
+const run = (cmd, args, opts) => {
+  const r = spawnSync(cmd, args, { encoding: "utf8", timeout: 300_000, ...opts });
+  if (r.error) throw r.error;
+  return { code: r.status, out: `${r.stdout ?? ""}${r.stderr ?? ""}`.trim() };
+};
+const must = (cmd, args, opts) => {
+  const r = run(cmd, args, opts);
+  if (r.code !== 0) throw new Error(`${cmd} ${args.join(" ")} ended with ${r.code}: ${r.out.slice(-600)}`);
+  return r.out;
+};
+let count = 0;
+const check = (text, good, detail = "") => {
+  if (!good) throw new Error(`${text}${detail && `: ${detail}`}`);
+  console.log(`ok   ${++count}. ${text}`);
+};
+
+const call = async (port, method, path, body) => {
+  const { apiKey } = JSON.parse(readFileSync(join(home, "credentials.json"), "utf8"));
+  const res = await fetch(`http://127.0.0.1:${port}${path}`, {
+    method, headers: { authorization: `Bearer ${apiKey}`, "content-type": "application/json" }, ...(body && { body: JSON.stringify(body) }),
+  });
+  if (!res.ok) throw new Error(`${method} ${path}: ${res.status} ${(await res.text()).slice(0, 200)}`);
+  return res.json();
+};
+const serves = (port) => fetch(`http://127.0.0.1:${port}/projects`).then((r) => r.status === 401, () => false);
+const up = async (what, seconds, ports = [PORT]) => {
+  const started = Date.now();
+  while (Date.now() - started < seconds * 1000) {
+    for (const port of ports) {
+      if (await serves(port) && (await call(port, "GET", "/system/status").catch(() => null))?.db === "ok") {
+        console.log(`     ${what}: answers after ${((Date.now() - started) / 1000).toFixed(0)} s`);
+        return port;
+      }
+    }
+    await sleep(500);
+  }
+  throw new Error(`${what}: no answer within ${seconds} s`);
+};
+const until = async (what, seconds, test) => {
+  for (let i = 0; i < seconds * 2; i++) { if (await test()) return; await sleep(500); }
+  throw new Error(`${what}: not within ${seconds} s`);
+};
+
+const fill = async (port) => {
+  const project = await call(port, "POST", "/projects", { name: "Shop", key: "shop" });
+  for (let i = 0; i < 5; i++) await call(port, "POST", "/tickets", { projectId: project.id, title: `Ticket ${i}`, body: "An invoice" });
+  await call(port, "POST", "/notes", { title: "Zebra", body: "The zebra rule for invoices", scope: "global" });
+};
+const holds = async () => {
+  const [projects, tickets, notes] = await Promise.all(["/projects", "/tickets?limit=50", "/notes?limit=50"].map((p) => call(PORT, "GET", p)));
+  return projects.some((p) => p.key === "shop") && tickets.filter((t) => t.title.startsWith("Ticket ")).length === 5 && notes.some((n) => n.title === "Zebra");
+};
+
+async function windows() {
+  const app = join(process.env.LOCALAPPDATA, "VibeOps");
+  const exe = join(app, "VibeOps.exe");
+  const ps = (script) => run("powershell", ["-NoProfile", "-NonInteractive", "-Command", script]).out;
+  const start = (...args) => spawn(exe, args, { detached: true, stdio: "ignore" }).unref();
+  const kill = (...names) => ps(`Get-Process -Name ${names.join(",")} -ErrorAction SilentlyContinue | Stop-Process -Force`);
+  const setup = find(newDir, "-setup.exe");
+
+  if (oldDir) {
+    const before = find(oldDir, "-setup.exe");
+    run(before, ["/S"]);
+    check(`version ${versionOf(before)} installs`, existsSync(exe));
+    start("--minimized");
+    const port = await up("the version before", 240, [PORT, PORT_BEFORE_0_3]);
+    await fill(port);
+    // As app/src/lib/updater.ts does it, then as the updater calls the installer.
+    await call(port, "POST", "/system/shutdown").catch(() => {});
+    await until("the server before ends", 60, async () => !(await serves(port)));
+    run(setup, ["/P", "/R", "/UPDATE"]);
+    await up("after the update", 240);
+    check("the update keeps project, tickets and notes", await holds());
+    if (port !== PORT) check("connected agents still reach the old address", await serves(port));
+    check("the server program of the version before is gone", !existsSync(join(app, "resources", "node", "win-x64", "node.exe")));
+  } else {
+    run(setup, ["/S"]);
+    start("--minimized");
+    await up("first start", 240);
+    await fill(PORT);
+  }
+  const installed = ps(`(Get-Item '${exe}').VersionInfo.FileVersion`);
+  check(`version ${versionOf(setup)} is installed`, installed === versionOf(setup), installed);
+  check("one window program and one server run", ps("(Get-Process VibeOps,vibeops-server | Group-Object Name | ForEach-Object { $_.Count }) -join ' '") === "1 1");
+
+  kill("vibeops-server");
+  await until("the killed server is gone", 20, async () => !(await serves(PORT)));
+  await up("after a crash of the server", 90);
+  check("a crashed server starts again by itself, nothing is lost", await holds());
+
+  kill("VibeOps", "vibeops-server");
+  await up("after a crash of the whole program", 180);
+  check("the watchdog starts a crashed program again", await holds());
+
+  start();
+  await until("the window shows", 60, () => ps("(Get-Process VibeOps).MainWindowTitle").includes("VibeOps"));
+  await sleep(10_000);
+  ps("Add-Type -AssemblyName System.Windows.Forms,System.Drawing; $b = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds; $p = New-Object Drawing.Bitmap $b.Width,$b.Height; [Drawing.Graphics]::FromImage($p).CopyFromScreen(0,0,0,0,$p.Size); $p.Save((Join-Path (Get-Location) 'shots\\windows.png'))");
+  check("the window opens", true);
+
+  run(join(app, "uninstall.exe"), ["/S"]);
+  await until("the program is removed", 90, () => !existsSync(exe));
+  check("removing the program ends the server", !(await serves(PORT)));
+  check("the watchdog goes with it", ps("@(Get-ScheduledTask -TaskName VibeOps -ErrorAction SilentlyContinue).Count") === "0");
+  check("removing the program keeps the data", existsSync(join(home, "data", "PG_VERSION")));
+  run(setup, ["/S"]);
+  start("--minimized");
+  await up("after installing again", 180);
+  check("installed again, it finds everything", await holds());
+}
+
+async function mac() {
+  const app = "/Applications/VibeOps.app";
+  const dmg = find(newDir, ".dmg");
+  must("hdiutil", ["attach", "-nobrowse", "-mountpoint", "/tmp/vibeops-dmg", dmg]);
+  must("cp", ["-R", "/tmp/vibeops-dmg/VibeOps.app", "/Applications/"]);
+  must("hdiutil", ["detach", "/tmp/vibeops-dmg"]);
+  const installed = must("defaults", ["read", `${app}/Contents/Info`, "CFBundleShortVersionString"]);
+  check(`version ${versionOf(dmg)} is installed`, installed === versionOf(dmg), installed);
+  must("open", [app]);
+  await up("first start", 240);
+  check("the window program and its server run", true);
+  await fill(PORT);
+  await sleep(10_000);
+  run("screencapture", ["-x", "shots/macos.png"]);
+  must("pkill", ["-9", "-f", "vibeops-server"]);
+  await until("the killed server is gone", 20, async () => !(await serves(PORT)));
+  await up("after a crash of the server", 90);
+  check("a crashed server starts again by itself, nothing is lost", await holds());
+  must("pkill", ["-TERM", "-x", "VibeOps"]);
+  await until("the server ends with the window program", 60, async () => !(await serves(PORT)));
+  check("the server ends with the window program", true);
+  must("open", [app]);
+  await up("second start", 120);
+  check("opened again, it finds everything", await holds());
+}
+
+async function linux() {
+  const deb = find(newDir, ".deb");
+  must("sudo", ["apt-get", "install", "-y", deb, "xvfb", "dbus-x11", "x11-utils", "imagemagick"], { stdio: ["ignore", "ignore", "inherit"] });
+  const env = { ...process.env, DISPLAY: ":99" };
+  spawn("Xvfb", [":99", "-screen", "0", "1280x900x24"], { detached: true, stdio: "ignore" }).unref();
+  await sleep(2_000);
+  const log = openSync("shots/linux-window.log", "a");
+  const open = (cmd, args = []) => spawn("dbus-run-session", ["--", cmd, ...args], { detached: true, stdio: ["ignore", log, log], env }).unref();
+  const window = () => run("xwininfo", ["-root", "-tree"], { env }).out.includes('"VibeOps"');
+  const shot = (name) => run("import", ["-window", "root", `shots/${name}.png`], { env });
+
+  open("VibeOps");
+  await up("first start", 240);
+  await until("the window shows", 60, window);
+  check("the package installs and its window opens", true);
+  await fill(PORT);
+  await sleep(10_000);
+  shot("linux-deb");
+  must("pkill", ["-9", "-f", "vibeops-server"]);
+  await until("the killed server is gone", 20, async () => !(await serves(PORT)));
+  await up("after a crash of the server", 90);
+  check("a crashed server starts again by itself, nothing is lost", await holds());
+  must("pkill", ["-TERM", "-x", "VibeOps"]);
+  await until("the server ends with the window program", 60, async () => !(await serves(PORT)));
+  check("the server ends with the window program", true);
+
+  const image = find(newDir, ".AppImage");
+  must("chmod", ["+x", image]);
+  open(image, ["--appimage-extract-and-run"]);
+  await up("the AppImage", 240);
+  await until("its window shows", 60, window);
+  await sleep(10_000);
+  shot("linux-appimage");
+  check("the AppImage opens too and finds everything", await holds());
+}
+
+try {
+  await { win32: windows, darwin: mac, linux }[process.platform]();
+  console.log("PASS");
+} catch (e) {
+  console.error(`FAIL ${e.message}`);
+  const log = join(home, "logs", "sidecar.log");
+  if (existsSync(log)) console.error(`--- ${log}\n${readFileSync(log, "utf8").split("\n").slice(-40).join("\n")}`);
+  process.exitCode = 1;
+}
+process.exit();

@@ -70,7 +70,7 @@ Known limits worth stating plainly:
 
 - Notes and decisions that agents save count at once (rules wait for the owner). The extractor input is fenced and bounded, but the trust model is "member-level can write memory".
 - The code-graph half of basemode (tree-sitter map injected before a file is touched) was deferred on purpose; only the memory half is built.
-- API models and local models work in VibeOps' own agent loop. Hosts of free models may keep what they get, so the chat sends those models no memory.
+- API models and local models work in VibeOps' own agent loop. Hosts of free models may keep what they get, so the chat sends those models no memory and asks before they read notes, tickets, logs or browser pages.
 - Full desktop control (S2-B style) was rejected by the owner; the browser extension is the automation surface.
 - Tests that need the Docker Postgres are skipped without Docker; everything else runs on the embedded database.
 

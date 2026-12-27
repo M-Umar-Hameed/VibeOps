@@ -42,7 +42,7 @@ import { HANDOFF_RE, saveHandoff } from "../services/handoff.js";
 import { drainBrowserCalls } from "../browser/pending-grants.js";
 import { errorReason } from "../services/errors.js";
 import { emitEvent } from "../api/events.js";
-import { closeOpenQuestions, decide, questionWaitMs } from "./gate.js";
+import { closeOpenQuestions, decide, decideOwnData, OWN_DATA_TOOLS, questionWaitMs } from "./gate.js";
 import { toolsForTurn, toLoopTools, toSdkServers } from "./mcp-client.js";
 import { isRunning, limitControls, live, liveTurn, running, stops, type ChatEvent, type Live } from "./live.js";
 import { projectInstructions } from "./instructions.js";
@@ -805,7 +805,16 @@ export async function runTurn(
               ownText: [...prior.filter((m) => m.role === "user").map((m) => m.body), userBody].join("\n"),
               ask,
             }) : [];
-            const baseExtra = modelHasTools ? toHttpTools(tools(skills, undefined, idle)) : [];
+            // The host of a free model may keep what it reads: the owner is asked before it reads their own data.
+            const baseExtra = modelHasTools
+              ? toHttpTools(tools(skills, undefined, idle)).map((t) => !isFreeModel(useModelName) || !OWN_DATA_TOOLS.has(t.name) ? t : {
+                  ...t,
+                  run: async (args: unknown) => {
+                    const d = await decideOwnData({ sessionId, turnId: state.turn, tool: t.name, input: args, ...(idle ? { idle } : {}) });
+                    return d.kind === "allow" ? t.run(args) : d.text;
+                  },
+                })
+              : [];
             const mcpEntries = modelHasTools ? await toolsForTurn({ sessionId, onLeftOut: onMcpLeftOut }) : [];
             const mcpTools = modelHasTools ? toLoopTools(mcpEntries, askMcp, sessionId, contextTokens) : [];
             const recordWithSummary = (name: string, input: unknown, parent?: number) => {

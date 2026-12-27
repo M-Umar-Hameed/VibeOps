@@ -333,7 +333,7 @@ export function checkPathLimits(rawPath: string, copyDir: string | null, project
 type Waiter = {
   turnId: string;
   sessionId: string;
-  kind: Exclude<ToolKind, "read"> | "browser";
+  kind: Exclude<ToolKind, "read"> | "browser" | "own-data";
   tool: string;
   stored?: string;
   origin?: string;
@@ -400,6 +400,7 @@ export async function answerQuestion(id: string, input: { answer: QuestionAnswer
     if (answer === "everywhere") await addActGrant(waiter.origin!);
   } else if (answer === "always") {
     if (waiter.kind === "edit") await store.addAlways(q.sessionId, { edit: true });
+    else if (waiter.kind === "own-data") await store.addAlways(q.sessionId, { command: OWN_DATA_ALWAYS });
     else if (waiter.kind === "other" && isForeignMcp(waiter.tool)) await store.addAlways(q.sessionId, { command: `tool:${waiter.tool}` });
     else if (waiter.stored) await store.addAlways(q.sessionId, { command: waiter.stored });
   }
@@ -651,6 +652,28 @@ async function askAndWait(req: {
     }
   }
   return decision;
+}
+
+// The hosts of a free model may keep what it reads: its reading tools ask first.
+export const OWN_DATA_TOOLS = new Set(["knowledge_search", "board_tickets", "ticket_read", "forge_log", "browser_snapshot", "browser_read", "browser_wait", "browser_tabs", "browser_marks"]);
+const OWN_DATA_ALWAYS = "tool:own-data";
+
+export async function decideOwnData(req: { sessionId: string; turnId: string; tool: string; input: unknown; idle?: Idle }): Promise<Decision> {
+  const session = await store.getSession(req.sessionId);
+  if (!session) return { kind: "refuse", text: "refused: session not found" };
+  if (session.always?.commands.includes(OWN_DATA_ALWAYS)) return { kind: "allow" };
+  const input = redactSecrets(`${req.tool} ${JSON.stringify(req.input ?? {})}`.slice(0, 300));
+  return askAndWait({
+    sessionId: req.sessionId,
+    turnId: req.turnId,
+    tool: req.tool,
+    summary: input,
+    detail: { kind: "own-data", input, ...(session.foreignRead ? {} : { always: "notes, tickets and browser pages" }) },
+    origins: session.foreignRead?.origins ?? [],
+    waiter: { kind: "own-data" },
+    idle: req.idle,
+    waitMs: await questionWaitMs(),
+  });
 }
 
 /** Asks the owner before a browser call acts on `origin` (the exact targetOrigin of the call). */

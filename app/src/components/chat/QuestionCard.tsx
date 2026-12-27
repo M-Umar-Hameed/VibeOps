@@ -69,6 +69,14 @@ function QuestionBody({ detail, summary, projectName }: {
       </div>
     );
   }
+  if (detail.kind === "own-data") {
+    return (
+      <div className="space-y-1">
+        <p className="text-xs text-on-surface [overflow-wrap:anywhere]">This model is free, and its host may keep what it reads. Let it see your own data?</p>
+        <pre className="max-h-[240px] overflow-auto rounded-lg border border-white/10 bg-surface-container-lowest p-2 font-mono text-xs text-on-surface whitespace-pre-wrap [overflow-wrap:anywhere]">{detail.input}</pre>
+      </div>
+    );
+  }
   if (detail.kind === "command") {
     return (
       <div className="space-y-1">

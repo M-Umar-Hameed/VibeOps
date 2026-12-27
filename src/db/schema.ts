@@ -333,6 +333,7 @@ export type QuestionDetail = (
   | { kind: "write"; path: string; exists: boolean; size: number; head: string }
   | { kind: "command"; command: string }
   | { kind: "other"; input: string }
+  | { kind: "own-data"; input: string }
   | { kind: "browser"; origin: string; steps: string[] }
 ) & { always?: string };
 

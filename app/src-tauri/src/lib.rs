@@ -251,7 +251,9 @@ fn watch_sidecar(app: tauri::AppHandle) {
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
-        .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
+        .plugin(tauri_plugin_single_instance::init(|app, args, _cwd| {
+            // The autostart or the watchdog, not a person.
+            if args.iter().any(|a| a == "--minimized") { return; }
             if let Some(w) = app.get_webview_window("main") {
                 let _ = w.show();
                 let _ = w.unminimize();
@@ -297,14 +299,7 @@ pub fn run() {
                             let _ = w.set_focus();
                         }
                     }
-                    "quit" => {
-                        // Only here: after a crash, an update or a session end the watchdog starts the app again.
-                        #[cfg(windows)]
-                        if let Some(Err(e)) = stopped_by_user_path().map(|p| mark_stopped(&p)) {
-                            if let Some(p) = app_sidecar_log_path(app) { log_line(&p, &format!("stopped-by-user not written: {e}")); }
-                        }
-                        app.exit(0)
-                    }
+                    "quit" => app.exit(0),
                     _ => {}
                 })
                 .on_tray_icon_event(|tray, event| {
@@ -354,6 +349,12 @@ pub fn run() {
             if matches!(event, tauri::RunEvent::Exit | tauri::RunEvent::ExitRequested { .. }) {
                 if let Some(w) = app.get_webview_window("main") { let _ = w.hide(); }
                 EXITING.store(true, Ordering::SeqCst);
+                // Quit, or Windows ends the session: the watchdog starts the app again only after a crash. At the next
+                // sign-in that is up to the autostart, which a person can switch off.
+                #[cfg(windows)]
+                if let Some(Err(e)) = stopped_by_user_path().map(|p| mark_stopped(&p)) {
+                    if let Some(p) = app_sidecar_log_path(app) { log_line(&p, &format!("stopped-by-user not written: {e}")); }
+                }
                 if let Some(mut child) = app.state::<Sidecar>().0.lock().unwrap().take() {
                     // Drop the sidecar's stdin: EOF tells Node to export, close the
                     // embedded database and exit cleanly. Wait up to SIDECAR_EXIT_WAIT,

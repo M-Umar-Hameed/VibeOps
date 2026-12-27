@@ -80,6 +80,8 @@ async function windows() {
   const ps = (script) => run("powershell", ["-NoProfile", "-NonInteractive", "-Command", script]).out;
   const start = (...args) => spawn(exe, args, { detached: true, stdio: "ignore" }).unref();
   const kill = (...names) => ps(`Get-Process -Name ${names.join(",")} -ErrorAction SilentlyContinue | Stop-Process -Force`);
+  // What Windows sends to the windows of a program when the person signs out.
+  const signOut = (id) => ps(`Add-Type -Namespace Win -Name Msg -MemberDefinition '[DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern IntPtr FindWindowEx(IntPtr parent, IntPtr after, string type, string title); [DllImport("user32.dll")] public static extern int GetWindowThreadProcessId(IntPtr h, out int id); [DllImport("user32.dll")] public static extern bool PostMessage(IntPtr h, int m, IntPtr w, IntPtr l);'; $h = [IntPtr]::Zero; while (($h = [Win.Msg]::FindWindowEx([IntPtr]::Zero, $h, 'Tao Thread Event Target', [NullString]::Value)) -ne [IntPtr]::Zero) { $of = 0; [void][Win.Msg]::GetWindowThreadProcessId($h, [ref]$of); if ($of -eq ${id}) { [Win.Msg]::PostMessage($h, 0x16, [IntPtr]1, [IntPtr]::Zero) } }`);
   const setup = find(newDir, "-setup.exe");
 
   if (oldDir) {
@@ -118,6 +120,11 @@ async function windows() {
   kill("VibeOps", "vibeops-server");
   await up("after a crash of the whole program", 180);
   check("the watchdog starts a crashed program again", await holds());
+  check("it runs with normal priority", ps("(Get-Process VibeOps).PriorityClass") === "Normal");
+
+  start("--minimized");
+  await sleep(5_000);
+  check("a second start by the autostart opens no window", !ps("(Get-Process VibeOps).MainWindowTitle").includes("VibeOps"));
 
   start();
   await until("the window shows", 60, () => ps("(Get-Process VibeOps).MainWindowTitle").includes("VibeOps"));
@@ -125,10 +132,19 @@ async function windows() {
   ps("Add-Type -AssemblyName System.Windows.Forms,System.Drawing; $b = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds; $p = New-Object Drawing.Bitmap $b.Width,$b.Height; [Drawing.Graphics]::FromImage($p).CopyFromScreen(0,0,0,0,$p.Size); $p.Save((Join-Path (Get-Location) 'shots\\windows.png'))");
   check("the window opens", true);
 
+  signOut(ps("(Get-Process VibeOps).Id"));
+  await until("the program ends at a sign-out", 60, () => ps("@(Get-Process VibeOps -ErrorAction SilentlyContinue).Count") === "0");
+  await sleep(75_000);
+  check("after a sign-out the watchdog leaves the start to the autostart", !(await serves(PORT)));
+  start("--minimized");
+  await up("after the next sign-in", 120);
+
   run(join(app, "uninstall.exe"), ["/S"]);
   await until("the program is removed", 90, () => !existsSync(exe));
   check("removing the program ends the server", !(await serves(PORT)));
-  check("the watchdog goes with it", ps("@(Get-ScheduledTask -TaskName VibeOps -ErrorAction SilentlyContinue).Count") === "0");
+  // The last thing the uninstaller does; it goes on in the background.
+  await until("the watchdog goes with it", 90, () => ps("@(Get-ScheduledTask -TaskName VibeOps -ErrorAction SilentlyContinue).Count") === "0");
+  check("the watchdog goes with it", true);
   check("removing the program keeps the data", existsSync(join(home, "data", "PG_VERSION")));
   run(setup, ["/S"]);
   start("--minimized");

@@ -17,7 +17,7 @@
   ; as part of the command (v0.2.0 to v0.3.0) it never ran.
   InitPluginsDir
   File "/oname=$PLUGINSDIR\keepalive-setup.ps1" "${VIBEOPS_HOOKS}\keepalive-setup.ps1"
-  nsExec::ExecToStack `powershell -NoProfile -NonInteractive -ExecutionPolicy Bypass -File "$PLUGINSDIR\keepalive-setup.ps1"`
+  nsExec::ExecToStack `powershell -NoProfile -NonInteractive -ExecutionPolicy Bypass -File "$PLUGINSDIR\keepalive-setup.ps1" "$INSTDIR\VibeOps.exe"`
   Pop $0
   Pop $1
 !macroend

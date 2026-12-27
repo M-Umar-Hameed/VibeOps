@@ -6,7 +6,7 @@ const read = (name: string) => readFileSync(new URL(`../app/src-tauri/${name}`, 
 test("the installer hooks carry the two watchdog scripts, and no text that NSIS would cut", () => {
   const nsh = read("windows/hooks.nsh");
   expect(nsh).toContain('File "/oname=$PLUGINSDIR\\keepalive-setup.ps1" "${VIBEOPS_HOOKS}\\keepalive-setup.ps1"');
-  expect(nsh).toContain('-File "$PLUGINSDIR\\keepalive-setup.ps1"');
+  expect(nsh).toContain('-File "$PLUGINSDIR\\keepalive-setup.ps1" "$INSTDIR\\VibeOps.exe"');
   const blocks = [...nsh.matchAll(/-EncodedCommand ([A-Za-z0-9+/=]+)/g)]
     .map((m) => Buffer.from(m[1]!, "base64").toString("utf16le").replace(/\r\n/g, "\n"));
   expect(blocks).toEqual([read("windows/keepalive-remove.ps1")]);

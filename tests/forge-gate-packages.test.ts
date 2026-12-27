@@ -53,8 +53,17 @@ describe("packages of a change", () => {
     expect(packageDirs(root(), [{ status: "D", path: "app/gone.test.ts" }])).toEqual(["app"]);
   });
 
-  it("leaves out a package without vitest", () => {
-    expect(packageDirs(root(), changed("plain/c.ts", "app/src/b.ts"))).toEqual(["app"]);
+  it("gives a package without vitest to the folder above it", () => {
+    expect(packageDirs(root(), changed("app/src/b.ts", "plain/c.ts"))).toEqual(["app", ""]);
+    const bare = repoWith({ "package.json": "{}", "plain/package.json": "{}", "plain/c.ts": "" });
+    expect(packageDirs(bare, changed("plain/c.ts"))).toEqual([]);
+    expect(packageDirs(bare, changed("plain/c.ts"), "plain")).toEqual(["plain"]);
+  });
+
+  it("knows a package of a workspace by its own config", () => {
+    const config = 'import { defineConfig } from "vitest/config";';
+    const r = repoWith({ "package.json": withVitest, "packages/a/package.json": "{}", "packages/a/vite.config.ts": config, "packages/a/src/x.ts": "" });
+    expect(packageDirs(r, changed("packages/a/src/x.ts"))).toEqual(["packages/a"]);
   });
 
   it("stands `first` first", () => {

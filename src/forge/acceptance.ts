@@ -1,5 +1,5 @@
 import { execFileSync, type ChildProcess } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, posix, relative } from "node:path";
 import { CHECK_TIMEOUT_MS, isDatabaseCrash, isEnvironmentFailure, runChecks, type CheckResult } from "./checks.js";
@@ -279,27 +279,31 @@ export type FailingTest = { path: string; title: string; fullName: string; messa
 const MAX_EXTRA_FILES = 12;
 const RUNNABLE_TEST_RE = /\.(test|spec)\.[cm]?[jt]sx?$/;
 
-// Folder of the nearest package.json above `path` ("" for the root).
+const VITE_CONFIG_RE = /^vite(st)?\.config\.[cm]?[jt]s$/;
+
+// Folder ("" for the root) whose vitest runs the file: in a workspace a package without an entry or a config of its own belongs to the one above.
 function packageOf(root: string, path: string): string {
   for (let dir = posix.dirname(path); dir !== "." && dir !== "/"; dir = posix.dirname(dir)) {
-    if (existsSync(join(root, dir, "package.json"))) return dir;
+    if (runsVitest(root, dir)) return dir;
   }
   return "";
 }
 
-function namesVitest(root: string, dir: string): boolean {
+function runsVitest(root: string, dir: string): boolean {
   try {
-    const pkg = JSON.parse(readFileSync(join(root, dir, "package.json"), "utf8")) as { dependencies?: object; devDependencies?: object };
+    const at = join(root, dir);
+    if (readdirSync(at).some((f) => VITE_CONFIG_RE.test(f) && readFileSync(join(at, f), "utf8").includes("vitest"))) return true;
+    const pkg = JSON.parse(readFileSync(join(at, "package.json"), "utf8")) as { dependencies?: object; devDependencies?: object };
     return [pkg.dependencies, pkg.devDependencies].some((deps) => deps !== undefined && "vitest" in deps);
   } catch {
     return false;
   }
 }
 
-// Folders ("" for the root) with the nearest package.json of the changed files, deleted ones too; `first` stands first. Only packages that run vitest.
+// Folders ("" for the root) whose vitest runs the tests of the changed files, deleted ones too; `first`, where the acceptance test ran, stands first.
 export function packageDirs(root: string, diff: { status: string; path: string }[], first?: string): string[] {
   const dirs = new Set([...(first === undefined ? [] : [first]), ...diff.map((d) => packageOf(root, d.path))]);
-  return [...dirs].filter((d) => namesVitest(root, d) || (d === "" && first === ""));
+  return [...dirs].filter((d) => d === first || runsVitest(root, d));
 }
 
 // Added or changed vitest files in the acceptance folder `dir` ("" for the root), relative to that folder; files of a package below `dir` run there, not here.

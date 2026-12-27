@@ -3931,6 +3931,24 @@ describe("protected paths named in the plan", () => {
       }
     });
 
+    it("a file without a result does not take those of the others with it", async () => {
+      const { actorId, ticket } = await start("Whole file partly timed out");
+      const acc = vi.spyOn(acceptanceMod, "runAcceptanceTest").mockResolvedValueOnce(red).mockResolvedValueOnce(green);
+      const extra = vi.spyOn(acceptanceMod, "extraTestPaths").mockReturnValue(["tests/slow.test.ts"]);
+      const whole = vi.spyOn(acceptanceMod, "failingTests").mockImplementation(async (_cwd, paths) =>
+        paths.includes("tests/slow.test.ts") ? { failed: [], passed: 0, why: "timed out" } : { failed: [], passed: 7 });
+      setScript("work,review-pass", true);
+      try {
+        const { runId } = await startPipeline(actorId, relayConfig(), { ticketId: ticket.id, ...picks });
+        expect((await waitForPersistedRun(runId)).status).toBe("passed");
+        expect(getRunOutput(runId, 0)?.chunk ?? "").toContain("whole file: 7 passed; no result (timed out): tests/slow.test.ts");
+      } finally {
+        whole.mockRestore();
+        extra.mockRestore();
+        acc.mockRestore();
+      }
+    });
+
     it("a time out of the extra run never rejects", async () => {
       const { actorId, ticket } = await start("Whole file timed out");
       const acc = vi.spyOn(acceptanceMod, "runAcceptanceTest").mockResolvedValueOnce(red).mockResolvedValueOnce(green);

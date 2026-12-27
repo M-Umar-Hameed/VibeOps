@@ -1,5 +1,6 @@
 import { isSlmWorker, evaluateTaskSizing, atomicDirective } from "./sizing.js";
 import { parsePlanSteps, formatStepPlanSlice } from "./plan-steps.js";
+import { statSync } from "node:fs";
 import { join } from "node:path";
 import { execFileSync, type ChildProcess } from "node:child_process";
 import { isLocalAgent, type RelayConfig, type RelayAgent } from "../relay/config.js";
@@ -933,7 +934,7 @@ export async function pipeline(
     const { run: preChecks } = selectChecks(preEntries, changedBeforePre);
     if (preChecks.length > 0) {
       append(run, `\n=== FORGE pre-review check ===\n`);
-      const preTimeoutMs = resolveCheckTimeoutMs(await getSetting(`forge.checkTimeoutMs.${ticket.projectId}`), await getSetting("forge.checkTimeoutMs"));
+      const preTimeoutMs = await checkTimeoutMs(ticket.projectId);
       let results: CheckResult[] = [];
       if (await acquireCheckSlot(run)) {
         try {
@@ -1078,7 +1079,30 @@ async function countAgainstBase(
   return counting;
 }
 
-// Old test files that use a changed file, in one more run with a time limit of its own. Only failures can refuse (through `counting`).
+async function checkTimeoutMs(projectId: string): Promise<number> {
+  return resolveCheckTimeoutMs(await getSetting(`forge.checkTimeoutMs.${projectId}`), await getSetting("forge.checkTimeoutMs"));
+}
+
+// Runs test files in groups until `end`: one slow file must not take the results of the others with it.
+async function runGroups(
+  run: Run, cwd: string, paths: string[], size: number, end: number, onSpawn: (c: ChildProcess) => void,
+): Promise<{ failed: FailingTest[]; passed: number; missing: string[]; why: string }> {
+  const sum = { failed: [] as FailingTest[], passed: 0, missing: paths, why: "timed out" };
+  for (let i = 0; i < paths.length && !run.stopped && end - Date.now() > 5_000; i += size) {
+    const group = paths.slice(i, i + size);
+    const res = await failingTests(cwd, group, onSpawn, end - Date.now()).catch((e: unknown) => ({ failed: [], passed: 0, why: e instanceof Error ? e.message : String(e) }));
+    if (res.why) {
+      sum.why = res.why;
+      continue;
+    }
+    sum.failed.push(...res.failed);
+    sum.passed += res.passed;
+    sum.missing = sum.missing.filter((p) => !group.includes(p));
+  }
+  return sum;
+}
+
+// Old test files that use a changed file, with a time limit of their own. Only failures can refuse (through `counting`).
 async function relatedFiles(
   run: Run, ticket: Ticket, workdir: string, sandbox: string, acceptancePath: string, dir: string, cwd: string,
   diff: { status: "A" | "M" | "D"; path: string }[], onSpawn: (c: ChildProcess) => void, end: number,
@@ -1086,18 +1110,8 @@ async function relatedFiles(
   const { paths, left } = await relatedTestPaths(sandbox, diff, acceptancePath, dir);
   if (!paths.length) return undefined;
   const note = left ? ` (${left} left out)` : "";
-  // In small groups: one slow file must not take the results of the others with it.
-  const failed: FailingTest[] = [];
-  let passed = 0;
-  let ran = 0;
-  for (let i = 0; i < paths.length && !run.stopped && end - Date.now() > 5_000; i += RELATED_GROUP) {
-    const group = paths.slice(i, i + RELATED_GROUP);
-    const res = await failingTests(cwd, group, onSpawn, end - Date.now()).catch(() => undefined);
-    if (!res || res.why) continue;
-    failed.push(...res.failed);
-    passed += res.passed;
-    ran += group.length;
-  }
+  const { failed, passed, missing } = await runGroups(run, cwd, paths, RELATED_GROUP, end, onSpawn);
+  const ran = paths.length - missing.length;
   if (!ran) return { line: `related tests: not finished in 5 minutes (${paths.length} files)`, counting: [] };
   const files = ran < paths.length ? `${ran} of ${paths.length} files` : `${ran} files`;
   if (!failed.length) return { line: `related tests: ${files}, ${passed} passed${note}`, counting: [] };
@@ -1117,10 +1131,11 @@ async function wholeFile(
   const first = spec && own ? spec.path.slice(0, spec.path.length - own.path.length).replace(/\/$/, "") : undefined;
   const diff = await sandboxDiffNameStatus(workdir, ticket.id);
   const relatedOff = (await getSetting(`forge.relatedTests.${ticket.projectId}`)) === "off";
-  const end = Date.now() + RELATED_TIMEOUT_MS; // for all folders together
+  let relatedMs = RELATED_TIMEOUT_MS; // for all folders together
   const lines: string[] = [];
   let counting: FailingTest[] = [];
-  for (const [i, dir] of packageDirs(sandbox, diff, first).entries()) {
+  const dirs = packageDirs(sandbox, diff, first);
+  for (const [i, dir] of dirs.entries()) {
     const at = (line: string) => (i ? `${dir || "."}: ${line}` : line);
     const cwd = dir ? join(sandbox, dir) : sandbox;
     try {
@@ -1128,21 +1143,24 @@ async function wholeFile(
       // Without a test name the acceptance run was the whole file already.
       const paths = [...(isFirst && spec?.name ? [own.path] : []), ...extraTestPaths(sandbox, diff, spec?.path ?? "", dir)];
       if (paths.length) {
-        const res = await failingTests(cwd, paths, onSpawn);
-        if (res.why) {
-          lines.push(at(`whole file: not run (${res.why})`));
-          continue;
-        }
-        counting = res.failed.length ? await countAgainstBase(run, workdir, ticket.id, cwd, dir, res.failed, onSpawn) : [];
-        lines.push(at(!res.failed.length ? `whole file: ${res.passed} passed`
-          : !counting.length ? `whole file: ${res.passed} passed, ${res.failed.length} already red before`
-          : `whole file: ${counting.length} failed: ${counting.map((f) => f.fullName).join("; ")}`));
+        // The smallest first: a file that takes all the time is most often a big one.
+        const bytes = new Map(paths.map((p) => [p, statSync(join(cwd, p), { throwIfNoEntry: false })?.size ?? 0]));
+        paths.sort((a, b) => bytes.get(a)! - bytes.get(b)!);
+        const { failed, passed, missing, why } = await runGroups(run, cwd, paths, 1, Date.now() + await checkTimeoutMs(ticket.projectId), onSpawn);
+        counting = failed.length ? await countAgainstBase(run, workdir, ticket.id, cwd, dir, failed, onSpawn) : [];
+        const rest = missing.length ? `; no result (${why}): ${missing.join(", ")}` : "";
+        lines.push(at(missing.length === paths.length ? `whole file: not run (${why})`
+          : !failed.length ? `whole file: ${passed} passed${rest}`
+          : !counting.length ? `whole file: ${passed} passed, ${failed.length} already red before${rest}`
+          : `whole file: ${counting.length} failed: ${counting.map((f) => f.fullName).join("; ")}${rest}`));
       } else if (isFirst) lines.push(at("whole file: was the acceptance test"));
       if (counting.length) break;
       if (relatedOff) continue;
-      const related = await relatedFiles(run, ticket, workdir, sandbox, spec?.path ?? "", dir, cwd, diff, onSpawn, end).catch((e: unknown) => ({
+      const began = Date.now();
+      const related = await relatedFiles(run, ticket, workdir, sandbox, spec?.path ?? "", dir, cwd, diff, onSpawn, began + relatedMs).catch((e: unknown) => ({
         line: `related tests: not run (${e instanceof Error ? e.message : String(e)})`, counting: [] as FailingTest[],
       }));
+      relatedMs -= Date.now() - began;
       if (!related) continue;
       lines.push(at(related.line));
       counting = related.counting;
@@ -1151,7 +1169,8 @@ async function wholeFile(
       lines.push(at(`whole file: not run (${e instanceof Error ? e.message : String(e)})`));
     }
   }
-  return { line: lines.join("\n") || "tests of the change: none found", counting };
+  // A change outside every vitest package gets no line: other test programs are not looked for here.
+  return { line: lines.join("\n") || (dirs.length ? "tests of the change: none found" : ""), counting };
 }
 
 async function acceptanceGate(
@@ -1176,9 +1195,9 @@ async function acceptanceGate(
       line: `whole file: not run (${e instanceof Error ? e.message : String(e)})`, counting: [] as FailingTest[],
     }));
     run.child = undefined;
-    append(run, `\n${whole.line}\n`);
+    if (whole.line) append(run, `\n${whole.line}\n`);
     if (await interrupted()) return { ended: true };
-    const text = `${head}\n${whole.line}`;
+    const text = [head, whole.line].filter(Boolean).join("\n");
     if (!whole.counting.length) return { ended: false, text };
     const n = whole.counting.length;
     const reason = n === 1
@@ -1216,9 +1235,10 @@ async function acceptanceGate(
   try {
     const onSpawn = (c: Parameters<typeof recordSpawn>[1]) => recordSpawn(run, c);
     const runner = resolveAcceptanceRunner(await getSetting(`forge.acceptanceRunner.${ticket.projectId}`));
+    const limit = await checkTimeoutMs(ticket.projectId);
     out = await checkAcceptance(accSpec, (where) => where === "base"
       ? withBaseSource(workdir, ticket.id, () => runAcceptanceTest(sandbox, accSpec, onSpawn, runner, BASE_TIMEOUT_MS))
-      : runAcceptanceTest(sandbox, accSpec, onSpawn, runner));
+      : runAcceptanceTest(sandbox, accSpec, onSpawn, runner, limit));
     run.child = undefined;
   } catch (e) {
     run.child = undefined;

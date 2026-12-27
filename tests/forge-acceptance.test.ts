@@ -253,7 +253,7 @@ describe("checkAcceptance", () => {
     const dir = mkdtempSync(join(tmpdir(), "forge-acc-hang-"));
     try {
       writeFileSync(join(dir, "a.test.mjs"), 'import test from "node:test";\ntest("waits", () => new Promise((r) => setTimeout(r, 60_000)));\n');
-      const r = await runAcceptanceTest(dir, { path: "a.test.mjs", name: "waits" }, undefined, "node", 1_500);
+      const r = await runAcceptanceTest(dir, { path: "a.test.mjs", name: "waits" }, undefined, "node", 4_000); // long enough that the test's own program runs and is ended with it
       expect(r.timedOut).toBe(true);
     } finally {
       rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });

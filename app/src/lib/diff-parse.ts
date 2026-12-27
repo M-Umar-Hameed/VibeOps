@@ -60,8 +60,8 @@ export function parseUnifiedDiff(text: string): { files: DiffFile[] } {
       if (currentHunk) {
         currentHunk.rows.push({ left: leftLine++, right: rightLine++, type: "ctx", text: line.slice(1) });
       }
-    } else if (line === "") {
-      // blank context line
+    } else if (line === "" && i < lines.length - 1) {
+      // blank context line; the last piece is only the end of the text
       if (currentHunk) {
         currentHunk.rows.push({ left: leftLine++, right: rightLine++, type: "ctx", text: "" });
       }

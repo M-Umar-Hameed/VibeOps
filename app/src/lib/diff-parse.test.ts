@@ -71,3 +71,8 @@ Binary files /dev/null and b/app/src/lib/binary.png differ`;
     ]);
   });
 });
+
+it("the line end behind the last line is no line", () => {
+  const { files } = parseUnifiedDiff("diff --git a/a.txt b/a.txt\n--- a/a.txt\n+++ b/a.txt\n@@ -1 +1 @@\n-old\n+new\n");
+  expect(files[0].hunks[0].rows.map((r) => r.text)).toEqual(["old", "new"]);
+});

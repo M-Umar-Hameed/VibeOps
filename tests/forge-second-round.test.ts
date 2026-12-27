@@ -12,9 +12,11 @@ import { clearSetting, withSetting, withSettings } from "./helpers/settings.js";
 import { listComments } from "../src/services/comments.js";
 import { createActor } from "../src/services/actors.js";
 import { createProject } from "../src/services/projects.js";
-import { createTicket } from "../src/services/tickets.js";
+import { createTicket, updateTicket } from "../src/services/tickets.js";
+import { sendBack } from "../src/forge/send-back.js";
 import { getTicket } from "../src/services/history.js";
 import { app } from "../src/api/app.js";
+import { eq } from "drizzle-orm";
 import { db } from "../src/db/client.js";
 import { forgeRuns } from "../src/db/schema.js";
 
@@ -200,6 +202,27 @@ describe("forge second round", () => {
     });
     expect(await secondRoundOutcome({ runId, ticketId, status })).toBe(false);
     expect((await runsOf(ticketId)).length).toBe(1);
+  });
+
+  it("a refused run with a cause outside the list gets no round", async () => {
+    const { actorId, ticketId } = await seedTicket("Other cause");
+    setScript(refusingScript(2));
+    const first = await personStart(actorId, ticketId);
+    await awaitRun(first);
+    await db.update(forgeRuns).set({ cause: "base_conflict" }).where(eq(forgeRuns.id, first));
+    expect(await secondRoundOutcome({ runId: first, ticketId, status: "rejected" })).toBe(false);
+    expect((await runsOf(ticketId)).length).toBe(1);
+  }, 60_000);
+
+  it("a ticket that somebody closed after the decision stays closed", async () => {
+    const { actorId, ticketId } = await seedTicket("Closed in the meantime");
+    const { version } = await getTicket(ticketId);
+    await updateTicket(actorId, ticketId, version, { status: "closed" });
+    const picks = { planAgent: "fake", workAgent: "fake", reviewAgent: "fake" };
+    await expect(sendBack(actorId, loadRelayConfig(process.env.VIBEOPS_RELAY_CONFIG), ticketId, picks, FINDING, { round: 1, version }))
+      .rejects.toThrow("stale version");
+    expect((await getTicket(ticketId)).status).toBe("closed");
+    expect((await runsOf(ticketId)).length).toBe(0);
   });
 
   it("a run with no changes gets no round", async () => {

@@ -1,5 +1,6 @@
 import type { RelayConfig } from "../relay/config.js";
 import { splitEffort } from "../relay/effort.js";
+import { StaleVersionError } from "../services/errors.js";
 import { getTicket } from "../services/history.js";
 import { updateTicket } from "../services/tickets.js";
 import { pairsForRole } from "./router.js";
@@ -43,10 +44,12 @@ export async function inheritPicks(ticketId: string, body: Record<string, unknow
 // Puts a refused or passed ticket back to work. startPipeline's resumeStage "work"
 // needs the ticket in_progress, so it is moved there first and reverted if the start
 // fails. The caller posts the findings comment (it is the newest review).
+// auto: a round VibeOps starts by itself, for the ticket as it was when that was decided.
 export async function sendBack(
-  actorId: string, config: RelayConfig, ticketId: string, picks: Picks, findings: string, autoRound?: number,
+  actorId: string, config: RelayConfig, ticketId: string, picks: Picks, findings: string, auto?: { round: number; version: number },
 ): Promise<{ runId: string; doctorWarnings: string[] }> {
   let ticket = await getTicket(ticketId);
+  if (auto && ticket.version !== auto.version) throw new StaleVersionError(auto.version, ticket.version);
   const prevStatus = ticket.status;
   if (prevStatus !== "in_progress") ticket = await updateTicket(actorId, ticketId, ticket.version, { status: "in_progress" });
   try {
@@ -55,7 +58,7 @@ export async function sendBack(
       resumeStage: "work",
       extraPrompt: `${REWORK_INSTRUCTION}\nThe newest review is a checkpoint FAIL that supersedes any earlier PASS.`,
       operatorNotes: `This round was sent back with these points. They are its scope: the report need not repeat ticket points that are not named here.\n${findings}`,
-      autoRound,
+      autoRound: auto?.round,
     });
   } catch (e) {
     if (prevStatus !== "in_progress") await updateTicket(actorId, ticketId, ticket.version, { status: prevStatus }).catch(() => {});

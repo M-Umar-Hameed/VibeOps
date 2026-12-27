@@ -5,7 +5,7 @@ import { loadRelayConfig } from "../relay/config.js";
 import { events } from "../api/events.js";
 import { listActors } from "../services/actors.js";
 import { addComment, listComments } from "../services/comments.js";
-import { publicMessage } from "../services/errors.js";
+import { StaleVersionError, publicMessage } from "../services/errors.js";
 import { getTicket } from "../services/history.js";
 import { getSetting } from "../services/settings.js";
 import { agentPicks, inheritPicks, sendBack } from "./send-back.js";
@@ -57,7 +57,8 @@ async function decideSecondRound(ev: Settled): Promise<boolean> {
   const [newest] = await db.select({ id: forgeRuns.id }).from(forgeRuns)
     .where(eq(forgeRuns.ticketId, ev.ticketId)).orderBy(desc(forgeRuns.startedAt)).limit(1);
   if (newest?.id !== ev.runId) return false;
-  if ((await getTicket(ev.ticketId)).status !== "planned") return false;
+  const ticket = await getTicket(ev.ticketId);
+  if (ticket.status !== "planned") return false;
   if (await hasActiveRun(ev.ticketId) || !sandboxExists(ev.ticketId)) return false;
 
   // The findings are the newest review of this run. Its author started the run.
@@ -75,8 +76,9 @@ async function decideSecondRound(ev: Settled): Promise<boolean> {
     const config = loadRelayConfig(process.env.VIBEOPS_RELAY_CONFIG);
     const picks = agentPicks(await inheritPicks(ev.ticketId, {}, ["rejected"], config));
     if ("error" in picks) throw new Error(picks.error);
-    await sendBack(actor.id, config, ev.ticketId, picks, review.body, done + 1);
+    await sendBack(actor.id, config, ev.ticketId, picks, review.body, { round: done + 1, version: ticket.version });
   } catch (e) {
+    if (e instanceof StaleVersionError) return false; // somebody closed, changed or started the ticket in the meantime
     await addComment(actor.id, ev.ticketId, `forge: no second round: ${publicMessage(e)}`, "comment").catch(() => {});
     return false;
   }

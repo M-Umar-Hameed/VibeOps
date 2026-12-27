@@ -205,7 +205,7 @@ test("pruneBackups applies tiers and deletes only export-*.json", () => {
 
 const TIERS = { recent: 1, days: 0, weeks: 0 };
 const NOW = "2026-11-29T01-00-00-000Z";
-const NEW = `export-${NOW}.json`;
+const NEW = `export-${NOW}.json.gz`;
 const EARLIER = [21, 22, 23].map((d) => `export-2026-11-${d}T01-00-00-000Z.json`);
 
 test("an empty export does not prune earlier exports", async () => {

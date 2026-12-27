@@ -1,12 +1,12 @@
 import { expect, test, vi } from "vitest";
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, utimesSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { randomUUID } from "node:crypto";
 import { eq, inArray } from "drizzle-orm";
 import { db } from "../src/db/client.js";
 import { actors, chatMessages, chatSessions, events, projects, tickets } from "../src/db/schema.js";
-import { pruneBackups, writeBackup } from "../src/services/backup.js";
+import { pruneBackups, readExport, writeBackup } from "../src/services/backup.js";
 import { readBackupStatus } from "../src/services/offsite.js";
 import { listTickets, searchTickets } from "../src/services/history.js";
 import { freshDb } from "./helpers/fresh-db.js";
@@ -42,16 +42,16 @@ test("an export that cannot be written keeps the old ones and is noted until one
   const src = await freshDb();
   const out = dir();
   writeFileSync(join(out, file("01")), "{}");
-  mkdirSync(join(out, `${file("02")}.tmp`));
+  mkdirSync(join(out, `${file("02")}.gz.tmp`));
   await expect(writeBackup(stamp("02"), src.d, out)).rejects.toThrow();
   expect(existsSync(join(out, file("01")))).toBe(true);
-  expect(existsSync(join(out, file("02")))).toBe(false);
+  expect(existsSync(join(out, `${file("02")}.gz`))).toBe(false);
   expect(readBackupStatus().lastExportError?.error).toBeTruthy();
 
   await writeBackup(stamp("03"), src.d, out);
   expect(readBackupStatus().lastExportError).toBeNull();
-  expect(existsSync(join(out, `${file("03")}.tmp`))).toBe(false);
-  expect(JSON.parse(readFileSync(join(out, file("03")), "utf8")).tickets).toEqual([]);
+  expect(existsSync(join(out, `${file("03")}.gz.tmp`))).toBe(false);
+  expect(readExport(join(out, `${file("03")}.gz`)).tickets).toEqual([]);
   await src.client.close();
 });
 
@@ -76,6 +76,6 @@ test("an owner who only chats has old exports pruned", async () => {
   const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
   await writeBackup(stamp("23"), src.d, out, { recent: 1, days: 0, weeks: 0 });
   warn.mockRestore();
-  expect(readdirSync(out)).toEqual([file("23")]);
+  expect(readdirSync(out)).toEqual([`${file("23")}.gz`]);
   await src.client.close();
 });

@@ -3,6 +3,7 @@ import { spawnSync } from "node:child_process";
 import { mkdtempSync, mkdirSync, writeFileSync, cpSync, existsSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { gunzipSync } from "node:zlib";
 import { fileURLToPath } from "node:url";
 import { closeEmbedded, openEmbedded } from "../src/db/lifecycle.js";
 
@@ -60,7 +61,8 @@ test("backup on a healthy embedded DB still writes an export and exits 0", async
   expect(typeof out.path).toBe("string");
   expect(existsSync(out.path)).toBe(true);
   expect(out.counts).toBeTruthy();
-  JSON.parse(readFileSync(out.path, "utf-8"));
+  expect(out.path.endsWith(".json.gz")).toBe(true);
+  JSON.parse(gunzipSync(readFileSync(out.path)).toString("utf-8"));
 }, 60_000);
 
 test("backup while VibeOps holds the database says to quit it first", async () => {

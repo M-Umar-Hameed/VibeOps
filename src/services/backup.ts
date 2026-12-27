@@ -1,5 +1,7 @@
 import { closeSync, fsyncSync, mkdirSync, openSync, readFileSync, renameSync, statSync, writeFileSync, readdirSync, rmSync } from "node:fs";
 import { join } from "node:path";
+import { promisify } from "node:util";
+import { gunzipSync, gzip } from "node:zlib";
 import { gt, inArray, sql } from "drizzle-orm";
 import type { PgDatabase } from "drizzle-orm/pg-core";
 import { db } from "../db/client.js";
@@ -268,7 +270,15 @@ export type Tiers = { recent: number; days: number; weeks: number };
 export const LOCAL_TIERS: Tiers = { recent: 10, days: 7, weeks: 4 };
 export const OFFSITE_TIERS: Tiers = { recent: 24, days: 30, weeks: 26 };
 
-export const EXPORT_RE = /^export-(\d{4})-(\d{2})-(\d{2})T(\d{2})-(\d{2})-(\d{2})-(\d{3})Z\.json$/;
+export const EXPORT_RE = /^export-(\d{4})-(\d{2})-(\d{2})T(\d{2})-(\d{2})-(\d{2})-(\d{3})Z\.json(?:\.gz)?$/;
+
+const gzipAsync = promisify(gzip);
+
+// Files of versions before the packed ones end with .json.
+export function readExport(path: string): Dump {
+  const raw = readFileSync(path);
+  return JSON.parse((path.endsWith(".gz") ? gunzipSync(raw) : raw).toString("utf8")) as Dump;
+}
 
 function exportTime(name: string): number | null {
   const m = EXPORT_RE.exec(name);
@@ -324,7 +334,7 @@ function newestEarlierCounts(dir: string, name: string): Guarded | null {
   const prev = readdirSync(dir).filter((f) => EXPORT_RE.test(f) && f < name).sort().at(-1);
   if (!prev) return null;
   try {
-    const j = JSON.parse(readFileSync(join(dir, prev), "utf8"));
+    const j = readExport(join(dir, prev));
     const c = {} as Guarded;
     for (const k of GUARDED) {
       if (!Array.isArray(j?.[k])) return null;
@@ -338,7 +348,7 @@ export async function writeBackup(
   now: string, source: Db = db, dir = backupDir(), tiers: Tiers = LOCAL_TIERS,
 ): Promise<{ path: string; counts: Counts; offsite: import("./offsite.js").OffsiteExportResult }> {
   const { afterLocalExport, updateBackupStatus } = await import("./offsite.js");
-  const name = `export-${now}.json`;
+  const name = `export-${now}.json.gz`;
   const path = join(dir, name);
   const tmp = `${path}.tmp`;
   let counts: Counts;
@@ -348,10 +358,12 @@ export async function writeBackup(
     const dump = await dumpDurable(source);
     counts = countDump(dump);
     prev = newestEarlierCounts(dir, name);
+    // Packed before the file is opened: the asynchronous call leaves the server free to answer meanwhile.
+    const packed = await gzipAsync(JSON.stringify(dump));
     // Never a half written file under an export's name.
     const fd = openSync(tmp, "w", 0o600);
     try {
-      writeFileSync(fd, JSON.stringify(dump));
+      writeFileSync(fd, packed);
       fsyncSync(fd);
     } finally {
       closeSync(fd);
@@ -380,7 +392,7 @@ export function pruneBackups(dir: string, tiers: Tiers, now = Date.now()): void 
   // An empty file is no export: it must not be the one that is kept for its day.
   const names = readdirSync(dir).filter((f) => {
     // Left by a server that was killed while it wrote.
-    if (/^export-.*\.json\.tmp$/.test(f) && now - statSync(join(dir, f)).mtimeMs > 3_600_000) rmSync(join(dir, f));
+    if (/^export-.*\.json(?:\.gz)?\.tmp$/.test(f) && now - statSync(join(dir, f)).mtimeMs > 3_600_000) rmSync(join(dir, f));
     if (!EXPORT_RE.test(f)) return false;
     if (statSync(join(dir, f)).size > 0) return true;
     rmSync(join(dir, f));

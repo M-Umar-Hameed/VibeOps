@@ -1,7 +1,7 @@
-import { existsSync, writeFileSync, readFileSync, unlinkSync, readdirSync } from "node:fs";
+import { existsSync, writeFileSync, unlinkSync, readdirSync } from "node:fs";
 import { join } from "node:path";
 import { vibeopsHome } from "../runtime/home.js";
-import type { Db, Dump } from "../services/backup.js";
+import type { Db } from "../services/backup.js";
 
 export function recoveryMarkerPath(): string {
   return join(vibeopsHome(), ".vibeops", "recovery-pending");
@@ -13,7 +13,7 @@ export function markRecoveryPending(reason: string, now: string): void {
 
 function newestExport(dir: string): string | null {
   try {
-    const files = readdirSync(dir).filter((f) => f.startsWith("export-") && f.endsWith(".json")).sort();
+    const files = readdirSync(dir).filter((f) => f.startsWith("export-") && /\.json(\.gz)?$/.test(f)).sort();
     return files.length ? join(dir, files[files.length - 1]) : null;
   } catch { return null; }
 }
@@ -29,14 +29,13 @@ export async function reportAndClearRecovery(db: Db): Promise<string | null> {
   // Imported lazily: services/backup.js imports db from client.js, and client.js
   // dynamically imports THIS module from inside makeDb() on the corrupt path. A
   // static import there deadlocks ESM on client.js unsettled top-level await.
-  const { backupDir, countDump, countTables } = await import("../services/backup.js");
+  const { backupDir, countDump, countTables, readExport } = await import("../services/backup.js");
   const newest = newestExport(backupDir());
   let report: string;
   if (!newest) {
     report = "recovery: cluster reopened after an unclean exit; no logical export exists to compare against — discarded work cannot be quantified. Check ~/.vibeops for known-good snapshots.";
   } else {
-    const dump = JSON.parse(readFileSync(newest, "utf-8")) as Dump;
-    const before = countDump(dump);
+    const before = countDump(readExport(newest));
     const after = await countTables(db);
     const deltas = (Object.keys(before) as (keyof typeof before)[])
       .map((t) => ({ t, d: before[t] - after[t] }))

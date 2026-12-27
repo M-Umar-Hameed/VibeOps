@@ -60,7 +60,7 @@ test("backup CLI writes a real export when no postmaster.pid exists", { timeout:
   expect(stderr).not.toContain("Another process");
   expect(code).toBe(0);
   const written = readdirSync(join(home, ".vibeops", "backups"));
-  expect(written.some((f) => f.startsWith("export-") && f.endsWith(".json"))).toBe(true);
+  expect(written.some((f) => f.startsWith("export-") && f.endsWith(".json.gz"))).toBe(true);
 
   rmSync(home, { recursive: true, force: true });
 });

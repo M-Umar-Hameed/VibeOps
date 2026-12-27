@@ -19,6 +19,9 @@ The macOS build pipeline can be triggered in two ways:
 ## Tagged builds (Windows + macOS)
 Pushing a tag matching `v*` — or running the **Release build** workflow manually via workflow_dispatch — triggers `.github/workflows/release-build.yml`. It builds the app on `windows-latest` and `macos-latest`, uploads the installers as workflow artifacts, and for tag pushes attaches them (NSIS `.exe` on Windows, `.dmg` on macOS) to a GitHub Release for that tag. When the `TAURI_SIGNING_PRIVATE_KEY` and `TAURI_SIGNING_PRIVATE_KEY_PASSWORD` secrets are set the build also emits signed updater artifacts (`.sig`); without them it still succeeds with `createUpdaterArtifacts` disabled, producing unsigned installers. Before any platform builds, the workflow runs the full CI workflow (`ci.yml`: typecheck plus the backend, sidecar and app test suites) on the tagged commit. If it fails, nothing is built or published.
 
+## Before the tag: the automatic tests
+A tag publishes nothing while the tests of the same commit are red on GitHub. Push the branch first and look: `gh run list --workflow ci.yml --limit 3`. They run on Linux against Postgres, so a green run on Windows says little about them.
+
 ## Before the tag: the update test
 People update from an older version with their data. Try that with two server packages, the last public one and the new one:
 

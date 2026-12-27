@@ -6,9 +6,9 @@ import { join } from "node:path";
 import { randomUUID } from "node:crypto";
 import { eq } from "drizzle-orm";
 import { db } from "../src/db/client.js";
-import { projects } from "../src/db/schema.js";
+import { notes, projects } from "../src/db/schema.js";
 import { createActor } from "../src/services/actors.js";
-import { createProject, normalizePath, refreshRepoKeys, repoKey, updateProjectRepo } from "../src/services/projects.js";
+import { createProject, deleteProject, normalizePath, refreshRepoKeys, repoKey, updateProjectRepo } from "../src/services/projects.js";
 import { saveNote } from "../src/services/notes.js";
 import { recall } from "../src/services/recall.js";
 import { clearProjectKnowledge, searchKnowledge, upsertSourceDoc } from "../src/services/knowledge.js";
@@ -179,4 +179,17 @@ test("removing the index of the copy leaves the rows of the main project alone",
   await clearProjectKnowledge(copy);
 
   for (const it of [mainItems.rule, mainItems.decision, mainItems.note]) await expectShared(main, it);
+});
+
+test("a deleted copy leaves its notes, rules and decisions to the oldest project of the repository", async () => {
+  const D = join(root, "copy-to-delete");
+  git(A, "worktree", "add", "--detach", "-q", D);
+  const doomed = await makeProject("copy to delete", D);
+  const items = [await saveOwn(doomed, "rule"), await saveOwn(doomed, "decision"), await saveOwn(doomed, "note")];
+  await deleteProject(doomed);
+  for (const item of items) {
+    const [row] = await db.select({ refId: notes.refId }).from(notes).where(eq(notes.id, item.id));
+    expect(row.refId).toBe(main);
+    await expectShared(main, item);
+  }
 });

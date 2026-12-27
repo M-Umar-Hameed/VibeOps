@@ -12,8 +12,11 @@ import { ContextMenu, type MenuItemSpec } from "../ContextMenu.js";
 export function ProjectContextMenu({ project, x, y, onClose }: {
   project: Project; x: number; y: number; onClose: () => void;
 }) {
-  const { setActiveProject, refreshProjects } = useProject();
+  const { projects, setActiveProject, refreshProjects } = useProject();
   const queryClient = useQueryClient();
+  // Another working copy of the same repository: it gets the notes of a deleted one (deleteProject).
+  const heir = projects.filter((p) => p.id !== project.id && !!p.repoKey && p.repoKey === project.repoKey)
+    .sort((a, b) => a.createdAt.localeCompare(b.createdAt))[0];
 
   const items: MenuItemSpec[] = [
     {
@@ -52,7 +55,7 @@ export function ProjectContextMenu({ project, x, y, onClose }: {
       key: "delete", label: "Delete project", danger: true,
       confirm: {
         title: "Delete project",
-        message: `Delete "${project.name}"? Removes the project and all its tickets, comments, notes, and indexed knowledge from VibeOps. Files on disk are not touched.`,
+        message: `Delete "${project.name}"? Removes the project and all its tickets, comments, ${heir ? "" : "notes, "}and indexed knowledge from VibeOps. ${heir ? `Its notes, rules and decisions go to "${heir.name}", a copy of the same repository. ` : ""}Files on disk are not touched.`,
         confirmLabel: "Delete",
       },
       onSelect: async () => {

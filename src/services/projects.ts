@@ -1,9 +1,9 @@
 import { existsSync, statSync, readdirSync, readFileSync } from "node:fs";
 import { join, basename, resolve } from "node:path";
 import { spawn } from "node:child_process";
-import { eq, and, or, inArray, sql } from "drizzle-orm";
+import { eq, and, or, asc, ne, inArray, sql } from "drizzle-orm";
 import { db } from "../db/client.js";
-import { projects, projectSettings, tickets, comments, events, notes, syncLinks, syncCommentLinks, forgeRuns, aiUsageLogs, type Project, chatSchedules, chatSessions } from "../db/schema.js";
+import { projects, projectSettings, tickets, comments, embeddings, events, notes, syncLinks, syncCommentLinks, forgeRuns, aiUsageLogs, type Project, chatSchedules, chatSessions } from "../db/schema.js";
 import { ConflictError, NotFoundError } from "./errors.js";
 import { normalizeBinding } from "../sync/binding.js";
 // clearProjectKnowledge is dynamically imported in deleteProject to break a
@@ -301,6 +301,20 @@ export async function deleteProject(projectId: string): Promise<void> {
   if (!p) throw new NotFoundError(`project not found: ${projectId}`);
 
   await db.transaction(async (tx) => {
+    // What a working copy learned belongs to the repository: its notes go to the oldest other project of the same one.
+    const [heir] = p.repoKey
+      ? await tx.select({ id: projects.id }).from(projects)
+        .where(and(eq(projects.repoKey, p.repoKey), ne(projects.id, projectId))).orderBy(asc(projects.createdAt)).limit(1)
+      : [];
+    if (heir) {
+      const moved = await tx.update(notes).set({ refId: heir.id })
+        .where(and(eq(notes.scope, "project"), eq(notes.refId, projectId))).returning({ id: notes.id });
+      if (moved.length) {
+        await tx.update(embeddings).set({ projectId: heir.id })
+          .where(and(eq(embeddings.sourceKind, "note"), inArray(embeddings.sourceRef, moved.map((n) => n.id))));
+      }
+    }
+
     const ticketRows = await tx.select({ id: tickets.id }).from(tickets).where(eq(tickets.projectId, projectId));
     const ticketIds = ticketRows.map((t) => t.id);
 

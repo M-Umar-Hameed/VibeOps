@@ -255,7 +255,7 @@ export async function buildServer(apiKey: string, turn?: string, browserWaitMs =
   server.registerTool("list_projects",
     { description: "List VibeOps projects with their repoPath, so an agent can map the repo it is working in to a projectId for project-scoped notes and search.",
       inputSchema: {} },
-    async () => ({ content: [{ type: "text", text: JSON.stringify(await listProjects()) }] }));
+    async () => ({ content: [{ type: "text", text: JSON.stringify((await listProjects()).map(({ repoKey: _path, ...p }) => p)) }] }));
 
   server.registerTool("search_knowledge",
     {

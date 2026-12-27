@@ -101,6 +101,19 @@ test("destructive item requires confirmation; cancelling performs no request", (
   expect(del).not.toHaveBeenCalled();
 });
 
+test("deleting a working copy says where its notes go", () => {
+  Object.assign(projectA, { repoKey: "c:/repos/b/.git" });
+  Object.assign(projectB, { repoKey: "c:/repos/b/.git" });
+  try {
+    renderSidebar();
+    fireEvent.click(within(openMenuFor("Project A")).getByText("Delete project"));
+    expect(screen.getByText(/Its notes, rules and decisions go to "Project B", a copy of the same repository\./)).toBeInTheDocument();
+  } finally {
+    Object.assign(projectA, { repoKey: undefined });
+    Object.assign(projectB, { repoKey: undefined });
+  }
+});
+
 test("confirming Delete calls the delete endpoint once and closes the menu", async () => {
   renderSidebar();
   const menu = openMenuFor("Project A");

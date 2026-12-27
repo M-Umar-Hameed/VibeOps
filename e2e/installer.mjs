@@ -82,6 +82,9 @@ async function windows() {
   const kill = (...names) => ps(`Get-Process -Name ${names.join(",")} -ErrorAction SilentlyContinue | Stop-Process -Force`);
   // What Windows sends to the windows of a program when the person signs out.
   const signOut = (id) => ps(`Add-Type -Namespace Win -Name Msg -MemberDefinition '[DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern IntPtr FindWindowEx(IntPtr parent, IntPtr after, string type, string title); [DllImport("user32.dll")] public static extern int GetWindowThreadProcessId(IntPtr h, out int id); [DllImport("user32.dll")] public static extern bool PostMessage(IntPtr h, int m, IntPtr w, IntPtr l);'; $h = [IntPtr]::Zero; while (($h = [Win.Msg]::FindWindowEx([IntPtr]::Zero, $h, 'Tao Thread Event Target', [NullString]::Value)) -ne [IntPtr]::Zero) { $of = 0; [void][Win.Msg]::GetWindowThreadProcessId($h, [ref]$of); if ($of -eq ${id}) { [Win.Msg]::PostMessage($h, 0x16, [IntPtr]1, [IntPtr]::Zero) } }`);
+  // The first number is 2 when the startup entry is on and 3 when a person switched it off.
+  const STARTUP = "HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\StartupApproved\\Run";
+  const startup = () => ps(`(Get-ItemProperty '${STARTUP}').VibeOps[0]`);
   const setup = find(newDir, "-setup.exe");
 
   if (oldDir) {
@@ -136,8 +139,11 @@ async function windows() {
   await until("the program ends at a sign-out", 60, () => ps("@(Get-Process VibeOps -ErrorAction SilentlyContinue).Count") === "0");
   await sleep(75_000);
   check("after a sign-out the watchdog leaves the start to the autostart", !(await serves(PORT)));
+  check("VibeOps starts with the computer", startup() === "2", startup());
+  ps(`Set-ItemProperty '${STARTUP}' VibeOps ([byte[]](3,0,0,0,1,1,1,1,1,1,1,1))`);
   start("--minimized");
   await up("after the next sign-in", 120);
+  check("not any more once a person switched that off", startup() === "3", startup());
 
   run(join(app, "uninstall.exe"), ["/S"]);
   await until("the program is removed", 90, () => !existsSync(exe));
@@ -150,6 +156,7 @@ async function windows() {
   start("--minimized");
   await up("after installing again", 180);
   check("installed again, it finds everything", await holds());
+  check("and starts with the computer again", startup() === "2", startup());
 }
 
 async function mac() {

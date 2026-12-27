@@ -114,10 +114,14 @@ fn stopped_by_user_path() -> Option<PathBuf> {
     Some(PathBuf::from(std::env::var_os("LOCALAPPDATA")?).join("VibeOps").join("stopped-by-user"))
 }
 
-#[cfg(windows)]
-fn mark_stopped(path: &Path) -> std::io::Result<()> {
+fn mark(path: &Path) -> std::io::Result<()> {
     if let Some(dir) = path.parent() { std::fs::create_dir_all(dir)?; }
     File::create(path).map(drop)
+}
+
+/// The file remembers that it was done.
+fn once(done: &Path, action: impl FnOnce() -> bool) {
+    if !done.exists() && action() { let _ = mark(done); }
 }
 
 fn server_port() -> (String, u16) {
@@ -327,11 +331,9 @@ pub fn run() {
                 }
             }
 
-            // ponytail: enable only when not already enabled, so disabling it in
-            // Windows Startup settings sticks. A first-run-only flag (tauri-plugin-store
-            // is already a dep) would also let the user keep it off while we never retry.
-            if app.autolaunch().is_enabled().unwrap_or(false) == false {
-                let _ = app.autolaunch().enable();
+            // Once, at the first start: whoever switches it off in the startup settings of the system keeps it off.
+            if let Ok(dir) = app.path().app_config_dir() {
+                once(&dir.join("autostart-set"), || app.autolaunch().enable().is_ok());
             }
 
             #[cfg(windows)]
@@ -352,7 +354,7 @@ pub fn run() {
                 // Quit, or Windows ends the session: the watchdog starts the app again only after a crash. At the next
                 // sign-in that is up to the autostart, which a person can switch off.
                 #[cfg(windows)]
-                if let Some(Err(e)) = stopped_by_user_path().map(|p| mark_stopped(&p)) {
+                if let Some(Err(e)) = stopped_by_user_path().map(|p| mark(&p)) {
                     if let Some(p) = app_sidecar_log_path(app) { log_line(&p, &format!("stopped-by-user not written: {e}")); }
                 }
                 if let Some(mut child) = app.state::<Sidecar>().0.lock().unwrap().take() {
@@ -426,8 +428,20 @@ mod tests {
     fn quit_leaves_a_marker_for_the_watchdog() {
         let d = tmp("quit");
         let p = d.join("VibeOps").join("stopped-by-user");
-        mark_stopped(&p).unwrap();
+        mark(&p).unwrap();
         assert!(p.exists());
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn what_was_done_once_is_not_done_again() {
+        let d = tmp("once");
+        let done = d.join("autostart-set");
+        let mut times = 0;
+        once(&done, || { times += 1; false }); // it failed, so the next start tries again
+        once(&done, || { times += 1; true });
+        once(&done, || { times += 1; true });
+        assert_eq!(times, 2);
         let _ = std::fs::remove_dir_all(&d);
     }
 

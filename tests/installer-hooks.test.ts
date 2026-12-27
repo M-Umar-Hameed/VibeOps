@@ -28,3 +28,12 @@ test("the watchdog looks for the file that Quit writes", () => {
   // With one backslash GetObject fails and the watchdog ends before it starts anything.
   expect(read("windows/keepalive-setup.ps1")).toContain("winmgmts:\\\\.\\root\\cimv2");
 });
+
+test("the autostart is switched on once, and an uninstall forgets that", () => {
+  const rust = read("src/lib.rs");
+  expect(rust).toContain('once(&dir.join("autostart-set"), || app.autolaunch().enable().is_ok());');
+  expect(rust).not.toContain("is_enabled()");
+  const body = read("windows/hooks.nsh").split("!macro NSIS_HOOK_POSTUNINSTALL\n")[1]!.split("!macroend")[0]!;
+  // An update keeps the startup entry, so it keeps this file too.
+  expect(body).toMatch(/\$\{If\} \$UpdateMode <> 1\n\s+Delete "\$APPDATA\\\$\{BUNDLEID\}\\autostart-set"\n\s+\$\{EndIf\}/);
+});

@@ -1,7 +1,7 @@
-import type { ChildProcess } from "node:child_process";
+import { execFileSync, type ChildProcess } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join, relative } from "node:path";
+import { join, posix, relative } from "node:path";
 import { CHECK_TIMEOUT_MS, isDatabaseCrash, isEnvironmentFailure, runChecks, type CheckResult } from "./checks.js";
 import { isTestPath } from "./gate.js";
 import { sandboxBaseCommit, sandboxCheckout, sandboxDeletePaths, sandboxDiffNameStatus, sandboxPath } from "./sandbox.js";
@@ -284,6 +284,42 @@ export function extraTestPaths(diff: { status: string; path: string }[], accepta
     .slice(0, MAX_EXTRA_FILES);
 }
 
+export const RELATED_TIMEOUT_MS = 5 * 60_000;
+export const RELATED_MAX = 20;
+const IMPORT_RE = /(?:\bfrom\s*|\bimport\s*\(\s*|\bvi\.mock\s*\(\s*|\brequire\s*\(\s*)["'`](\.{1,2}\/[^"'`]+)["'`]/g;
+const SOURCE_EXT_RE = /\.[cm]?[jt]sx?$/;
+
+// Old test files of the folder `dir` that use a changed non-test file: by a relative import, or by naming its path in the text. Most uses first, then by name; relative to `dir`.
+export async function relatedTestPaths(
+  root: string, diff: { status: string; path: string }[], acceptancePath: string, dir: string,
+): Promise<{ paths: string[]; left: number }> {
+  let listed: string;
+  try {
+    // Not the git helper: its output cap would cut a long file list silently.
+    listed = execFileSync("git", ["ls-files", "-z"], { cwd: root, encoding: "utf8", maxBuffer: 64 * 1024 * 1024 });
+  } catch {
+    return { paths: [], left: 0 };
+  }
+  const prefix = dir ? `${dir}/` : "";
+  const touched = new Set(diff.map((d) => d.path));
+  const changed = diff.filter((d) => d.status !== "D" && !RUNNABLE_TEST_RE.test(d.path)).map((d) => d.path);
+  const key = (p: string) => p.replace(SOURCE_EXT_RE, "");
+  const scored: { path: string; score: number }[] = [];
+  for (const file of listed.split("\0")) {
+    if (!file.startsWith(prefix) || file === acceptancePath || touched.has(file) || !RUNNABLE_TEST_RE.test(file) || !PATH_RE.test(file)) continue;
+    let text: string;
+    try { text = readFileSync(join(root, file), "utf8"); } catch { continue; }
+    const imports = new Set([...text.matchAll(IMPORT_RE)].map((m) => key(posix.join(posix.dirname(file), m[1]))));
+    const score = changed.filter((c) => text.includes(c) || imports.has(key(c)) || imports.has(key(c).replace(/\/index$/, ""))).length;
+    if (score) scored.push({ path: file, score });
+  }
+  scored.sort((a, b) => b.score - a.score || (a.path < b.path ? -1 : 1));
+  return {
+    paths: scored.slice(0, RELATED_MAX).map((s) => s.path.slice(prefix.length)),
+    left: Math.max(0, scored.length - RELATED_MAX),
+  };
+}
+
 // A red test counts when the worker wrote it (its title is not in the base file) or the change broke it.
 export function countsAgainstTicket(title: string, baseSource: string | undefined, passesOnBase: boolean): boolean {
   return baseSource === undefined || !baseSource.includes(title) || passesOnBase;
@@ -294,6 +330,7 @@ export async function failingTests(
   cwd: string,
   paths: string[],
   onSpawn?: (child: ChildProcess) => void,
+  timeoutMs = CHECK_TIMEOUT_MS,
 ): Promise<{ failed: FailingTest[]; passed: number; why?: string }> {
   paths = paths.filter((p) => existsSync(join(cwd, p)));
   if (paths.length === 0) throw new AcceptanceReportMissing("no test file to run");
@@ -303,7 +340,7 @@ export async function failingTests(
     const [r] = await runChecks(
       [`npx vitest run ${paths.map((p) => `"${p}"`).join(" ")} --no-file-parallelism --reporter=json --outputFile="${report.replace(/\\/g, "/")}"`],
       cwd,
-      CHECK_TIMEOUT_MS,
+      timeoutMs,
       onSpawn,
     );
     const none = { failed: [], passed: 0 };

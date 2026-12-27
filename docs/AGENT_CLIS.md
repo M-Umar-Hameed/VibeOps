@@ -311,6 +311,10 @@ The file-set check compares the worker's changed files with the plan's `Files:` 
 - Some outside files have reasons and others do not, or a protected file has a reason, or the ticket is linked to an outside issue (its text comes from a stranger): the run fails at once with cause `gate`, and no review runs.
 - Protected paths stay a block in every case. On a resumed review the reviewer does not see them, and the gate blocks them.
 
+### Old tests that use a changed file
+
+With the vitest runner, after the acceptance file and the changed test files pass, the old test files of the acceptance folder that import a changed file (or name its path) run too, in one run with a 5-minute limit of their own; a failure there counts like any other failing test. The log line reads `related tests: …`, or `related tests: not finished in 5 minutes (N files)`, which never refuses the work. Set `forge.relatedTests.<projectId>` to `off` (admin route, like `forge.acceptanceRunner.<projectId>`) to skip them.
+
 ## Concurrency
 
 - **Impact list (trial):** `forge.impactList` set to `on` adds a list of files to the plan prompt: up to 8 code names from the ticket, each with the tracked files that contain it (`git grep`, no index, no shell). It is off by default. The project setting wins over the global one. The run output says for every plan whether the list was present, so that you can compare rejected runs with and without it.

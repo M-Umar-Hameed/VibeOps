@@ -1,7 +1,7 @@
 import { isSlmWorker, evaluateTaskSizing, atomicDirective } from "./sizing.js";
 import { parsePlanSteps, formatStepPlanSlice } from "./plan-steps.js";
 import { join } from "node:path";
-import { execFileSync } from "node:child_process";
+import { execFileSync, type ChildProcess } from "node:child_process";
 import { isLocalAgent, type RelayConfig, type RelayAgent } from "../relay/config.js";
 import { splitEffort } from "../relay/effort.js";
 import { roleStyle } from "../relay/style.js";
@@ -33,7 +33,7 @@ import { eq } from "drizzle-orm";
 import { resolveChecks, runChecks, formatChecks, selectChecks, filterCheckOutputToChanged, environmentFailure, resolveRequiredTools, missingRequiredTools, resolveCheckTimeoutMs, type CheckResult } from "./checks.js";
 import { declaredFullPaths, overlappingDeclared, plannedFiles, missingPlannedFiles, filesOutsidePlan, parseNeedsFiles } from "./gate.js";
 import { isImpactOn, buildImpactBlock } from "./impact-list.js";
-import { parseAcceptanceTest, withTicketAcceptance, checkAcceptance, runAcceptanceTest, resolveAcceptanceRunner, titleInFile, acceptanceTarget, extraTestPaths, countsAgainstTicket, failingTests, type FailingTest, withBaseSource, healBaseSource, type AcceptanceSpec, type AcceptanceOutcome } from "./acceptance.js";
+import { parseAcceptanceTest, withTicketAcceptance, checkAcceptance, runAcceptanceTest, resolveAcceptanceRunner, titleInFile, acceptanceTarget, extraTestPaths, relatedTestPaths, RELATED_TIMEOUT_MS, countsAgainstTicket, failingTests, type FailingTest, withBaseSource, healBaseSource, type AcceptanceSpec, type AcceptanceOutcome } from "./acceptance.js";
 import { type Run, type Stage, append, enterStage, recordSpawn, recordChecksSpawn, setCause, settle, bounce, setStatus, activeRuns } from "./run-state.js";
 import { track, noteAccount, modelOf, applyVerification, plannerFailure, withFailureLine } from "./run-agents.js";
 import { knowledgeQuery, getKnowledgeSafe, getMemorySafe } from "./run-knowledge.js";
@@ -1055,7 +1055,49 @@ export async function pipeline(
   await captureOnPass(run, actorId, ticket, workReport, onClaudeLogin(agents.work));
 }
 
-// The acceptance file and every other changed test file run whole on the branch. Never throws a rejection:
+// Failures that count against the ticket. A red test counts when the worker wrote it or the change broke it.
+async function countAgainstBase(
+  run: Run, workdir: string, ticketId: string, cwd: string, dir: string, failed: FailingTest[],
+  onSpawn: (c: ChildProcess) => void, timeoutMs?: number,
+): Promise<FailingTest[]> {
+  const base = await sandboxBaseCommit(workdir, ticketId);
+  const prefix = dir ? `${dir}/` : "";
+  const sources = new Map<string, string | undefined>();
+  for (const p of new Set(failed.map((f) => f.path))) {
+    const shown = await git(workdir, "show", `${base}:${prefix}${p}`);
+    sources.set(p, shown.code === 0 ? shown.out : undefined);
+  }
+  const inBase = failed.filter((f) => sources.get(f.path)?.includes(f.title));
+  // Only tests that already stood in the base file need the base-source run.
+  const onBase = inBase.length
+    ? await withBaseSource(workdir, ticketId, () => failingTests(cwd, [...new Set(inBase.map((f) => f.path))], onSpawn, timeoutMs)).catch(() => undefined)
+    : undefined;
+  const counting: FailingTest[] = [];
+  for (const f of failed) {
+    const redBefore = !!onBase && !onBase.why && onBase.failed.some((b) => b.path === f.path && b.fullName === f.fullName);
+    if (countsAgainstTicket(f.title, sources.get(f.path), !redBefore && !!onBase && !onBase.why)) counting.push(f);
+    else append(run, `\nalready red before: ${f.fullName}\n`);
+  }
+  return counting;
+}
+
+// Old test files that use a changed file, in one more run with a time limit of its own. Only failures can refuse (through `counting`).
+async function relatedFiles(
+  run: Run, ticket: Ticket, workdir: string, sandbox: string, acceptancePath: string, dir: string, cwd: string,
+  diff: { status: "A" | "M" | "D"; path: string }[], onSpawn: (c: ChildProcess) => void,
+): Promise<{ line: string; counting: FailingTest[] } | undefined> {
+  const { paths, left } = await relatedTestPaths(sandbox, diff, acceptancePath, dir);
+  if (!paths.length) return undefined;
+  const note = left ? ` (${left} left out)` : "";
+  const res = await failingTests(cwd, paths, onSpawn, RELATED_TIMEOUT_MS).catch(() => undefined);
+  if (!res || res.why) return { line: `related tests: not finished in 5 minutes (${paths.length} files)`, counting: [] };
+  if (!res.failed.length) return { line: `related tests: ${paths.length} files, ${res.passed} passed${note}`, counting: [] };
+  const counting = await countAgainstBase(run, workdir, ticket.id, cwd, dir, res.failed, onSpawn, RELATED_TIMEOUT_MS);
+  if (counting.length) return { line: `related tests: ${counting.length} failed: ${counting.map((f) => f.fullName).join("; ")}${note}`, counting };
+  return { line: `related tests: ${paths.length} files, ${res.passed} passed, ${res.failed.length} already red before${note}`, counting };
+}
+
+// The acceptance file and every other changed test file run whole on the branch; when none of them fails, the old test files that use a changed file run too. Never throws a rejection:
 // whatever stops the run only becomes a line.
 async function wholeFile(
   run: Run, ticket: Ticket, workdir: string, sandbox: string, spec: { path: string; name: string },
@@ -1069,28 +1111,16 @@ async function wholeFile(
   const paths = [target.path, ...extraTestPaths(diff, spec.path, dir)];
   const res = await failingTests(target.cwd, paths, onSpawn);
   if (res.why) return notRun(res.why);
-  if (!res.failed.length) return { line: `whole file: ${res.passed} passed`, counting: [] };
-
-  const base = await sandboxBaseCommit(workdir, ticket.id);
-  const prefix = dir ? `${dir}/` : "";
-  const sources = new Map<string, string | undefined>();
-  for (const p of new Set(res.failed.map((f) => f.path))) {
-    const shown = await git(workdir, "show", `${base}:${prefix}${p}`);
-    sources.set(p, shown.code === 0 ? shown.out : undefined);
-  }
-  const inBase = res.failed.filter((f) => sources.get(f.path)?.includes(f.title));
-  // Only tests that already stood in the base file need the base-source run.
-  const onBase = inBase.length
-    ? await withBaseSource(workdir, ticket.id, () => failingTests(target.cwd, [...new Set(inBase.map((f) => f.path))], onSpawn)).catch(() => undefined)
-    : undefined;
-  const counting: FailingTest[] = [];
-  for (const f of res.failed) {
-    const redBefore = !!onBase && !onBase.why && onBase.failed.some((b) => b.path === f.path && b.fullName === f.fullName);
-    if (countsAgainstTicket(f.title, sources.get(f.path), !redBefore && !!onBase && !onBase.why)) counting.push(f);
-    else append(run, `\nalready red before: ${f.fullName}\n`);
-  }
-  if (!counting.length) return { line: `whole file: ${res.passed} passed, ${res.failed.length} already red before`, counting };
-  return { line: `whole file: ${counting.length} failed: ${counting.map((f) => f.fullName).join("; ")}`, counting };
+  const counting = res.failed.length ? await countAgainstBase(run, workdir, ticket.id, target.cwd, dir, res.failed, onSpawn) : [];
+  const line = !res.failed.length ? `whole file: ${res.passed} passed`
+    : !counting.length ? `whole file: ${res.passed} passed, ${res.failed.length} already red before`
+    : `whole file: ${counting.length} failed: ${counting.map((f) => f.fullName).join("; ")}`;
+  if (counting.length || (await getSetting(`forge.relatedTests.${ticket.projectId}`)) === "off") return { line, counting };
+  const related = await relatedFiles(run, ticket, workdir, sandbox, spec.path, dir, target.cwd, diff, onSpawn).catch((e: unknown) => ({
+    line: `related tests: not run (${e instanceof Error ? e.message : String(e)})`, counting: [] as FailingTest[],
+  }));
+  if (!related) return { line, counting: [] };
+  return { line: `${line}\n${related.line}`, counting: related.counting };
 }
 
 async function acceptanceGate(

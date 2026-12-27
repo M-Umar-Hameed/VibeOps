@@ -95,7 +95,7 @@ export function composeWorkPrompt(
     `Run only the tests that cover the files you changed, one test file at a time; never run the full suite. The whole test file of the acceptance test and every test file you change or add must pass. The pipeline runs the project's checks after you finish.`,
     `When the same test fails three times for the same reason, stop and write into your report which test it is, what you tried and what is missing. An old test that says the opposite of the ticket may be changed; name it as "NEEDS-FILE: <path>: <reason>" when the plan does not list it.`,
     `When the ticket changes how a page looks and you can take pictures of it, save them as .forge/evidence/<name>.png; the reviewer sees them there.`,
-    allowedCommands?.length ? `Shell commands you may run: ${allowedCommands.join(", ")}. Any other command is denied, and so is a line with a variable (\`$?\`, \`$X\`, \`X=1 command\`); the exit code is shown without it. Change files with your edit tools, not with sed -i, a redirection or node -e, and do not write helper scripts to run.` : "",
+    allowedCommands?.length ? `Shell commands you may run: ${allowedCommands.join(", ")}. Any other command is denied, and so is a line with a variable (\`$?\`, \`$X\`, \`X=1 command\`) or with cd and git together; the exit code is shown anyway. Where you have both, take Bash and not PowerShell. Change files with your edit tools, not with sed -i, a redirection or node -e, and do not write helper scripts to run.` : "",
     checks?.length ? `The pipeline runs these checks after you finish: ${checks.join(", ")}. Run a check yourself only when your change could break it, and at most once.` : "",
     `\nEnd your output with a section starting REPORT:`,
     UNTRUSTED_CLAUSE,

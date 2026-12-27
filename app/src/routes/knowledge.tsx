@@ -645,6 +645,12 @@ export function KnowledgeScreen() {
           </div>
           
           <div key={`${activeSource?.kind}:${activeSource?.ref}`} className="flex-1 overflow-y-auto p-8 custom-scrollbar">
+            {/* In front of the text: a session can be very long. */}
+            {activeSource?.kind === "session" && (
+              <div className="mb-6">
+                <ForgetSession sessionRef={activeSource.ref} onDone={() => setActiveSource(null)} />
+              </div>
+            )}
             {sourceQuery.isPending && activeSource ? (
               <div className="flex flex-col items-center justify-center h-40 opacity-50">
                 <span className="material-symbols-outlined animate-spin text-xl text-on-surface-variant mb-4">sync</span>
@@ -670,11 +676,6 @@ export function KnowledgeScreen() {
                 </>
               );
             })() : null}
-            {activeSource?.kind === "session" && (
-              <div className="mt-6">
-                <ForgetSession sessionRef={activeSource.ref} onDone={() => setActiveSource(null)} />
-              </div>
-            )}
             {activeSource && (
               <div className="mt-8 pt-6 border-t border-white/10 space-y-2">
                 <h3 className="text-[15px] font-semibold text-on-surface">Similar documents</h3>

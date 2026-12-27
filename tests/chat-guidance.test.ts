@@ -189,6 +189,11 @@ describe("chat guidance", () => {
           res.end(JSON.stringify({ data: [] }));
           return;
         }
+        if (req.method === "GET") {
+          res.writeHead(404, { Connection: "close" });
+          res.end();
+          return;
+        }
         round++;
         writeSseToolCall(res, `c-${round}`);
       });

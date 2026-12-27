@@ -230,6 +230,11 @@ describe("chat loop memory", () => {
           res.end(JSON.stringify(modelsPayload));
           return;
         }
+        if (req.method === "GET") {
+          res.writeHead(404, { Connection: "close" });
+          res.end();
+          return;
+        }
         round++;
         const body = raw ? JSON.parse(raw) : {};
         rawBodies.push(raw);

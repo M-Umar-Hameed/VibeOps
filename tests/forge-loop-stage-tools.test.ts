@@ -104,6 +104,11 @@ describe("forge stage tools in the own loop", () => {
         res.end(JSON.stringify({ data: [{ id: "local-test", context_length: 8000 }] }));
         return;
       }
+      if (req.method === "GET") {
+        res.writeHead(404, { Connection: "close" });
+        res.end();
+        return;
+      }
       let raw = "";
       req.on("data", (c) => { raw += c; });
       req.on("end", () => {

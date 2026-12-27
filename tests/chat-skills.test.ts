@@ -68,6 +68,11 @@ describe("chat skills", () => {
           res.end(JSON.stringify({ data: [{ id: "local-test", context_length: 16000 }] }));
           return;
         }
+        if (req.method === "GET") {
+          res.writeHead(404, { Connection: "close" });
+          res.end();
+          return;
+        }
         round++;
         const body = raw ? JSON.parse(raw) : {};
         bodies.push(body);

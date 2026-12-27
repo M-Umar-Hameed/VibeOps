@@ -40,6 +40,11 @@ describe("http lane tool wiring", () => {
           res.end(JSON.stringify(catalogPayload));
           return;
         }
+        if (req.method === "GET") {
+          res.writeHead(404, { Connection: "close" });
+          res.end();
+          return;
+        }
         chatRequestCount++;
         chatHandler(chatRequestCount, raw ? JSON.parse(raw) : {}, res);
       });

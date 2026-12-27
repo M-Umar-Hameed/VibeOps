@@ -84,7 +84,7 @@ export function AgentDoctorCard() {
         <div>
           <h3 className="text-[15px] font-semibold text-on-surface">Agent logins</h3>
           <p className="text-xs text-on-surface-variant mt-1">
-            VibeOps stores no passwords. Each agent is a command line program that you sign in to once on this computer. Usage and billing stay on your own subscription.
+            VibeOps stores no passwords. You sign in to an agent program once on this computer, and usage and billing stay on your own subscription. API keys and local models need no sign-in.
           </p>
           <p className="text-xs text-on-surface-variant mt-1">Keys for programs that call VibeOps are under Local server, Actors.</p>
         </div>

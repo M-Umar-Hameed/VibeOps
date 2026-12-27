@@ -280,6 +280,11 @@ describe("chat memory and skills front", () => {
           res.end(JSON.stringify({ data: [{ id: "local-test", context_length: 16000 }] }));
           return;
         }
+        if (req.method === "GET") {
+          res.writeHead(404, { Connection: "close" });
+          res.end();
+          return;
+        }
         reqs.push(JSON.parse(raw));
         writeSse(res, "ok");
       });
@@ -339,6 +344,11 @@ describe("chat memory and skills front", () => {
         if (req.method === "GET" && req.url?.includes("/models")) {
           res.writeHead(200, { "Content-Type": "application/json", Connection: "close" });
           res.end(JSON.stringify({ data: [{ id: "local-test", context_length: 16000 }] }));
+          return;
+        }
+        if (req.method === "GET") {
+          res.writeHead(404, { Connection: "close" });
+          res.end();
           return;
         }
         const body = JSON.parse(raw);

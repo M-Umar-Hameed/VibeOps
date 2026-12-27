@@ -294,6 +294,11 @@ describe("chat memory goes to a program session once", () => {
           res.end(JSON.stringify({ data: [{ id: "local-test", context_length: 16000 }] }));
           return;
         }
+        if (req.method === "GET") {
+          res.writeHead(404, { Connection: "close" });
+          res.end();
+          return;
+        }
         reqs.push(JSON.parse(raw));
         res.writeHead(200, { "Content-Type": "text/event-stream", Connection: "close" });
         res.write(`data: ${JSON.stringify({ choices: [{ index: 0, delta: { content: "ok" } }] })}\n\n`);

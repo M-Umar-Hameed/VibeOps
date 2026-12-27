@@ -94,6 +94,11 @@ describe("chat helper agents", () => {
           res.end(JSON.stringify({ data: [{ id: "m-test", context_length: 16000, supported_parameters: ["tools"] }] }));
           return;
         }
+        if (req.method === "GET") {
+          res.writeHead(404, { Connection: "close" });
+          res.end();
+          return;
+        }
         const body = raw ? JSON.parse(raw) : {};
         void Promise.resolve(handler(body, res));
       });

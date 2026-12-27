@@ -297,7 +297,7 @@ export async function relatedTestPaths(
   let listed: string;
   try {
     // Not the git helper: its output cap would cut a long file list silently.
-    listed = execFileSync("git", ["ls-files", "-z"], { cwd: root, encoding: "utf8", maxBuffer: 64 * 1024 * 1024 });
+    listed = execFileSync("git", ["ls-files", "-z"], { cwd: root, encoding: "utf8", maxBuffer: 64 * 1024 * 1024, windowsHide: true });
   } catch {
     return { paths: [], left: 0 };
   }

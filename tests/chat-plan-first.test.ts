@@ -92,6 +92,11 @@ describe("chat plan first", () => {
           res.end(JSON.stringify({ data: [{ id: "local-test", context_length: 16000 }] }));
           return;
         }
+        if (req.method === "GET") {
+          res.writeHead(404, { Connection: "close" });
+          res.end();
+          return;
+        }
         bodies.push(raw ? JSON.parse(raw) : {});
         sse(res, replies.shift() ?? { content: "ok" });
       });

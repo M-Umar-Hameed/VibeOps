@@ -113,6 +113,11 @@ describe("chat @file mentions", () => {
           res.end(JSON.stringify({ data: [{ id: "no-tools-model", context_length: 32000, supported_parameters: [] }] }));
           return;
         }
+        if (req.method === "GET") {
+          res.writeHead(404, { Connection: "close" });
+          res.end();
+          return;
+        }
         capturedReqs.push(JSON.parse(raw));
         writeSse(res, "ok");
       });

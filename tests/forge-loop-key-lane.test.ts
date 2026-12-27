@@ -130,6 +130,11 @@ describe("forge pipeline with a key lane (type http) in the own loop", () => {
         }));
         return;
       }
+      if (req.method === "GET") {
+        res.writeHead(404, { Connection: "close" });
+        res.end();
+        return;
+      }
       let raw = "";
       req.on("data", (c) => { raw += c; });
       req.on("end", () => {

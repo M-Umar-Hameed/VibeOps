@@ -423,6 +423,11 @@ describe("chat usage numbers and context window", () => {
         res.end(JSON.stringify({ data: [{ id: "m-no-ctx" }] }));
         return;
       }
+      if (req.method === "GET") {
+        res.writeHead(404, { Connection: "close" });
+        res.end();
+        return;
+      }
       res.writeHead(200, { "Content-Type": "text/event-stream", Connection: "close" });
       writeSseFrame(res, { choices: [{ index: 0, delta: { content: "ok" } }] });
       writeSseFrame(res, {

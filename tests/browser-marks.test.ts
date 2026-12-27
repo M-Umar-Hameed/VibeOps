@@ -1,4 +1,6 @@
-import { describe, it, expect } from "vitest";
+import { describe, it, expect, vi } from "vitest";
+import { readdirSync, readFileSync } from "node:fs";
+import { join } from "node:path";
 import sharp from "sharp";
 import { toDeviceBox, markableNodes, composeMarks, resolveMark, type Viewport } from "../src/browser/marks.js";
 
@@ -67,6 +69,26 @@ describe("composeMarks", () => {
     const meta = await sharp(Buffer.from(annotatedBase64, "base64")).metadata();
     expect(meta.width).toBe(1600);
     expect(meta.height).toBe(1200);
+  });
+
+  it("gives the table and the plain picture when the drawing library cannot be loaded, and nothing with a native part is loaded at the start", async () => {
+    vi.resetModules();
+    vi.doMock("sharp", () => { throw new Error('Could not load the "sharp" module using the linuxmusl-x64 runtime'); });
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    try {
+      const fresh = await import("../src/browser/marks.js");
+      const frame = await pngOf(800, 600);
+      const { annotatedBase64, marks } = await fresh.composeMarks(frame, [{ ref: "a", role: "button", name: "Go", rect: { x: 10, y: 10, w: 50, h: 20 } }], { dpr: 1, scrollX: 0, scrollY: 0, viewportW: 800, viewportH: 600 });
+      expect(marks).toEqual([{ mark: 1, ref: "a", role: "button", name: "Go" }]);
+      expect(annotatedBase64).toBe(frame);
+    } finally {
+      warn.mockRestore();
+      vi.doUnmock("sharp");
+      vi.resetModules();
+    }
+    const files = readdirSync("src", { recursive: true, encoding: "utf8" }).filter((f) => f.endsWith(".ts"));
+    const early = files.filter((f) => /^import (?!type )[^\n]*from "(sharp|onnxruntime-node|@huggingface\/transformers)"/m.test(readFileSync(join("src", f), "utf8")));
+    expect(early).toEqual([]);
   });
 
   it("returns the frame untouched when nothing is markable", async () => {

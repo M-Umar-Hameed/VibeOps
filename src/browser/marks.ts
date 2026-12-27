@@ -1,5 +1,3 @@
-import sharp from "sharp";
-
 // Set-of-marks: overlay numbered boxes from the accessibility snapshot onto a
 // screenshot, so a vision model can point at a MARK rather than invent a
 // coordinate. The mark table resolves server-side back to a ref, and the click
@@ -68,10 +66,6 @@ export async function composeMarks(
   vp: Viewport,
 ): Promise<{ annotatedBase64: string; marks: Mark[] }> {
   const png = Buffer.from(screenshotBase64, "base64");
-  const meta = await sharp(png).metadata();
-  const width = meta.width ?? 0;
-  const height = meta.height ?? 0;
-
   const markable = markableNodes(nodes, vp);
   const marks: Mark[] = markable.map((m, i) => ({
     mark: i + 1,
@@ -80,9 +74,16 @@ export async function composeMarks(
     name: m.node.name ?? "",
   }));
 
-  if (!markable.length || width === 0 || height === 0) {
-    return { annotatedBase64: png.toString("base64"), marks };
-  }
+  const plain = { annotatedBase64: screenshotBase64, marks };
+  if (!markable.length) return plain;
+  // Loaded here and not at the start: its native part does not exist for every system and processor, and the table works without the drawing.
+  const sharp = await import("sharp").then((m) => m.default).catch((e: Error) => {
+    console.warn(`browser marks: the picture stays without numbers: ${e.message.split("\n")[0]}`);
+    return null;
+  });
+  if (!sharp) return plain;
+  const { width = 0, height = 0 } = await sharp(png).metadata();
+  if (width === 0 || height === 0) return plain;
 
   const shapes = markable.map((m, i) => {
     const { left, top, width: w, height: h } = m.box;

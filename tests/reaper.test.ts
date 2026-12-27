@@ -38,6 +38,7 @@ test("reaper: bounces a stale in_progress ticket back to planned", async () => {
   const backdated = new Date(Date.now() - 3 * 60 * 60_000);
   await db.update(tickets).set({ updatedAt: backdated }).where(eq(tickets.id, ticket.id));
 
+  await createActor({ name: `reaper-admin-${Date.now()}-${Math.random()}`, kind: "human", role: "admin" });
   const count = await reapStaleTickets();
   expect(count).toBeGreaterThanOrEqual(1);
 

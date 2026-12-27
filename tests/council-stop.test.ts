@@ -231,9 +231,11 @@ describe("council stop", () => {
       id, prompt: PROMPT, status: "awaiting-answers", round: 1, output: "", startedAt: new Date().toISOString(),
     } as any]);
     stopCouncil(id);
-    await sleep(200);
-    const row: any = (await loadCouncilSessions()).find((r: any) => r.id === id);
-    expect(row.status).toBe("stopped");
+    const row: any = await vi.waitFor(async () => {
+      const found: any = (await loadCouncilSessions()).find((r: any) => r.id === id);
+      expect(found?.status).toBe("stopped");
+      return found;
+    });
     const copy = { ...row, id: `${id}-copy` };
     const activeBefore = active();
     await restoreCouncilSessions([copy]);

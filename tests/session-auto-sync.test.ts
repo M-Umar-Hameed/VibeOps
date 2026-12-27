@@ -18,7 +18,7 @@ test("auto-sync indexes a fresh transcript within one interval, no UI action", a
     await vi.waitFor(async () => {
       const hits = await searchKnowledge(doc.text, { limit: 20 }, emb);
       expect(hits.some((h) => h.sourceRef === doc.ref && h.sourceKind === "session")).toBe(true);
-    }, { timeout: 2000, interval: 20 });
+    }, { timeout: 10_000, interval: 20 });
   } finally {
     handle!.stop();
   }

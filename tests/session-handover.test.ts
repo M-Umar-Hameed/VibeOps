@@ -217,7 +217,8 @@ describe("handover", () => {
     ]);
     const rec = await handover(wentOn, { claudeHomes: [home], codexHomes: [] });
     expect(rec.head).not.toContain("stopped:");
-    const list = await recentSessions({ claudeHomes: [home], codexHomes: [], resolveProject: async () => null });
+    // Chats that other test files left are newer: the list must be long enough for both.
+    const list = await recentSessions({ claudeHomes: [home], codexHomes: [], resolveProject: async () => null, limit: 1000 });
     expect(list.find((s) => s.ref === wentOn)?.stopped).toBeNull();
     expect(list.find((s) => s.ref === "stop-signin")?.stopped).toBe("sign-in");
     expect(list.find((s) => s.ref === "stop-limit")?.stopped).toBe("limit");
@@ -309,7 +310,7 @@ describe("handover", () => {
       { type: "user", timestamp: "2026-12-26T12:00:00.000Z", cwd: "/work/proj", message: { content: "Real work session here" } },
     ]);
 
-    const list = await recentSessions({ claudeHomes: [home], codexHomes: [], resolveProject: async () => "proj-id" });
+    const list = await recentSessions({ claudeHomes: [home], codexHomes: [], resolveProject: async () => "proj-id", limit: 1000 });
     const refs = list.map((s) => s.ref);
     expect(refs).toContain("real-1");
     expect(refs).not.toContain("sub-1");

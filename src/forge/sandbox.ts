@@ -957,10 +957,15 @@ export async function promoteSandbox(workdir: string, ticketId: string, title: s
   rememberHooksUse(workdir, ticketId);
   const mergeArgs = [...hooksDisabledArgs(ticketId), "merge", "--no-ff", branchName(ticketId), "-m", subject, "-m", body];
   let merge = await git(workdir, ...mergeArgs);
-  // Older versions of Git do not name the lock.
-  const locked = async () => /index\.lock/.test(merge.out) || (/Unable to write index/.test(merge.out)
-    && existsSync(resolve(workdir, (await must(workdir, "rev-parse", "--git-path", "index.lock")).trim())));
-  for (let attempt = 1; merge.code !== 0 && (await locked()) && !(await mergeHead()); attempt++) {
+  const locked = async () => {
+    if (/index\.lock/.test(merge.out)) return !(await mergeHead());
+    const lock = (await must(workdir, "rev-parse", "--git-path", "index.lock")).trim();
+    if (!/Unable to write index/.test(merge.out) || !existsSync(resolve(workdir, lock))) return false;
+    // Older versions of Git (2.39) do not name the lock and leave a merge begun that has changed nothing.
+    await git(workdir, "merge", "--quit");
+    return true;
+  };
+  for (let attempt = 1; merge.code !== 0 && (await locked()); attempt++) {
     if (attempt >= 5) throw new Error("repository busy: .git/index.lock held");
     await new Promise((r) => setTimeout(r, retryDelayMs));
     merge = await git(workdir, ...mergeArgs);

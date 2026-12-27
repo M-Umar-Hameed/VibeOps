@@ -79,8 +79,7 @@ describe("DELETE /council/:id", () => {
       const res = await app.request(`/council/${id}`, { method: "DELETE", headers: h });
       expect(res.status).toBe(200);
       expect(listCouncils().some((s) => s.id === id)).toBe(false);
-      await new Promise((r) => setTimeout(r, 50));
-      expect((await loadCouncilSessions()).some((s: any) => s.id === id)).toBe(false);
+      await vi.waitFor(async () => expect((await loadCouncilSessions()).some((s: any) => s.id === id)).toBe(false));
     }
   });
 

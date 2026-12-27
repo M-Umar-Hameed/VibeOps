@@ -86,10 +86,13 @@ export function stopCouncil(id: string) {
   return getCouncil(id);
 }
 
+let saved: Promise<void> = Promise.resolve();
 function persist(): void {
   // ponytail: whole-map snapshot on each transition; <=23 sessions, negligible.
   // Live console output is excluded — it is ephemeral and can be large.
-  void saveCouncilSessions([...sessions.values()].map(({ output, ...s }) => s)).catch(() => {});
+  const rows = [...sessions.values()].map(({ output, ...s }) => s);
+  // One after the other: a server database has several connections, and the older list could be written last.
+  saved = saved.then(() => saveCouncilSessions(rows)).catch(() => {});
 }
 
 export async function restoreCouncilSessions(list?: Session[]): Promise<void> {

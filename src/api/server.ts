@@ -34,6 +34,8 @@ import { listenOldPort } from "./old-port.js";
 const port = Number(process.env.PORT ?? DEFAULT_PORT);
 
 installSdkTransportGuard();
+// Outside Windows Git speaks the language of the system, and some of its messages are read by code.
+process.env.LANGUAGE = "en";
 
 if (embeddedDbLockError) {
   console.error(embeddedDbLockError.message);

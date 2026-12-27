@@ -164,7 +164,8 @@ describe("review-cli", () => {
       if (req.method === "POST") return writeJson(res, 202, { jobId: "job-7", existing: false });
       polls += 1;
       if (silent || polls === 2 || polls === 3) return void req.socket.destroy();
-      writeJson(res, 200, polls === 1 ? { state: "running", phase: "review", result: null, error: null } : { state: "done", phase: "review", result: report, error: null });
+      const notes = ["not read: z.ts"];
+      writeJson(res, 200, polls === 1 ? { state: "running", phase: "review", result: null, error: null, notes } : { state: "done", phase: "review", result: report, error: null, notes });
     });
     servers.push(mock);
     const err: string[] = [];
@@ -174,7 +175,7 @@ describe("review-cli", () => {
     );
 
     expect(await ask()).toBe(0);
-    expect(err).toEqual(["phase: review"]);
+    expect(err).toEqual(["phase: review", "not read: z.ts"]);
 
     silent = true;
     expect(await ask()).toBe(2);

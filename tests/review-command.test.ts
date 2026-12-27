@@ -276,6 +276,23 @@ describe("review command", () => {
     expect(parts.join(" ")).toContain("two");
   });
 
+  it("names the files it leaves out before it reads", async () => {
+    const repo = trackDir(makeFixtureRepo());
+    for (let i = 10; i < 32; i++) writeFileSync(join(repo, `big-${i}.txt`), "a line of a long file\n".repeat(1_700));
+    const said: string[] = [];
+    const report = await runReview({
+      path: repo,
+      model: "fake::fast",
+      config: fakeConfig(repo, { FAKE_MODE: "review-pass" }),
+      onPhase: (p) => said.push(p),
+      onNote: (n) => said.push(`note ${n}`),
+    });
+    const note = said.findIndex((s) => s.startsWith("note "));
+    expect(said[note]).toContain("big-31.txt");
+    expect(note).toBeLessThan(said.findIndex((s) => s.startsWith("review, part 1 of 20")));
+    expect(report.notes.join("\n")).toContain("big-31.txt");
+  });
+
   it("only a point that names a place or a weight is a finding", () => {
     const raw = "- **Retry** loses the plan: src/a.ts:12\n- Major: the gate reads the stored level\n- The tests cover the new path.\nVERDICT: FAIL";
     expect(reviewFindings(raw, false).map((f) => [f.file, f.line, f.severity])).toEqual([["src/a.ts", 12, "major"], ["-", 0, "major"]]);

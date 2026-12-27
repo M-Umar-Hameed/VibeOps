@@ -440,6 +440,7 @@ export function registerForgeRoutes(app: Hono<AppEnv>): void {
         noModel: body.noModel as boolean | undefined,
         signal: ctx.signal,
         onPhase: (phase) => ctx.progress({ phase }),
+        onNote: (note) => ctx.progress({ note }),
       }),
       { cancellable: true },
     );

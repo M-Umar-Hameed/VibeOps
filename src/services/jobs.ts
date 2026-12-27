@@ -2,13 +2,14 @@ import { randomUUID } from "node:crypto";
 import { publicMessage } from "./errors.js";
 
 export type JobState = "queued" | "running" | "done" | "failed" | "cancelled";
-export type JobProgress = { phase?: string; done?: number | null; total?: number | null };
+export type JobProgress = { phase?: string; done?: number | null; total?: number | null; note?: string };
 export interface JobCtx { progress(p: JobProgress): void; readonly cancelled: boolean; readonly signal?: AbortSignal }
 export interface Job {
   id: string; kind: string; key: string; label: string; trigger: "manual" | "auto";
   state: JobState; phase: string; done: number | null; total: number | null;
   startedAt: string; finishedAt: string | null; result: unknown; error: string | null;
   cancellable: boolean; cancelRequested: boolean;
+  notes: string[]; // said while it runs and kept: a phase is overwritten by the next one
 }
 export type Started<T> = { job: Job; promise: Promise<T>; existing: boolean };
 
@@ -42,7 +43,7 @@ export function startJob<T>(
     id: randomUUID(), kind, key, label, trigger: opts.trigger ?? "manual",
     state: "queued", phase: "queued", done: null, total: null,
     startedAt: new Date().toISOString(), finishedAt: null, result: null, error: null,
-    cancellable: opts.cancellable ?? true, cancelRequested: false,
+    cancellable: opts.cancellable ?? true, cancelRequested: false, notes: [],
   };
   jobs.set(job.id, job);
   const abort = new AbortController();
@@ -66,6 +67,7 @@ export function startJob<T>(
       if (p.phase !== undefined) job.phase = p.phase;
       if (p.done !== undefined) job.done = p.done;
       if (p.total !== undefined) job.total = p.total;
+      if (p.note) job.notes.push(p.note);
     },
     get cancelled() { return job.cancelRequested; },
   };

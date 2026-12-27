@@ -30,6 +30,7 @@ export type ReviewViaServerOptions = {
 type JobPayload = {
   state?: string;
   phase?: string;
+  notes?: string[];
   result?: unknown;
   error?: string | null;
 };
@@ -210,6 +211,7 @@ export async function reviewViaServer(args: ParsedArgs, opts: ReviewViaServerOpt
 
   let lastPhase: string | undefined;
   let silentSince = 0;
+  let notesSaid = 0;
   try {
     for (;;) {
       let pollRes: Response;
@@ -235,6 +237,9 @@ export async function reviewViaServer(args: ParsedArgs, opts: ReviewViaServerOpt
         lastPhase = job.phase;
         stderr(`phase: ${clean(job.phase)}`);
       }
+      const notes = job.notes ?? [];
+      for (const note of notes.slice(notesSaid)) stderr(clean(note));
+      notesSaid = notes.length;
       if (job.state === "done" || job.state === "cancelled") {
         if (isReviewReport(job.result)) {
           printReport(job.result, Boolean(args.json), stdout, stderr, server.apiKey);
@@ -319,6 +324,8 @@ async function main() {
       model: parsed.args.model,
       noModel: parsed.args.noModel,
       signal: controller.signal,
+      onPhase: (phase) => console.error(`phase: ${phase}`),
+      onNote: (note) => console.error(note),
     });
     const out = formatReport(report, Boolean(parsed.args.json));
     if (parsed.args.json) console.log(out);

@@ -48,6 +48,7 @@ export type ReviewOptions = {
   noModel?: boolean;
   signal?: AbortSignal;
   onPhase?: (phase: string) => void;
+  onNote?: (note: string) => void; // what the reader must know before the report is there
   config?: RelayConfig;
 };
 export type ReviewReport = {
@@ -376,8 +377,11 @@ export async function runReview(o: ReviewOptions): Promise<ReviewReport> {
 
         o.onPhase?.("review");
         const { chunks, notReviewed } = planReviewChunks(elideGeneratedDiffs(diff), stat, DIFF_PROMPT_CAP);
-        if (notReviewed.length) notes.push(notReviewedNote(notReviewed));
-        if (notReviewed.length) o.onPhase?.(`review, ${notReviewed.length} files are left out: the change is too big for one review`);
+        if (notReviewed.length) {
+          const note = notReviewedNote(notReviewed);
+          notes.push(note);
+          o.onNote?.(note);
+        }
         const checksText = checks.length ? redactSecrets(formatChecks(checks)) : undefined;
         const checksFailed = checks.some((r) => r.code !== 0 || r.timedOut);
         const gateText = formatGateForPrompt(gate);

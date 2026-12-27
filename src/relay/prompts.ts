@@ -93,6 +93,8 @@ export function composeWorkPrompt(
     `\nImplement this plan. Work in ${workdir}.`,
     `Change only the files the plan names. Do not edit package.json, lockfiles, tsconfig or test configuration unless the ticket body allows them with an ALLOW-PROTECTED line; such edits fail review automatically.`,
     `Run only the tests that cover the files you changed, one test file at a time; never run the full suite. The whole test file of the acceptance test and every test file you change or add must pass. The pipeline runs the project's checks after you finish.`,
+    `When the same test fails three times for the same reason, stop and write into your report which test it is, what you tried and what is missing. An old test that says the opposite of the ticket may be changed; name it as "NEEDS-FILE: <path>: <reason>" when the plan does not list it.`,
+    `When the ticket changes how a page looks and you can take pictures of it, save them as .forge/evidence/<name>.png; the reviewer sees them there.`,
     allowedCommands?.length ? `Shell commands you may run: ${allowedCommands.join(", ")}. Any other command is denied, so do not write helper scripts to run.` : "",
     checks?.length ? `The pipeline runs these checks after you finish: ${checks.join(", ")}. Run a check yourself only when your change could break it, and at most once.` : "",
     `\nEnd your output with a section starting REPORT:`,

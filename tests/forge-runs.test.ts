@@ -821,7 +821,7 @@ describe("forge run manager", () => {
     const spy = vi.spyOn(checksMod, "runChecks").mockImplementation(async (cmds, _cwd, _t, onSpawn) => {
       const c = spawn(process.execPath, ["-e", "setInterval(()=>{},1000)"]);
       state.child = c;
-      onSpawn?.(c);
+      onSpawn?.(c, cmds[0]);
       await new Promise((r) => c.once("exit", r));
       return cmds.map((command) => ({ command, code: 1, timedOut: false, tail: "killed" }));
     });

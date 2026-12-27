@@ -19,7 +19,8 @@ export function checkTempDir(value: string): string | null {
   try { mkdirSync(value, { recursive: true }); } catch (e) { return `the folder cannot be made: ${(e as Error).message}`; }
   const probe = join(value, `.vibeops-probe-${randomUUID()}`);
   try { writeFileSync(probe, "x"); rmSync(probe); } catch (e) { return `the folder cannot be written: ${(e as Error).message}`; }
-  return diskSpaceReader.read(value).freeBytes < MIN_FREE_BYTES ? "less than 2 GB free on that drive" : null;
+  try { if (diskSpaceReader.read(value).freeBytes < MIN_FREE_BYTES) return "less than 2 GB free on that drive"; } catch (e) { return `the free space of that drive cannot be read: ${(e as Error).message}`; }
+  return null;
 }
 
 export function applyTempDir(value: string | null): string | null {

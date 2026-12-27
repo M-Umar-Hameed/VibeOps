@@ -99,6 +99,12 @@ describe("checkTempDir", () => {
     expect(checkTempDir(join(base, "full-drive"))).toBe("less than 2 GB free on that drive");
   });
 
+  it("refuses a drive whose free space cannot be read, and the start goes on with the folder of the system", () => {
+    vi.spyOn(diskSpaceReader, "read").mockImplementation(() => { throw new Error("ENOSYS: function not implemented"); });
+    expect(applyTempDir(join(base, "no-space-info"))).toBe("the free space of that drive cannot be read: ENOSYS: function not implemented");
+    expectTempAt(base);
+  });
+
   it("accepts a usable folder, making it when it is missing, and leaves no probe file behind", () => {
     const folder = join(base, "usable", "deeper");
     expect(checkTempDir(folder)).toBeNull();

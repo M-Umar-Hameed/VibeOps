@@ -75,7 +75,7 @@ export function tailLines(text: string, n = TAIL_LINES): string {
 
 function runOne(
   command: string, cwd: string, timeoutMs: number,
-  onSpawn?: (c: ChildProcess) => void,
+  onSpawn?: (c: ChildProcess, command: string) => void,
 ): Promise<CheckResult> {
   const home = newTestHome("check"); // a name only: the check makes the folder if it writes there
   return new Promise<CheckResult>((resolve) => {
@@ -85,7 +85,7 @@ function runOne(
     const serverEnv = Object.fromEntries(Object.entries(process.env).filter(([k]) => k !== "DATABASE_URL" && !SECRET_ENV_NAME.test(k)));
     const env = { ...serverEnv, ...noLogins(home), VIBEOPS_HOME: home, VIBEOPS_TEST_EMBEDDED: process.env.VIBEOPS_TEST_EMBEDDED ?? "1" };
     const child = spawn(command, { cwd, env, shell: true, stdio: ["ignore", "pipe", "pipe"], windowsHide: true });
-    onSpawn?.(child);
+    onSpawn?.(child, command);
     let out = "";
     let timedOut = false;
     let settled = false;
@@ -119,7 +119,7 @@ function runOne(
 // Sequential by design (non-goal: parallel checks).
 export async function runChecks(
   commands: string[], cwd: string, timeoutMs = CHECK_TIMEOUT_MS,
-  onSpawn?: (c: ChildProcess) => void,
+  onSpawn?: (c: ChildProcess, command: string) => void,
 ): Promise<CheckResult[]> {
   const results: CheckResult[] = [];
   for (const command of commands) results.push(await runOne(command, cwd, timeoutMs, onSpawn));

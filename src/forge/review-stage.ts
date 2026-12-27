@@ -246,7 +246,8 @@ export async function reviewStage(
     if (await acquireCheckSlot(run)) {
       try {
         run.checksStartedAt = Date.now();
-        checkResults = await runChecks(checkCmds, sandbox, checkTimeoutMs, (child) => {
+        checkResults = await runChecks(checkCmds, sandbox, checkTimeoutMs, (child, command) => {
+          append(run, `> ${command}\n`);
           recordChecksSpawn(run, child);
           if (run.stopped) void killTree(child);
         });

@@ -33,7 +33,7 @@ import { eq } from "drizzle-orm";
 import { resolveChecks, runChecks, formatChecks, selectChecks, filterCheckOutputToChanged, environmentFailure, resolveRequiredTools, missingRequiredTools, resolveCheckTimeoutMs, type CheckResult } from "./checks.js";
 import { declaredFullPaths, overlappingDeclared, plannedFiles, missingPlannedFiles, filesOutsidePlan, parseNeedsFiles } from "./gate.js";
 import { isImpactOn, buildImpactBlock } from "./impact-list.js";
-import { BASE_TIMEOUT_MS, parseAcceptanceTest, withTicketAcceptance, checkAcceptance, runAcceptanceTest, resolveAcceptanceRunner, titleInFile, acceptanceTarget, packageDirs, extraTestPaths, relatedTestPaths, RELATED_GROUP, RELATED_TIMEOUT_MS, countsAgainstTicket, failingTests, type FailingTest, withBaseSource, healBaseSource, type AcceptanceSpec, type AcceptanceOutcome } from "./acceptance.js";
+import { BASE_TIMEOUT_MS, acceptanceLabel, parseAcceptanceTest, withTicketAcceptance, checkAcceptance, runAcceptanceTest, resolveAcceptanceRunner, titleInFile, acceptanceTarget, packageDirs, extraTestPaths, relatedTestPaths, RELATED_GROUP, RELATED_TIMEOUT_MS, countsAgainstTicket, failingTests, type FailingTest, withBaseSource, healBaseSource, type AcceptanceSpec, type AcceptanceOutcome } from "./acceptance.js";
 import { type Run, type Stage, append, enterStage, recordSpawn, recordChecksSpawn, setCause, settle, bounce, setStatus, activeRuns } from "./run-state.js";
 import { track, noteAccount, modelOf, applyVerification, plannerFailure, stageModel, withFailureLine } from "./run-agents.js";
 import { knowledgeQuery, getKnowledgeSafe, getMemorySafe } from "./run-knowledge.js";
@@ -938,7 +938,8 @@ export async function pipeline(
       let results: CheckResult[] = [];
       if (await acquireCheckSlot(run)) {
         try {
-          results = await runChecks(preChecks, sandbox, preTimeoutMs, (child) => {
+          results = await runChecks(preChecks, sandbox, preTimeoutMs, (child, command) => {
+            append(run, `> ${command}\n`);
             recordChecksSpawn(run, child);
             if (run.stopped) void killTree(child);
           });
@@ -1067,6 +1068,7 @@ async function countAgainstBase(
   }
   const inBase = failed.filter((f) => sources.get(f.path)?.includes(f.title));
   // Only tests that already stood in the base file need the base-source run.
+  if (inBase.length) append(run, `> the ${inBase.length} red tests on the old code\n`);
   const onBase = inBase.length
     ? await withBaseSource(workdir, ticketId, () => failingTests(cwd, [...new Set(inBase.map((f) => f.path))], onSpawn, timeoutMs)).catch(() => undefined)
     : undefined;
@@ -1090,6 +1092,7 @@ async function runGroups(
   const sum = { failed: [] as FailingTest[], passed: 0, missing: paths, why: "timed out" };
   for (let i = 0; i < paths.length && !run.stopped && end - Date.now() > 5_000; i += size) {
     const group = paths.slice(i, i + size);
+    append(run, `> tests of ${group.join(", ")}\n`);
     const res = await failingTests(cwd, group, onSpawn, end - Date.now()).catch((e: unknown) => ({ failed: [], passed: 0, why: e instanceof Error ? e.message : String(e) }));
     if (res.why) {
       sum.why = res.why;
@@ -1236,9 +1239,12 @@ async function acceptanceGate(
     const onSpawn = (c: Parameters<typeof recordSpawn>[1]) => recordSpawn(run, c);
     const runner = resolveAcceptanceRunner(await getSetting(`forge.acceptanceRunner.${ticket.projectId}`));
     const limit = await checkTimeoutMs(ticket.projectId);
-    out = await checkAcceptance(accSpec, (where) => where === "base"
-      ? withBaseSource(workdir, ticket.id, () => runAcceptanceTest(sandbox, accSpec, onSpawn, runner, BASE_TIMEOUT_MS))
-      : runAcceptanceTest(sandbox, accSpec, onSpawn, runner, limit));
+    out = await checkAcceptance(accSpec, (where) => {
+      append(run, `> ${acceptanceLabel(accSpec)} on the ${where === "base" ? "old" : "new"} code\n`);
+      return where === "base"
+        ? withBaseSource(workdir, ticket.id, () => runAcceptanceTest(sandbox, accSpec, onSpawn, runner, BASE_TIMEOUT_MS))
+        : runAcceptanceTest(sandbox, accSpec, onSpawn, runner, limit);
+    });
     run.child = undefined;
   } catch (e) {
     run.child = undefined;

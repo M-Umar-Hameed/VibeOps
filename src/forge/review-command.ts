@@ -402,6 +402,7 @@ export async function runReview(o: ReviewOptions): Promise<ReviewReport> {
             agentName: compositeName,
             actorId,
             onSpawn,
+            onPart: o.onPhase,
             stopped: () => Boolean(o.signal?.aborted),
           })),
           modelOf(compositeName) ?? agentToRun.models?.[0]?.name,

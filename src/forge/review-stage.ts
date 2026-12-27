@@ -103,11 +103,13 @@ export async function reviewChunksIn(
     stopped?: () => boolean;
     logPath?: string;
     after?: (r: AgentResult) => AgentResult;
+    onPart?: (part: string) => void; // only when the change is read in several parts
   },
 ): Promise<AgentResult[]> {
   const results: AgentResult[] = [];
-  for (const chunk of o.chunks) {
+  for (const [i, chunk] of o.chunks.entries()) {
     if (o.stopped?.()) break;
+    if (o.chunks.length > 1) o.onPart?.(`review, part ${i + 1} of ${o.chunks.length}: ${chunk.group}`);
     const prompt = o.promptFor(chunk.payload);
     results.push(await track(o.actorId, o.ticketId, "review", o.agentName, prompt.length, () => runAgent(
       { ...o.agent, stage: "review" },
@@ -309,6 +311,7 @@ export async function reviewStage(
       ticketId: ticket.id,
       onData,
       onSpawn: (child) => recordSpawn(run, child),
+      onPart: (part) => append(run, `> ${part}\n`),
       stopped: () => Boolean(run.stopped || run.stallReason),
       logPath: run.logPath,
       after: (r) => noteAccount(run, "review", r),

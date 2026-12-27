@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { execFileSync, spawnSync } from "node:child_process";
 import {
   existsSync,
+  mkdirSync,
   mkdtempSync,
   readdirSync,
   readFileSync,
@@ -253,6 +254,26 @@ describe("review command", () => {
     expect(formatReport(report, false)).toContain("fix y");
     expect(snapshotRepo(repo)).toEqual(before);
     expectNoViewsLeft();
+  });
+
+  it("says which part of a big change is under review", async () => {
+    const repo = trackDir(makeFixtureRepo());
+    for (const dir of ["one", "two"]) {
+      mkdirSync(join(repo, dir));
+      writeFileSync(join(repo, dir, "long.txt"), "a line of a long file\n".repeat(1_400));
+    }
+    const phases: string[] = [];
+    const report = await runReview({
+      path: repo,
+      model: "fake::fast",
+      config: fakeConfig(repo, { FAKE_MODE: "review-pass" }),
+      onPhase: (p) => phases.push(p),
+    });
+    expect(report.verdict).toBe("PASS");
+    const parts = phases.filter((p) => p.startsWith("review, part "));
+    expect(parts.length).toBeGreaterThan(1);
+    expect(parts[0]).toMatch(new RegExp(`^review, part 1 of ${parts.length}: `));
+    expect(parts.join(" ")).toContain("two");
   });
 
   it("only a point that names a place or a weight is a finding", () => {

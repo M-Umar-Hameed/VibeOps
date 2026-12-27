@@ -51,12 +51,18 @@ jobs:
       # v0.1.1 shipped 0.1.0 binaries under a 0.1.1 latest.json, so installs
       # from that release get offered the same update forever. Stamp the tag
       # into the version files so the binaries always match the release.
+      # A trial without a tag counts as the version after the public one, or the installer test would try a step back.
       - name: Set app version from tag
-        if: startsWith(github.ref, 'refs/tags/')
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
+          case "$GITHUB_REF" in
+            refs/tags/*) export V="${GITHUB_REF_NAME#v}" ;;
+            *) export V="$(gh release view --json tagName --jq .tagName | tr -d v | awk -F. '{ print $1 "." $2 "." $3 + 1 }')" ;;
+          esac
           node -e '
             const fs = require("fs");
-            const v = process.env.GITHUB_REF_NAME.replace(/^v/, "");
+            const v = process.env.V;
             for (const f of ["app/src-tauri/tauri.conf.json", "app/package.json", "package.json"]) {
               const j = JSON.parse(fs.readFileSync(f, "utf8"));
               j.version = v;
@@ -174,11 +180,16 @@ jobs:
             app/src-tauri/target/release/bundle/appimage/*.AppImage.tar.gz
             app/src-tauri/target/release/bundle/**/*.sig
 
+  # The packages are installed on real machines first: Windows updates from the public version.
+  install:
+    needs: build
+    uses: ./.github/workflows/installer-test.yml
+
   # One job publishes, after all three builds. Each build published for itself before: when the Linux one failed at
   # v0.3.0, a release without Linux and without the updater's latest.json was public. Without a tag everything but the
   # publishing runs, so a trial from the Actions tab tests this too.
   publish:
-    needs: build
+    needs: [build, install]
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4

@@ -23,7 +23,7 @@ Pushing a tag matching `v*` — or running the **Release build** workflow manual
 A tag publishes nothing while the tests of the same commit are red on GitHub. Push the branch first and look: `gh run list --workflow ci.yml --limit 3`. They run on Linux against Postgres, so a green run on Windows says little about them.
 
 ## Before the tag: a trial
-`gh workflow run release-build.yml --ref master` tests, builds the packages of all three systems and makes the update file, but publishes nothing. It takes about 25 minutes. The window's code for macOS and Linux is compiled only there.
+`gh workflow run release-build.yml --ref master` tests, builds the packages of all three systems, installs them on real machines (`e2e/installer.mjs`: on Windows the public version and then the update, a crash of the server and of the whole program, removing and installing again) and makes the update file, but publishes nothing. It takes about 40 minutes. The window's code for macOS and Linux is compiled only there, and what the Windows installer does shows only there: the task that starts a crashed program again was never registered from v0.2.0 to v0.3.0.
 
 ## Before the tag: the update test
 People update from an older version with their data. Try that with two server packages, the last public one and the new one:

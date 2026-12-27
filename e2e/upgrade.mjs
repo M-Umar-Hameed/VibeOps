@@ -14,6 +14,7 @@ const root = mkdtempSync(join(tmpdir(), "vibeops-upgrade-"));
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const port = await new Promise((r) => { const s = createServer().listen(0, "127.0.0.1", () => { const p = s.address().port; s.close(() => r(p)); }); });
 let logs = 0;
+let running; // the server of the moment; a check that fails must not leave it behind
 
 const call = async (home, method, path, body) => {
   const { apiKey } = JSON.parse(readFileSync(join(home, ".vibeops", "credentials.json"), "utf8"));
@@ -39,14 +40,14 @@ async function start(pkg, home) {
     },
   });
   const ended = new Promise((r) => child.on("exit", (code) => r(code ?? "killed")));
+  running = { child, ended };
   let gone = false;
   void ended.then(() => { gone = true; });
   for (let i = 0; i < 480; i++) {
     if (gone) break;
-    if (existsSync(join(home, ".vibeops", "credentials.json")) && (await call(home, "GET", "/system/status").catch(() => null))?.db === "ok") return { child, ended };
+    if (existsSync(join(home, ".vibeops", "credentials.json")) && (await call(home, "GET", "/system/status").catch(() => null))?.db === "ok") return running;
     await sleep(250);
   }
-  child.kill();
   throw new Error(`the server did not start:\n${readFileSync(log, "utf8").split("\n").slice(-15).join("\n")}`);
 }
 
@@ -114,6 +115,9 @@ try {
 } catch (e) {
   failed = true;
   console.error(`FAIL ${e.message}`);
+} finally {
+  running?.child.kill("SIGKILL");
+  await running?.ended;
 }
 if (failed) console.error(`the logs are in ${root}`);
 else rmSync(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });

@@ -278,6 +278,9 @@ export const forgeRuns = pgTable('forge_runs', {
   allowPaths: jsonb('allow_paths').$type<string[]>(),
   gateOnlyPaths: jsonb('gate_only_paths').$type<string[]>(),
   gateOnlySha: text('gate_only_sha'),
+  // Round of a run VibeOps started by itself after a refusal (1 = first automatic
+  // round). Null for a run a person started.
+  autoRound: integer('auto_round'),
   startedAt: timestamp('started_at', { withTimezone: true }).notNull(),
   finishedAt: timestamp('finished_at', { withTimezone: true }),
 });

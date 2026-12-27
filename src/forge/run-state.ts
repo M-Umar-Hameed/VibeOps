@@ -56,6 +56,7 @@ export type Run = {
   limitWaits?: number;
   promoteOnPass?: boolean;
   fastPath?: boolean;
+  autoRound?: number; // 1 = first round VibeOps started by itself after a refusal
   allowPaths?: string[]; gateOnlyPaths?: string[]; gateOnlySha?: string;
   limit?: { role: "plan" | "work" | "review"; account: string }; // usage limit hit this run (memory only)
   projectId?: string; title?: string; declared?: string[]; // plan overlap check (memory only)
@@ -260,6 +261,7 @@ export async function persistRun(run: Run): Promise<void> {
       allowPaths: run.allowPaths ?? null,
       gateOnlyPaths: run.gateOnlyPaths ?? null,
       gateOnlySha: run.gateOnlySha ?? null,
+      autoRound: run.autoRound ?? null,
       startedAt: new Date(run.startedAt),
       finishedAt,
     }).onConflictDoUpdate({

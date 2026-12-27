@@ -309,6 +309,13 @@
       "when": 1798700000000,
       "tag": "0043_repo_key",
       "breakpoints": true
+    },
+    {
+      "idx": 44,
+      "version": "7",
+      "when": 1798800000000,
+      "tag": "0044_wakeful_vision",
+      "breakpoints": true
     }
   ]
 }

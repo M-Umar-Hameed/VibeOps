@@ -12,6 +12,7 @@ import { startLeftoverSweep } from "../runtime/leftovers.js";
 import { startDailyStorageSweep } from "../services/storage.js";
 import { markInterruptedRuns, reconcileMergedTickets, reopenLostPromotes, sweepStalledRunsWithConfig } from "../forge/runs.js";
 import { watchWaiting } from "../forge/waiting.js";
+import { stopSecondRounds, watchSecondRounds } from "../forge/second-round.js";
 import { restoreCouncilSessions } from "../council/runs.js";
 import { markInterruptedChats } from "../chat/store.js";
 import { endLeftOverPrograms } from "../chat/program.js";
@@ -124,7 +125,7 @@ async function bootNormally() {
   }
   void handleInterruptedRuns()
     .catch((e) => console.warn(`forge: checking interrupted runs failed: ${(e as Error).message}`))
-    .then(() => watchWaiting());
+    .then(() => { watchWaiting(); watchSecondRounds(); });
 
   const pruneQueryLogs = () => void pruneKnowledgeQueryLogs()
     .catch((e) => console.warn(`knowledge query log cleanup failed: ${(e as Error).message}`));
@@ -189,6 +190,7 @@ async function bootNormally() {
   // reap it when the sidecar exits, so it is closed before the DB is, chained
   // ahead of the logical export rather than replacing it.
   const beforeClose = async () => {
+    stopSecondRounds();
     // A running promote has closed its ticket already; let its merge land.
     const { promotesIdle } = await import("./forge-routes.js");
     await Promise.race([promotesIdle(), new Promise((r) => setTimeout(r, 15_000).unref())]);

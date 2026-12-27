@@ -151,6 +151,11 @@ export function RunHistoryPane({
                 <span className="text-xs text-on-surface-variant/70 font-code-sm">
                   {new Date(run.startedAt).toLocaleString()}
                 </span>
+                {typeof run.autoRound === "number" && (
+                  <span data-testid={`run-auto-round-${run.id}`} className="text-xs text-on-surface-variant/70 font-code-sm">
+                    Round {run.autoRound + 1}, by itself
+                  </span>
+                )}
                 {run.stageDurationsMs && formatStageDurations(run.stageDurationsMs) && (
                   <span data-testid={`run-stage-durations-${run.id}`} className="text-xs text-on-surface-variant/70 font-code-sm">
                     {formatStageDurations(run.stageDurationsMs)}

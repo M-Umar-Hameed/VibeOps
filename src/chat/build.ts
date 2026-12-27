@@ -3,6 +3,7 @@ import { emitEvent, events } from "../api/events.js";
 import { db } from "../db/client.js";
 import { forgeRuns } from "../db/schema.js";
 import { redactSecrets } from "../forge/redact.js";
+import { secondRoundOutcome } from "../forge/second-round.js";
 import { getSettledRunOutput } from "../forge/run-queries.js";
 import { runs } from "../forge/run-state.js";
 import { parseReason } from "../relay/prompts.js";
@@ -87,6 +88,8 @@ async function formatBuildMessage(ticketId: string, runId: string, status: strin
 const inFlight = new Set<string>();
 
 async function onSettled(ev: { runId: string; ticketId: string; status: string }): Promise<void> {
+  // A refusal that the Forge sends back by itself is not the end: the next run's result is posted.
+  if (ev.status === "rejected" && await secondRoundOutcome(ev)) return;
   const sessions = await store.findBuildSessions(ev.ticketId);
   if (!sessions.length) return;
   const body = await formatBuildMessage(ev.ticketId, ev.runId, ev.status);

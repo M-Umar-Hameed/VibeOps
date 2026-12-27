@@ -132,6 +132,23 @@ describe("workerResults", () => {
     ]);
   });
 
+  it("an automatic round after a refusal is not a first try", async () => {
+    const admin = await createActor({ name: uniq("admin"), kind: "human", role: "admin" });
+    const proj = await createProject({ key: uniq("pa"), name: uniq("proj-a") });
+    const t1 = await createTicket(admin.actor.id, { projectId: proj.id, title: "A1" });
+
+    const base = new Date("2026-12-12T10:00:00Z");
+    await db.insert(forgeRuns).values([
+      makeRun(t1.id, "lane-auto:model-auto", "rejected", "reviewer", new Date(base.getTime() + 10 * 60_000)),
+      { ...makeRun(t1.id, "lane-auto:model-auto", "passed", null, new Date(base.getTime() + 20 * 60_000)), autoRound: 1 },
+    ]);
+
+    const rows = await workerResults({ projectId: proj.id, days: 30, now });
+    expect(rows).toEqual([
+      { lane: "lane-auto", model: "model-auto", tickets: 1, firstTry: 0, passed: 1, medianMinutes: null, mostRefused: "reviewer" },
+    ]);
+  });
+
   it("computes medianMinutes from work-stage ai_usage_logs for odd and even counts and null when absent", async () => {
     const admin = await createActor({ name: uniq("admin"), kind: "human", role: "admin" });
     const proj = await createProject({ key: uniq("pm"), name: uniq("proj-m") });

@@ -144,6 +144,7 @@ export async function listRunsWithHistory(ticketId?: string, opts: RunListOpts =
       effort: (r.effort ?? undefined) as Effort | undefined,
       checksDurationMs: r.checksDurationMs ?? undefined,
       fastPath: r.fastPath ?? undefined,
+      autoRound: r.autoRound ?? undefined,
       cause: r.cause ?? undefined, causeDetail: r.causeDetail ?? undefined,
       startedAt: r.startedAt.toISOString(),
       finishedAt: r.finishedAt ? r.finishedAt.toISOString() : undefined,

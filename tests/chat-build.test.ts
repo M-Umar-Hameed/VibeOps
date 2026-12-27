@@ -16,6 +16,7 @@ import { createTicket } from "../src/services/tickets.js";
 import { getTicket } from "../src/services/history.js";
 import { addComment, listComments } from "../src/services/comments.js";
 import { settleAll, listRunsWithHistory } from "../src/forge/runs.js";
+import { withSetting } from "./helpers/settings.js";
 import * as store from "../src/chat/store.js";
 import { startBuildListener } from "../src/chat/build.js";
 import { chatHistoryMessages } from "../src/chat/roster.js";
@@ -221,7 +222,8 @@ describe("chat build", () => {
     }
   });
 
-  it("result message arrives for rejected and a later run gets its own message", async () => {
+  // forge.secondRounds 0: this case checks that a refusal is the end the chat hears; the round itself is in forge-second-round.test.ts.
+  it("result message arrives for rejected and a later run gets its own message", () => withSetting("forge.secondRounds", "0", async () => {
     setScript("plan,work,review-fail-reason", true);
     const { actor, headers } = await adminHeaders();
     const project = await createProject({ key: uniq("cb-rej"), name: "CB Rej" });
@@ -258,6 +260,43 @@ describe("chat build", () => {
     expect(both[1].body).not.toContain(FAKE_KEY);
     expect(both[1].body).toContain("[redacted]");
     expect(both[1].body).not.toContain("[forge:");
+  }));
+
+  it("a refusal that the Forge sends back by itself is not posted: the chat gets the last result", async () => {
+    setScript("plan,work,review-fail-reason,empty,work,review-pass", true);
+    const { headers } = await adminHeaders();
+    const project = await createProject({ key: uniq("cb-round"), name: "CB Round" });
+    const { session, message } = await seedProposal(project.id, {
+      kind: "ticket",
+      title: "Sent back build",
+      text: "Try again.",
+      state: "open",
+    });
+
+    const res = await app.request(`/chat/messages/${message.id}/proposals/0`, {
+      method: "POST",
+      headers,
+      body: JSON.stringify({ accept: true, build: true }),
+    });
+    const proposal = await res.json();
+    expect((await pollRunDone(headers, proposal.runId)).status).toBe("rejected");
+
+    const deadline = Date.now() + 30_000;
+    while ((await listRunsWithHistory(proposal.ref)).length < 2) {
+      if (Date.now() > deadline) throw new Error("no second round started");
+      await new Promise((r) => setTimeout(r, 50));
+    }
+    const [latest] = await listRunsWithHistory(proposal.ref);
+    expect(latest.autoRound).toBe(1);
+    expect((await pollRunDone(headers, latest.id)).status).toBe("passed");
+
+    const buildMsgs = await waitForBuildMessages(session.id, 1);
+    await new Promise((r) => setTimeout(r, 200));
+    const posted = (await store.getMessages(session.id)).filter((m) => m.meta?.build);
+    expect(posted.length).toBe(1);
+    expect(posted[0].meta?.build).toEqual({ ticketId: proposal.ref, runId: latest.id, status: "passed" });
+    expect(posted[0].body).toContain("The build of Sent back build passed its review.");
+    expect(buildMsgs.length).toBe(1);
   });
 
   it("result message arrives for failed with and without cause detail", async () => {

@@ -156,6 +156,19 @@ export function AIModelsTab() {
     onSuccess: () => queryClient.invalidateQueries({ queryKey: ["settings", "forge.maxActiveRuns"] }),
   });
 
+  const { data: secondRounds } = useQuery({
+    queryKey: ["settings", "forge.secondRounds"],
+    queryFn: async () => {
+      const res = await api.get("/settings/forge.secondRounds");
+      return (res.value as string) || "";
+    },
+  });
+
+  const setSecondRounds = useMutation({
+    mutationFn: (value: string) => api.patch("/settings/forge.secondRounds", { value }),
+    onSuccess: () => queryClient.invalidateQueries({ queryKey: ["settings", "forge.secondRounds"] }),
+  });
+
   const { data: councilContextBudget } = useQuery({
     queryKey: ["settings", "council.contextTokenBudget"],
     queryFn: async () => {
@@ -326,6 +339,20 @@ export function AIModelsTab() {
               />
               <SaveError error={setMaxActiveRuns.error} />
               <p className="text-xs text-outline mt-1">Max simultaneous forge runs. Empty/invalid defaults to 3.</p>
+            </div>
+            <div className="flex flex-col gap-1 max-w-sm">
+              <label htmlFor="secondRounds" className="text-sm text-on-surface">Rounds after a refusal</label>
+              <DraftInput
+                id="secondRounds"
+                type="number"
+                data-testid="secondRounds"
+                className={FIELD}
+                value={secondRounds ?? ""}
+                onCommit={(v) => setSecondRounds.mutate(v)}
+                placeholder="1"
+              />
+              <SaveError error={setSecondRounds.error} />
+              <p className="text-xs text-outline mt-1">How often the Forge sends refused work back by itself before it asks you. Empty means 1, 0 switches it off.</p>
             </div>
             <div className="flex flex-col gap-1 max-w-sm">
               <label htmlFor="councilContextTokenBudget" className="text-sm text-on-surface">Council codebase context budget</label>

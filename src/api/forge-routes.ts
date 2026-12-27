@@ -8,7 +8,7 @@ import { and, desc, eq, inArray, ne } from "drizzle-orm";
 import { db } from "../db/client.js";
 import { comments, tickets, type Actor } from "../db/schema.js";
 import { loadRelayConfig } from "../relay/config.js";
-import { effortLevels, splitEffort } from "../relay/effort.js";
+import { effortLevels } from "../relay/effort.js";
 import { relayConfigPath, writeRelayConfig } from "../relay/bootstrap-config.js";
 import { addLocalLane, localLaneConfigDir, localLanesRoot, upstreamKeySetting } from "../relay/local-lane.js";
 import { engine } from "../local-llm/engine.js";
@@ -16,8 +16,9 @@ import { runLocalCheck } from "../relay/local-check.js";
 import { findLocalServers } from "../local-llm/found.js";
 import { runDoctor } from "../relay/doctor.js";
 import { parseVerdict, fenceUntrusted, UNTRUSTED_CLAUSE } from "../relay/prompts.js";
-import { startPipeline, resolvePicks, downEngineLanes, composite, listRunsWithHistory, getRunOutput, getSettledRunOutput, stopRun, resolveWorkdir, hasActiveRun, latestRunStatus, reviewDiffPayload, activeStageForTicket, latestRunPolicy, latestRunPolicies, markPolicyWaived, listInterruptedRuns, cleanupMergedSandboxes, parsePair, RUN_STATUSES, type RunListOpts, resolveMinFreeBytes } from "../forge/runs.js";
+import { startPipeline, resolvePicks, downEngineLanes, composite, listRunsWithHistory, getRunOutput, getSettledRunOutput, stopRun, resolveWorkdir, hasActiveRun, latestRunStatus, reviewDiffPayload, activeStageForTicket, latestRunPolicy, latestRunPolicies, markPolicyWaived, listInterruptedRuns, cleanupMergedSandboxes, RUN_STATUSES, type RunListOpts, resolveMinFreeBytes } from "../forge/runs.js";
 import { openBlockers, queueStart, takeBack } from "../forge/waiting.js";
+import { REWORK_INSTRUCTION, agentPicks, inheritPicks, sendBack } from "../forge/send-back.js";
 import {
   sandboxExists, branchName, currentBranch, sandboxBaseBranch, sandboxDiff, promoteSandbox, discardSandbox, assertTicketId, hasCommitsToPromote, sandboxDiffSummary, sandboxHeadHash, sandboxActivity, sandboxWorkingDiff, withReadOnlyView,
   attachmentsDir, exportOutputs, validateExportPath, workdirDirtyFiles, checkSandboxDisk, sandboxUsage,
@@ -31,7 +32,7 @@ import { respondWithJob } from "./job-routes.js";
 import { listSkillDir } from "../forge/skills.js";
 import { forgeMetrics, findRecurringFailures, workerResults } from "../forge/metrics.js";
 import { indexRepoDocs } from "../services/knowledge.js";
-import { pickAgents, pairsForRole } from "../forge/router.js";
+import { pickAgents } from "../forge/router.js";
 import { runAgent, killTree } from "../relay/invoke.js";
 import { resolveCmd } from "../relay/config.js";
 import { createTicket, updateTicket } from "../services/tickets.js";
@@ -73,40 +74,6 @@ type AppEnv = { Variables: { actor: Actor } };
 
 function forgeConfig() {
   return loadRelayConfig(process.env.VIBEOPS_RELAY_CONFIG);
-}
-
-const REWORK_INSTRUCTION =
-  "This is a rework pass on an existing sandbox with prior commits. Address ONLY the review " +
-  "findings shown above; do not add scope, refactor unrelated code, or re-architect. Keep the diff minimal.";
-
-// Optional agent/model picks for rework/resume. Omitted agents stay "auto" (today's
-// behaviour); supplied values get the same shape checks as /forge/pipeline, and
-// unknown agent/model names are rejected by startPipeline (caught -> 400).
-function agentPicks(body: Record<string, unknown>):
-  { error: string } | { planAgent: string; workAgent: string; reviewAgent: string; planModel?: string; workModel?: string; reviewModel?: string } {
-  const { planAgent = "auto", workAgent = "auto", reviewAgent = "auto", planModel, workModel, reviewModel } = body;
-  for (const [key, val] of Object.entries({ planAgent, workAgent, reviewAgent })) {
-    if (typeof val !== "string" || !val) return { error: `${key} must be a non-empty string` };
-  }
-  for (const [key, val] of Object.entries({ planModel, workModel, reviewModel })) {
-    if (val !== undefined && typeof val !== "string") return { error: `${key} must be a string` };
-  }
-  return { planAgent, workAgent, reviewAgent, planModel, workModel, reviewModel } as { planAgent: string; workAgent: string; reviewAgent: string; planModel?: string; workModel?: string; reviewModel?: string };
-}
-
-async function inheritPicks(ticketId: string, body: Record<string, unknown>, statuses: string[]): Promise<Record<string, unknown>> {
-  const prev = (await listRunsWithHistory(ticketId)).find((r) => statuses.includes(r.status));
-  if (!prev) return body;
-  const config = forgeConfig();
-  const out = { ...body };
-  for (const role of ["plan", "work", "review"] as const) {
-    if (body[`${role}Agent`] !== undefined || body[`${role}Model`] !== undefined) continue;
-    const { agent, model } = parsePair(prev.agents[role]);
-    const { model: bareModel, effort } = splitEffort(model);
-    const pair = pairsForRole(config, role).find((p) => p.agent === agent && p.model?.toLowerCase() === bareModel?.toLowerCase());
-    if (pair) { out[`${role}Agent`] = pair.agent; out[`${role}Model`] = effort ? `${pair.model ?? ""}#${effort}` : pair.model; }
-  }
-  return out;
 }
 
 const workdirLocks = new Map<string, Promise<unknown>>();
@@ -629,7 +596,7 @@ export function registerForgeRoutes(app: Hono<AppEnv>): void {
     // No interrupted run recorded: fall back to a normal open/planned start.
     if (item && !item.resumable) return c.json({ error: item.reason }, 409);
     const body = (await c.req.json().catch(() => null)) ?? {};
-    const picks = agentPicks(await inheritPicks(ticketId, body, ["interrupted", "failed", "stopped"]));
+    const picks = agentPicks(await inheritPicks(ticketId, body, ["interrupted", "failed", "stopped"], config));
     if ("error" in picks) return c.json({ error: picks.error }, 400);
     const operatorNotes = typeof body.operatorNotes === "string" ? body.operatorNotes : undefined;
     const requestedStage = typeof body.resumeStage === "string" && ["plan", "work", "review"].includes(body.resumeStage)
@@ -993,7 +960,7 @@ export function registerForgeRoutes(app: Hono<AppEnv>): void {
       return c.json({ error: "no sandbox to rework: the rejected run's sandbox is gone; start a new run instead" }, 409);
     }
     const body = (await c.req.json().catch(() => null)) ?? {};
-    const picks = agentPicks(await inheritPicks(ticketId, body, ["rejected"]));
+    const picks = agentPicks(await inheritPicks(ticketId, body, ["rejected"], forgeConfig()));
     if ("error" in picks) return c.json({ error: picks.error }, 400);
     try {
       const { runId, doctorWarnings } = await startPipeline(c.get("actor").id, forgeConfig(), {
@@ -1021,7 +988,7 @@ export function registerForgeRoutes(app: Hono<AppEnv>): void {
     if (typeof findings !== "string" || !findings.trim() || findings.length > SEND_BACK_MAX_CHARS) {
       return c.json({ error: `findings must be a non-empty string of at most ${SEND_BACK_MAX_CHARS} characters` }, 400);
     }
-    const picks = agentPicks(await inheritPicks(ticketId, body, ["rejected", "passed"]));
+    const picks = agentPicks(await inheritPicks(ticketId, body, ["rejected", "passed"], forgeConfig()));
     if ("error" in picks) return c.json({ error: picks.error }, 400);
     if (await hasActiveRun(ticketId)) return c.json({ error: "run in progress for this ticket" }, 409);
     if (!sandboxExists(ticketId)) {
@@ -1030,19 +997,10 @@ export function registerForgeRoutes(app: Hono<AppEnv>): void {
     const lastLine = findings.trimEnd().split("\n").pop() ?? "";
     const text = /^\s*VERDICT:\s*FAIL\s*$/i.test(lastLine) ? findings : `${findings}\n\nVERDICT: FAIL`;
     await addComment(actor.id, ticketId, text, "review");
-    let ticket = await getTicket(ticketId);
-    const prevStatus = ticket.status;
-    if (prevStatus !== "in_progress") ticket = await updateTicket(actor.id, ticketId, ticket.version, { status: "in_progress" });
     try {
-      const { runId, doctorWarnings } = await startPipeline(actor.id, forgeConfig(), {
-        ticketId, ...picks,
-        resumeStage: "work",
-        extraPrompt: `${REWORK_INSTRUCTION}\nThe newest review is a checkpoint FAIL that supersedes any earlier PASS.`,
-        operatorNotes: `This round was sent back with these points. They are its scope: the report need not repeat ticket points that are not named here.\n${findings}`,
-      });
+      const { runId, doctorWarnings } = await sendBack(actor.id, forgeConfig(), ticketId, picks, findings);
       return c.json({ runId, doctorWarnings }, 201);
     } catch (e) {
-      if (prevStatus !== "in_progress") await updateTicket(actor.id, ticketId, ticket.version, { status: prevStatus }).catch(() => {});
       if (e instanceof ConflictError || e instanceof NotFoundError) throw e;
       return c.json({ error: publicMessage(e) }, 400);
     }

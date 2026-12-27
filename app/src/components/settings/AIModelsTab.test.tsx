@@ -96,6 +96,28 @@ test("concurrent run cap renders fetched value and patches on change", async () 
   );
 });
 
+test("rounds after a refusal renders the fetched value, patches on change and shows its sentence", async () => {
+  apiFetch.mockReset().mockImplementation((path: string, opts?: any) => {
+    if (path === "/settings/forge.secondRounds" && !opts) return Promise.resolve({ value: "1" });
+    if (path === "/settings/forge.secondRounds" && opts?.method === "PATCH") return Promise.resolve({ value: opts.body.value });
+    if (path === "/settings/ai.routing_strategy") return Promise.resolve({ value: "cost" });
+    if (path === "/settings/agents.commProfile") return Promise.resolve({ value: "off" });
+    return Promise.resolve({ value: "" });
+  });
+
+  render(wrap(<AIModelsTab />));
+  const input = await screen.findByTestId("secondRounds");
+  await waitFor(() => expect(input).toHaveValue(1));
+  expect(screen.getByText("Rounds after a refusal")).toBeInTheDocument();
+  expect(screen.getByText("How often the Forge sends refused work back by itself before it asks you. Empty means 1, 0 switches it off.")).toBeInTheDocument();
+
+  fireEvent.change(input, { target: { value: "2" } });
+  fireEvent.blur(input);
+  await waitFor(() =>
+    expect(apiFetch).toHaveBeenCalledWith("/settings/forge.secondRounds", { method: "PATCH", body: { value: "2" } }),
+  );
+});
+
 test("council context budget renders fetched value and patches on change", async () => {
   apiFetch.mockReset().mockImplementation((path: string, opts?: any) => {
     if (path === "/settings/council.contextTokenBudget" && !opts) return Promise.resolve({ value: "unlimited" });

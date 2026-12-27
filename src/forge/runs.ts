@@ -320,7 +320,7 @@ export async function startPipeline(
   opts: {
     ticketId: string; planAgent: string; workAgent: string; reviewAgent: string; extraPrompt?: string; operatorNotes?: string;
     planModel?: string; workModel?: string; reviewModel?: string; force?: boolean; effort?: Effort;
-    resumeStage?: Stage; limitRetry?: boolean; escalate?: boolean;
+    resumeStage?: Stage; limitRetry?: boolean; escalate?: boolean; autoRound?: number;
   },
 ): Promise<{ runId: string; doctorWarnings: string[] }> {
   if ((opts.extraPrompt ?? "").length > MAX_EXTRA_PROMPT) throw new Error("extraPrompt too long");
@@ -457,6 +457,7 @@ export async function startPipeline(
     operatorNotes: opts.operatorNotes?.slice(0, MAX_OPERATOR_NOTES),
     effort: opts.effort,
     ...(fastPath ? { fastPath: true } : {}),
+    autoRound: opts.autoRound,
     logPath, runToken,
     output: "", startedAt: new Date().toISOString(), stopped: false,
     done: Promise.resolve(),

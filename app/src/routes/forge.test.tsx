@@ -727,6 +727,28 @@ test("Run History row shows the per-stage duration breakdown for a settled run",
   );
 });
 
+test("Run History row says Round 2, by itself for an automatic round and nothing for a person's run", async () => {
+  apiFetch.mockImplementation(async (path: string) => {
+    if (path === "/tickets") return [{ id: "t1", title: "My Ticket", status: "review" }];
+    if (path === "/forge/agents") return [];
+    if (path === "/forge/skills") return [];
+    if (path.includes("/sandbox")) return { exists: false };
+    if (path.includes("/comments")) return [];
+    if (path.split("?")[0] === "/forge/runs") return [
+      { id: "run456", ticketId: "t1", status: "passed", stage: "review", startedAt: "2026-07-18T01:00:00Z", autoRound: 1 },
+      { id: "run789", ticketId: "t1", status: "rejected", stage: "review", startedAt: "2026-07-18T00:00:00Z" },
+    ];
+    if (path.includes("/output")) return { chunk: "", next: 0, stage: "review", status: "passed" };
+    return {};
+  });
+  render(wrap(<ForgeScreen />));
+  await waitFor(() => expect(screen.getByText("My Ticket")).toBeInTheDocument());
+  fireEvent.click(screen.getByText("My Ticket"));
+  await waitFor(() => expect(screen.getByText("Run history")).toBeInTheDocument());
+  expect(screen.getByTestId("run-auto-round-run456")).toHaveTextContent("Round 2, by itself");
+  expect(screen.queryByTestId("run-auto-round-run789")).toBeNull();
+});
+
 test("tickets refetch every 5s, on window focus, and stop after unmount", async () => {
   apiFetch.mockImplementation(async (path) => {
     if (path === "/tickets") return [{ id: "t1", title: "My Ticket", status: "open" }];

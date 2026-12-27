@@ -7,6 +7,7 @@ import { db } from "../src/db/client.js";
 import { embeddings, sessionCursors } from "../src/db/schema.js";
 import { sessionKeyOf, pathSessionKey, antigravityKey, keepNewest } from "../src/ingest/sessions/session-key.js";
 import { makeClaudeCodeSource } from "../src/ingest/sessions/claude-code.js";
+import { makeCodexSource } from "../src/ingest/sessions/codex.js";
 import { ingestSessions } from "../src/ingest/sessions/ingest.js";
 import { dedupeSessionRowsOnce } from "../src/ingest/sessions/session-dedupe.js";
 import { upsertSourceDoc } from "../src/services/knowledge.js";
@@ -136,5 +137,68 @@ describe("session-key", () => {
       .from(embeddings)
       .where(and(eq(embeddings.sourceKind, "session"), eq(embeddings.sourceRef, id)));
     expect(rowsAfter).toHaveLength(1);
+  });
+
+  it("two homes with two different copies indexed over three sweeps hold the text once (claude-code and codex)", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "sess-two-homes-"));
+    try {
+      const emb = new FakeEmbedder(1024);
+      const t1 = new Date(Date.now() - 5000);
+      const t2 = new Date(Date.now() - 1000);
+
+      // Claude Code: two homes, different sizes and mtimes
+      const cHome1 = join(dir, "c1");
+      const cHome2 = join(dir, "c2");
+      const cId = `two-homes-cc-${Date.now()}-${Math.random().toString(36).slice(2)}`;
+      const cFile1 = join(cHome1, "proj-a", `${cId}.jsonl`);
+      const cFile2 = join(cHome2, "proj-a", `${cId}.jsonl`);
+      mkdirSync(join(cHome1, "proj-a"), { recursive: true });
+      mkdirSync(join(cHome2, "proj-a"), { recursive: true });
+      writeFileSync(cFile1, JSON.stringify({ type: "user", message: { content: `older copy ${cId} padding older` } }) + "\n");
+      writeFileSync(cFile2, JSON.stringify({ type: "user", message: { content: `newer copy ${cId}` } }) + "\n");
+      utimesSync(cFile1, t1, t1);
+      utimesSync(cFile2, t2, t2);
+
+      const ccSrc = makeClaudeCodeSource([cHome1, cHome2], join(dir, "sandbox"), { skipDirs: [], resolveProject: async () => null });
+      for (let i = 0; i < 3; i++) {
+        const res = await ingestSessions([ccSrc], emb, 30);
+        expect(res["claude-code"].failed).toBe(0);
+      }
+      const ccRows = await db
+        .select({ content: embeddings.content })
+        .from(embeddings)
+        .where(and(eq(embeddings.sourceKind, "session"), eq(embeddings.sourceRef, cId)));
+      const ccText = ccRows.map((r) => r.content).join("\n");
+      expect(ccText.split(`newer copy ${cId}`).length - 1).toBe(1);
+      expect(ccText).not.toContain(`older copy ${cId}`);
+
+      // Codex: two homes, different sizes and mtimes
+      const xHome1 = join(dir, "x1");
+      const xHome2 = join(dir, "x2");
+      const xId = `rollout-two-homes-${Date.now()}-${Math.random().toString(36).slice(2)}`;
+      const xFile1 = join(xHome1, "2026", `${xId}.jsonl`);
+      const xFile2 = join(xHome2, "2026", `${xId}.jsonl`);
+      mkdirSync(join(xHome1, "2026"), { recursive: true });
+      mkdirSync(join(xHome2, "2026"), { recursive: true });
+      writeFileSync(xFile1, JSON.stringify({ type: "event_msg", payload: { type: "user_message", message: `older codex ${xId} padding older` } }) + "\n");
+      writeFileSync(xFile2, JSON.stringify({ type: "event_msg", payload: { type: "user_message", message: `newer codex ${xId}` } }) + "\n");
+      utimesSync(xFile1, t1, t1);
+      utimesSync(xFile2, t2, t2);
+
+      const cxSrc = makeCodexSource([xHome1, xHome2]);
+      for (let i = 0; i < 3; i++) {
+        const res = await ingestSessions([cxSrc], emb, 30);
+        expect(res["codex"].failed).toBe(0);
+      }
+      const cxRows = await db
+        .select({ content: embeddings.content })
+        .from(embeddings)
+        .where(and(eq(embeddings.sourceKind, "session"), eq(embeddings.sourceRef, xId)));
+      const cxText = cxRows.map((r) => r.content).join("\n");
+      expect(cxText.split(`newer codex ${xId}`).length - 1).toBe(1);
+      expect(cxText).not.toContain(`older codex ${xId}`);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
   });
 });

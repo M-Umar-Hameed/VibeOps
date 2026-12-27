@@ -3,7 +3,7 @@ import { homedir } from "node:os";
 import { join } from "node:path";
 import { readJsonlDelta, readHead, readEnds, TAIL_BYTES, MAX_TAIL_BYTES } from "./tail.js";
 import { breathe, NAME_SLICE, scanLines, namedFrom, ASKED_MAX, type SessionSource, type SessionDoc, type SessionNameParts, type SessionNamed } from "./source.js";
-import { pathSessionKey, keepNewest } from "./session-key.js";
+import { pathSessionKey } from "./session-key.js";
 import { sandboxRoot, inside } from "../../forge/sandbox.js";
 import {
 
@@ -49,7 +49,7 @@ function extractText(raw: string): string {
 }
 
 // What the person wrote in one line: not a tool result, not meta, not a command, a reminder or the carry-over of an earlier session.
-const NOT_SAID = /^(<(command-|local-command)|\[Request interrupted|This session is being continued)/;
+const NOT_SAID = /^(<(command-|local-command|(?:bash-stdout|bash-stderr|teammate-message|channel)[\s>])|\[Request interrupted|This session is being continued)/;
 export function saidBy(d: any): string[] {
   if (d?.type !== "user" || d.isMeta) return [];
   const c = d.message?.content;
@@ -133,7 +133,8 @@ export function makeClaudeCodeSource(
       const tailBytes = opts.tailBytes ?? TAIL_BYTES;
       const windowBytes = opts.windowBytes ?? MAX_TAIL_BYTES;
       const cutoff = Date.now() - sinceDays * 24 * 3600 * 1000;
-      const byRef = new Map<string, { doc: SessionDoc; mtimeMs: number }>();
+      const candidates = new Map<string, { path: string; name: string; proj: string; mtimeMs: number; size: number }>();
+      const docs: SessionDoc[] = [];
       const skipDirs = opts.skipDirs ?? defaultSkipDirs();
       let resolveProject: ((folder: string) => Promise<string | null>) | undefined;
       const projectIdByFolder = new Map<string, string | null>();
@@ -153,17 +154,6 @@ export function makeClaudeCodeSource(
             continue;
           }
 
-          let projectId: string | null | undefined = undefined;
-          if (!projectIdByFolder.has(proj)) {
-            if (!resolveProject) {
-              resolveProject = opts.resolveProject ?? await loadSessionProjectResolver(sandboxDir);
-            }
-            projectId = await resolveProject(proj);
-            projectIdByFolder.set(proj, projectId);
-          } else {
-            projectId = projectIdByFolder.get(proj)!;
-          }
-
           for (const name of entries) {
             if (!name.endsWith(".jsonl")) continue;
             await breathe();
@@ -172,38 +162,60 @@ export function makeClaudeCodeSource(
             try {
               const st = statSync(path);
               if (st.mtimeMs < cutoff) continue;
-              // ponytail: if two paths for one session are different files rather than a junction, the single cursor's offset may not match both; readJsonlDelta falls back to a full read.
-              const d = readJsonlDelta(path, cursors?.get(ref), tailBytes, windowBytes);
-              if (!d) continue; // unchanged since the cursor, unreadable, or no complete line yet
-              if (d.texts.some(isLocalModelTranscript)) {
-                if (d.append) {
-                  keepNewest(byRef, { ref, text: "", hash: d.hash, projectId, cursor: { offset: d.offset, size: d.size }, append: true }, st.mtimeMs);
-                }
-                continue;
+              const prev = candidates.get(ref);
+              if (!prev || st.mtimeMs > prev.mtimeMs || (st.mtimeMs === prev.mtimeMs && st.size > prev.size)) {
+                candidates.set(ref, { path, name, proj, mtimeMs: st.mtimeMs, size: st.size });
               }
-              const head = !d.append && st.size <= tailBytes ? d.texts[0] : readHead(path);
-              // Forge worker transcripts run inside the sandbox root; they are not user sessions.
-              let cwd: string | undefined;
-              for (const t of d.texts) { cwd = sessionCwd(t); if (cwd) break; }
-              cwd ??= sessionCwd(head);
-              if (cwd && inside(cwd, sandboxDir)) continue;
-              if (isWarmupTranscript(name, d.append ? head : d.texts[0])) continue;
-              if (isForgeAgentTranscript(head)) continue;
-              // ponytail: a first user line longer than 1 MB can't be parsed, so the transcript is kept. Raise the head size if that happens.
-              let text = d.texts.map(extractText).filter(Boolean).join("\n\n");
-              if (!d.append) {
-                if (!text) continue;
-                // ponytail: first ingest keeps the most recent 200k chars; later growth is appended in full via the cursor.
-                if (text.length > 200_000) text = text.slice(-200_000);
-              }
-              keepNewest(byRef, { ref, text, hash: d.hash, projectId, cursor: { offset: d.offset, size: d.size }, append: d.append }, st.mtimeMs);
             } catch (e) {
               console.warn(`transcript skipped ${path}: ${(e as Error).message}`);
             }
           }
         }
       }
-      return [...byRef.values()].map((v) => v.doc);
+
+      for (const [ref, c] of candidates) {
+        await breathe();
+        let projectId: string | null;
+        if (!projectIdByFolder.has(c.proj)) {
+          if (!resolveProject) {
+            resolveProject = opts.resolveProject ?? await loadSessionProjectResolver(sandboxDir);
+          }
+          projectId = await resolveProject(c.proj);
+          projectIdByFolder.set(c.proj, projectId);
+        } else {
+          projectId = projectIdByFolder.get(c.proj)!;
+        }
+
+        try {
+          const d = readJsonlDelta(c.path, cursors?.get(ref), tailBytes, windowBytes);
+          if (!d) continue; // unchanged since the cursor, unreadable, or no complete line yet
+          if (d.texts.some(isLocalModelTranscript)) {
+            if (d.append) {
+              docs.push({ ref, text: "", hash: d.hash, projectId, cursor: { offset: d.offset, size: d.size }, append: true });
+            }
+            continue;
+          }
+          const head = !d.append && c.size <= tailBytes ? d.texts[0] : readHead(c.path);
+          // Forge worker transcripts run inside the sandbox root; they are not user sessions.
+          let cwd: string | undefined;
+          for (const t of d.texts) { cwd = sessionCwd(t); if (cwd) break; }
+          cwd ??= sessionCwd(head);
+          if (cwd && inside(cwd, sandboxDir)) continue;
+          if (isWarmupTranscript(c.name, d.append ? head : d.texts[0])) continue;
+          if (isForgeAgentTranscript(head)) continue;
+          // ponytail: a first user line longer than 1 MB can't be parsed, so the transcript is kept. Raise the head size if that happens.
+          let text = d.texts.map(extractText).filter(Boolean).join("\n\n");
+          if (!d.append) {
+            if (!text) continue;
+            // ponytail: first ingest keeps the most recent 200k chars; later growth is appended in full via the cursor.
+            if (text.length > 200_000) text = text.slice(-200_000);
+          }
+          docs.push({ ref, text, hash: d.hash, projectId, cursor: { offset: d.offset, size: d.size }, append: d.append });
+        } catch (e) {
+          console.warn(`transcript skipped ${c.path}: ${(e as Error).message}`);
+        }
+      }
+      return docs;
     },
   };
 }

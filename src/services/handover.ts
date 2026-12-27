@@ -115,8 +115,8 @@ function contentTextBlocks(content: unknown): string[] {
 
 function claudePersonTexts(d: any): string[] {
   if (d?.isSidechain || d?.isCompactSummary) return [];
-  // The editor and the browser link add blocks of their own to a message; they are not the person's words.
-  return saidBy(d).map((t) => t.replace(/<(ide_\w+|browser_instruction)>[\s\S]*?(?:<\/\1>|$)/g, "").trim())
+  // The editor, browser link, shell outputs and other-agent messages add blocks of their own; they are not the person's words.
+  return saidBy(d).map((t) => t.replace(/<(ide_\w+|browser_instruction|bash-stdout|bash-stderr|teammate-message|channel)(?=[\s>])[^>]*>[\s\S]*?(?:<\/\1>|$)/g, "").trim())
     .filter((t) => t && !NOT_PERSON_PREFIX.test(t));
 }
 
@@ -189,28 +189,49 @@ function formatPersonEntries(
     prev = text;
     cleaned.push({ time: e.time, text });
   }
-  if (!cleaned.length) return "";
+  if (!cleaned.length || maxPerson <= 0) return "";
   const olderEnd = Math.max(0, cleaned.length - PERSON_RECENT_KEEP);
-  const baseLimit = Math.max(
+  const recentCount = Math.min(PERSON_RECENT_KEEP, cleaned.length);
+  const recentLimit = Math.min(PERSON_ENTRY_MAX, Math.floor(maxPerson / recentCount));
+  let olderLimit = Math.max(
     PERSON_ENTRY_MIN,
     Math.min(PERSON_ENTRY_MAX, Math.floor((maxChars * 0.6) / cleaned.length)),
   );
-  const renderWith = (olderLimit: number) =>
+  const renderParts = (limit: number) =>
     cleaned.map((e, i) => {
-      const body = capText(e.text, i >= olderEnd ? PERSON_ENTRY_MAX : olderLimit);
+      const body = capText(e.text, i >= olderEnd ? recentLimit : limit);
       return e.time ? `[${e.time}] ${body}` : body;
-    }).join("\n\n");
+    });
+  const partsLength = (ps: string[]) => ps.reduce((sum, p) => sum + p.length, 0) + Math.max(0, ps.length - 1) * 2;
 
-  let out = renderWith(baseLimit);
-  if (out.length > maxPerson && olderEnd > 0) {
-    // Timestamp and truncation suffix overhead can push 100 entries slightly over maxPerson.
-    const adjusted = Math.max(PERSON_ENTRY_MIN, baseLimit - Math.ceil((out.length - maxPerson) / olderEnd));
-    out = renderWith(adjusted);
-    if (out.length > maxPerson) {
-      out = renderWith(Math.max(0, adjusted - Math.ceil((out.length - maxPerson) / olderEnd)));
+  let parts = renderParts(olderLimit);
+  let totalLen = partsLength(parts);
+  if (totalLen > maxPerson && olderEnd > 0) {
+    // Timestamp and truncation suffix overhead can push many entries over maxPerson.
+    olderLimit = Math.max(PERSON_ENTRY_MIN, olderLimit - Math.ceil((totalLen - maxPerson) / olderEnd));
+    parts = renderParts(olderLimit);
+    totalLen = partsLength(parts);
+    if (totalLen > maxPerson) {
+      olderLimit = Math.max(0, olderLimit - Math.ceil((totalLen - maxPerson) / olderEnd));
+      parts = renderParts(olderLimit);
+      totalLen = partsLength(parts);
     }
   }
-  return out;
+  if (totalLen <= maxPerson) return parts.join("\n\n");
+
+  let drop = 0;
+  let droppedSum = 0;
+  while (drop < parts.length) {
+    droppedSum += parts[drop].length + 2;
+    drop++;
+    const notice = `(${drop} older messages left out)`;
+    const remaining = parts.length - drop;
+    const len = notice.length + (remaining > 0 ? 2 + totalLen - droppedSum : 0);
+    if (len <= maxPerson) {
+      return remaining > 0 ? [notice, ...parts.slice(drop)].join("\n\n") : notice;
+    }
+  }
+  return "";
 }
 
 function formatHead(p: {

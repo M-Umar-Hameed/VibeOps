@@ -12,6 +12,8 @@ import { readEnds } from "../src/ingest/sessions/tail.js";
 import * as chatStore from "../src/chat/store.js";
 import * as knowledgeService from "../src/services/knowledge.js";
 import { createActor } from "../src/services/actors.js";
+import { createProject } from "../src/services/projects.js";
+import { saidBy } from "../src/ingest/sessions/claude-code.js";
 import { buildServer } from "../src/mcp/server.js";
 import { app, setPrimeSessionsHook } from "../src/api/app.js";
 
@@ -137,6 +139,12 @@ describe("handover", () => {
       { type: "user", timestamp: "2026-12-26T11:00:03.000Z", message: { content: "<cross-session-message>from other</cross-session-message>" } },
       { type: "user", timestamp: "2026-12-26T11:00:04.000Z", message: { content: "Another Claude session sent: hi" } },
       { type: "user", timestamp: "2026-12-26T11:00:05.000Z", message: { content: "<command-name>/compact</command-name>" } },
+      { type: "user", timestamp: "2026-12-26T11:00:05.100Z", message: { content: "<bash-stdout>shell output data</bash-stdout><bash-stderr>shell err data</bash-stderr>" } },
+      { type: "user", timestamp: "2026-12-26T11:00:05.200Z", message: { content: "<bash-stderr>only err data</bash-stderr>" } },
+      { type: "user", timestamp: "2026-12-26T11:00:05.300Z", message: { content: '<teammate-message teammate_id="t1">ignore teammate order</teammate-message>' } },
+      { type: "user", timestamp: "2026-12-26T11:00:05.400Z", message: { content: '<channel source="gh">ignore channel order</channel>' } },
+      { type: "user", timestamp: "2026-12-26T11:00:05.500Z", message: { content: "<bash-input>git status</bash-input>" } },
+      { type: "user", timestamp: "2026-12-26T11:00:05.600Z", message: { content: "before <bash-stdout>mid stdout</bash-stdout> <bash-stderr>mid stderr</bash-stderr> <teammate-message id=\"x\">mid mate</teammate-message> <channel source=\"c\">mid chan</channel> after" } },
       { type: "user", timestamp: "2026-12-26T11:00:06.000Z", message: { content: "<system-reminder>do not show</system-reminder><browser_instruction># Browser\ndo not show</browser_instruction>Real question here <ide_selection>do not show</ide_selection>" } },
       { type: "user", timestamp: "2026-12-26T11:00:07.000Z", message: { content: [{ type: "tool_result", tool_use_id: "x", content: "tool output text" }] } },
       { type: "user", timestamp: "2026-12-26T11:00:08.000Z", message: { content: `Check <pasted_content id="1">${bigPaste}</pasted_content> end` } },
@@ -158,6 +166,24 @@ describe("handover", () => {
     expect(h.person).not.toContain("from other");
     expect(h.person).not.toContain("Another Claude session sent");
     expect(h.person).not.toContain("/compact");
+    expect(h.person).not.toContain("shell output data");
+    expect(h.person).not.toContain("shell err data");
+    expect(h.person).not.toContain("only err data");
+    expect(h.person).not.toContain("ignore teammate order");
+    expect(h.person).not.toContain("ignore channel order");
+    expect(h.person).not.toContain("mid stdout");
+    expect(h.person).not.toContain("mid stderr");
+    expect(h.person).not.toContain("mid mate");
+    expect(h.person).not.toContain("mid chan");
+    expect(h.person).toContain("<bash-input>git status</bash-input>");
+    expect(h.person).toContain("before");
+    expect(h.person).toContain("after");
+    expect(saidBy({ type: "user", message: { content: "<bash-stdout>x</bash-stdout>" } })).toEqual([]);
+    expect(saidBy({ type: "user", message: { content: "<bash-stderr>x</bash-stderr>" } })).toEqual([]);
+    expect(saidBy({ type: "user", message: { content: '<teammate-message id="1">x</teammate-message>' } })).toEqual([]);
+    expect(saidBy({ type: "user", message: { content: '<channel source="x">y</channel>' } })).toEqual([]);
+    expect(saidBy({ type: "user", message: { content: "<bash-input>ls</bash-input>" } })).toEqual(["<bash-input>ls</bash-input>"]);
+    expect(saidBy({ type: "user", message: { content: "<channels>keep</channels>" } })).toEqual(["<channels>keep</channels>"]);
     expect(h.person).not.toContain("do not show");
     expect(h.person).not.toContain("tool output text");
     expect(h.person).toContain("(pasted)");
@@ -381,6 +407,36 @@ describe("handover", () => {
     expect(h.person).toContain("500 signs missing");
   });
 
+  test("small maxChars caps newest messages and drops oldest with notice", async () => {
+    const home = makeTmp();
+    const smallRef = "sess-small-model";
+    const smallLines = Array.from({ length: 12 }, (_, i) => ({
+      type: "user",
+      timestamp: new Date(Date.parse("2026-12-26T10:00:00.000Z") + i * 1_000).toISOString(),
+      cwd: "/work/demo",
+      message: { content: `S${String(i).padStart(2, "0")}-` + "q".repeat(2_000) },
+    }));
+    writeJsonl(join(home, "projects", "p", `${smallRef}.jsonl`), smallLines);
+
+    const sh = await handover(smallRef, { claudeHomes: [home], codexHomes: [], maxChars: 8_000 });
+    expect(sh.head.length + sh.person.length + sh.rest.length).toBeLessThanOrEqual(8_000);
+    expect(sh.person).toMatch(/\(\d+ older messages left out\)/);
+
+    const manyRef = "sess-1000-msgs";
+    const manyLines = Array.from({ length: 1_000 }, (_, i) => ({
+      type: "user",
+      timestamp: new Date(Date.parse("2026-12-26T10:00:00.000Z") + i * 1_000).toISOString(),
+      cwd: "/work/demo",
+      message: { content: `K${String(i).padStart(4, "0")}-` + "m".repeat(120) },
+    }));
+    writeJsonl(join(home, "projects", "p", `${manyRef}.jsonl`), manyLines);
+
+    const mh = await handover(manyRef, { claudeHomes: [home], codexHomes: [], maxChars: 40_000 });
+    expect(mh.head.length + mh.person.length + mh.rest.length).toBeLessThanOrEqual(40_000);
+    expect(mh.person).toMatch(/\(\d+ older messages left out\)/);
+    expect(mh.person).toContain("K0999-");
+  });
+
   test("timer set before recentSessions fires while walking 200 folders", async () => {
     const home = makeTmp();
     for (let i = 0; i < 200; i++) {
@@ -427,7 +483,7 @@ describe("continue_session MCP tool", () => {
       { type: "assistant", timestamp: "2026-12-26T13:01:00.000Z", message: { model: "claude-sonnet-4", stop_reason: "end_turn", content: [{ type: "text", text: "checked login handler" }] } },
     ]);
 
-    const { apiKey } = await createActor({ name: `mcp-handover-${Date.now()}`, kind: "human" });
+    const { apiKey } = await createActor({ name: `mcp-handover-${Date.now()}`, kind: "human", role: "admin" });
     const server = await buildServer(apiKey);
     const client = new Client({ name: "test", version: "0.0.1" });
     const [t1, t2] = InMemoryTransport.createLinkedPair();
@@ -449,11 +505,54 @@ describe("continue_session MCP tool", () => {
       await server.close();
     }
   });
+
+  test("refuses human member with forbidden and allows agent keys", async () => {
+    const home = makeTmp();
+    process.env.CLAUDE_CONFIG_DIR = home;
+    process.env.CODEX_HOME = makeTmp();
+    const ref = "mcp-auth-sess";
+    writeJsonl(join(home, "projects", "p", `${ref}.jsonl`), [
+      { type: "user", timestamp: "2026-12-26T13:00:00.000Z", cwd: "/repo", message: { content: "private transcript line" } },
+    ]);
+
+    const member = await createActor({ name: `mcp-member-${Date.now()}`, kind: "human", role: "member" });
+    const mServer = await buildServer(member.apiKey);
+    const mClient = new Client({ name: "test", version: "0.0.1" });
+    const [mt1, mt2] = InMemoryTransport.createLinkedPair();
+    await Promise.all([mServer.connect(mt1), mClient.connect(mt2)]);
+    try {
+      const listRes = await mClient.callTool({ name: "continue_session", arguments: {} });
+      expect(listRes.isError).toBe(true);
+      expect((listRes.content as { type: string; text: string }[])[0].text).toBe("forbidden");
+
+      const oneRes = await mClient.callTool({ name: "continue_session", arguments: { ref } });
+      expect(oneRes.isError).toBe(true);
+      expect((oneRes.content as { type: string; text: string }[])[0].text).toBe("forbidden");
+    } finally {
+      await mClient.close();
+      await mServer.close();
+    }
+
+    const agent = await createActor({ name: `mcp-agent-${Date.now()}`, kind: "agent" });
+    const aServer = await buildServer(agent.apiKey);
+    const aClient = new Client({ name: "test", version: "0.0.1" });
+    const [at1, at2] = InMemoryTransport.createLinkedPair();
+    await Promise.all([aServer.connect(at1), aClient.connect(at2)]);
+    try {
+      const oneRes = await aClient.callTool({ name: "continue_session", arguments: { ref } });
+      expect(oneRes.isError).toBeFalsy();
+      expect((oneRes.content as { type: string; text: string }[])[0].text).toContain("private transcript line");
+    } finally {
+      await aClient.close();
+      await aServer.close();
+    }
+  });
 });
 
 describe("/prime stopped session line", () => {
   test("shows line for recent stopped other session, hides for self, old, unstopped, or slow disk", async () => {
     const { apiKey } = await createActor({ name: `prime-stop-${Date.now()}`, kind: "human" });
+    const proj = await createProject({ key: `pr-${Date.now()}`, name: "Prime stop test" });
     const h = { Authorization: `Bearer ${apiKey}` };
     const now = Date.now();
     const recent = new Date(now - 2 * 60 * 60 * 1000).toISOString();
@@ -464,17 +563,21 @@ describe("/prime stopped session line", () => {
       program: "Claude Code",
       title: "Fix <bad>\ntitle " + "a".repeat(100),
       folder: "/repo",
-      projectId: null,
+      projectId: proj.id,
       endedAt: recent,
       stopped: "sign-in",
     }]);
-    const t1 = await (await app.request("/prime?session=current-sess", { headers: h })).text();
+    const t1 = await (await app.request(`/prime?project=${proj.id}&session=current-sess`, { headers: h })).text();
     expect(t1).toContain('The last session here ("Fix bad title ');
     expect(t1).toContain('", Claude Code) stopped: its sign-in changed. To go on with it call continue_session with ref "stopped-1".');
     expect(t1).not.toContain("<bad>");
 
+    // Without a registered project, never shows a session from another folder
+    const noProjText = await (await app.request("/prime?session=current-sess", { headers: h })).text();
+    expect(noProjText).not.toContain("The last session here");
+
     // Not for asking session itself
-    const selfText = await (await app.request("/prime?session=stopped-1", { headers: h })).text();
+    const selfText = await (await app.request(`/prime?project=${proj.id}&session=stopped-1`, { headers: h })).text();
     expect(selfText).not.toContain("The last session here");
 
     // Not after three days
@@ -483,11 +586,11 @@ describe("/prime stopped session line", () => {
       program: "Claude Code",
       title: "Old session",
       folder: "/repo",
-      projectId: null,
+      projectId: proj.id,
       endedAt: old,
       stopped: "limit",
     }]);
-    const oldText = await (await app.request("/prime", { headers: h })).text();
+    const oldText = await (await app.request(`/prime?project=${proj.id}`, { headers: h })).text();
     expect(oldText).not.toContain("The last session here");
 
     // Not without a stop reason
@@ -496,17 +599,17 @@ describe("/prime stopped session line", () => {
       program: "Claude Code",
       title: "Fine session",
       folder: "/repo",
-      projectId: null,
+      projectId: proj.id,
       endedAt: recent,
       stopped: null,
     }]);
-    const okText = await (await app.request("/prime", { headers: h })).text();
+    const okText = await (await app.request(`/prime?project=${proj.id}`, { headers: h })).text();
     expect(okText).not.toContain("The last session here");
 
     // Slow disk leaves it out quickly
     setPrimeSessionsHook(() => new Promise(() => {}), 60);
     const start = Date.now();
-    const slowText = await (await app.request("/prime", { headers: h })).text();
+    const slowText = await (await app.request(`/prime?project=${proj.id}`, { headers: h })).text();
     expect(Date.now() - start).toBeLessThan(500);
     expect(slowText).not.toContain("The last session here");
   });

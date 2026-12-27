@@ -629,6 +629,7 @@ export function setPrimeSessionsHook(fn?: typeof primeSessionsSource, timeoutMs?
 }
 
 async function stoppedSessionLine(projectId: string | undefined, session: string | undefined): Promise<string> {
+  if (!projectId) return "";
   let timer: ReturnType<typeof setTimeout> | undefined;
   try {
     const list = await Promise.race([

@@ -277,6 +277,7 @@ export async function buildServer(apiKey: string, turn?: string, browserWaitMs =
     { description: "Go on with a session that ran before: under another account, in another program or window. Without ref: the newest sessions of the project and why they stopped. With ref: what the person wrote, the last summary, the last answers, changed files, background commands.",
       inputSchema: { ref: z.string().optional(), project: z.string().optional(), projectId: z.string().optional() } },
     async ({ ref, project, projectId }) => {
+      if (actor.kind === "human" && actor.role !== "admin") throw new ForbiddenError("forbidden");
       if (!ref) {
         const pid = project || projectId || scope?.projectId || undefined;
         await knownProject(pid);

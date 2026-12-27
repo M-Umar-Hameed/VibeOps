@@ -3,7 +3,7 @@ import { homedir } from "node:os";
 import { join } from "node:path";
 import { readJsonlDelta, readEnds, TAIL_BYTES, MAX_TAIL_BYTES } from "./tail.js";
 import { breathe, NAME_SLICE, scanLines, namedFrom, ASKED_MAX, type SessionSource, type SessionDoc, type SessionNameParts, type SessionNamed } from "./source.js";
-import { pathSessionKey, keepNewest } from "./session-key.js";
+import { pathSessionKey } from "./session-key.js";
 
 // Rollout jsonl: clean conversation text lives in event_msg lines with payload.type user_message/agent_message, since
 // codex 0.16 in item_completed with an item UserMessage/AgentMessage; everything else is tool/reasoning noise.
@@ -82,27 +82,40 @@ export function makeCodexSource(
     },
     async listSessionDocs(sinceDays: number, cursors?: ReadonlyMap<string, number>): Promise<SessionDoc[]> {
       const cutoff = Date.now() - sinceDays * 24 * 3600 * 1000;
-      const byRef = new Map<string, { doc: SessionDoc; mtimeMs: number }>();
+      const candidates = new Map<string, { path: string; mtimeMs: number; size: number }>();
+      const docs: SessionDoc[] = [];
       const tailBytes = opts.tailBytes ?? TAIL_BYTES;
       const windowBytes = opts.windowBytes ?? MAX_TAIL_BYTES;
       for (const dir of dirs) {
         if (!existsSync(dir)) continue;
+        await breathe();
         for (const path of walkJsonl(dir)) {
           try {
             const st = statSync(path);
             if (st.mtimeMs < cutoff) continue;
             const ref = pathSessionKey(path);
-            const d = readJsonlDelta(path, cursors?.get(ref), tailBytes, windowBytes);
-            if (!d) continue;
-            let text = d.texts.map(extractText).filter(Boolean).join("\n\n");
-            if (!d.append) { if (!text) continue; if (text.length > 200_000) text = text.slice(-200_000); }
-            keepNewest(byRef, { ref, text, hash: d.hash, cursor: { offset: d.offset, size: d.size }, append: d.append }, st.mtimeMs);
+            const prev = candidates.get(ref);
+            if (!prev || st.mtimeMs > prev.mtimeMs || (st.mtimeMs === prev.mtimeMs && st.size > prev.size)) {
+              candidates.set(ref, { path, mtimeMs: st.mtimeMs, size: st.size });
+            }
           } catch (e) {
             console.warn(`codex session skipped ${path}: ${(e as Error).message}`);
           }
         }
       }
-      return [...byRef.values()].map((v) => v.doc);
+      for (const [ref, c] of candidates) {
+        await breathe();
+        try {
+          const d = readJsonlDelta(c.path, cursors?.get(ref), tailBytes, windowBytes);
+          if (!d) continue;
+          let text = d.texts.map(extractText).filter(Boolean).join("\n\n");
+          if (!d.append) { if (!text) continue; if (text.length > 200_000) text = text.slice(-200_000); }
+          docs.push({ ref, text, hash: d.hash, cursor: { offset: d.offset, size: d.size }, append: d.append });
+        } catch (e) {
+          console.warn(`codex session skipped ${c.path}: ${(e as Error).message}`);
+        }
+      }
+      return docs;
     },
   };
 }

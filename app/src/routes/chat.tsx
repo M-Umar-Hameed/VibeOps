@@ -740,6 +740,7 @@ export function ChatScreen() {
     queryFn: () => api.get(`/chat/sessions/${sid}/questions`) as Promise<{ questions?: Question[] }>,
     enabled: !!sid,
   });
+  const waitsForPerson = !lost && !draft.stopping && !!questionsQ.data?.questions?.length;
   const lastAssistant = [...messages].reverse().find((m) => m.role === "assistant" && !m.meta?.build);
   const graphSteps = pending && live ? live.steps : lastAssistant ? stepsOf(lastAssistant) : [];
   const waitingSteps = useMemo(
@@ -874,16 +875,12 @@ export function ChatScreen() {
                       )}
                       <LiveText turn={turn} />
                       {live?.proposals.map((p, n) => <ProposalCard key={n} proposal={p} project={scope} />)}
-                      {(() => {
-                        const waiting = !lost && !draft.stopping && !!questionsQ.data?.questions?.length;
-                        return (
-                          <p data-testid="chat-pending" className="flex items-center gap-2 text-xs text-on-surface-variant">
-                            {!waiting && <span className="size-3 rounded-full border border-outline border-t-transparent animate-spin motion-reduce:animate-none" />}
-                            <span>{lost ? "Connection lost, trying again" : draft.stopping ? "Stopping..." : waiting ? "Waiting for your answer" : "Working..."}</span>
-                            <span className={waiting ? "hidden" : undefined}><RunningInfoLine /></span>
-                          </p>
-                        );
-                      })()}
+                      <p data-testid="chat-pending" className="flex items-center gap-2 text-xs text-on-surface-variant">
+                        {!waitsForPerson && <span className="size-3 rounded-full border border-outline border-t-transparent animate-spin motion-reduce:animate-none" />}
+                        <span>{lost ? "Connection lost, trying again" : draft.stopping ? "Stopping..." : waitsForPerson ? "Waiting for your answer" : "Working..."}</span>
+                        {/* Hidden and not taken out: it counts from the moment it appears. */}
+                        <span className={waitsForPerson ? "hidden" : undefined}><RunningInfoLine /></span>
+                      </p>
                     </div>
                   )}
                   {sid && <WorkLine sessionId={sid} pending={pending} changedAnswersCount={changedAnswersCount} />}

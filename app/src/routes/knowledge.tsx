@@ -192,7 +192,9 @@ function RecentSearches({ projectId, onOpen }: { projectId: string | null; onOpe
 export function KnowledgeScreen() {
   const nav = useNavigate();
   const qc = useQueryClient();
-  const { activeProjectId } = useProject();
+  const { activeProjectId, projects } = useProject();
+  // Repo documents are read only on request ("Read them"); "All projects" has no folder.
+  const canRead = !!projects.find((p) => p.id === activeProjectId)?.repoPath;
   const [q, setQ] = useState("");
   const [submitted, setSubmitted] = useState("");
   const [activeSource, setActiveSource] = useState<{kind: string, ref: string, citation: string} | null>(null);
@@ -212,7 +214,7 @@ export function KnowledgeScreen() {
   const sq = useQuery({ queryKey: ["knowledge", "search", submitted, activeProjectId], queryFn: () => knowledge.search(submitted, undefined, activeProjectId), enabled: !!submitted, structuralSharing: false });
   const statusQ = useQuery({ queryKey: ["systemStatus"], queryFn: system.getStatus, enabled: sq.data?.length === 0 });
   const sessionsQuery = useQuery({ queryKey: ["sessions", activeProjectId], queryFn: () => apiFetch("/knowledge/sessions", activeProjectId ? { query: { project: activeProjectId } } : undefined) as Promise<{ref: string, title?: string | null, chunkCount: number, created_at: string, excerpt: string}[]>, enabled: tab === "Sessions" });
-  const sourcesQuery = useQuery({ queryKey: ["knowledge", "sources", activeProjectId], queryFn: () => apiFetch("/knowledge/sources", activeProjectId ? { query: { project: activeProjectId } } : undefined) as Promise<SourceRow[]>, enabled: tab === "Index" });
+  const sourcesQuery = useQuery({ queryKey: ["knowledge", "sources", activeProjectId], queryFn: () => apiFetch("/knowledge/sources", activeProjectId ? { query: { project: activeProjectId } } : undefined) as Promise<SourceRow[]>, enabled: tab === "Index" || canRead });
   const mapQuery = useQuery({ queryKey: ["knowledge", "map"], queryFn: knowledge.map, enabled: tab === "Map" });
   const usageQuery = useQuery({ queryKey: ["knowledge", "usage"], queryFn: () => apiFetch("/system/knowledge-usage") as Promise<KnowledgeUsage>, enabled: tab === "Index" });
   const indexRows = INDEX_KINDS.map((kind) => usageQuery.data?.bySource.find((s) => s.kind === kind) ?? { kind, documents: 0, chunks: 0, newest: null });
@@ -245,6 +247,29 @@ export function KnowledgeScreen() {
   const sessionJobs = useJobs({ kind: "sessions" });
   const latest = sessionJobs[0];
   const runningJob = latest && isActive(latest) ? latest : null;
+
+  const indexJobs = useJobs({ kind: "index-repo" });
+  const indexJob = indexJobs.find((j) => j.key === `index-repo:${activeProjectId}`);
+  const indexing = indexJob && isActive(indexJob) ? indexJob : null;
+  // A reading that ends must refresh the list, or the line would say "not read yet" again.
+  const isIndexing = !!indexing;
+  const wasIndexing = useRef(false);
+  useEffect(() => {
+    if (isIndexing) wasIndexing.current = true;
+    else if (wasIndexing.current) {
+      wasIndexing.current = false;
+      qc.invalidateQueries({ queryKey: ["knowledge", "sources"] });
+    }
+  }, [isIndexing]);
+  const neverRead = canRead && sourcesQuery.isSuccess && !(sourcesQuery.data ?? []).some((s) => s.kind === "repo");
+
+  const readRepo = useMutation({
+    mutationFn: () => apiFetch(`/projects/${activeProjectId}/index-repo`, { method: "POST" }),
+    onSettled: () => {
+      qc.invalidateQueries({ queryKey: ["jobs"] });
+      qc.invalidateQueries({ queryKey: ["knowledge", "sources"] });
+    },
+  });
 
   const sync = useMutation({
     mutationFn: () =>
@@ -321,7 +346,17 @@ export function KnowledgeScreen() {
               ))}
             </div>
           </div>
-          
+
+          {indexing ? (
+            <div className="w-full max-w-sm ml-auto"><JobProgress job={indexing} /></div>
+          ) : neverRead && (
+            <div className="flex items-center justify-between gap-3 text-sm text-on-surface-variant">
+              <span>The documents of this project were not read yet.</span>
+              <button type="button" className={BTN} disabled={readRepo.isPending} onClick={() => readRepo.mutate()}>Read them</button>
+              {readRepo.error && <span className="text-error text-xs">{(readRepo.error as Error).message}</span>}
+            </div>
+          )}
+
           {tab === "Search" ? (
             <>
               <div className="flex items-center gap-2">

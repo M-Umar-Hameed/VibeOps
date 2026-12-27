@@ -393,7 +393,7 @@ export function AIModelsTab() {
             </div>
             <SaveError error={setAutoLessons.error} />
           </div>
-          <div className="space-y-4">
+          <div id="api-keys" className="space-y-4">
             <div className="pt-2">
               <h3 className="text-[15px] font-semibold text-on-surface">Optional provider API keys</h3>
               <p className="text-xs text-on-surface-variant mt-1 max-w-3xl">

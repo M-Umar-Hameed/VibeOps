@@ -7,12 +7,14 @@ const post = vi.fn();
 const patch = vi.fn();
 const createProject = vi.fn();
 const createTicket = vi.fn();
+const navigate = vi.fn();
+const onComplete = vi.fn();
 vi.mock("../lib/api.js", () => ({ api: { get: (...a: any[]) => get(...a), post: (...a: any[]) => post(...a), patch: (...a: any[]) => patch(...a) } }));
 vi.mock("../api/projects.js", () => ({ projects: { create: (...a: any[]) => createProject(...a), list: async () => [{ id: "other" }] } }));
 vi.mock("../api/tickets.js", () => ({ tickets: { create: (...a: any[]) => createTicket(...a) } }));
 vi.mock("../lib/native-dialog.js", () => ({ dialogAvailable: async () => false, pickFolder: vi.fn() }));
 vi.mock("../context/project.js", () => ({ useProject: () => ({ setActiveProject: vi.fn(), refreshProjects: async () => {} }) }));
-vi.mock("@tanstack/react-router", () => ({ useNavigate: () => vi.fn() }));
+vi.mock("@tanstack/react-router", () => ({ useNavigate: () => navigate }));
 
 import { Wizard } from "./Wizard.js";
 
@@ -22,16 +24,19 @@ beforeEach(() => {
   patch.mockReset();
   createProject.mockReset().mockResolvedValue({ id: "new1" });
   createTicket.mockReset().mockResolvedValue({ id: "t1" });
+  navigate.mockReset();
+  onComplete.mockReset();
+  window.history.replaceState({}, "", "/");
 });
 
-const show = () => render(<QueryClientProvider client={new QueryClient()}><Wizard onComplete={() => {}} /></QueryClientProvider>);
+const show = () => render(<QueryClientProvider client={new QueryClient()}><Wizard onComplete={onComplete} /></QueryClientProvider>);
 async function toStep2() {
-  show();
   fireEvent.change(screen.getByLabelText("Project name"), { target: { value: "My app" } });
   fireEvent.change(screen.getByLabelText("Project folder"), { target: { value: "/tmp/app" } });
   fireEvent.click(screen.getByRole("button", { name: "Create project" }));
-  await screen.findByText(/Step 2 of 3/);
+  await screen.findByText(/Step 2 of 2/);
 }
+const doctorCalls = () => get.mock.calls.filter((c) => c[0] === "/forge/doctor?fresh=true").length;
 
 test("it is a modal dialog that Esc does not close", () => {
   show();
@@ -44,22 +49,60 @@ test("it is a modal dialog that Esc does not close", () => {
   expect(cancel.defaultPrevented).toBe(true);
 });
 
-test("one call makes the project, and the ticket goes into it", async () => {
+test("the first start has two steps, and no ticket is asked for", async () => {
+  show();
+  expect(screen.getByText("Step 1 of 2: name your first project")).toBeInTheDocument();
   await toStep2();
   expect(createProject).toHaveBeenCalledWith({ name: "My app", repoPath: "/tmp/app" });
   expect(patch).not.toHaveBeenCalled();
-  await screen.findByText("claude (claude)");
-  fireEvent.click(screen.getByRole("button", { name: "Set up agents" }));
-  fireEvent.click(await screen.findByRole("button", { name: "Start" }));
-  await waitFor(() => expect(createTicket).toHaveBeenCalledWith(expect.objectContaining({ projectId: "new1" })));
+  expect(screen.queryByLabelText("Title")).toBeNull();
+  expect(screen.queryByText(/Step 3/)).toBeNull();
 });
 
-test("no agent found is said, and the wizard goes on", async () => {
-  get.mockResolvedValue([{ name: "claude", binary: "claude", probe: { ok: false } }]);
+test("Open the chat sets up the lanes, ends the dialog, opens the chat and makes no ticket", async () => {
+  show();
   await toStep2();
-  expect(await screen.findByText(/No agent found on this computer\. Install Claude Code, Codex, Gemini or Antigravity and sign in there\. You can do this later:/)).toBeInTheDocument();
-  expect(screen.getByRole("link", { name: "Settings, AI models" })).toHaveAttribute("href", "/settings?tab=ai");
+  await screen.findByText("claude (claude)");
+  fireEvent.click(screen.getByRole("button", { name: "Open the chat" }));
+  await waitFor(() => expect(navigate).toHaveBeenCalledWith({ to: "/chat" }));
+  expect(post).toHaveBeenCalledWith("/relay/bootstrap");
+  expect(onComplete).toHaveBeenCalledTimes(1);
+  expect(createTicket).not.toHaveBeenCalled();
+});
+
+test("with no program the three ways are shown, and Look again asks the doctor again", async () => {
+  get.mockResolvedValue([{ name: "claude", binary: "claude", probe: { ok: false } }]);
+  show();
+  await toStep2();
+  expect(await screen.findByText(/A program with your own subscription: Claude Code, Codex, Gemini or Antigravity\. Install it, sign in there, then/)).toBeInTheDocument();
+  expect(screen.getByText(/A model on this computer:/)).toBeInTheDocument();
+  expect(screen.getByText(/An API key, for example from OpenRouter:/)).toBeInTheDocument();
   expect(screen.queryByText("claude (claude)")).toBeNull();
-  fireEvent.click(screen.getByRole("button", { name: "Continue without agents" }));
-  await waitFor(() => expect(post).toHaveBeenCalledWith("/relay/bootstrap"));
+  expect(screen.getByRole("button", { name: "Open the chat" })).toBeInTheDocument();
+  const before = doctorCalls();
+  fireEvent.click(screen.getByRole("button", { name: "Look again" }));
+  await waitFor(() => expect(doctorCalls()).toBe(before + 1));
+});
+
+test.each([
+  ["Local models", "/settings?tab=ai#local-models"],
+  ["API keys", "/settings?tab=ai#api-keys"],
+])("the %s link ends the dialog and opens its card", async (name, address) => {
+  get.mockResolvedValue([{ name: "claude", binary: "claude", probe: { ok: false } }]);
+  const view = show();
+  await toStep2();
+  const link = await screen.findByRole("link", { name });
+  expect(link).toHaveAttribute("href", address);
+  fireEvent.click(link);
+  expect(onComplete).toHaveBeenCalledTimes(1);
+  expect(window.location.pathname + window.location.search + window.location.hash).toBe(address);
+  view.unmount();
+});
+
+test("with a program found, Open the chat is there and no way list is shown", async () => {
+  show();
+  await toStep2();
+  expect(await screen.findByText("claude (claude)")).toBeInTheDocument();
+  expect(screen.getByRole("button", { name: "Open the chat" })).toBeInTheDocument();
+  expect(screen.queryByRole("link", { name: "Local models" })).toBeNull();
 });

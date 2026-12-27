@@ -41,8 +41,9 @@ const apiFetch = vi.fn();
 vi.mock("../api/client.js", () => ({ apiFetch: (...a: any[]) => apiFetch(...a) }));
 
 let mockProjectId: string | null = null;
+let mockProjects: { id: string; repoPath?: string | null }[] = [];
 vi.mock("../context/project.js", () => ({
-  useProject: () => ({ projects: [], activeProjectId: mockProjectId, setActiveProject: () => {}, refreshProjects: async () => {} }),
+  useProject: () => ({ projects: mockProjects, activeProjectId: mockProjectId, setActiveProject: () => {}, refreshProjects: async () => {} }),
 }));
 
 import { KnowledgeScreen, sourceName } from "./knowledge.js";
@@ -52,6 +53,7 @@ const note = { id: "n1", actorId: "a1", body: "First line\nmore body", title: nu
 
 beforeEach(() => {
   mockProjectId = null;
+  mockProjects = [];
   knowledgeSearch.mockReset().mockResolvedValue([{ content: "backup nightly", sourceKind: "vault", sourceRef: "sop.md", score: 1, citation: "sop.md" }]);
   notesList.mockReset().mockResolvedValue([]);
   notesSave.mockReset().mockResolvedValue({ id: "n1" });
@@ -59,6 +61,48 @@ beforeEach(() => {
   notesRemove.mockReset().mockResolvedValue({ ok: true });
   knowledgeGetSource.mockReset().mockResolvedValue({ text: "body" });
   apiFetch.mockReset().mockResolvedValue({ codex: { indexed: 1, skipped: 0, failed: 0 }, "claude-code": { indexed: 38, skipped: 2, failed: 0 } });
+});
+
+const NOT_READ = "The documents of this project were not read yet.";
+const withFolder = (repoPath: string | null = "/repo/app") => {
+  mockProjectId = "p1";
+  mockProjects = [{ id: "p1", repoPath }];
+};
+const sourcesAre = (rows: unknown[]) => apiFetch.mockImplementation(async (path: string) => (path === "/knowledge/sources" ? rows : {}));
+
+test("a project with a folder whose documents were never read says so and offers Read them", async () => {
+  withFolder();
+  sourcesAre([]);
+  render(wrap(<KnowledgeScreen />));
+  expect(await screen.findByText(NOT_READ)).toBeInTheDocument();
+  fireEvent.click(screen.getByRole("button", { name: "Read them" }));
+  await waitFor(() => expect(apiFetch).toHaveBeenCalledWith("/projects/p1/index-repo", { method: "POST" }));
+});
+
+test("the line goes once the project has repo documents", async () => {
+  withFolder();
+  sourcesAre([]);
+  render(wrap(<KnowledgeScreen />));
+  expect(await screen.findByText(NOT_READ)).toBeInTheDocument();
+  sourcesAre([{ kind: "repo", ref: "p1:README.md", title: null, chunks: 3, indexedAt: "2026-01-01T00:00:00Z" }]);
+  fireEvent.click(screen.getByRole("button", { name: "Read them" }));
+  await waitFor(() => expect(screen.queryByText(NOT_READ)).toBeNull());
+});
+
+test("All projects has no line and asks for no sources", async () => {
+  mockProjects = [{ id: "p1", repoPath: "/repo/app" }];
+  render(wrap(<KnowledgeScreen />));
+  await waitFor(() => expect(screen.getByPlaceholderText(/Search knowledge/i)).toBeInTheDocument());
+  expect(screen.queryByText(NOT_READ)).toBeNull();
+  expect(apiFetch.mock.calls.some((c) => c[0] === "/knowledge/sources")).toBe(false);
+});
+
+test("a project without a folder has no line and asks for no sources", async () => {
+  withFolder(null);
+  render(wrap(<KnowledgeScreen />));
+  await waitFor(() => expect(screen.getByPlaceholderText(/Search knowledge/i)).toBeInTheDocument());
+  expect(screen.queryByText(NOT_READ)).toBeNull();
+  expect(apiFetch.mock.calls.some((c) => c[0] === "/knowledge/sources")).toBe(false);
 });
 
 test("search shows results with citation", async () => {

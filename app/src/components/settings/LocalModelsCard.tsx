@@ -209,7 +209,7 @@ export function LocalModelsCard() {
   const checking = checkMutation.isPending ? checkMutation.variables : null;
 
   return (
-    <div className="card rounded-xl p-6 flex flex-col gap-4">
+    <div id="local-models" className="card rounded-xl p-6 flex flex-col gap-4">
       <div>
         <h3 className="text-[15px] font-semibold text-on-surface">Local models</h3>
         <p className="text-xs text-on-surface-variant mt-1">

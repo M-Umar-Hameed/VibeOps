@@ -239,10 +239,11 @@ test("3. Settings opens on AI models and the wizard links directly to it", async
   render(wrap(<Wizard onComplete={() => {}} />));
   fireEvent.change(screen.getByLabelText("Project name"), { target: { value: "Demo" } });
   fireEvent.click(screen.getByRole("button", { name: "Create project" }));
-  const link = await screen.findByRole("link", { name: "Settings, AI models" });
-  expect(link).toHaveAttribute("href", "/settings?tab=ai");
+  // The wizard's step 2 names the card of local models; the link ends the wizard and opens that card (the address names it).
+  const link = await screen.findByRole("link", { name: "Local models" });
+  expect(link).toHaveAttribute("href", "/settings?tab=ai#local-models");
   fireEvent.click(link);
-  expect(window.location.pathname + window.location.search).toBe("/settings?tab=ai");
+  expect(window.location.pathname + window.location.search + window.location.hash).toBe("/settings?tab=ai#local-models");
 });
 
 test("4. integration card shows Saved, lets Cancel leave edit mode, and removes saved values", async () => {

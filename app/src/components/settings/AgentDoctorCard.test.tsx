@@ -87,7 +87,7 @@ test("surfaces a doctor failure instead of claiming there are no agents", async 
   render(<QueryClientProvider client={client}><AgentDoctorCard /></QueryClientProvider>);
 
   await waitFor(() => expect(screen.getByText(/is not valid JSON/)).toBeInTheDocument());
-  expect(screen.queryByText(/No agent CLIs detected/)).not.toBeInTheDocument();
+  expect(screen.queryByText(/No agent program found on this computer/)).not.toBeInTheDocument(); // empty-list text reworded: no agent program, plus the model and key paths
 });
 
 test("Run checks re-detects first, and shows why when that fails", async () => {
@@ -95,7 +95,7 @@ test("Run checks re-detects first, and shows why when that fails", async () => {
     path === "/forge/doctor" ? Promise.resolve([]) : Promise.reject(new Error("forbidden")));
 
   render(wrap(<AgentDoctorCard />));
-  await waitFor(() => expect(screen.getByText(/No agent CLIs detected/)).toBeInTheDocument());
+  await waitFor(() => expect(screen.getByText(/No agent program found on this computer/)).toBeInTheDocument()); // empty-list text reworded: no agent program, plus the model and key paths
 
   const button = screen.getByRole("button", { name: /run checks/i });
   await waitFor(() => expect(button).not.toBeDisabled());

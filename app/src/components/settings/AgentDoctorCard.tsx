@@ -115,7 +115,7 @@ export function AgentDoctorCard() {
               ? "Checking this machine for agent CLIs..."
               : failure
                 ? "Agent list unavailable."
-                : "No agent CLIs detected on this machine. Install one (Claude Code, Codex, Antigravity), then press Run checks."}
+                : "No agent program found on this computer. Install one (Claude Code, Codex, Antigravity) and press Run checks, or use a model on this computer or an API key: both are further down on this page."}
           </div>
         ) : (
           statuses.map(s => {

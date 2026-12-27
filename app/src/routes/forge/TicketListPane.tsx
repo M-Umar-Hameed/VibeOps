@@ -13,6 +13,7 @@ type TicketListPaneProps = {
   selectedTicketId: string | null;
   activeProjectId: string | null;
   agents: Agent[];
+  agentsLoaded?: boolean;
   workDefaultModel: string;
   planAgent: string;
   workAgent: string;
@@ -41,6 +42,7 @@ export const TicketListPane = memo(function TicketListPane({
   selectedTicketId,
   activeProjectId,
   agents,
+  agentsLoaded = true,
   workDefaultModel,
   planAgent,
   workAgent,
@@ -111,6 +113,7 @@ export const TicketListPane = memo(function TicketListPane({
         <WorkOrderComposer
           quiet={quietComposer}
           submitDisabled={!activeProjectId}
+          noAgent={agentsLoaded && !agents.some(a => a.roles.length > 0)}
           createTicket={({ title, body }) =>
             api.post("/tickets", { projectId: activeProjectId, title, body }) as Promise<Ticket>}
           modelOptions={modelOptionsForRole(agents, "work")}

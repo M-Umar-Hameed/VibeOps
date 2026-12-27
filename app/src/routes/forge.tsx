@@ -196,7 +196,7 @@ export function ForgeScreen() {
     <div className="absolute inset-0 flex overflow-hidden">
       <TicketListPane
         tickets={tickets} selectedTicketId={selectedTicket?.id ?? null}
-        activeProjectId={activeProjectId} agents={agents} workDefaultModel={workDefaultQ.data ?? ""}
+        activeProjectId={activeProjectId} agents={agents} agentsLoaded={agentsQ.isSuccess} workDefaultModel={workDefaultQ.data ?? ""}
         planAgent={planAgent} workAgent={workAgent} reviewAgent={reviewAgent}
         onSelectTicket={handleSelectTicket} onTicketCreated={handleTicketCreated} ticketsError={ticketsError}
         closedTickets={closedTickets}

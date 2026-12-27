@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { isAuthRejected } from "../lib/queryClient.js";
 import { LocalNodeTab } from "../components/settings/LocalNodeTab.js";
 import { IntegrationsTab } from "../components/settings/IntegrationsTab.js";
@@ -14,6 +14,23 @@ export function SettingsScreen() {
   const initTab: TabId = TAB_IDS.includes(rawTab as TabId) ? (rawTab as TabId) : "ai";
   const [activeTab, setActiveTab] = useState<TabId>(initTab);
   const [rejected] = useState(isAuthRejected);
+
+  // A link to a card names it in the address hash. The card can render after the
+  // page, so the page is watched for it for a few seconds.
+  useEffect(() => {
+    const id = window.location.hash.slice(1);
+    if (!id) return;
+    const scroll = () => {
+      const el = document.getElementById(id);
+      el?.scrollIntoView();
+      return !!el;
+    };
+    if (scroll()) return;
+    const observer = new MutationObserver(() => { if (scroll()) observer.disconnect(); });
+    observer.observe(document.body, { childList: true, subtree: true });
+    const timer = setTimeout(() => observer.disconnect(), 5000);
+    return () => { observer.disconnect(); clearTimeout(timer); };
+  }, []);
 
   const tabs: { id: TabId; label: string; icon: string }[] = [
     { id: "ai", label: "AI models", icon: "psychology" },

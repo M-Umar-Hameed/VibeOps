@@ -599,7 +599,7 @@ const composerMocks = (pipelineImpl?: (init: any) => any) => {
     if (path === "/tickets" && init?.method === "POST") return { id: "t9", title: "Fix the header", status: "open" };
     if (path.startsWith("/tickets")) return [];
     if (path === "/projects") return [{ id: "p1", key: "inbox" }];
-    if (path === "/forge/agents") return [];
+    if (path === "/forge/agents") return [{ name: "WorkGPT", roles: ["work"] }]; // Run it is off with no agent that has a role
     if (path === "/forge/skills") return [];
     if (path === "/actors") return [];
     if (path.split("?")[0] === "/forge/runs") return [];

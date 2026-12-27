@@ -4,6 +4,7 @@ import { useState, useEffect, type ReactNode } from "react";
 import { EffortSelect, isEffortError, keepEffort } from "./EffortSelect.js";
 import { useImageAttachments } from "./useImageAttachments.js";
 import { getKnownModelsForAgent } from "../lib/knownModels.js";
+import { AgentSetupLink } from "./AgentSetupLink.js";
 
 export type EffortLevel = "quick" | "standard" | "max";
 const EFFORT_TIPS: Record<EffortLevel, string> = {
@@ -19,6 +20,7 @@ type Props = {
   launchPipeline: (ticket: ComposerTicket, effort: EffortLevel, work?: { agent: string; model?: string }) => Promise<{ doctorWarnings?: string[] } | void>;
   onCreated: (ticket: ComposerTicket, opts: { ran: boolean; pipelineError: boolean; reason?: string }) => void | Promise<void>;
   submitDisabled?: boolean;
+  noAgent?: boolean; // no agent with a role: Run it is off, Save as draft still works
   inlineControls?: ReactNode;
   moreOptions?: ReactNode;
   quiet?: boolean; // another button on the same screen is the main one
@@ -26,7 +28,7 @@ type Props = {
   defaultModel?: string;
 };
 
-export function WorkOrderComposer({ createTicket, launchPipeline, onCreated, submitDisabled, inlineControls, moreOptions, modelOptions, defaultModel, quiet }: Props) {
+export function WorkOrderComposer({ createTicket, launchPipeline, onCreated, submitDisabled, noAgent, inlineControls, moreOptions, modelOptions, defaultModel, quiet }: Props) {
   const [text, setText] = useState(() => sessionStorage.getItem(TICKET_DRAFT_KEY) ?? "");
   useEffect(() => sessionStorage.removeItem(TICKET_DRAFT_KEY), []);
   const [error, setError] = useState("");
@@ -107,6 +109,7 @@ export function WorkOrderComposer({ createTicket, launchPipeline, onCreated, sub
           if (imgs.length) { e.preventDefault(); uploadFiles(imgs); }
         }}
       />
+      {noAgent && <p className="text-xs text-on-surface-variant">No agent is set up yet. <AgentSetupLink /></p>}
       <div className="flex items-center flex-wrap gap-2">
         <div className="flex items-center gap-1" role="group" aria-label="Routing">
           {(["quick", "standard", "max"] as const).map(lvl => (
@@ -154,7 +157,7 @@ export function WorkOrderComposer({ createTicket, launchPipeline, onCreated, sub
       <div className="flex items-center gap-2">
         <button
           onClick={runIt}
-          disabled={creating || submitDisabled || !text.trim()}
+          disabled={creating || submitDisabled || noAgent || !text.trim()}
           className={`${quiet ? BTN : BTN_MAIN} flex-1`}
         >
           Run it

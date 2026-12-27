@@ -16,6 +16,8 @@ VibeOps needs no AI provider API key; a key is optional in Settings. You install
 | codex | `npm install -g @openai/codex` | `codex login` |
 | kimi | `pip install kimi-cli` (or `uv tool install kimi-cli`) | run `kimi` once; the setup wizard stores your Moonshot key locally |
 
+The first start asks who does the work, in two steps. Any one of these is enough: a program with your own subscription (the table above), a model on this computer (**Settings > AI models > Local models**), or an API key, for example from OpenRouter (**Settings > AI models > Optional provider API keys**). When no program is found, the second step names all three ways, with links to the right card. **Open the chat** ends the welcome dialog and opens the chat. The first start makes no ticket.
+
 Once logged in, **Settings** opens on **AI models**. The **Agent logins** card has a **Run checks** button. Click it to confirm each connection. The **Accounts** card lists your signed-in accounts, and **Add account** adds one. See [docs/AGENT_CLIS.md](AGENT_CLIS.md) for detailed relay wiring instructions.
 
 Optional: **Settings > AI models** also has provider API-key fields under *Optional provider API keys*. These are a fallback that VibeOps passes through to a CLI that is not signed in above. The normal path needs none of them, and they can stay empty. The Voyage key is the one key VibeOps itself uses, for embeddings. It is optional. Without it, everything is embedded on this computer by the local model voyage-4-nano. It is downloaded once (about 243 MB), runs in its own process with low priority and uses about 700 MB of memory while it works. With a key saved in the **Embeddings (used by VibeOps)** section, the text of notes, documents, indexed sessions and chats is sent to Voyage for better vectors. Search questions never leave this computer. When Voyage fails, the local model does the work.
@@ -29,6 +31,8 @@ After an update from an older version, old parts of the search index are convert
 2. Type the task. The first line becomes the title.
 3. To attach an image, click **Attach**.
 4. Click **Run it** to start the pipeline. Click **Save as draft** to keep the ticket without starting it.
+
+While no agent is set up, **Run it** is off, and the line under the text box says **No agent is set up yet**, with a link to set one up. **Save as draft** still works.
 
 The pipeline runs plan, work and review. A lane with a provider API key (Settings, AI models, Agents) can run all three too. Its work costs money at the provider, and a new key lane takes no role until you tick one there. When the run settles, open the Forge screen, select the ticket and click **View diff** to review the proposed changes. **Promote** merges it, and it unlocks after a passing review. If the base branch moved since the review, promote first merges it into the sandbox and runs the project checks there. Failed checks leave your branch untouched, and the ticket stays in review with the check output as a comment. If the review rejected the run, click **Continue** to rework the same sandbox against the review findings. To send feedback without a rework, type it in the comment box and click **Request changes**. That posts your text as a `CHANGE REQUEST:` comment and moves a review ticket back to planned. A ticket can wait for others (set it on the ticket page), and starting it then waits and begins by itself when the last blocker is closed. **Run anyway** starts it at once and **Take back** removes the waiting start.
 
@@ -70,7 +74,7 @@ Click **Knowledge** in the sidebar. Each project has a brain: everything VibeOps
 
 Working copies of one repository (git worktrees of the same repo) share rules, decisions, notes and search results: a copy's agents get the main project's memory, and the other way round. Each copy keeps its own repo documents, and the lists, counts and maps of the Knowledge page stay per project.
 
-To index a project's repo docs, right-click the project in the sidebar and choose **Index docs**. After that the server reads its changed documents again by itself, 10 minutes after each start and then daily, and not while a Forge run is active.
+The repo documents of a project with a folder are read only when you ask. On the Knowledge page of that project, the line **The documents of this project were not read yet.** stands above the search, with the button **Read them**; the sidebar menu has the same reading as **Index docs**. Nothing reads them before that. After the first reading, the server reads the changed documents again by itself, 10 minutes after each start and then daily, and not while a Forge run is active.
 
 Agents get your memory unasked: at each prompt (including every follow-up message in chat), and at the start of a session, when the hooks are installed (see [README.md#auto-priming](../README.md#auto-priming)). Short messages without enough meaning (such as "ok" or "thanks") get rules only and run no search. All your rules are included; of the rules that agents saved, the 10 newest.
 

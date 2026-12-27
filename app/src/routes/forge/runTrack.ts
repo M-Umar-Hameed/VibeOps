@@ -10,13 +10,21 @@ type Input = {
   lastStage?: string;
   verdict?: string | null;
   resumable: boolean;
+  sandboxExists?: boolean;
+  folderMissing?: boolean;
 };
 
 // Where the present run stands and, when it waits, what the person has to do.
-export function runTrack({ ticket, runStage, runStatus, lastStage, verdict, resumable }: Input): { stage: number; state: TrackState; sentence: string } {
+export function runTrack({ ticket, runStage, runStatus, lastStage, verdict, resumable, sandboxExists, folderMissing }: Input): { stage: number; state: TrackState; sentence: string } {
   const at = RUN_STAGE[runStage || lastStage || ""] ?? 0;
   if (runStatus === "running") return { stage: at, state: "running", sentence: "" };
   if (ticket.status === "review") {
+    if (folderMissing) {
+      return { stage: verdict === "pass" ? 3 : 2, state: "failed", sentence: "The folder of this project is gone, so nothing can be promoted. Set it under Settings, Projects." };
+    }
+    if (verdict === "pass" && sandboxExists === false) {
+      return { stage: 2, state: "failed", sentence: "The review passed, but the copy with the change is gone. Run it again." };
+    }
     return verdict === "pass"
       ? { stage: 3, state: "waiting", sentence: "The review passed. Read the diff and promote it." }
       : { stage: 2, state: "waiting", sentence: "Read the diff, then approve it or ask for rework." };

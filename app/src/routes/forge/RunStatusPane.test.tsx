@@ -10,6 +10,15 @@ const pane = (over: Partial<Parameters<typeof RunStatusPane>[0]> = {}) => (
   />
 );
 
+test("a run that has ended says Last run, not Stage", () => {
+  const { rerender } = render(pane());
+  expect(screen.getByText("Stage:")).toBeInTheDocument();
+  rerender(pane({ runStage: "review", runStatus: "passed" }));
+  expect(screen.queryByText("Stage:")).toBeNull();
+  expect(screen.getByText("Last run:")).toBeInTheDocument();
+  expect(screen.getByTestId("run-stage-label")).toHaveTextContent("Review, passed");
+});
+
 test("a running stage shows the agent's newest step while the log is closed", () => {
   const { rerender } = render(pane());
   expect(screen.getByTestId("run-last-step")).toHaveTextContent(/^Edit src\/b\.ts$/);

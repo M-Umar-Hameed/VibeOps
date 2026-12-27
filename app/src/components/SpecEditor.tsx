@@ -75,7 +75,7 @@ export function SpecEditor({ ticket, onSave }: { ticket: Ticket; onSave?: (t: Ti
         {!isReadOnly ? (
           <button onClick={() => { setEditing(true); setBody(ticket.body || ""); setBaseVersion(ticket.version); }} className={BTN}>Edit spec</button>
         ) : (
-          <span className="text-xs text-outline" title="Read-only because a run has already used the spec">Read-only while in the pipeline</span>
+          <span className="text-xs text-outline" title="Read-only because a run has already used the spec">{ticket.status === "review" ? "Read-only while it waits for your decision" : "Read-only while in the pipeline"}</span>
         )}
       </div>
       {displayBody ? (

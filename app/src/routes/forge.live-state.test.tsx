@@ -64,7 +64,7 @@ test("the diff is refetched once the latest run changes", async () => {
   const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   render(wrapWith(qc, <ForgeScreen />));
   fireEvent.click(await screen.findByText("Review Ticket"));
-  fireEvent.click(await screen.findByRole("button", { name: /View diff/i }));
+  await screen.findByRole("button", { name: /Hide diff/i });
   const diffCalls = () => apiFetch.mock.calls.filter((c: any[]) => c[0] === "/forge/tickets/t2/diff").length;
   await waitFor(() => expect(diffCalls()).toBe(1));
   runs = [{ id: "runB", ticketId: "t2", status: "passed", stage: "review", startedAt: "2026-07-18T01:00:00Z", finishedAt: "2026-07-18T01:10:00Z" }, ...runs];
@@ -83,7 +83,6 @@ test("a change that is longer than the page shows says how much is missing", asy
   });
   render(wrapWith(new QueryClient({ defaultOptions: { queries: { retry: false } } }), <ForgeScreen />));
   fireEvent.click(await screen.findByText("Review Ticket"));
-  fireEvent.click(await screen.findByRole("button", { name: /View diff/i }));
   expect(await screen.findByText(/longer than this page shows: 184,000 characters at the end are missing/)).toBeInTheDocument();
 });
 

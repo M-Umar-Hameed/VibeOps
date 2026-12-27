@@ -1,5 +1,5 @@
 import { BTN, BTN_MAIN, FIELD } from "../../lib/ui.js";
-import { AGENT_DOT, agentState } from "../../lib/agentState.js";
+import { AGENT_DOT, AGENT_WORDS, agentState } from "../../lib/agentState.js";
 import { AgentSetupLink } from "../../components/AgentSetupLink.js";
 import { statusLabel } from "../../lib/status.js";
 import { shownModel, splitEffort } from "../../api/chat.js";
@@ -90,6 +90,11 @@ export function PipelineSettingsPane({
     return s ? AGENT_DOT[agentState(s)] : "bg-white/20";
   }
 
+  function dotWords(name: string): string {
+    const s = doctorStatuses[name];
+    return s ? AGENT_WORDS[agentState(s)] : "Not checked yet";
+  }
+
   function roleOptions(list: Agent[]): ModelOption[] {
     return list.flatMap(a =>
       a.models && a.models.length > 0
@@ -126,7 +131,7 @@ export function PipelineSettingsPane({
         <div className="flex flex-wrap gap-2 mt-1">
           {roleAgents.map(a => (
             <span key={a.name} className="inline-flex items-center gap-1 text-xs text-on-surface-variant">
-              <span data-testid={`doctor-dot-${a.name}`} className={`w-1.5 h-1.5 rounded-full ${dotColor(a.name)}`} />
+              <span data-testid={`doctor-dot-${a.name}`} title={`${a.name}: ${dotWords(a.name)}`} className={`w-1.5 h-1.5 rounded-full ${dotColor(a.name)}`} />
               {a.name}
             </span>
           ))}

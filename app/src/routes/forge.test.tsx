@@ -381,10 +381,7 @@ test("shows empty-state when diff 404s", async () => {
   fireEvent.click(screen.getByText("My Ticket"));
   
   await waitFor(() => expect(screen.getByText(/Branch:/)).toBeInTheDocument());
-  
-  const viewDiffBtn = screen.getByRole("button", { name: /View diff/i });
-  fireEvent.click(viewDiffBtn);
-  
+  // A ticket in review opens its diff by itself.
   await waitFor(() => expect(screen.getByText("No sandbox / no changes yet")).toBeInTheDocument());
 });
 
@@ -1424,4 +1421,41 @@ test("selecting a waiting ticket keeps Waits for row with Run anyway and Take ba
   expect(await screen.findByText("Waits for Blocker Alpha")).toBeInTheDocument();
   expect(screen.getByRole("button", { name: "Run anyway" })).toBeInTheDocument();
   expect(screen.getByRole("button", { name: "Take back" })).toBeInTheDocument();
+});
+
+const reviewMock = (tickets: any[]) => async (path: string) => {
+  if (path === "/tickets") return tickets;
+  if (path === "/forge/tickets/r1/sandbox") return { exists: true, branch: "forge/r1", lastVerdict: "pass" };
+  if (path === "/forge/tickets/r1/diff") return { diff: "" };
+  if (path === "/forge/agents" || path === "/forge/skills" || path === "/actors" || path === "/forge/doctor") return [];
+  if (path.split("?")[0] === "/forge/runs") return [];
+  if (path === "/forge/recovery") return { interrupted: [] };
+  if (path.includes("/comments")) return [];
+  return {};
+};
+const before = (a: HTMLElement, b: HTMLElement) => !!(a.compareDocumentPosition(b) & Node.DOCUMENT_POSITION_FOLLOWING);
+
+test("a ticket in review shows Sandbox before Spec and asks for the diff without a click", async () => {
+  apiFetch.mockImplementation(reviewMock([{ id: "r1", title: "Review Ticket", status: "review", version: 1, body: "spec" }]));
+  render(wrap(<ForgeScreen />));
+  fireEvent.click(await screen.findByText("Review Ticket"));
+  const sandbox = await screen.findByRole("heading", { name: "Sandbox" });
+  expect(before(sandbox, screen.getByRole("heading", { name: "Spec" }))).toBe(true);
+  await waitFor(() => expect(apiFetch.mock.calls.some((c) => c[0] === "/forge/tickets/r1/diff")).toBe(true));
+});
+
+test("a planned ticket shows Sandbox after Spec", async () => {
+  apiFetch.mockImplementation(reviewMock([{ id: "r1", title: "Planned Ticket", status: "planned", version: 1, body: "spec" }]));
+  render(wrap(<ForgeScreen />));
+  fireEvent.click(await screen.findByText("Planned Ticket"));
+  const sandbox = await screen.findByRole("heading", { name: "Sandbox" });
+  expect(before(screen.getByRole("heading", { name: "Spec" }), sandbox)).toBe(true);
+});
+
+test("the list says Review refused for a refused ticket", async () => {
+  apiFetch.mockImplementation(reviewMock([
+    { id: "r1", title: "Refused Ticket", status: "review", version: 1, body: "b", sandbox: { exists: true, lastVerdict: "fail" } },
+  ]));
+  render(wrap(<ForgeScreen />));
+  expect(await screen.findByText("Review refused")).toBeInTheDocument();
 });

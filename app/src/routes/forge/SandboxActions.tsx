@@ -74,7 +74,7 @@ export function SandboxActions({
           {confirmApprove ? "Confirm approve?" : "Approve override"}
         </button>
       )}
-      {!gateOverridden && (
+      {!gateOverridden && lastVerdict !== "pass" && (
         <ConfirmButton
           question="Treat every gate block as a warning in all later runs of this ticket?"
           confirmLabel="Override"

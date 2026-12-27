@@ -43,7 +43,7 @@ export function SandboxPane({
   const [sandboxError, setSandboxError] = useState("");
   // The repository is on another branch than the reviewed one: the name of that branch.
   const [otherBranch, setOtherBranch] = useState<string | null>(null);
-  const [viewDiff, setViewDiff] = useState(false);
+  const [viewDiff, setViewDiff] = useState(selectedTicket.status === "review");
   const [confirmApprove, setConfirmApprove] = useState(false);
   const [confirmDiscard, setConfirmDiscard] = useState(false);
   const [promoting, setPromoting] = useState(false);
@@ -58,6 +58,11 @@ export function SandboxPane({
   useEffect(() => {
     setSandboxError(""); setOtherBranch(null); setViewDiff(false); setDiff(null); setDiffParsed([]); setConfirmApprove(false);
   }, [selectedTicket.id]);
+
+  // What waits for a decision shows its change at once; after the clearing effect above.
+  useEffect(() => {
+    if (selectedTicket.status === "review") setViewDiff(true);
+  }, [selectedTicket.id, selectedTicket.status]);
 
   // A new run, or the current one settling, changes what the branch holds; a
   // diff fetched before that is another run's code. Drop it so View diff

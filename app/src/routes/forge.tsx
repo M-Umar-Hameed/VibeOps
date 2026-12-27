@@ -71,7 +71,7 @@ export function ForgeScreen() {
   });
   const skillsQ = useQuery({ queryKey: ["forge", "skills"], queryFn: () => api.get("/forge/skills") as Promise<Skill[]>, staleTime: Infinity });
   const actorsQ = useQuery({ queryKey: ["actors"], queryFn: () => api.get("/actors") as Promise<any[]>, staleTime: Infinity });
-  const doctorQ = useQuery({ queryKey: ["forge", "doctor"], queryFn: () => api.get("/forge/doctor") as Promise<DoctorStatus[]>, staleTime: Infinity });
+  const doctorQ = useQuery({ queryKey: ["forge", "doctor"], queryFn: () => api.get("/forge/doctor") as Promise<DoctorStatus[]>, staleTime: 60_000 });
 
   const agents = agentsQ.data ?? [];
   const skills = skillsQ.data ?? [];
@@ -193,6 +193,19 @@ export function ForgeScreen() {
   const handleActivityFileConsumed = useCallback(() => setSelectedActivityFile(null), []);
   const handleResumeRun = useCallback((runId: string) => run.setActiveRunId(runId), [run.setActiveRunId]);
 
+  // One element at one of two places of the same parent: its state survives the move.
+  const sandboxFirst = selectedTicket?.status === "review" && !run.runActiveForTicket;
+  const sandboxPane = selectedTicket && (
+    <SandboxPane key={selectedTicket.id}
+      selectedTicket={selectedTicket} sandbox={sandboxQ.data ?? null}
+      sandboxQError={(sandboxQ.error as any)?.message ?? ""} runStatus={run.runStatus}
+      runActiveForTicket={run.runActiveForTicket} isSubmitting={run.isSubmitting} ticketRuns={ticketRuns}
+      onRework={run.handleRework} selectedActivityFile={selectedActivityFile}
+      onActivityFileConsumed={handleActivityFileConsumed}
+      latestRunKey={run.latestRunKey}
+    />
+  );
+
   return (
     <div className="absolute inset-0 flex overflow-hidden">
       <TicketListPane
@@ -216,11 +229,13 @@ export function ForgeScreen() {
               selectedTicket={selectedTicket} runActiveForTicket={run.runActiveForTicket} onTicketUpdated={setSelectedTicket}
               track={runTrack({
                 ticket: selectedTicket, runStage: run.runStage, runStatus: run.runStatus, lastStage: latestRun?.stage,
-                verdict: sandboxQ.data?.lastVerdict,
+                verdict: sandboxQ.data?.lastVerdict, sandboxExists: sandboxQ.data?.exists,
+                folderMissing: !!projects.find((p) => p.id === selectedTicket.projectId)?.folderMissing,
                 resumable: run.interruptedRun || !!recoveryByTicket.get(selectedTicket.id)?.resumable,
               })}
               agents={shownAgents(activeRunAgents ?? latestRun?.agents)} durations={run.runStatus === "running" ? undefined : latestRun?.stageDurationsMs}
             />
+            {sandboxFirst && sandboxPane}
             <RunStatusPane
               activeRunId={run.activeRunId} runChunks={run.runChunks} runOutput={run.runOutput} runStage={run.runStage} runAgent={runAgent}
               runStatus={run.runStatus} runError={run.runError} outputUnavailable={run.outputUnavailable}
@@ -247,17 +262,10 @@ export function ForgeScreen() {
               effortError={isEffortError(run.runError) ? run.runError : undefined}
               onRun={run.handleRun} onRunAnyway={run.handleRunAnyway} onTakeBack={run.handleTakeBack} waitingFor={run.waitingFor} onStop={run.handleStop} onResume={run.handleResume}
               autoPicks={autoPicksQ.data} runAgents={activeRunAgents}
-              runMain={sandboxQ.data?.lastVerdict !== "pass"}
+              runMain={sandboxQ.data?.lastVerdict !== "pass" || sandboxQ.data?.exists === false}
             />
 
-            <SandboxPane key={selectedTicket.id}
-              selectedTicket={selectedTicket} sandbox={sandboxQ.data ?? null}
-              sandboxQError={(sandboxQ.error as any)?.message ?? ""} runStatus={run.runStatus}
-              runActiveForTicket={run.runActiveForTicket} isSubmitting={run.isSubmitting} ticketRuns={ticketRuns}
-              onRework={run.handleRework} selectedActivityFile={selectedActivityFile}
-              onActivityFileConsumed={handleActivityFileConsumed}
-              latestRunKey={run.latestRunKey}
-            />
+            {!sandboxFirst && sandboxPane}
 
             <DiscussionPane selectedTicket={selectedTicket} actors={actors} onTicketUpdated={setSelectedTicket} />
             <RunHistoryPane

@@ -1,5 +1,6 @@
 import { memo } from "react";
 import { stageLabel, parseChecks, elapsedLabel, failureLine } from "../../lib/run-summary.js";
+import { statusLabel } from "../../lib/status.js";
 import { OutputPane } from "../../components/OutputPane.js";
 import type { SandboxActivityData } from "./types.js";
 
@@ -63,8 +64,10 @@ export const RunStatusPane = memo(function RunStatusPane({
           <div className="space-y-3">
             <div className="flex flex-wrap items-center gap-x-6 gap-y-2 text-sm">
               <div className="min-w-0 max-w-full truncate">
-                <span className="text-on-surface-variant">Stage: </span>
-                <span className="text-on-surface font-medium" data-testid="run-stage-label">{stageLabel(runStage)}</span>
+                <span className="text-on-surface-variant">{runStatus === "running" ? "Stage: " : "Last run: "}</span>
+                <span className="text-on-surface font-medium" data-testid="run-stage-label">
+                  {runStatus === "running" ? stageLabel(runStage) : `${statusLabel(runStage)}, ${statusLabel(runStatus).toLowerCase()}`}
+                </span>
                 {runAgent && <span className="text-on-surface font-medium" data-testid="run-stage-agent">{` - ${runAgent}`}</span>}
               </div>
               {runStatus === "running" && runStartedAt !== null && (

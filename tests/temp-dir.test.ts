@@ -83,6 +83,10 @@ describe("checkTempDir", () => {
     expect(checkTempDir("")).toBe("the folder must be a full path");
   });
 
+  it.skipIf(process.platform !== "linux")("refuses a place where no folder can be made, and comes back", () => {
+    expect(checkTempDir("/proc/vibeops-none/there")).toMatch(/^the folder cannot be made: ./);
+  });
+
   it("refuses a folder that cannot be made, with the reason", () => {
     const file = join(base, "a-file");
     writeFileSync(file, "x");

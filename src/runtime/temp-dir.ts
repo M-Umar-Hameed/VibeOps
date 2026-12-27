@@ -1,7 +1,7 @@
-import { mkdirSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { randomUUID } from "node:crypto";
 import { tmpdir } from "node:os";
-import { isAbsolute, join } from "node:path";
+import { dirname, isAbsolute, join } from "node:path";
 import { diskSpaceReader } from "../forge/sandbox.js";
 
 const KEYS = ["TEMP", "TMP", "TMPDIR"] as const;
@@ -14,9 +14,18 @@ function remember() {
   return system;
 }
 
+// Step by step: the recursive call of Node never comes back from a place like /proc on Linux, and the whole server stands still with it.
+function makeFolder(dir: string): void {
+  if (existsSync(dir)) return;
+  const above = dirname(dir);
+  if (above === dir) throw new Error(`${dir} does not exist`);
+  makeFolder(above);
+  mkdirSync(dir);
+}
+
 export function checkTempDir(value: string): string | null {
   if (!isAbsolute(value)) return "the folder must be a full path";
-  try { mkdirSync(value, { recursive: true }); } catch (e) { return `the folder cannot be made: ${(e as Error).message}`; }
+  try { makeFolder(value); } catch (e) { return `the folder cannot be made: ${(e as Error).message}`; }
   const probe = join(value, `.vibeops-probe-${randomUUID()}`);
   try { writeFileSync(probe, "x"); rmSync(probe); } catch (e) { return `the folder cannot be written: ${(e as Error).message}`; }
   try { if (diskSpaceReader.read(value).freeBytes < MIN_FREE_BYTES) return "less than 2 GB free on that drive"; } catch (e) { return `the free space of that drive cannot be read: ${(e as Error).message}`; }

@@ -62,6 +62,14 @@ describe("parseAcceptanceTest", () => {
     });
   });
 
+  it("a test file alone means every test in it, other words without :: are invalid", () => {
+    expect(parseAcceptanceTest("ACCEPTANCE-TEST: tests/a.test.ts")).toEqual({ kind: "test", path: "tests/a.test.ts", name: "" });
+    expect(parseAcceptanceTest("ACCEPTANCE-TEST: `app/src/b.spec.tsx`")).toEqual({ kind: "test", path: "app/src/b.spec.tsx", name: "" });
+    for (const line of ["src/a.ts", "all tests", "../a.test.ts", "tests/a.test.ts::"]) expect(parseAcceptanceTest(`ACCEPTANCE-TEST: ${line}`).kind, line).toBe("invalid");
+    expect(acceptanceCommand({ path: "tests/a.test.ts", name: "" })).not.toContain("-t ");
+    expect(acceptanceCommandNode({ path: "a.test.mjs", name: "" })).not.toContain("name-pattern");
+  });
+
   it("parses none (<reason>)", () => {
     expect(parseAcceptanceTest("ACCEPTANCE-TEST: none (doc only)")).toEqual({
       kind: "none",
@@ -222,6 +230,24 @@ describe("checkAcceptance", () => {
       expect(res.text).toContain("base: timed out (red expected)");
     }
   });
+
+  it("a whole file passes only when tests ran in it and none failed", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "forge-acc-file-"));
+    const run = async (source: string) => {
+      writeFileSync(join(dir, "a.test.mjs"), `import test from "node:test";\nimport assert from "node:assert/strict";\n${source}`);
+      return runAcceptanceTest(dir, { path: "a.test.mjs", name: "" }, undefined, "node");
+    };
+    try {
+      expect((await run('test("one", () => {});\ntest("two", () => {});\n')).code).toBe(0);
+      const red = await run('test("one", () => {});\ntest("two", () => assert.equal(1, 2));\n');
+      expect(red).toMatchObject({ code: 1, testFailed: true });
+      const empty = await run("assert.ok(test);\n");
+      expect(empty.code).toBe(1);
+      expect(empty.tail).toContain("no test ran in a.test.mjs");
+    } finally {
+      rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
+    }
+  }, 60_000);
 
   it("a run ends at the limit it is given", async () => {
     const dir = mkdtempSync(join(tmpdir(), "forge-acc-hang-"));

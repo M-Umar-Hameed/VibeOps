@@ -1118,11 +1118,12 @@ async function wholeFile(
   const target = acceptanceTarget(sandbox, spec.path);
   const dir = spec.path.slice(0, spec.path.length - target.path.length).replace(/\/$/, "");
   const diff = await sandboxDiffNameStatus(workdir, ticket.id);
-  const paths = [target.path, ...extraTestPaths(diff, spec.path, dir)];
-  const res = await failingTests(target.cwd, paths, onSpawn);
+  // Without a test name the acceptance run was the whole file already.
+  const paths = [...(spec.name ? [target.path] : []), ...extraTestPaths(diff, spec.path, dir)];
+  const res = paths.length ? await failingTests(target.cwd, paths, onSpawn) : { passed: 0, failed: [], why: undefined };
   if (res.why) return notRun(res.why);
   const counting = res.failed.length ? await countAgainstBase(run, workdir, ticket.id, target.cwd, dir, res.failed, onSpawn) : [];
-  const line = !res.failed.length ? `whole file: ${res.passed} passed`
+  const line = !paths.length ? "whole file: was the acceptance test" : !res.failed.length ? `whole file: ${res.passed} passed`
     : !counting.length ? `whole file: ${res.passed} passed, ${res.failed.length} already red before`
     : `whole file: ${counting.length} failed: ${counting.map((f) => f.fullName).join("; ")}`;
   if (counting.length || (await getSetting(`forge.relatedTests.${ticket.projectId}`)) === "off") return { line, counting };
@@ -1140,7 +1141,12 @@ async function acceptanceGate(
 ): Promise<{ ended: boolean; text?: string }> {
   const accSpec: AcceptanceSpec = parseAcceptanceTest(plan);
   if (accSpec.kind === "none") return { ended: false, text: `ACCEPTANCE-TEST: none (${accSpec.reason})` };
-  if (accSpec.kind !== "test") return { ended: false };
+  if (accSpec.kind !== "test") {
+    // Said in the log and to the reviewer: nothing has proved this change.
+    const why = acceptanceWhy(accSpec);
+    append(run, `\nforge: acceptance test not run: ${why}\n`);
+    return { ended: false, text: `ACCEPTANCE-TEST: not run (${why})` };
+  }
   accSpec.name = titleInFile(sandbox, accSpec);
   // The base run overwrites files from HEAD, so nothing may be left uncommitted.
   if (await forgeCommit(ticket.id, `WIP (before the acceptance test) ${ticket.title}`)) {

@@ -7,7 +7,7 @@ import { isTestPath } from "./gate.js";
 import { sandboxBaseCommit, sandboxCheckout, sandboxDeletePaths, sandboxDiffNameStatus, sandboxPath } from "./sandbox.js";
 
 export type AcceptanceSpec =
-  | { kind: "test"; path: string; name: string }
+  | { kind: "test"; path: string; name: string } // name "": every test of the file
   | { kind: "none"; reason: string }
   | { kind: "missing" }
   | { kind: "invalid"; why: string };
@@ -45,10 +45,10 @@ export function parseAcceptanceTest(plan: string): AcceptanceSpec {
   }
 
   const sep = cleaned.indexOf("::");
-  if (sep === -1) return { kind: "invalid", why: "expected <path>::<test name> or none (<reason>)" };
+  if (sep === -1 && !RUNNABLE_TEST_RE.test(cleaned)) return { kind: "invalid", why: "expected <path>::<test name>, a test file or none (<reason>)" };
 
-  const path = cleaned.slice(0, sep).trim().replace(/^`+|`+$/g, "").replace(/^\.\//, "");
-  const name = cleaned.slice(sep + 2).trim().replace(/^`+|`+$/g, "");
+  const path = (sep === -1 ? cleaned : cleaned.slice(0, sep)).trim().replace(/^`+|`+$/g, "").replace(/^\.\//, "");
+  const name = sep === -1 ? "" : cleaned.slice(sep + 2).trim().replace(/^`+|`+$/g, "");
 
   if (!path) return { kind: "invalid", why: "empty test path" };
   if (path.startsWith("/") || path.split("/").includes("..")) {
@@ -57,12 +57,14 @@ export function parseAcceptanceTest(plan: string): AcceptanceSpec {
   if (!PATH_RE.test(path)) {
     return { kind: "invalid", why: `invalid characters in test path: ${path}` };
   }
-  if (!NAME_RE.test(name)) {
+  if (sep !== -1 && !NAME_RE.test(name)) {
     return { kind: "invalid", why: `invalid characters or length in test name: ${name}` };
   }
 
   return { kind: "test", path, name };
 }
+
+export const acceptanceLabel = (s: { path: string; name: string }): string => (s.name ? `${s.path}::${s.name}` : s.path);
 
 // Planners write remarks behind the title ("... (add this to block (a))"). The title that stands in the file counts.
 export function titleInFile(root: string, spec: { path: string; name: string }): string {
@@ -111,11 +113,11 @@ export function acceptanceTarget(root: string, testPath: string): { cwd: string;
 }
 
 export function acceptanceCommand(s: { path: string; name: string }, report = REPORT_REL): string {
-  return `npx vitest run "${s.path}" -t "${escapeName(s.name)}" --reporter=default --reporter=json --outputFile=${report}`;
+  return `npx vitest run "${s.path}"${s.name && ` -t "${escapeName(s.name)}"`} --reporter=default --reporter=json --outputFile=${report}`;
 }
 
 export function acceptanceCommandNode(s: { path: string; name: string }, report = NODE_REPORT_REL): string {
-  return `node --test --test-name-pattern="${escapeName(s.name)}" --test-reporter=tap --test-reporter-destination=${report} "${s.path}"`;
+  return `node --test${s.name && ` --test-name-pattern="${escapeName(s.name)}"`} --test-reporter=tap --test-reporter-destination=${report} "${s.path}"`;
 }
 
 export function passedFromReport(json: string): boolean {
@@ -132,13 +134,14 @@ export function passedFromReport(json: string): boolean {
 }
 
 // node --test also reports a file-level "ok <file>" line when the name pattern matches
-// nothing, so a pass needs an ok line that carries the test name itself.
-export function passedFromTap(tap: string, name: string): boolean {
+// nothing, so a pass needs an ok line that carries the test name itself. For a whole file any test counts, but not the line of the file.
+export function passedFromTap(tap: string, name: string, path = ""): boolean {
+  const file = path.split("/").pop() ?? "";
   const fail = tap.match(/^# fail (\d+)\s*$/m);
   if (fail === null || Number(fail[1]) !== 0) return false;
   return tap
     .split(/\r?\n/)
-    .some((line) => /^\s*ok \d+ - /.test(line) && line.includes(name) && !/# (SKIP|TODO)/.test(line));
+    .some((line) => /^\s*ok \d+ - /.test(line) && (name ? line.includes(name) : !file || !line.trimEnd().endsWith(file)) && !/# (SKIP|TODO)/.test(line));
 }
 
 export function failureDetailFromReport(json: string, cap = FAILURE_DETAIL_CAP): string {
@@ -262,12 +265,12 @@ export async function runAcceptanceTest(
     const testFailed = testFailedIn(report, spec.name, node);
     return { ...r, testFailed, tail: detail ? `${r.tail}\n${detail}`.trimStart() : r.tail };
   }
-  if (node ? passedFromTap(report, spec.name) : passedFromReport(report)) return r;
+  if (node ? passedFromTap(report, spec.name, spec.path) : passedFromReport(report)) return r;
 
   return {
     ...r,
     code: 1,
-    tail: `${r.tail}\n[forge: acceptance test matched no passing test: no test that ran in ${spec.path} has exactly the title "${spec.name}"]`.trimStart(),
+    tail: `${r.tail}\n[forge: acceptance test matched no passing test: ${spec.name ? `no test that ran in ${spec.path} has exactly the title "${spec.name}"` : `no test ran in ${spec.path}`}]`.trimStart(),
   };
 }
 
@@ -408,7 +411,7 @@ export async function checkAcceptance(
     ok: false,
     cause: "environment",
     reason: `environment failure: the acceptance test could not run on ${where}`,
-    text: `ACCEPTANCE-TEST: ${spec.path}::${spec.name}\n${tail}`,
+    text: `ACCEPTANCE-TEST: ${acceptanceLabel(spec)}\n${tail}`,
   });
   // On base a missing module or command is the expected red; only a crash is not.
   const first = await attemptTwice(() => runTest("base"), isDatabaseCrash);
@@ -429,7 +432,7 @@ export async function checkAcceptance(
   }
 
   const lines = [
-    `ACCEPTANCE-TEST: ${spec.path}::${spec.name}`,
+    `ACCEPTANCE-TEST: ${acceptanceLabel(spec)}`,
     `base: ${base.timedOut ? "timed out" : `exit ${base.code}`} (red expected)`,
     `branch: ${branch.timedOut ? "timed out" : `exit ${branch.code}`} (green expected)`,
   ];
@@ -441,7 +444,7 @@ export async function checkAcceptance(
   if (green) {
     return {
       ok: false,
-      reason: `acceptance test passes on the base commit, so it does not prove the change: ${spec.path}::${spec.name}`,
+      reason: `acceptance test passes on the base commit, so it does not prove the change: ${acceptanceLabel(spec)}`,
       text,
       base: "green",
     };
@@ -457,7 +460,7 @@ export async function checkAcceptance(
   if (branch.code !== 0) {
     return {
       ok: false,
-      reason: `acceptance test fails on the work branch: ${spec.path}::${spec.name}`,
+      reason: `acceptance test fails on the work branch: ${acceptanceLabel(spec)}`,
       text,
       base: "red",
     };

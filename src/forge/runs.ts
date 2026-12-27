@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { getLessons, lessonsClause } from "./lessons.js";
+import { parseAcceptanceTest } from "./acceptance.js";
 import { existsSync, statSync, readdirSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { vibeopsHome } from "../runtime/home.js";
@@ -394,6 +395,9 @@ export async function startPipeline(
   if (fastPath && !parseAllowFiles(ticket.body ?? "").length) {
     throw new Error("FAST-PATH needs an ALLOW-FILES line in the ticket body listing the files the change may touch; add one (admin only) or remove FAST-PATH");
   }
+  // Without a planner nobody corrects this line later, and the run would end without a proof.
+  const acceptance = fastPath ? parseAcceptanceTest(ticket.body ?? "") : undefined;
+  if (acceptance?.kind === "invalid") throw new Error(`the ACCEPTANCE-TEST line of the ticket cannot be read: ${acceptance.why}`);
   if (!opts.force) {
     const fresh = !opts.resumeStage || opts.resumeStage === "plan";
     const hasAdminPlan = async () => {

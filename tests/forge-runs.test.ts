@@ -1011,6 +1011,7 @@ describe("forge run manager", () => {
     const output = getRunOutput(runId, 0);
     expect(output?.chunk).not.toContain("=== FORGE plan");
     expect(output?.chunk).toContain("=== FORGE fast path: plan stage skipped, ticket body is the plan ===");
+    expect(output?.chunk).toContain("forge: acceptance test not run: plan has no ACCEPTANCE-TEST line");
     const comments = await listComments(ticket.id);
     expect(comments.filter((c) => c.kind === "plan")).toHaveLength(0);
     expect(readFileSync(process.env.FAKE_COUNTER_FILE!, "utf8").trim()).toBe("2");
@@ -1049,6 +1050,26 @@ describe("forge run manager", () => {
     expect(await listRunsWithHistory(ticket.id)).toHaveLength(0);
     const fresh = await getTicket(ticket.id);
     expect(fresh.status).toBe("open");
+  });
+
+  it("FAST-PATH: a test file alone is run as the proof, an unreadable line refuses the start", async () => {
+    const start = (ticketId: string, actorId: string) => startPipeline(actorId, relayConfig(), { ticketId, planAgent: "fake", workAgent: "fake", reviewAgent: "fake" });
+    const { actorId, ticket } = await seedTicket("Fast path file as proof");
+    const bad = await updateTicket(actorId, ticket.id, ticket.version, { body: "do x\nFAST-PATH\nALLOW-FILES: forge-made.txt\nACCEPTANCE-TEST: all tests" });
+    await expect(start(ticket.id, actorId)).rejects.toThrow(/ACCEPTANCE-TEST line of the ticket cannot be read/);
+    expect(await listRunsWithHistory(ticket.id)).toHaveLength(0);
+
+    const run = vi.spyOn(acceptanceMod, "runAcceptanceTest").mockImplementation(async (_cwd, spec) => ({ command: spec.path, code: spec.name === "" ? 0 : 1, tail: "", timedOut: false }));
+    await updateTicket(actorId, ticket.id, bad.version, { body: "do x\nFAST-PATH\nALLOW-FILES: forge-made.txt\nACCEPTANCE-TEST: tests/x.test.ts" });
+    setScript("work,work,review-pass", true);
+    const { runId } = await start(ticket.id, actorId);
+    await awaitRun(runId);
+    const out = getRunOutput(runId, 0)?.chunk ?? "";
+    expect(out).toContain("=== FORGE acceptance test ===");
+    expect(out).toContain("ACCEPTANCE-TEST: tests/x.test.ts\n");
+    // Green on the old code as well: no proof, so the run may not pass as it is.
+    expect(out).toContain("acceptance test passes on the base commit");
+    expect(run).toHaveBeenCalled();
   });
 
   it("FAST-PATH file-set gate uses ALLOW-FILES only, ignoring prose paths", async () => {

@@ -95,6 +95,7 @@ export const sourceName = (kind: string, ref: string, title: string | null, crea
 
 // The most rows /knowledge/sources returns.
 const SOURCE_LIST_MAX = 5000;
+const SESSION_LIST_MAX = 50;
 
 const MAP_KINDS: MapKind[] = ["decision", "rule", "note", "handoff", "session", "repo", "vault", "ticket", "chat"];
 function readAddress(): { brain: string | null; entry: { kind: MapKind; ref: string } | null } {
@@ -573,7 +574,7 @@ export function KnowledgeScreen() {
                 <span className="material-symbols-outlined text-outline text-xl mr-3">filter_list</span>
                 <input
                   className="bg-transparent border-none text-body-lg w-full focus:ring-0 placeholder:text-outline/40 text-on-surface outline-none focus-visible:ring-1 focus-visible:ring-primary-fixed-dim"
-                  aria-label="Filter sessions" placeholder="Filter by session ref"
+                  aria-label="Filter sessions" placeholder="Filter by title"
                   value={sessionFilter}
                   onChange={(e) => setSessionFilter(e.target.value)}
                 />
@@ -591,13 +592,13 @@ export function KnowledgeScreen() {
                       className="w-full text-left px-3 py-2 rounded-lg hover:bg-white/5 transition-colors duration-150 cursor-pointer flex flex-col gap-1"
                       onClick={() => openSource("session", s.ref, sourceName("session", s.ref, s.title ?? null, s.created_at))}
                     >
-                      <span className="flex justify-between items-center">
-                        <span className="font-code-sm text-primary max-w-[60%] truncate" title={s.title ?? s.ref}>
+                      <span className="flex justify-between items-center gap-3">
+                        <span className="flex-1 min-w-0 truncate text-sm text-on-surface" title={s.title ?? s.ref}>
                           {s.title ?? (s.ref.length > 40 ? s.ref.slice(0, 20) + "..." + s.ref.slice(-20) : s.ref)}
                         </span>
                         <span className="flex items-center gap-3">
-                          <span className="text-xs font-code-sm text-on-surface-variant/70">{new Date(s.created_at).toLocaleString()}</span>
-                          <span className="bg-surface-container-highest text-on-surface text-xs px-2 py-0.5 rounded-full font-code-label">
+                          <span className="shrink-0 text-xs font-code-sm text-on-surface-variant/70">{new Date(s.created_at).toLocaleString()}</span>
+                          <span className="shrink-0 bg-surface-container-highest text-on-surface text-xs px-2 py-0.5 rounded-full font-code-label">
                             {s.chunkCount} {s.chunkCount === 1 ? "chunk" : "chunks"}
                           </span>
                         </span>
@@ -611,6 +612,7 @@ export function KnowledgeScreen() {
                   {pagedSessions.pager}
                 </div>
               )}
+              {(sessionsQuery.data?.length ?? 0) >= SESSION_LIST_MAX && <p className="text-xs text-on-surface-variant/70">The newest {SESSION_LIST_MAX} sessions. The search finds older ones, too.</p>}
             </div>
           )}
         </div>

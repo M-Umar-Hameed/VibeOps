@@ -190,12 +190,23 @@ test("sessions tab renders filtered rows and opens active source on click", asyn
   await waitFor(() => expect(screen.getByText(/session-ref-12345/)).toBeInTheDocument());
   expect(screen.getByText(/session-other-678/)).toBeInTheDocument();
   
-  fireEvent.change(screen.getByPlaceholderText("Filter by session ref"), { target: { value: "12345" } });
+  fireEvent.change(screen.getByPlaceholderText("Filter by title"), { target: { value: "12345" } });
   expect(screen.getByText(/session-ref-12345/)).toBeInTheDocument();
   expect(screen.queryByText(/session-other-678/)).not.toBeInTheDocument();
-  
+
   fireEvent.click(screen.getByText(/session-ref-12345/));
   await waitFor(() => expect(screen.getByText("Loading source")).toBeInTheDocument());
+});
+
+test.each([[49, false], [50, true]])("sessions tab with %i rows shows the newest-50 note: %s", async (count, shown) => {
+  const rows = Array.from({ length: count }, (_, i) => ({ ref: `session-n-${i}`, chunkCount: 1, created_at: "2026-07-18T10:00:00Z", excerpt: "x" }));
+  apiFetch.mockImplementation(async (url) => (url === "/knowledge/sessions" ? rows : {}));
+
+  render(wrap(<KnowledgeScreen />));
+  fireEvent.click(screen.getByText("Sessions"));
+  await waitFor(() => expect(screen.getByText(/session-n-0/)).toBeInTheDocument());
+  const note = screen.queryByText("The newest 50 sessions. The search finds older ones, too.");
+  expect(note !== null).toBe(shown);
 });
 
 test("sync sessions button reports a per-source summary", async () => {

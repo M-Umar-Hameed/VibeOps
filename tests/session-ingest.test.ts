@@ -1,12 +1,32 @@
 import { expect, test, vi } from "vitest";
 import { randomUUID } from "node:crypto";
+import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { ingestSessions, ingestSessionsSerialized } from "../src/ingest/sessions/ingest.js";
+import { makeClaudeCodeSource } from "../src/ingest/sessions/claude-code.js";
 import { noZeroBytes, searchKnowledge, upsertSourceDocsBatched } from "../src/services/knowledge.js";
 import { redactSecrets } from "../src/forge/redact.js";
 import { FakeEmbedder } from "../src/knowledge/embedder.js";
 import type { SessionSource } from "../src/ingest/sessions/source.js";
 
 const emb = new FakeEmbedder(1024);
+
+test("the notes about the size of a picture are no words of the person", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "ccode-img-"));
+  const proj = join(dir, "D--Some-Proj");
+  mkdirSync(proj);
+  const note = "[Image: original 375x3384, displayed at 285x2576. Multiply coordinates by 1.32 to map to original image.]";
+  writeFileSync(join(proj, "pic.jsonl"), JSON.stringify({ type: "user", message: { role: "user", content: `${note}\nMake the button blue` } }));
+  writeFileSync(join(proj, "logo.jsonl"), JSON.stringify({ type: "user", message: { role: "user", content: "[Image of the logo]" } }));
+  try {
+    const docs = await makeClaudeCodeSource(dir, undefined, { resolveProject: async () => null }).listSessionDocs(30);
+    expect(docs.find((d) => d.ref === "pic")!.text).toBe("Make the button blue");
+    expect(docs.find((d) => d.ref === "logo")!.text).toBe("[Image of the logo]");
+  } finally {
+    rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
+  }
+});
 
 test("ingest is hash-gated and retrievable; failures isolated", async () => {
   const uniq = `sess-${Date.now()}-${Math.round(performance.now() * 1000)}`;

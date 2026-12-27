@@ -2,7 +2,7 @@ import { existsSync, readdirSync, statSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { readJsonlDelta, readHead, readEnds, TAIL_BYTES, MAX_TAIL_BYTES } from "./tail.js";
-import { breathe, NAME_SLICE, scanLines, namedFrom, ASKED_MAX, type SessionSource, type SessionDoc, type SessionNameParts, type SessionNamed } from "./source.js";
+import { breathe, NAME_SLICE, scanLines, namedFrom, ASKED_MAX, IMAGE_NOTE, type SessionSource, type SessionDoc, type SessionNameParts, type SessionNamed } from "./source.js";
 import { pathSessionKey } from "./session-key.js";
 import { sandboxRoot, inside } from "../../forge/sandbox.js";
 import {
@@ -16,7 +16,7 @@ import {
 } from "./session-project.js";
 
 const SYSTEM_REMINDER = /<system-reminder>[\s\S]*?(?:<\/system-reminder>|$)/g;
-function stripReminders(s: string): string { return s.replace(SYSTEM_REMINDER, "").trim(); }
+function stripReminders(s: string): string { return s.replace(SYSTEM_REMINDER, "").replace(IMAGE_NOTE, "").trim(); }
 
 function extractText(raw: string): string {
   const out: string[] = [];

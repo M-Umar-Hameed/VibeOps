@@ -561,6 +561,17 @@ test("Convene council sits in a sticky action bar", async () => {
   expect(btn.closest(".sticky")).not.toBeNull();
 });
 
+test("Convene council says why it is greyed out: no idea, then no project", async () => {
+  apiFetch.mockImplementation(async () => ({}));
+  render(wrap(<CreateScreen />));
+  await waitFor(() => screen.getByText("Proj"));
+  expect(screen.getByRole("button", { name: "Convene council" })).toHaveAttribute("title", "Describe the idea first");
+  fireEvent.change(screen.getByPlaceholderText(/Describe the idea/i), { target: { value: "Build a thing" } });
+  expect(screen.getByRole("button", { name: "Convene council" })).toHaveAttribute("title", "Choose a project first");
+  fireEvent.change(screen.getAllByRole("combobox")[0], { target: { value: "p1" } });
+  expect(screen.getByRole("button", { name: "Convene council" })).not.toHaveAttribute("title");
+});
+
 test("the council pollers skip ticks while the document is hidden and resume when visible", async () => {
   apiFetch.mockImplementation(async (path: string) => {
     if (path === "/council/evaluate") return { councilId: "c1" };

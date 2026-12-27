@@ -18,6 +18,7 @@ import { logKnowledgeQuery } from "./usage.js";
 import { bump } from "../services/metrics.js";
 import { noteIndexText } from "./note-index-text.js";
 import { decodeText } from "../ingest/sessions/tail.js";
+import { IMAGE_NOTE } from "../ingest/sessions/source.js";
 
 // vault sourceRef is either a legacy absolute path (global vault) or
 // "<projectId>:<relPosix>" for a project vault; map the latter back to disk.
@@ -940,7 +941,7 @@ export async function listSessionDocs(limit = 50, projectId?: string): Promise<{
     title: titles.get(r.source_ref) ?? null,
     chunkCount: Number(r.chunk_count),
     created_at: new Date(r.created_at).toISOString(),
-    excerpt: (chunkMap.get(r.source_ref) || "").slice(0, 200)
+    excerpt: (chunkMap.get(r.source_ref) || "").replace(IMAGE_NOTE, "").trim().slice(0, 200)
   }));
 }
 

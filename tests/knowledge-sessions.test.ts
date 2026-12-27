@@ -65,6 +65,13 @@ test("listSessionDocs returns distinct session docs ordered by latest", async ()
   expect(idx2).toBeLessThan(idx1); // ref2 is newer
 });
 
+test("listSessionDocs excerpt begins after a picture-size note", async () => {
+  const ref = `session-img-${Date.now()}`;
+  await upsertSourceDoc("session", ref, "[Image: original 375x3384, displayed at 285x2576. Multiply coordinates by 1.32 to map to original image.] Make the button blue", emb);
+  const doc = (await listSessionDocs(50)).find((d) => d.ref === ref);
+  expect(doc!.excerpt).toBe("Make the button blue");
+});
+
 test("GET /knowledge/sessions returns docs", async () => {
   const { apiKey } = await createActor({ name: "Session Tester", kind: "human", role: "member" });
   

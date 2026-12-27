@@ -1,3 +1,6 @@
+// Notes Claude Code writes in place of a picture's pixels: they are no words of the person.
+export const IMAGE_NOTE = /\[Image: (?:original|source:)[^\]]*\]/g;
+
 export type SessionDoc = {
   ref: string; text: string; hash: string; projectId?: string | null;
   // JSONL sources: bytes consumed up to `offset` of a `size`-byte file; persisted after a successful write.

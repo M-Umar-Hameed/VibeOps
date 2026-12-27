@@ -515,6 +515,7 @@ function CouncilPanel({ projects, activeProjectId, nav }: { projects: Project[];
             type="button"
             onClick={handleEvaluate}
             disabled={evaluating || !ideaPrompt.trim() || !councilProjectId}
+            title={!ideaPrompt.trim() ? "Describe the idea first" : !councilProjectId ? "Choose a project first" : undefined}
             className={BTN_MAIN}
           >
             Convene council

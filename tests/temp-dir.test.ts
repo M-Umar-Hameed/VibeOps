@@ -17,7 +17,8 @@ vi.mock("node:fs", async (orig) => {
 
 import { app } from "../src/api/app.js";
 import { diskSpaceReader } from "../src/forge/sandbox.js";
-import { leftoversSize, sweepLeftovers } from "../src/runtime/leftovers.js";
+import { marksFile } from "../src/browser/marks-run.js";
+import { leftoversSize, sweepLeftovers, sweepMarks } from "../src/runtime/leftovers.js";
 import { applyTempDir, checkTempDir, systemTempDir } from "../src/runtime/temp-dir.js";
 import { newTestHome } from "../src/runtime/test-home.js";
 import { createActor } from "../src/services/actors.js";
@@ -116,11 +117,10 @@ describe("applyTempDir", () => {
     expect(dirname(newTestHome())).toBe(folder);
   });
 
-  it("keeps the folder in use and returns the reason when the folder is refused", () => {
-    const folder = join(base, "kept");
-    applyTempDir(folder);
+  it("a refused folder puts the folder of the system back and returns the reason", () => {
+    applyTempDir(join(base, "before"));
     expect(applyTempDir("relative/folder")).toBe("the folder must be a full path");
-    expectTempAt(folder);
+    expectTempAt(base);
   });
 
   it("empty puts the folder of the system back", () => {
@@ -128,19 +128,6 @@ describe("applyTempDir", () => {
     expect(applyTempDir(null)).toBeNull();
     expectTempAt(base);
     expect(systemTempDir()).toBe(base);
-  });
-
-  it("when one of the three was not set before, empty takes it away again", async () => {
-    delete process.env.TMPDIR;
-    vi.resetModules();
-    const sandbox = await import("../src/forge/sandbox.js");
-    vi.spyOn(sandbox.diskSpaceReader, "read").mockReturnValue(roomy);
-    const fresh = await import("../src/runtime/temp-dir.js");
-    expect(fresh.applyTempDir(join(base, "fresh"))).toBeNull();
-    expect(process.env.TMPDIR).toBe(join(base, "fresh"));
-    expect(fresh.applyTempDir(null)).toBeNull();
-    expect(process.env.TMPDIR).toBeUndefined();
-    expect(process.env.TEMP).toBe(base);
   });
 });
 
@@ -179,6 +166,20 @@ describe("PATCH /settings/storage.tempDir", () => {
 });
 
 describe("left-over folders", () => {
+  it("a picture in the folder of the system is still served after a move, and swept there too", async () => {
+    const chat = "11111111-2222-4333-8444-555555555555", name = "marks-11111111-2222-4333-8444-666666666666.png";
+    const file = join(base, "vibeops-marks", chat, name);
+    mkdirSync(dirname(file), { recursive: true });
+    writeFileSync(file, "png");
+    const moved = join(base, "marks-moved");
+    expect(applyTempDir(moved)).toBeNull();
+    expect(marksFile(chat, name)).toBe(file);
+    utimesSync(file, new Date(0), new Date(0));
+    expect(await sweepMarks()).toBe(1);
+    expect(marksFile(chat, name)).toBeNull();
+  });
+
+
   it("the sweep finds an old one in the current folder and in the folder of the system", async () => {
     const moved = join(base, "sweep-moved");
     mkdirSync(moved);
@@ -192,5 +193,21 @@ describe("left-over folders", () => {
     expect(r.removed).toBe(2);
     expect(existsSync(inMoved)).toBe(false);
     expect(existsSync(inSystem)).toBe(false);
+  });
+});
+
+// Last, because it loads the modules a second time; what runs after it would meet two databases.
+describe("a server that got no TMPDIR", () => {
+  it("when one of the three was not set before, empty takes it away again", async () => {
+    delete process.env.TMPDIR;
+    vi.resetModules();
+    const sandbox = await import("../src/forge/sandbox.js");
+    vi.spyOn(sandbox.diskSpaceReader, "read").mockReturnValue(roomy);
+    const fresh = await import("../src/runtime/temp-dir.js");
+    expect(fresh.applyTempDir(join(base, "fresh"))).toBeNull();
+    expect(process.env.TMPDIR).toBe(join(base, "fresh"));
+    expect(fresh.applyTempDir(null)).toBeNull();
+    expect(process.env.TMPDIR).toBeUndefined();
+    expect(process.env.TEMP).toBe(base);
   });
 });

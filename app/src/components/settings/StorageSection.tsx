@@ -33,7 +33,7 @@ function TempDirField() {
         onChange={(e) => setDraft(e.target.value)}
         onBlur={() => {
           if (draft !== null && draft.trim() !== saved) save.mutate(draft.trim(), { onSuccess: () => setDraft(null) });
-          else setDraft(null);
+          else { setDraft(null); save.reset(); }
         }}
         onKeyDown={(e) => { if (e.key === "Enter") e.currentTarget.blur(); }}
       />

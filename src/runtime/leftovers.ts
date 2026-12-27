@@ -1,11 +1,10 @@
 import { readFileSync, statSync, unlinkSync, lstatSync, readdirSync } from "node:fs";
 import { readdir, rm, lstat } from "node:fs/promises";
-import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { pidAlive } from "../db/lifecycle.js";
 import { dropLink, isLink } from "../forge/sandbox.js";
 import { inUseTestHome } from "./test-home.js";
-import { systemTempDir } from "./temp-dir.js";
+import { tempFolders } from "./temp-dir.js";
 
 // Exactly the names VibeOps makes itself; anything else in the temporary folder is not ours.
 const HOME_NAME = [
@@ -59,11 +58,6 @@ function unlinkLink(p: string): void {
 
 export type SweepOpts = { dir?: string; now?: number; limit?: number; pauseMs?: number; inUse?: (path: string) => boolean };
 
-// The current temporary folder and, when storage.tempDir moved it, the folder of the system.
-function tempFolders(): string[] {
-  return [...new Set([tmpdir(), systemTempDir()])];
-}
-
 function homesIn(dir: string): string[] {
   try { return readdirSync(dir).filter((n) => HOME_NAME.some((re) => re.test(n))); } catch { return []; }
 }
@@ -98,9 +92,11 @@ export async function sweepLeftovers(o: SweepOpts = {}): Promise<{ removed: numb
 }
 
 // The pictures of browser_marks (src/browser/marks-run.ts) show what a page looked like in a chat; nobody opens them after a week.
-export async function sweepMarks(dir = join(tmpdir(), "vibeops-marks"), now = Date.now()): Promise<number> {
+export async function sweepMarks(dir?: string, now = Date.now()): Promise<number> {
   let removed = 0;
-  for (const e of await readdir(dir, { recursive: true, withFileTypes: true }).catch(() => [])) {
+  const folders = dir ? [dir] : tempFolders().map((d) => join(d, "vibeops-marks"));
+  const entries = (await Promise.all(folders.map((d) => readdir(d, { recursive: true, withFileTypes: true }).catch(() => [])))).flat();
+  for (const e of entries) {
     if (!e.isFile() || !/^marks-[0-9a-f-]{36}\.png$/.test(e.name)) continue;
     const file = join(e.parentPath, e.name);
     if (now - (await lstat(file)).mtimeMs < MARKS_DAYS * DAY_MS) continue;

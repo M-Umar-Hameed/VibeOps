@@ -55,6 +55,9 @@ export function pidAlive(pid: number): boolean {
 const LEGACY_LOCK_FILE = ".vibeops-lock"; // pid file from earlier versions: ignored, removed once the OS lock is held
 const held = new Map<string, net.Server>();
 
+// As it was at the start: the setting for temporary files may move the folder later, and the address must stay the same.
+const LOCK_DIR = tmpdir();
+
 // Lock = exclusive local listener named after the data dir. The OS owns it and
 // frees it when the process dies (even taskkill /F / SIGKILL): no stale state, no reclaim race.
 export function lockAddress(dataDir: string): string {
@@ -66,7 +69,7 @@ export function lockAddress(dataDir: string): string {
     .digest("hex").slice(0, 32);
   if (process.platform === "win32") return `\\\\.\\pipe\\vibeops-db-${hash}`;
   if (process.platform === "linux") return `\0vibeops-db-${hash}`; // abstract socket: no file, nothing stale
-  return join(tmpdir(), `vibeops-db-${hash}.sock`);
+  return join(LOCK_DIR, `vibeops-db-${hash}.sock`);
 }
 
 function listenExclusive(addr: string): Promise<net.Server> {

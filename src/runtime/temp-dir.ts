@@ -37,3 +37,8 @@ export function applyTempDir(value: string | null): string | null {
 export function systemTempDir(): string {
   return remember().dir;
 }
+
+// The current temporary folder and, when storage.tempDir moved it, the folder of the system: older files lie there.
+export function tempFolders(): string[] {
+  return [...new Set([tmpdir(), systemTempDir()])];
+}

@@ -1,7 +1,7 @@
 import { writeFileSync, mkdirSync, existsSync } from "node:fs";
-import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { randomUUID } from "node:crypto";
+import { tempFolders } from "../runtime/temp-dir.js";
 import { submitBatch } from "./channel.js";
 import { composeMarks, type Mark, type SnapshotNode, type Viewport } from "./marks.js";
 
@@ -13,15 +13,14 @@ export type MarksRun =
   | { ok: true; marks: Mark[]; imagePath: string; annotatedBase64: string }
   | { ok: false; error: string };
 
-const MARKS_DIR = join(tmpdir(), "vibeops-marks");
+const marksDirs = () => tempFolders().map((d) => join(d, "vibeops-marks"));
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const MARKS_FILE_RE = /^marks-[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\.png$/i;
 
 /** Path of a picture of this chat's own marks, or null (also for other chats' files and for ".."). */
 export function marksFile(sessionId: string, name: string): string | null {
   if (!UUID_RE.test(sessionId) || !MARKS_FILE_RE.test(name)) return null;
-  const file = join(MARKS_DIR, sessionId, name);
-  return existsSync(file) ? file : null;
+  return marksDirs().map((d) => join(d, sessionId, name)).find((f) => existsSync(f)) ?? null;
 }
 
 const DEFAULT_VIEWPORT: Viewport = { dpr: 1, scrollX: 0, scrollY: 0, viewportW: 0, viewportH: 0 };
@@ -52,7 +51,7 @@ export async function runMarks(instanceId: string, sessionId?: string): Promise<
   // Also write the frame to a file: a CLI lane reads files natively, which is how
   // a non-SDK model gets the image at all. Perception data - never indexed.
   // One folder per chat: the route that shows a picture serves only that chat's own folder.
-  const dir = join(MARKS_DIR, sessionId && UUID_RE.test(sessionId) ? sessionId : "shared");
+  const dir = join(marksDirs()[0], sessionId && UUID_RE.test(sessionId) ? sessionId : "shared");
   mkdirSync(dir, { recursive: true });
   const imagePath = join(dir, `marks-${randomUUID()}.png`);
   writeFileSync(imagePath, Buffer.from(annotatedBase64, "base64"));

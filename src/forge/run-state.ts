@@ -105,6 +105,11 @@ export function append(run: Run, text: string): void {
   if (run.output.length < OUTPUT_CAP) run.output += redactSecrets(text);
 }
 
+// What the pipeline itself does now. The Forge page shows the newest such line, so it never hangs on the end of an agent's text.
+export function step(run: Run, text: string): void {
+  append(run, `\n> ${text}\n`);
+}
+
 // Single choke point for a stage beginning: set run.stage AND push a run.stage
 // SSE frame. Every real transition routes through here.
 export function enterStage(run: Run, stage: Stage): void {

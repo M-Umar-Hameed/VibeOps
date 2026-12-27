@@ -34,7 +34,7 @@ import { resolveChecks, runChecks, formatChecks, selectChecks, filterCheckOutput
 import { declaredFullPaths, overlappingDeclared, plannedFiles, missingPlannedFiles, filesOutsidePlan, parseNeedsFiles } from "./gate.js";
 import { isImpactOn, buildImpactBlock } from "./impact-list.js";
 import { BASE_TIMEOUT_MS, acceptanceLabel, parseAcceptanceTest, withTicketAcceptance, checkAcceptance, runAcceptanceTest, resolveAcceptanceRunner, titleInFile, acceptanceTarget, packageDirs, extraTestPaths, relatedTestPaths, RELATED_GROUP, RELATED_TIMEOUT_MS, countsAgainstTicket, failingTests, type FailingTest, withBaseSource, healBaseSource, type AcceptanceSpec, type AcceptanceOutcome } from "./acceptance.js";
-import { type Run, type Stage, append, enterStage, recordSpawn, recordChecksSpawn, setCause, settle, bounce, setStatus, activeRuns } from "./run-state.js";
+import { type Run, type Stage, append, step, enterStage, recordSpawn, recordChecksSpawn, setCause, settle, bounce, setStatus, activeRuns } from "./run-state.js";
 import { track, noteAccount, modelOf, applyVerification, plannerFailure, stageModel, withFailureLine } from "./run-agents.js";
 import { knowledgeQuery, getKnowledgeSafe, getMemorySafe } from "./run-knowledge.js";
 import { isFreeModel } from "../chat/catalog.js";
@@ -939,7 +939,7 @@ export async function pipeline(
       if (await acquireCheckSlot(run)) {
         try {
           results = await runChecks(preChecks, sandbox, preTimeoutMs, (child, command) => {
-            append(run, `> ${command}\n`);
+            step(run, command);
             recordChecksSpawn(run, child);
             if (run.stopped) void killTree(child);
           });
@@ -1068,7 +1068,7 @@ async function countAgainstBase(
   }
   const inBase = failed.filter((f) => sources.get(f.path)?.includes(f.title));
   // Only tests that already stood in the base file need the base-source run.
-  if (inBase.length) append(run, `> the ${inBase.length} red tests on the old code\n`);
+  if (inBase.length) step(run, `the ${inBase.length} red tests on the old code`);
   const onBase = inBase.length
     ? await withBaseSource(workdir, ticketId, () => failingTests(cwd, [...new Set(inBase.map((f) => f.path))], onSpawn, timeoutMs)).catch(() => undefined)
     : undefined;
@@ -1092,7 +1092,7 @@ async function runGroups(
   const sum = { failed: [] as FailingTest[], passed: 0, missing: paths, why: "timed out" };
   for (let i = 0; i < paths.length && !run.stopped && end - Date.now() > 5_000; i += size) {
     const group = paths.slice(i, i + size);
-    append(run, `> tests of ${group.join(", ")}\n`);
+    step(run, `tests of ${group.join(", ")}`);
     const res = await failingTests(cwd, group, onSpawn, end - Date.now()).catch((e: unknown) => ({ failed: [], passed: 0, why: e instanceof Error ? e.message : String(e) }));
     if (res.why) {
       sum.why = res.why;
@@ -1240,7 +1240,7 @@ async function acceptanceGate(
     const runner = resolveAcceptanceRunner(await getSetting(`forge.acceptanceRunner.${ticket.projectId}`));
     const limit = await checkTimeoutMs(ticket.projectId);
     out = await checkAcceptance(accSpec, (where) => {
-      append(run, `> ${acceptanceLabel(accSpec)} on the ${where === "base" ? "old" : "new"} code\n`);
+      step(run, `${acceptanceLabel(accSpec)} on the ${where === "base" ? "old" : "new"} code`);
       return where === "base"
         ? withBaseSource(workdir, ticket.id, () => runAcceptanceTest(sandbox, accSpec, onSpawn, runner, BASE_TIMEOUT_MS))
         : runAcceptanceTest(sandbox, accSpec, onSpawn, runner, limit);

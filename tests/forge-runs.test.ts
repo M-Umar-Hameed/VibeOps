@@ -3941,7 +3941,10 @@ describe("protected paths named in the plan", () => {
       try {
         const { runId } = await startPipeline(actorId, relayConfig(), { ticketId: ticket.id, ...picks });
         expect((await waitForPersistedRun(runId)).status).toBe("passed");
-        expect(getRunOutput(runId, 0)?.chunk ?? "").toContain("whole file: 7 passed; no result (timed out): tests/slow.test.ts");
+        const chunk = getRunOutput(runId, 0)?.chunk ?? "";
+        expect(chunk).toContain("whole file: 7 passed; no result (timed out): tests/slow.test.ts");
+        expect(chunk).toMatch(/^> tests of tests\/slow\.test\.ts$/m);
+        expect(chunk).toMatch(/^> tests\/a\.test\.ts::does the thing on the old code$/m);
       } finally {
         whole.mockRestore();
         extra.mockRestore();

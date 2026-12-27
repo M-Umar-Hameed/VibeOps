@@ -17,7 +17,7 @@ import { db } from "../db/client.js";
 import { forgeRuns, type Ticket } from "../db/schema.js";
 import { resolveChecks, runChecks, formatChecks, selectChecks, resolveCheckTimeoutMs, environmentFailure, reviewerSaysEnvironment, type CheckResult } from "./checks.js";
 import { runGate, resolveMutationCmd } from "./gate.js";
-import { type Run, append, enterStage, recordSpawn, recordChecksSpawn, setCause, settle, settleStopped, bounce, setStatus } from "./run-state.js";
+import { type Run, append, step, enterStage, recordSpawn, recordChecksSpawn, setCause, settle, settleStopped, bounce, setStatus } from "./run-state.js";
 import { track, noteAccount, modelOf, applyVerification, stageModel } from "./run-agents.js";
 import { getMemorySafe } from "./run-knowledge.js";
 import { getLessons } from "./lessons.js";
@@ -249,7 +249,7 @@ export async function reviewStage(
       try {
         run.checksStartedAt = Date.now();
         checkResults = await runChecks(checkCmds, sandbox, checkTimeoutMs, (child, command) => {
-          append(run, `> ${command}\n`);
+          step(run, command);
           recordChecksSpawn(run, child);
           if (run.stopped) void killTree(child);
         });
@@ -311,7 +311,7 @@ export async function reviewStage(
       ticketId: ticket.id,
       onData,
       onSpawn: (child) => recordSpawn(run, child),
-      onPart: (part) => append(run, `> ${part}\n`),
+      onPart: (part) => step(run, part),
       stopped: () => Boolean(run.stopped || run.stallReason),
       logPath: run.logPath,
       after: (r) => noteAccount(run, "review", r),

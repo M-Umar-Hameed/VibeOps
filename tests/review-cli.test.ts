@@ -5,6 +5,9 @@ import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import { serve } from "@hono/node-server";
+import { app } from "../src/api/app.js";
+import { createActor } from "../src/services/actors.js";
 import { findServer, reviewViaServer } from "../src/forge/review-cli.js";
 import type { ReviewReport } from "../src/forge/review-command.js";
 import { formatReport } from "../src/forge/review-report.js";
@@ -114,7 +117,7 @@ describe("review-cli", () => {
     let polls = 0;
 
     const mock = await startMockServer((req, res, raw) => {
-      if (req.url === "/health") return writeJson(res, 200, { ok: true });
+      if (req.url === "/system/status") return writeJson(res, 200, { ok: true });
       if (req.method === "POST" && req.url === "/forge/review?async=1") {
         posted.url = req.url;
         posted.auth = req.headers.authorization;
@@ -271,9 +274,24 @@ describe("review-cli", () => {
     expect(out.join("\n") + err.join("\n")).not.toContain(FAKE_KEY);
   });
 
-  it("returns null within about a second when /health hangs", async () => {
+  it("finds the real server: the address it asks is one that VibeOps has", async () => {
+    const { apiKey } = await createActor({ name: `review-cli-${Date.now()}`, kind: "human", role: "admin" });
+    const server = serve({ fetch: app.fetch, port: 0, hostname: "127.0.0.1" });
+    await new Promise<void>((ok) => { if (server.listening) ok(); else server.once("listening", () => ok()); });
+    const baseUrl = `http://127.0.0.1:${(server.address() as { port: number }).port}`;
+    const file = join(trackDir(mkdtempSync(join(tmpdir(), "vibeops-review-creds-"))), "credentials.json");
+    writeFileSync(file, JSON.stringify({ baseUrl, apiKey }));
+    process.env.VIBEOPS_CREDENTIALS = file;
+    try {
+      expect(await findServer()).toEqual({ baseUrl, apiKey });
+    } finally {
+      await new Promise((ok) => server.close(ok));
+    }
+  });
+
+  it("returns null within about two seconds when the server hangs", async () => {
     const mock = await startMockServer((req) => {
-      if (req.url === "/health") return; // hang intentionally
+      if (req.url === "/system/status") return; // hang intentionally
     });
     servers.push(mock);
     process.env.VIBEOPS_CREDENTIALS = makeCredsFile(mock.baseUrl);
@@ -312,7 +330,7 @@ describe("review-cli", () => {
     // 2. Server answers, but --local skips it completely.
     let reviewPosted = false;
     const mock = await startMockServer((req, res) => {
-      if (req.url === "/health") return writeJson(res, 200, { ok: true });
+      if (req.url === "/system/status") return writeJson(res, 200, { ok: true });
       if (req.method === "POST" && req.url?.startsWith("/forge/review")) {
         reviewPosted = true;
         return writeJson(res, 500, { error: "should not be called" });

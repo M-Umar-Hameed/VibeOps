@@ -42,13 +42,18 @@ function isProcessRunning(pid: number): boolean {
   }
 }
 
-function dbHeldByServer(): string | null {
+// asked: the person wrote --local. Without it the command came here because the running VibeOps gave no answer.
+const heldText = (asked: boolean, who: string) => asked
+  ? `--local cannot run while ${who} holds the embedded database. Quit VibeOps or run without --local.`
+  : `${who} holds the embedded database but gives no answer at the address in credentials.json. Try again, or quit VibeOps.`;
+
+function dbHeldByServer(asked: boolean): string | null {
   const pidFile = join(vibeopsHome(), ".vibeops", "data", "postmaster.pid");
   if (!existsSync(pidFile)) return null;
   try {
     const pid = parseInt(readFileSync(pidFile, "utf-8").split("\n")[0], 10);
     if (!Number.isNaN(pid) && isProcessRunning(pid)) {
-      return `--local cannot run while another process (PID ${pid}) holds the embedded database. Quit VibeOps or run without --local.`;
+      return heldText(asked, `another process (PID ${pid})`);
     }
   } catch { /* proceed */ }
   return null;
@@ -139,9 +144,9 @@ export async function findServer(): Promise<ServerCreds | null> {
       return null;
     }
     const baseUrl = parsed.baseUrl.replace(/\/+$/, "");
-    const res = await fetch(`${baseUrl}/health`, {
+    const res = await fetch(`${baseUrl}/system/status`, {
       headers: { Authorization: `Bearer ${parsed.apiKey}` },
-      signal: AbortSignal.timeout(1000),
+      signal: AbortSignal.timeout(2000),
     });
     return res.ok ? { baseUrl, apiKey: parsed.apiKey } : null;
   } catch {
@@ -274,7 +279,8 @@ async function main() {
     }
   }
 
-  const held = dbHeldByServer();
+  const asked = !!parsed.args.local;
+  const held = dbHeldByServer(asked);
   if (held) {
     console.error(`ERROR: ${held}`);
     process.exit(2);
@@ -282,7 +288,7 @@ async function main() {
 
   const { closeDb, embeddedDbError, embeddedDbLockError } = await import("../db/client.js");
   if (embeddedDbLockError) {
-    console.error("ERROR: --local cannot run while VibeOps holds the database. Quit VibeOps or run without --local.");
+    console.error(`ERROR: ${heldText(asked, "VibeOps")}`);
     process.exit(2);
   }
   if (embeddedDbError) {

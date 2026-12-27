@@ -156,6 +156,31 @@ describe("review-cli", () => {
     expect(out.join("\n") + err.join("\n")).not.toContain(FAKE_KEY);
   });
 
+  it("asks again after a lost request, and names the job when the server stays silent", async () => {
+    const report: ReviewReport = { verdict: "PASS", exit: 0, base: "main", head: "abc123", findings: [], checks: [], model: null, notes: [] };
+    let polls = 0;
+    let silent = false;
+    const mock = await startMockServer((req, res) => {
+      if (req.method === "POST") return writeJson(res, 202, { jobId: "job-7", existing: false });
+      polls += 1;
+      if (silent || polls === 2 || polls === 3) return void req.socket.destroy();
+      writeJson(res, 200, polls === 1 ? { state: "running", phase: "review", result: null, error: null } : { state: "done", phase: "review", result: report, error: null });
+    });
+    servers.push(mock);
+    const err: string[] = [];
+    const ask = () => reviewViaServer(
+      { path: "some/dir" },
+      { server: { baseUrl: mock.baseUrl, apiKey: FAKE_KEY }, stdout: () => {}, stderr: (l) => err.push(l), pollMs: 10, giveUpMs: 300 },
+    );
+
+    expect(await ask()).toBe(0);
+    expect(err).toEqual(["phase: review"]);
+
+    silent = true;
+    expect(await ask()).toBe(2);
+    expect(err.at(-1)).toMatch(/^ERROR: .*; the review may still run in VibeOps as job job-7$/);
+  });
+
   it("returns exit 1 for FAIL and exit 2 for error report, 400 response, and failed job in text and json", async () => {
     const failReport: ReviewReport = {
       verdict: "FAIL",

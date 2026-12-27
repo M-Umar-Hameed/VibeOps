@@ -24,6 +24,7 @@ export type ReviewViaServerOptions = {
   stdout?: (line: string) => void;
   stderr?: (line: string) => void;
   pollMs?: number;
+  giveUpMs?: number; // how long the server may stay silent before the command stops waiting
 };
 
 type JobPayload = {
@@ -159,6 +160,7 @@ export async function reviewViaServer(args: ParsedArgs, opts: ReviewViaServerOpt
   const stdout = opts.stdout ?? ((line: string) => console.log(line));
   const stderr = opts.stderr ?? ((line: string) => console.error(line));
   const pollMs = opts.pollMs ?? 500;
+  const giveUpMs = opts.giveUpMs ?? 120_000;
   const authHeaders = { Authorization: `Bearer ${server.apiKey}` };
   const clean = (s: string) => safeText(s, server.apiKey);
 
@@ -207,13 +209,21 @@ export async function reviewViaServer(args: ParsedArgs, opts: ReviewViaServerOpt
   if (signal?.aborted) await sendCancel();
 
   let lastPhase: string | undefined;
+  let silentSince = 0;
   try {
     for (;;) {
       let pollRes: Response;
       try {
         pollRes = await fetch(`${server.baseUrl}/jobs/${encodeURIComponent(jobId)}`, { headers: authHeaders });
+        silentSince = 0;
       } catch (e) {
-        stderr(`ERROR: ${clean((e as Error).message)}`);
+        // A big review takes an hour: a lost request is no reason to leave it.
+        silentSince ||= Date.now();
+        if (!signal?.aborted && Date.now() - silentSince < giveUpMs) {
+          await sleep(pollMs, signal);
+          continue;
+        }
+        stderr(`ERROR: ${clean((e as Error).message)}; the review may still run in VibeOps as job ${jobId}`);
         return 2;
       }
       if (!pollRes.ok) {

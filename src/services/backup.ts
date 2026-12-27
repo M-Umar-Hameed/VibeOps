@@ -329,10 +329,14 @@ export function backupDir(): string {
 const GUARDED = ["tickets", "notes", "comments"] as const;
 type Guarded = Pick<Counts, (typeof GUARDED)[number]>;
 
+// The export this server wrote last: reading a file of many megabytes back would hold up every request.
+let written: { path: string; counts: Counts } | null = null;
+
 // Counts of the newest export file named before `name`; null when none or unreadable.
 function newestEarlierCounts(dir: string, name: string): Guarded | null {
   const prev = readdirSync(dir).filter((f) => EXPORT_RE.test(f) && f < name).sort().at(-1);
   if (!prev) return null;
+  if (written?.path === join(dir, prev)) return written.counts;
   try {
     const j = readExport(join(dir, prev));
     const c = {} as Guarded;
@@ -369,6 +373,7 @@ export async function writeBackup(
       closeSync(fd);
     }
     renameSync(tmp, path);
+    written = { path, counts };
   } catch (e) {
     try { rmSync(tmp, { force: true }); } catch { /* the failure below is the one to report */ }
     updateBackupStatus({ lastExportError: { at: new Date().toISOString(), error: e instanceof Error ? e.message : String(e) } });

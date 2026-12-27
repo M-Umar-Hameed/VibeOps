@@ -595,7 +595,7 @@ describe("extraTestPaths", () => {
       expect(got).toHaveLength(12);
       expect(extraTestPaths(root, diff.slice(0, 1), "x.test.ts", "")).toEqual(["pkg/a.test.ts"]);
     } finally {
-      rmSync(root, { recursive: true, force: true });
+      rmSync(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
     }
   });
 });

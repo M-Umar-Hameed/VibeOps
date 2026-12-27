@@ -317,7 +317,7 @@ The file-set check compares the worker's changed files with the plan's `Files:` 
 
 ### Old tests that use a changed file
 
-With the vitest runner, after the acceptance file and the changed test files pass, the old test files of the acceptance folder that import a changed file (or name its path) run too, in one run with a 5-minute limit of their own; a failure there counts like any other failing test. The log line reads `related tests: ...`, or `related tests: not finished in 5 minutes (N files)`, which never refuses the work. Set `forge.relatedTests.<projectId>` to `off` (admin route, like `forge.acceptanceRunner.<projectId>`) to skip them.
+With the vitest runner, after the acceptance file and the changed test files pass, the old test files that import a changed file (or name its path) run too, in runs with a 5-minute limit of their own for all folders together; a failure there counts like any other failing test. This also happens when the plan says `ACCEPTANCE-TEST: none (...)` or has no readable line (the line then reads `tests of the change: none found` when there is nothing to run), and in every package of the change: each folder with its own `package.json` that names `vitest` and holds a changed file runs its own changed and related test files, one folder after the other, and stops at the first with failures that count (from the second folder on, each line begins with the folder's name). A folder never runs the test files of a package below it. The log line reads `related tests: ...`, or `related tests: not finished in 5 minutes (N files)`, which never refuses the work. Set `forge.relatedTests.<projectId>` to `off` (admin route, like `forge.acceptanceRunner.<projectId>`) to skip them.
 
 ## Concurrency
 

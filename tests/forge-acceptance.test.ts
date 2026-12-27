@@ -588,10 +588,15 @@ describe("extraTestPaths", () => {
       { status: "M", path: "pkg/acc.test.ts" },
       ...Array.from({ length: 20 }, (_, i) => ({ status: "A", path: `pkg/n${i}.test.ts` })),
     ];
-    const got = extraTestPaths(diff, "pkg/acc.test.ts", "pkg");
-    expect(got.slice(0, 2)).toEqual(["a.test.ts", "b.spec.ts"]);
-    expect(got).toHaveLength(12);
-    expect(extraTestPaths(diff.slice(0, 1), "x.test.ts", "")).toEqual(["pkg/a.test.ts"]);
+    const root = mkdtempSync(join(tmpdir(), "forge-extra-"));
+    try {
+      const got = extraTestPaths(root, diff, "pkg/acc.test.ts", "pkg");
+      expect(got.slice(0, 2)).toEqual(["a.test.ts", "b.spec.ts"]);
+      expect(got).toHaveLength(12);
+      expect(extraTestPaths(root, diff.slice(0, 1), "x.test.ts", "")).toEqual(["pkg/a.test.ts"]);
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
   });
 });
 

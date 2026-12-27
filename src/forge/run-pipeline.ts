@@ -32,7 +32,7 @@ import { eq } from "drizzle-orm";
 import { resolveChecks, runChecks, formatChecks, selectChecks, filterCheckOutputToChanged, environmentFailure, resolveRequiredTools, missingRequiredTools, resolveCheckTimeoutMs, type CheckResult } from "./checks.js";
 import { declaredFullPaths, overlappingDeclared, plannedFiles, missingPlannedFiles, filesOutsidePlan, parseNeedsFiles } from "./gate.js";
 import { isImpactOn, buildImpactBlock } from "./impact-list.js";
-import { BASE_TIMEOUT_MS, parseAcceptanceTest, withTicketAcceptance, checkAcceptance, runAcceptanceTest, resolveAcceptanceRunner, titleInFile, acceptanceTarget, extraTestPaths, relatedTestPaths, RELATED_GROUP, RELATED_TIMEOUT_MS, countsAgainstTicket, failingTests, type FailingTest, withBaseSource, healBaseSource, type AcceptanceSpec, type AcceptanceOutcome } from "./acceptance.js";
+import { BASE_TIMEOUT_MS, parseAcceptanceTest, withTicketAcceptance, checkAcceptance, runAcceptanceTest, resolveAcceptanceRunner, titleInFile, acceptanceTarget, packageDirs, extraTestPaths, relatedTestPaths, RELATED_GROUP, RELATED_TIMEOUT_MS, countsAgainstTicket, failingTests, type FailingTest, withBaseSource, healBaseSource, type AcceptanceSpec, type AcceptanceOutcome } from "./acceptance.js";
 import { type Run, type Stage, append, enterStage, recordSpawn, recordChecksSpawn, setCause, settle, bounce, setStatus, activeRuns } from "./run-state.js";
 import { track, noteAccount, modelOf, applyVerification, plannerFailure, stageModel, withFailureLine } from "./run-agents.js";
 import { knowledgeQuery, getKnowledgeSafe, getMemorySafe } from "./run-knowledge.js";
@@ -1081,13 +1081,12 @@ async function countAgainstBase(
 // Old test files that use a changed file, in one more run with a time limit of its own. Only failures can refuse (through `counting`).
 async function relatedFiles(
   run: Run, ticket: Ticket, workdir: string, sandbox: string, acceptancePath: string, dir: string, cwd: string,
-  diff: { status: "A" | "M" | "D"; path: string }[], onSpawn: (c: ChildProcess) => void,
+  diff: { status: "A" | "M" | "D"; path: string }[], onSpawn: (c: ChildProcess) => void, end: number,
 ): Promise<{ line: string; counting: FailingTest[] } | undefined> {
   const { paths, left } = await relatedTestPaths(sandbox, diff, acceptancePath, dir);
   if (!paths.length) return undefined;
   const note = left ? ` (${left} left out)` : "";
   // In small groups: one slow file must not take the results of the others with it.
-  const end = Date.now() + RELATED_TIMEOUT_MS;
   const failed: FailingTest[] = [];
   let passed = 0;
   let ran = 0;
@@ -1107,31 +1106,52 @@ async function relatedFiles(
   return { line: `related tests: ${files}, ${passed} passed, ${failed.length} already red before${note}`, counting };
 }
 
-// The acceptance file and every other changed test file run whole on the branch; when none of them fails, the old test files that use a changed file run too. Never throws a rejection:
-// whatever stops the run only becomes a line.
+// In every package of the change: the acceptance file (when there is one) and every other changed test file run whole on the branch; when none of them fails, the old test files that use a changed file run too.
+// The folders run one after the other and stop at the first with failures that count. Never throws a rejection: whatever stops the run only becomes a line.
 async function wholeFile(
-  run: Run, ticket: Ticket, workdir: string, sandbox: string, spec: { path: string; name: string },
+  run: Run, ticket: Ticket, workdir: string, sandbox: string, spec?: { path: string; name: string },
 ): Promise<{ line: string; counting: FailingTest[] }> {
-  const notRun = (why: string) => ({ line: `whole file: not run (${why})`, counting: [] as FailingTest[] });
-  if (resolveAcceptanceRunner(await getSetting(`forge.acceptanceRunner.${ticket.projectId}`)) === "node") return notRun("runner node");
+  if (resolveAcceptanceRunner(await getSetting(`forge.acceptanceRunner.${ticket.projectId}`)) === "node") return { line: "whole file: not run (runner node)", counting: [] };
   const onSpawn = (c: Parameters<typeof recordSpawn>[1]) => recordSpawn(run, c);
-  const target = acceptanceTarget(sandbox, spec.path);
-  const dir = spec.path.slice(0, spec.path.length - target.path.length).replace(/\/$/, "");
+  const own = spec && acceptanceTarget(sandbox, spec.path);
+  const first = spec && own ? spec.path.slice(0, spec.path.length - own.path.length).replace(/\/$/, "") : undefined;
   const diff = await sandboxDiffNameStatus(workdir, ticket.id);
-  // Without a test name the acceptance run was the whole file already.
-  const paths = [...(spec.name ? [target.path] : []), ...extraTestPaths(diff, spec.path, dir)];
-  const res = paths.length ? await failingTests(target.cwd, paths, onSpawn) : { passed: 0, failed: [], why: undefined };
-  if (res.why) return notRun(res.why);
-  const counting = res.failed.length ? await countAgainstBase(run, workdir, ticket.id, target.cwd, dir, res.failed, onSpawn) : [];
-  const line = !paths.length ? "whole file: was the acceptance test" : !res.failed.length ? `whole file: ${res.passed} passed`
-    : !counting.length ? `whole file: ${res.passed} passed, ${res.failed.length} already red before`
-    : `whole file: ${counting.length} failed: ${counting.map((f) => f.fullName).join("; ")}`;
-  if (counting.length || (await getSetting(`forge.relatedTests.${ticket.projectId}`)) === "off") return { line, counting };
-  const related = await relatedFiles(run, ticket, workdir, sandbox, spec.path, dir, target.cwd, diff, onSpawn).catch((e: unknown) => ({
-    line: `related tests: not run (${e instanceof Error ? e.message : String(e)})`, counting: [] as FailingTest[],
-  }));
-  if (!related) return { line, counting: [] };
-  return { line: `${line}\n${related.line}`, counting: related.counting };
+  const relatedOff = (await getSetting(`forge.relatedTests.${ticket.projectId}`)) === "off";
+  const end = Date.now() + RELATED_TIMEOUT_MS; // for all folders together
+  const lines: string[] = [];
+  let counting: FailingTest[] = [];
+  for (const [i, dir] of packageDirs(sandbox, diff, first).entries()) {
+    const at = (line: string) => (i ? `${dir || "."}: ${line}` : line);
+    const cwd = dir ? join(sandbox, dir) : sandbox;
+    try {
+      const isFirst = own !== undefined && dir === first;
+      // Without a test name the acceptance run was the whole file already.
+      const paths = [...(isFirst && spec?.name ? [own.path] : []), ...extraTestPaths(sandbox, diff, spec?.path ?? "", dir)];
+      if (paths.length) {
+        const res = await failingTests(cwd, paths, onSpawn);
+        if (res.why) {
+          lines.push(at(`whole file: not run (${res.why})`));
+          continue;
+        }
+        counting = res.failed.length ? await countAgainstBase(run, workdir, ticket.id, cwd, dir, res.failed, onSpawn) : [];
+        lines.push(at(!res.failed.length ? `whole file: ${res.passed} passed`
+          : !counting.length ? `whole file: ${res.passed} passed, ${res.failed.length} already red before`
+          : `whole file: ${counting.length} failed: ${counting.map((f) => f.fullName).join("; ")}`));
+      } else if (isFirst) lines.push(at("whole file: was the acceptance test"));
+      if (counting.length) break;
+      if (relatedOff) continue;
+      const related = await relatedFiles(run, ticket, workdir, sandbox, spec?.path ?? "", dir, cwd, diff, onSpawn, end).catch((e: unknown) => ({
+        line: `related tests: not run (${e instanceof Error ? e.message : String(e)})`, counting: [] as FailingTest[],
+      }));
+      if (!related) continue;
+      lines.push(at(related.line));
+      counting = related.counting;
+      if (counting.length) break;
+    } catch (e) {
+      lines.push(at(`whole file: not run (${e instanceof Error ? e.message : String(e)})`));
+    }
+  }
+  return { line: lines.join("\n") || "tests of the change: none found", counting };
 }
 
 async function acceptanceGate(
@@ -1140,22 +1160,57 @@ async function acceptanceGate(
   repair?: (findings: string) => Promise<void>,
 ): Promise<{ ended: boolean; text?: string }> {
   const accSpec: AcceptanceSpec = parseAcceptanceTest(plan);
-  if (accSpec.kind === "none") return { ended: false, text: `ACCEPTANCE-TEST: none (${accSpec.reason})` };
+  // The base run overwrites files from HEAD, so nothing may be left uncommitted.
+  const commitAndSync = async () => {
+    if (await forgeCommit(ticket.id, `WIP (before the acceptance test) ${ticket.title}`)) {
+      const files = await sandboxHeadFiles(ticket.id);
+      append(run, `\nforge: committed before the acceptance test: ${files.slice(0, 20).join(", ")}${files.length > 20 ? ` and ${files.length - 20} more` : ""}\n`);
+    }
+    const sync = await syncSandboxWithBase(workdir, ticket.id);
+    append(run, baseSyncLine(sync));
+    return sync.state !== "conflict"; // reviewStage reports a conflict
+  };
+  // The other tests of the change, after the acceptance test passed or without one; `head` is what the reviewer reads before their lines.
+  const otherTests = async (head: string, spec?: { path: string; name: string }): Promise<{ ended: boolean; text?: string }> => {
+    const whole = await wholeFile(run, ticket, workdir, sandbox, spec).catch((e: unknown) => ({
+      line: `whole file: not run (${e instanceof Error ? e.message : String(e)})`, counting: [] as FailingTest[],
+    }));
+    run.child = undefined;
+    append(run, `\n${whole.line}\n`);
+    if (await interrupted()) return { ended: true };
+    const text = `${head}\n${whole.line}`;
+    if (!whole.counting.length) return { ended: false, text };
+    const n = whole.counting.length;
+    const reason = n === 1
+      ? `1 other test fails on the work branch: ${whole.counting[0].title}`
+      : `${n} other tests fail on the work branch: ${whole.counting[0].title} and ${n - 1} more`;
+    const findings = whole.counting.map((f) => `${f.path}: ${f.fullName}\n${f.message}`).join("\n\n");
+    if (repair) {
+      append(run, `\n[forge: ${reason}; running one local repair before the verdict]\n`);
+      await repair(`${text}\n\n${findings}\n\nThese tests fail with your change. Repair the source or the tests${spec ? "; the acceptance test must still fail on the old code" : ""}.`);
+      if (await interrupted()) return { ended: true };
+      return acceptanceGate(run, actorId, ticket, plan, workdir, sandbox, interrupted);
+    }
+    await addComment(actorId, ticket.id, redactSecrets(`forge: ${reason}\n\n${text}\n\n${findings}\nVERDICT: FAIL`), "review");
+    await setStatus(actorId, ticket.id, "planned");
+    setCause(run, "acceptance_test", reason);
+    settle(run, "rejected");
+    return { ended: true };
+  };
   if (accSpec.kind !== "test") {
     // Said in the log and to the reviewer: nothing has proved this change.
-    const why = acceptanceWhy(accSpec);
-    append(run, `\nforge: acceptance test not run: ${why}\n`);
-    return { ended: false, text: `ACCEPTANCE-TEST: not run (${why})` };
+    let head = "";
+    if (accSpec.kind === "none") head = `ACCEPTANCE-TEST: none (${accSpec.reason})`;
+    else {
+      const why = acceptanceWhy(accSpec);
+      append(run, `\nforge: acceptance test not run: ${why}\n`);
+      head = `ACCEPTANCE-TEST: not run (${why})`;
+    }
+    if (!(await commitAndSync())) return { ended: false };
+    return otherTests(head);
   }
   accSpec.name = titleInFile(sandbox, accSpec);
-  // The base run overwrites files from HEAD, so nothing may be left uncommitted.
-  if (await forgeCommit(ticket.id, `WIP (before the acceptance test) ${ticket.title}`)) {
-    const files = await sandboxHeadFiles(ticket.id);
-    append(run, `\nforge: committed before the acceptance test: ${files.slice(0, 20).join(", ")}${files.length > 20 ? ` and ${files.length - 20} more` : ""}\n`);
-  }
-  const sync = await syncSandboxWithBase(workdir, ticket.id);
-  append(run, baseSyncLine(sync));
-  if (sync.state === "conflict") return { ended: false }; // reviewStage reports it
+  if (!(await commitAndSync())) return { ended: false };
   append(run, `\n=== FORGE acceptance test ===\n`);
   let out: AcceptanceOutcome;
   try {
@@ -1173,32 +1228,7 @@ async function acceptanceGate(
     return { ended: false, text: redactSecrets(`ACCEPTANCE-TEST: not run (${why})`) };
   }
   if (await interrupted()) return { ended: true };
-  if (out.ok) {
-    const whole = await wholeFile(run, ticket, workdir, sandbox, accSpec).catch((e: unknown) => ({
-      line: `whole file: not run (${e instanceof Error ? e.message : String(e)})`, counting: [] as FailingTest[],
-    }));
-    run.child = undefined;
-    append(run, `\n${whole.line}\n`);
-    if (await interrupted()) return { ended: true };
-    const text = `${out.text}\n${whole.line}`;
-    if (!whole.counting.length) return { ended: false, text };
-    const n = whole.counting.length;
-    const reason = n === 1
-      ? `1 other test fails on the work branch: ${whole.counting[0].title}`
-      : `${n} other tests fail on the work branch: ${whole.counting[0].title} and ${n - 1} more`;
-    const findings = whole.counting.map((f) => `${f.path}: ${f.fullName}\n${f.message}`).join("\n\n");
-    if (repair) {
-      append(run, `\n[forge: ${reason}; running one local repair before the verdict]\n`);
-      await repair(`${text}\n\n${findings}\n\nThese tests fail with your change. Repair the source or the tests; the acceptance test must still fail on the old code.`);
-      if (await interrupted()) return { ended: true };
-      return acceptanceGate(run, actorId, ticket, plan, workdir, sandbox, interrupted);
-    }
-    await addComment(actorId, ticket.id, redactSecrets(`forge: ${reason}\n\n${text}\n\n${findings}\nVERDICT: FAIL`), "review");
-    await setStatus(actorId, ticket.id, "planned");
-    setCause(run, "acceptance_test", reason);
-    settle(run, "rejected");
-    return { ended: true };
-  }
+  if (out.ok) return otherTests(out.text, accSpec);
   append(run, out.text);
   if (out.cause === "environment") {
     await bounce(run, actorId, out.reason, `environment failure - not a code failure; fix the sandbox, then Resume. No rework started\n\n${out.text}`);

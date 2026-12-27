@@ -3899,6 +3899,38 @@ describe("protected paths named in the plan", () => {
       }
     });
 
+    it("without an acceptance test a broken old test is repaired once, then refused", async () => {
+      const { actorId, ticket } = await seedTicket("None plan still red");
+      await addComment(actorId, ticket.id, "1. do the thing\nTouches: forge-made.txt\nACCEPTANCE-TEST: none (nothing to prove)", "plan");
+      await updateTicket(actorId, ticket.id, ticket.version, { status: "planned" });
+      // An old test that names the file the worker writes, in a package that runs vitest.
+      mkdirSync(join(workdir, "tests"));
+      writeFileSync(join(workdir, "package.json"), JSON.stringify({ devDependencies: { vitest: "1" } }));
+      writeFileSync(join(workdir, "tests", "old.test.ts"), 'it("old", () => { void "forge-made.txt"; });\n');
+      execFileSync("git", ["add", "-A"], { cwd: workdir });
+      execFileSync("git", ["commit", "-m", "old test"], { cwd: workdir });
+      const whole = vi.spyOn(acceptanceMod, "failingTests").mockResolvedValue(three);
+      setScript("work,echo-prompt,review-pass", true);
+      try {
+        const { runId } = await startPipeline(actorId, relayConfig(), { ticketId: ticket.id, ...picks });
+        const persisted = await waitForPersistedRun(runId);
+        expect(persisted.status).toBe("rejected");
+        expect(persisted.cause).toBe("acceptance_test");
+        expect(persisted.causeDetail).toBe("3 other tests fail on the work branch: first and 2 more");
+        expect(modes()).toEqual(["work", "echo-prompt"]);
+        const chunk = getRunOutput(runId, 0)?.chunk ?? "";
+        // The old test is in the base, so only the related run finds it.
+        expect(chunk).toContain("related tests: 3 failed: first; second; third");
+        expect(chunk).not.toContain("the acceptance test must still fail on the old code");
+        const reviews = (await listComments(ticket.id)).filter((c) => c.kind === "review");
+        expect(reviews).toHaveLength(1);
+        expect(reviews[0].body).toContain("ACCEPTANCE-TEST: none (nothing to prove)\nrelated tests: 3 failed: first; second; third");
+        expect(reviews[0].body).toMatch(/VERDICT: FAIL$/);
+      } finally {
+        whole.mockRestore();
+      }
+    });
+
     it("a time out of the extra run never rejects", async () => {
       const { actorId, ticket } = await start("Whole file timed out");
       const acc = vi.spyOn(acceptanceMod, "runAcceptanceTest").mockResolvedValueOnce(red).mockResolvedValueOnce(green);

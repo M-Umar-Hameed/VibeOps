@@ -279,11 +279,34 @@ export type FailingTest = { path: string; title: string; fullName: string; messa
 const MAX_EXTRA_FILES = 12;
 const RUNNABLE_TEST_RE = /\.(test|spec)\.[cm]?[jt]sx?$/;
 
-// Added or changed vitest files in the acceptance folder `dir` ("" for the root), relative to that folder.
-export function extraTestPaths(diff: { status: string; path: string }[], acceptancePath: string, dir: string): string[] {
+// Folder of the nearest package.json above `path` ("" for the root).
+function packageOf(root: string, path: string): string {
+  for (let dir = posix.dirname(path); dir !== "." && dir !== "/"; dir = posix.dirname(dir)) {
+    if (existsSync(join(root, dir, "package.json"))) return dir;
+  }
+  return "";
+}
+
+function namesVitest(root: string, dir: string): boolean {
+  try {
+    const pkg = JSON.parse(readFileSync(join(root, dir, "package.json"), "utf8")) as { dependencies?: object; devDependencies?: object };
+    return [pkg.dependencies, pkg.devDependencies].some((deps) => deps !== undefined && "vitest" in deps);
+  } catch {
+    return false;
+  }
+}
+
+// Folders ("" for the root) with the nearest package.json of the changed files, deleted ones too; `first` stands first. Only packages that run vitest.
+export function packageDirs(root: string, diff: { status: string; path: string }[], first?: string): string[] {
+  const dirs = new Set([...(first === undefined ? [] : [first]), ...diff.map((d) => packageOf(root, d.path))]);
+  return [...dirs].filter((d) => namesVitest(root, d) || (d === "" && first === ""));
+}
+
+// Added or changed vitest files in the acceptance folder `dir` ("" for the root), relative to that folder; files of a package below `dir` run there, not here.
+export function extraTestPaths(root: string, diff: { status: string; path: string }[], acceptancePath: string, dir: string): string[] {
   const prefix = dir ? `${dir}/` : "";
   return diff
-    .filter((d) => d.status !== "D" && RUNNABLE_TEST_RE.test(d.path) && d.path.startsWith(prefix) && d.path !== acceptancePath && PATH_RE.test(d.path))
+    .filter((d) => d.status !== "D" && RUNNABLE_TEST_RE.test(d.path) && d.path.startsWith(prefix) && d.path !== acceptancePath && PATH_RE.test(d.path) && packageOf(root, d.path).length <= dir.length)
     .map((d) => d.path.slice(prefix.length))
     .slice(0, MAX_EXTRA_FILES);
 }
@@ -316,7 +339,7 @@ export async function relatedTestPaths(
     try { text = readFileSync(join(root, file), "utf8"); } catch { continue; }
     const imports = new Set([...text.matchAll(IMPORT_RE)].map((m) => key(posix.join(posix.dirname(file), m[1]))));
     const score = changed.filter((c) => text.includes(c) || imports.has(key(c)) || imports.has(key(c).replace(/\/index$/, ""))).length;
-    if (score) scored.push({ path: file, score });
+    if (score && packageOf(root, file).length <= dir.length) scored.push({ path: file, score });
   }
   scored.sort((a, b) => b.score - a.score || (a.path < b.path ? -1 : 1));
   return {

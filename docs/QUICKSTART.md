@@ -23,21 +23,20 @@ When you open VibeOps for the first time, you will be greeted by the Onboarding 
 - (Optional) Enter the absolute path to your local repository in **Folder (optional)**, or pick it with **Browse** in the desktop app.
 - Click **Create project**.
 
-### Step 2: Agent Detection
-- VibeOps looks for agent CLIs installed on your computer and lists them.
-- Click **Set up agents**. This writes your configuration file so VibeOps knows how to route tickets to your local agents.
-- If no agent is found, the button reads **Continue without agents**. Install an agent and sign in later, under **Settings**, **AI models**.
-
-### Step 3: First Ticket
-- Write a short **Title** and **Description** for your first task.
-  - *Example Title:* "Add a health check endpoint"
-  - *Example Description:* "Add a simple GET /health endpoint that returns { status: 'ok' }"
-- Click **Start**.
+### Step 2: Who does the work
+- VibeOps looks for agent programs on your computer and lists them.
+- If it finds none, it shows three ways to get going. One of them is enough:
+  - a program with your own subscription (Claude Code, Codex, Gemini or Antigravity): install it, sign in there, then click **Look again**;
+  - a model on this computer: **Local models** opens the right card in the settings;
+  - an API key, for example from OpenRouter: **API keys** opens the right card in the settings.
+- Click **Open the chat**. Ask about your project there, or let the agent work on it.
 
 ## 3. The Forge (Execution)
-The wizard opens the **Forge** page. Your new ticket is in the list on the left.
+For work that needs a plan, a separate worker and a reviewer, open the **Forge** page.
 
-- Click the ticket, then click **Run pipeline**.
+- Describe the work in the box on the left. The first line becomes the title.
+  - *Example:* "Add a health check endpoint", and below it "Add a simple GET /health endpoint that returns { status: 'ok' }"
+- Click **Run it**.
 - VibeOps provisions a sandbox and delegates the task to the agent.
 - Watch the progress under **Run status**. **Show details** opens the output stream of the agent.
 

@@ -287,7 +287,7 @@ the one being made.
 
 What a day in the app looks like. Every feature below is shipped and test-covered:
 
-**First run.** A setup wizard detects your installed agent CLIs (via preflight probes of each binary), writes a starter `relay.json` with only the agents that actually work, creates your first project, and walks you to your first pipeline run. Folder fields use a native folder picker everywhere, with no path typing required.
+**First run.** Two steps: name your first project, then say who does the work. A setup wizard detects your installed agent CLIs (via preflight probes of each binary) and writes a starter `relay.json` with only the agents that actually work. Without any, a model on your computer or an API key is enough for the chat and for the whole pipeline. It ends in the chat. Folder fields use a native folder picker everywhere, with no path typing required.
 
 **Projects as tenants.** Each project binds to its own repository; tickets, forge runs, and connections scope to the active project, with an all-projects view across them. Point "Import from folder" at a directory of repos and every git repo inside becomes a project in one click.
 

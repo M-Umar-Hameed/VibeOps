@@ -127,7 +127,7 @@ export function LessonsPane({ groups, grouped, isLoading, error }: Props) {
             ) : (
               <div className="space-y-2">
                 {group.proposals.map((item) => {
-                  const key = `${group.projectId}:p:${item.index}`;
+                  const key = `${group.projectId}:p:${item.text}`;
                   const isEditing = editingKey === key;
                   const remark = remarkLabel(item.remark);
                   const meta: string[] = [
@@ -218,7 +218,7 @@ export function LessonsPane({ groups, grouped, isLoading, error }: Props) {
             ) : (
               <div className="space-y-2">
                 {group.inUse.map((item) => {
-                  const key = `${group.projectId}:u:${item.index}`;
+                  const key = `${group.projectId}:u:${item.text}`;
                   const meta: string[] = [];
                   if (item.auto !== null) meta.push(`learned by itself, seen ${item.auto} times`);
                   if (item.seenAgain > 0) meta.push(`seen again since it is used: ${item.seenAgain}`);

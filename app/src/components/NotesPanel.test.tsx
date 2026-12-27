@@ -63,3 +63,19 @@ test("a failed list says so", async () => {
   expect(await screen.findByText("Failed to load notes")).toBeInTheDocument();
   expect(screen.queryByText("No notes yet")).toBeNull();
 });
+
+test("shows 50 or more rules wait for you when 50 proposed rules are returned", async () => {
+  const rules = Array.from({ length: 50 }, (_, i) => ({
+    id: `r${i}`,
+    body: `Rule ${i}`,
+    title: null,
+    scope: "global",
+    kind: "rule",
+    status: "proposed",
+    version: 1,
+    createdAt: new Date(Date.UTC(2026, 0, 1, 0, 0, i)).toISOString(),
+  }));
+  list.mockResolvedValue(rules);
+  render(wrap());
+  expect(await screen.findByRole("button", { name: "50 or more rules wait for you" })).toBeInTheDocument();
+});

@@ -363,6 +363,11 @@ export async function runReview(o: ReviewOptions): Promise<ReviewReport> {
         }
         if (!agent || !modelName) return null;
 
+        const before = await git(view, "status", "--porcelain");
+        const beforeLines = before.code === 0
+          ? new Set(before.out.split("\n").map((l) => l.replace(/\r$/, "")).filter(Boolean))
+          : null;
+
         o.onPhase?.("review");
         const { chunks, notReviewed } = planReviewChunks(elideGeneratedDiffs(diff), stat, DIFF_PROMPT_CAP);
         if (notReviewed.length) notes.push(notReviewedNote(notReviewed));
@@ -395,13 +400,19 @@ export async function runReview(o: ReviewOptions): Promise<ReviewReport> {
           })),
         );
         throwIfAborted(o.signal);
-        return { chunks, notReviewed, results };
+        const after = await git(view, "status", "--porcelain");
+        const modelStrays = after.code !== 0
+          ? ["(git status failed in the read-only copy)"]
+          : after.out.split("\n").map((l) => l.replace(/\r$/, "")).filter((l) => l && !beforeLines?.has(l)).map((l) => l.slice(3).trim());
+        return { chunks, notReviewed, results, modelStrays };
       }, deps);
 
-      if (strayPaths.length) {
-        return failReport(`reviewer changed files in its read-only copy: ${strayPaths.join(", ")}`, { base, head, findings, checks, model: modelName, notes });
-      }
       if (viewOut) {
+        const viewStraySet = new Set(strayPaths);
+        const newStrays = viewOut.modelStrays.filter((p) => p === "(git status failed in the read-only copy)" || viewStraySet.has(p));
+        if (newStrays.length) {
+          return failReport(`reviewer changed files in its read-only copy: ${newStrays.join(", ")}`, { base, head, findings, checks, model: modelName, notes });
+        }
         const bad = viewOut.results.find((r) => !r.ok || !r.output.trim());
         if (!viewOut.results.length || bad) {
           return failReport(`reviewer failed: ${bad?.output.trim() || "empty output"}`, { base, head, findings, checks, model: modelName, notes });

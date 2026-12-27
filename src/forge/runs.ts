@@ -26,7 +26,8 @@ import { ConflictError, errorReason } from "../services/errors.js";
 import { listActors } from "../services/actors.js";
 import { and, desc, eq, inArray, isNotNull } from "drizzle-orm";
 import { db } from "../db/client.js";
-import { forgeRuns, projects, tickets } from "../db/schema.js";
+import { forgeRuns, forgeWaitingStarts, projects, tickets } from "../db/schema.js";
+import { emitEvent } from "../api/events.js";
 import { type Run, type Stage, type Status, type Effort, runs, append, activeRuns, setCause, settle, bounce, persistRun, trim } from "./run-state.js";
 import { getAgent, composite, parsePair, checkBudget } from "./run-agents.js";
 import { BASE_CONFLICT } from "./review-stage.js";
@@ -464,6 +465,10 @@ export async function startPipeline(
   trim();
   if (escalated) append(run, escalated);
   await persistRun(run);
+  const droppedWaiting = await db.delete(forgeWaitingStarts)
+    .where(eq(forgeWaitingStarts.ticketId, opts.ticketId))
+    .returning({ ticketId: forgeWaitingStarts.ticketId });
+  if (droppedWaiting.length) emitEvent("ticket.changed", { id: opts.ticketId });
   run.done = pipeline(run, actorId, agents, workdir, styleSetting ?? "", lessons, config, opts.extraPrompt, opts.resumeStage).catch(async (e) => {
     const why = errorReason(e); // of a failed query: its cause
     const cause = why === (e as Error).message ? (e as Error & { cause?: Error }).cause?.message : undefined;

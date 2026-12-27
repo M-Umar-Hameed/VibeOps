@@ -236,28 +236,36 @@ export function ProjectWorkspaceRow({ project }: { project: Project }) {
       )}
 
       <div className="flex flex-col gap-1 mt-1">
-        <label className="inline-flex items-center gap-2 text-xs text-on-surface cursor-pointer w-fit">
-          <input
-            type="checkbox"
-            role="switch"
-            aria-checked={scriptPromote}
-            checked={scriptPromote}
-            disabled={toggleScriptPromote.isPending}
-            onChange={(e) => {
-              setScriptPromoteError("");
-              toggleScriptPromote.mutate(e.target.checked, {
-                onError: (err: any) => {
-                  setScriptPromoteError(err instanceof Error ? err.message : "Failed to save setting");
-                },
-              });
-            }}
-            className="accent-primary-fixed-dim disabled:opacity-50 disabled:cursor-not-allowed"
-          />
-          Scripts may promote
-        </label>
-        <div className="text-xs text-outline">
-          Off: only a click in the app merges a reviewed ticket into this project.
-        </div>
+        {settingsQ.isError ? (
+          <div className="text-xs text-error">
+            Scripts may promote: {settingsQ.error instanceof Error ? settingsQ.error.message : "Failed to load setting"}
+          </div>
+        ) : settingsQ.data ? (
+          <>
+            <label className="inline-flex items-center gap-2 text-xs text-on-surface cursor-pointer w-fit">
+              <input
+                type="checkbox"
+                role="switch"
+                aria-checked={scriptPromote}
+                checked={scriptPromote}
+                disabled={toggleScriptPromote.isPending}
+                onChange={(e) => {
+                  setScriptPromoteError("");
+                  toggleScriptPromote.mutate(e.target.checked, {
+                    onError: (err: any) => {
+                      setScriptPromoteError(err instanceof Error ? err.message : "Failed to save setting");
+                    },
+                  });
+                }}
+                className="accent-primary-fixed-dim disabled:opacity-50 disabled:cursor-not-allowed"
+              />
+              Scripts may promote
+            </label>
+            <div className="text-xs text-outline">
+              Off: only a click in the app merges a reviewed ticket into this project.
+            </div>
+          </>
+        ) : null}
         {scriptPromoteError && (
           <div className="text-xs text-error">{scriptPromoteError}</div>
         )}

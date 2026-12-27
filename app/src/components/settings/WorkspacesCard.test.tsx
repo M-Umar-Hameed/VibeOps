@@ -276,3 +276,29 @@ test("Scripts may promote switch shows inline error on failed PATCH", async () =
     expect(screen.getByText("Save refused")).toBeInTheDocument();
   });
 });
+
+test("Scripts may promote hides switch until loaded and shows error text when settings fail", async () => {
+  let resolveSettings!: (v: Record<string, string>) => void;
+  apiFetch.mockImplementation((path: string) => {
+    if (path === "/projects") return Promise.resolve([mockProjects[0]]);
+    if (path === "/projects/1/settings") return new Promise((r) => { resolveSettings = r; });
+    return Promise.resolve({});
+  });
+
+  const { unmount } = render(wrap(<WorkspacesCard />));
+  await screen.findByText("Git Project");
+  expect(screen.queryByRole("switch", { name: "Scripts may promote" })).toBeNull();
+  resolveSettings({});
+  expect(await screen.findByRole("switch", { name: "Scripts may promote" })).toBeInTheDocument();
+  unmount();
+
+  apiFetch.mockImplementation(async (path: string) => {
+    if (path === "/projects") return [mockProjects[0]];
+    if (path === "/projects/1/settings") throw new Error("settings boom");
+    return {};
+  });
+  render(wrapWithClient(<WorkspacesCard />, new QueryClient({ defaultOptions: { queries: { retry: false } } })));
+  const err = await screen.findByText(/Scripts may promote.*settings boom/);
+  expect(err).toBeInTheDocument();
+  expect(screen.queryByRole("switch", { name: "Scripts may promote" })).toBeNull();
+});

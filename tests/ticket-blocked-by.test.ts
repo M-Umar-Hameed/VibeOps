@@ -2,6 +2,10 @@ import { expect, test, vi } from "vitest";
 import { eq } from "drizzle-orm";
 import { fileURLToPath } from "node:url";
 import { randomUUID } from "node:crypto";
+import { execFileSync } from "node:child_process";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { dirname, join } from "node:path";
 import { db } from "../src/db/client.js";
 import * as schema from "../src/db/schema.js";
 import { projects, actors, tickets } from "../src/db/schema.js";
@@ -334,4 +338,134 @@ test("a refused blocker keeps the waiting ticket paused", async () => {
   const start = vi.fn(async () => ({ runId: "nope" }));
   await releaseWaiting(start);
   expect(start).not.toHaveBeenCalled();
+});
+
+test("startPipeline removes the waiting start row even without runAnyway", async () => {
+  const { admin, p1 } = await setup();
+  const { queueStart, hasWaitingStart } = await import("../src/forge/waiting.js");
+  const { startPipeline, stopRun, awaitRun } = await import("../src/forge/runs.js");
+  const { updateProjectRepo } = await import("../src/services/projects.js");
+
+  const repo = mkdtempSync(join(tmpdir(), "vibeops-wait-repo-"));
+  const sbx = mkdtempSync(join(tmpdir(), "vibeops-wait-sbx-"));
+  const prevSbx = process.env.VIBEOPS_SANDBOX_ROOT;
+  process.env.VIBEOPS_SANDBOX_ROOT = sbx;
+  try {
+    const g = (...a: string[]) => execFileSync("git", a, { cwd: repo });
+    g("init", "-b", "main");
+    g("config", "user.email", "t@t");
+    g("config", "user.name", "t");
+    writeFileSync(join(repo, "readme.md"), "base\n");
+    g("add", "-A");
+    g("commit", "-m", "base");
+    await updateProjectRepo(p1.id, repo);
+
+    const blocker = await createTicket(admin.actor.id, { projectId: p1.id, title: "Open blocker" });
+    const target = await createTicket(admin.actor.id, { projectId: p1.id, title: "Started by hand" });
+    await addBlocker(admin.actor.id, target.id, blocker.id);
+    await queueStart(admin.actor.id, target.id, { planAgent: "fake", workAgent: "fake", reviewAgent: "fake" });
+    expect(await hasWaitingStart(target.id)).toBe(true);
+
+    const fakeAgent = join(dirname(fileURLToPath(import.meta.url)), "fixtures", "fake-agent.mjs");
+    const config = {
+      workdir: repo,
+      agents: {
+        fake: {
+          cmd: [process.execPath, fakeAgent, "{prompt}"],
+          roles: ["plan", "work", "review"] as ("plan" | "work" | "review")[],
+          env: { FAKE_MODE: "plan-hang" },
+        },
+      },
+    };
+    const { runId } = await startPipeline(admin.actor.id, config, {
+      ticketId: target.id, planAgent: "fake", workAgent: "fake", reviewAgent: "fake",
+    });
+    try {
+      expect(await hasWaitingStart(target.id)).toBe(false);
+    } finally {
+      await stopRun(runId);
+      await awaitRun(runId).catch(() => {});
+    }
+  } finally {
+    if (prevSbx === undefined) delete process.env.VIBEOPS_SANDBOX_ROOT;
+    else process.env.VIBEOPS_SANDBOX_ROOT = prevSbx;
+    rmSync(repo, { recursive: true, force: true });
+    rmSync(sbx, { recursive: true, force: true });
+  }
+});
+
+test("releaseWaiting removes waiting start when actor is missing, revoked, or no longer admin", async () => {
+  const { admin, member, p1 } = await setup();
+  const { releaseWaiting, queueStart, hasWaitingStart } = await import("../src/forge/waiting.js");
+  const { revokeActor } = await import("../src/services/actors.js");
+  const { listComments } = await import("../src/services/comments.js");
+  const { resolveSyncActor } = await import("../src/sync/actor.js");
+
+  const revokedAdmin = await createActor({ name: `bb-rev-${Date.now()}-${Math.random()}`, kind: "human", role: "admin" });
+  await revokeActor(revokedAdmin.actor.id);
+
+  const missingTicket = await createTicket(admin.actor.id, { projectId: p1.id, title: "Missing actor waiter" });
+  const revokedTicket = await createTicket(admin.actor.id, { projectId: p1.id, title: "Revoked actor waiter" });
+  const memberTicket = await createTicket(admin.actor.id, { projectId: p1.id, title: "Demoted actor waiter" });
+
+  const opts = { planAgent: "auto", workAgent: "auto", reviewAgent: "auto" };
+  await queueStart(randomUUID(), missingTicket.id, opts);
+  await queueStart(revokedAdmin.actor.id, revokedTicket.id, opts);
+  await queueStart(member.actor.id, memberTicket.id, opts);
+
+  const syncActor = await resolveSyncActor("test-waiting");
+  const start = vi.fn(async () => ({ runId: "should-not-start" }));
+  const started = await releaseWaiting(start);
+  expect(started).toEqual([]);
+  expect(start).not.toHaveBeenCalled();
+
+  const expectedBody = "forge: waiting start removed: the person who asked for it may no longer start runs";
+  for (const t of [missingTicket, revokedTicket, memberTicket]) {
+    expect(await hasWaitingStart(t.id)).toBe(false);
+    const cs = await listComments(t.id);
+    expect(cs.map((c) => c.body)).toContain(expectedBody);
+    const note = cs.find((c) => c.body === expectedBody)!;
+    expect([syncActor.id, admin.actor.id]).toContain(note.authorId);
+  }
+});
+
+test("addBlocker and setBlockers take the ticket_blockers advisory lock first", async () => {
+  const { admin, p1 } = await setup();
+  const a = await createTicket(admin.actor.id, { projectId: p1.id, title: "Lock A" });
+  const b = await createTicket(admin.actor.id, { projectId: p1.id, title: "Lock B" });
+  const c = await createTicket(admin.actor.id, { projectId: p1.id, title: "Lock C" });
+
+  const executed: string[] = [];
+  const origTx = db.transaction.bind(db);
+  const spy = vi.spyOn(db, "transaction").mockImplementation(((cb: any, opts?: any) =>
+    origTx(async (tx: any) => {
+      const origExec = tx.execute.bind(tx);
+      vi.spyOn(tx, "execute").mockImplementation((query: any) => {
+        const chunks = query?.queryChunks ?? [];
+        const text = chunks.map((ch: any) => (Array.isArray(ch?.value) ? ch.value.join("") : String(ch))).join("");
+        executed.push(text);
+        return origExec(query);
+      });
+      return cb(tx);
+    }, opts)) as any);
+  try {
+    await addBlocker(admin.actor.id, a.id, b.id);
+    expect(executed[0]).toContain("pg_advisory_xact_lock(hashtext('ticket_blockers'))");
+
+    executed.length = 0;
+    await updateTicket(admin.actor.id, c.id, c.version, { blockedBy: [b.id] });
+    expect(executed[0]).toContain("pg_advisory_xact_lock(hashtext('ticket_blockers'))");
+  } finally {
+    spy.mockRestore();
+  }
+
+  // Concurrent opposing edges must not both succeed
+  const d = await createTicket(admin.actor.id, { projectId: p1.id, title: "Race D" });
+  const e = await createTicket(admin.actor.id, { projectId: p1.id, title: "Race E" });
+  const results = await Promise.allSettled([
+    addBlocker(admin.actor.id, d.id, e.id),
+    addBlocker(admin.actor.id, e.id, d.id),
+  ]);
+  expect(results.filter((r) => r.status === "fulfilled")).toHaveLength(1);
+  expect(results.filter((r) => r.status === "rejected")).toHaveLength(1);
 });

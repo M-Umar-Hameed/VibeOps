@@ -459,4 +459,92 @@ describe("review command", () => {
       "path is not a registered project or a worktree of one: register it with POST /projects or PATCH /projects/:id (setting repoPath) and try again",
     );
   });
+
+  it("POST /forge/review returns 409 when a review for the same folder is already running", async () => {
+    const repo = trackDir(makeFixtureRepo());
+    const checkHang = join(__dirname, "fixtures", "check-hang.mjs");
+    const proj = await createProject({ key: `rev-409-${Date.now()}`, name: "Review 409" });
+    await updateProjectRepo(proj.id, repo);
+    const { apiKey } = await createActor({ name: `rev-409-admin-${Date.now()}`, kind: "human", role: "admin" });
+    const headers = { Authorization: `Bearer ${apiKey}`, "Content-Type": "application/json" };
+
+    await withSetting(`forge.checks.${proj.id}`, JSON.stringify([`node "${checkHang}"`]), async () => {
+      const first = await app.request("/forge/review?async=1", {
+        method: "POST",
+        headers,
+        body: JSON.stringify({ path: repo, noModel: true, task: "first" }),
+      });
+      expect(first.status).toBe(202);
+      const { jobId } = (await first.json()) as { jobId: string };
+      try {
+        for (let i = 0; i < 60; i++) {
+          const j = await (await app.request(`/jobs/${jobId}`, { headers })).json() as { phase: string };
+          if (j.phase === "checks") break;
+          await new Promise((r) => setTimeout(r, 50));
+        }
+        const secondAsync = await app.request("/forge/review?async=1", {
+          method: "POST",
+          headers,
+          body: JSON.stringify({ path: repo, noModel: true, task: "different" }),
+        });
+        expect(secondAsync.status).toBe(409);
+        expect(await secondAsync.json()).toEqual({
+          error: "A review of this folder is running already. Wait for it or cancel it.",
+        });
+
+        const secondSync = await app.request("/forge/review", {
+          method: "POST",
+          headers,
+          body: JSON.stringify({ path: repo, noModel: true, task: "sync" }),
+        });
+        expect(secondSync.status).toBe(409);
+        expect(await secondSync.json()).toEqual({
+          error: "A review of this folder is running already. Wait for it or cancel it.",
+        });
+      } finally {
+        await app.request(`/jobs/${jobId}/cancel`, { method: "POST", headers });
+        for (let i = 0; i < 100; i++) {
+          const v = viewsRoot();
+          if (!existsSync(v) || readdirSync(v).length === 0) break;
+          await new Promise((r) => setTimeout(r, 100));
+        }
+        await new Promise((r) => setTimeout(r, 300));
+      }
+    });
+  });
+
+  it("allows files written by checks while still catching files written by the reviewer", async () => {
+    const repo = trackDir(makeFixtureRepo());
+    const scriptDir = trackDir(mkdtempSync(join(tmpdir(), "vibeops-rev-writer-")));
+    const writer = join(scriptDir, "write.mjs");
+    writeFileSync(writer, 'import { writeFileSync } from "node:fs"; writeFileSync("check-artifact.txt", "ok"); console.log("wrote-check-artifact");\n');
+    const proj = await createProject({ key: `rev-chk-write-${Date.now()}`, name: "Review Check Write" });
+    await updateProjectRepo(proj.id, repo);
+    const checkWriter = `node "${writer}"`;
+
+    await withSetting(`forge.checks.${proj.id}`, JSON.stringify([checkWriter]), async () => {
+      const noModel = await runReview({ path: repo, noModel: true });
+      expect(noModel.checks[0]?.tail).toContain("wrote-check-artifact");
+      expect(noModel.exit).toBe(0);
+      expect(noModel.verdict).toBe("PASS");
+
+      const withCleanModel = await runReview({
+        path: repo,
+        model: "fake::fast",
+        config: fakeConfig(repo, { FAKE_MODE: "review-pass" }),
+      });
+      expect(withCleanModel.exit).toBe(0);
+      expect(withCleanModel.verdict).toBe("PASS");
+
+      const withStrayModel = await runReview({
+        path: repo,
+        model: "fake::fast",
+        config: fakeConfig(repo, { FAKE_MODE: "review-pass", FAKE_WRITE_REVIEW: "1" }),
+      });
+      expect(withStrayModel.exit).toBe(2);
+      expect(withStrayModel.error).toContain("review-scribble.txt");
+      expect(withStrayModel.error).not.toContain("check-artifact.txt");
+    });
+    expectNoViewsLeft();
+  });
 });

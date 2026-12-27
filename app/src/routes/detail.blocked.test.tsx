@@ -96,3 +96,28 @@ test("shows server error beside the Waits for action when adding fails", async (
 
   expect(await screen.findByRole("alert")).toHaveTextContent("circle: Target ticket -> Second blocker -> Target ticket");
 });
+
+test("shows note under blocker search list when there are more than 20 hits or truncated", async () => {
+  const many = Array.from({ length: 25 }, (_, i) => ({ id: `h${i}`, title: `Hit ${i}`, status: "open" }));
+  search.mockResolvedValueOnce({ tickets: many, truncated: false });
+
+  render(wrap(<DetailScreen id="t1" />));
+  await waitFor(() => expect(screen.getByText("Waits for")).toBeInTheDocument());
+
+  fireEvent.click(screen.getByRole("button", { name: "Add" }));
+  const box = screen.getByRole("textbox", { name: "Search blocker ticket" });
+  fireEvent.change(box, { target: { value: "Hit" } });
+
+  expect(await screen.findByText("Showing the first 20. Type more of the title.")).toBeInTheDocument();
+  expect(screen.getAllByRole("button", { name: /Hit / })).toHaveLength(20);
+
+  search.mockResolvedValueOnce({ tickets: [{ id: "x1", title: "Trunc Hit", status: "open" }], truncated: true });
+  fireEvent.change(box, { target: { value: "Trunc" } });
+  expect(await screen.findByText("Trunc Hit")).toBeInTheDocument();
+  expect(screen.getByText("Showing the first 20. Type more of the title.")).toBeInTheDocument();
+
+  search.mockResolvedValueOnce({ tickets: [{ id: "x2", title: "Exact Hit", status: "open" }], truncated: false });
+  fireEvent.change(box, { target: { value: "Exact" } });
+  expect(await screen.findByText("Exact Hit")).toBeInTheDocument();
+  expect(screen.queryByText("Showing the first 20. Type more of the title.")).toBeNull();
+});

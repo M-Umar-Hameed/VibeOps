@@ -132,7 +132,11 @@ export function NotesPanel({ seed }: { seed?: { text: string; n: number } | null
     remove.mutate();
   }
 
-  const waitingLabel = proposed.length === 1 ? "1 rule waits for you" : `${proposed.length} rules wait for you`;
+  const waitingLabel = proposed.length === 1
+    ? "1 rule waits for you"
+    : proposed.length === 50
+      ? "50 or more rules wait for you"
+      : `${proposed.length} rules wait for you`;
 
   return (
     <div className="border-t border-white/10 pt-4 space-y-3">

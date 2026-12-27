@@ -32,7 +32,7 @@ export function useForgeRun(
   const lastDerivedRunTicketRef = useRef<string | null>(null);
 
   const resetForTicket = () => {
-    setSandboxActivity(null); setOutputUnavailable(false); setRunStartedAt(null); setShowDetails(false); setExtraPrompt(""); setWaitingFor([]);
+    setSandboxActivity(null); setOutputUnavailable(false); setRunStartedAt(null); setShowDetails(false); setExtraPrompt("");
   };
 
   useEffect(() => {

@@ -335,4 +335,25 @@ describe("review-cli", () => {
     expect(forced.status).toBe(0);
     expect(JSON.parse(forced.stdout).verdict).toBe("PASS");
   }, 180_000);
+
+  it("prints the 409 message and returns exit 2 when a review is already running", async () => {
+    const msg = "A review of this folder is running already. Wait for it or cancel it.";
+    const mock = await startMockServer((req, res) => {
+      if (req.method === "POST" && req.url === "/forge/review?async=1") {
+        return writeJson(res, 409, { error: msg });
+      }
+      writeJson(res, 404, { error: "not found" });
+    });
+    servers.push(mock);
+
+    const out: string[] = [];
+    const err: string[] = [];
+    const exit = await reviewViaServer(
+      { path: ".", noModel: true },
+      { server: { baseUrl: mock.baseUrl, apiKey: FAKE_KEY }, stdout: (l) => out.push(l), stderr: (l) => err.push(l), pollMs: 10 },
+    );
+
+    expect(exit).toBe(2);
+    expect(err.join("\n")).toContain(msg);
+  });
 });

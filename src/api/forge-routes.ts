@@ -459,24 +459,25 @@ export function registerForgeRoutes(app: Hono<AppEnv>): void {
     if (!allowed.has(norm) && !(await projectOfFolder(target))) {
       return c.json({ error: UNREGISTERED_REVIEW_PATH_ERROR }, 400);
     }
-    return respondWithJob(
-      c,
-      startJob(
-        "forge-review",
-        `forge-review:${norm}`,
-        "Review change",
-        (ctx) => runReview({
-          path: target,
-          base: body.base as string | undefined,
-          task: body.task as string | undefined,
-          model: body.model as string | undefined,
-          noModel: body.noModel as boolean | undefined,
-          signal: ctx.signal,
-          onPhase: (phase) => ctx.progress({ phase }),
-        }),
-        { cancellable: true },
-      ),
+    const started = startJob(
+      "forge-review",
+      `forge-review:${norm}`,
+      "Review change",
+      (ctx) => runReview({
+        path: target,
+        base: body.base as string | undefined,
+        task: body.task as string | undefined,
+        model: body.model as string | undefined,
+        noModel: body.noModel as boolean | undefined,
+        signal: ctx.signal,
+        onPhase: (phase) => ctx.progress({ phase }),
+      }),
+      { cancellable: true },
     );
+    if (started.existing) {
+      return c.json({ error: "A review of this folder is running already. Wait for it or cancel it." }, 409);
+    }
+    return respondWithJob(c, started);
   });
 
   app.get("/forge/auto-picks", requireAdmin, async (c) => {
@@ -533,7 +534,6 @@ export function registerForgeRoutes(app: Hono<AppEnv>): void {
       const { runId, doctorWarnings } = await startPipeline(c.get("actor").id, forgeConfig(), {
         ticketId, ...startOpts,
       });
-      if (runAnyway) await takeBack(ticketId);
       return c.json({ runId, doctorWarnings }, 201);
     } catch (e) {
       if (e instanceof ConflictError || e instanceof NotFoundError) throw e;

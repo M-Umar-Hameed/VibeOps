@@ -1,6 +1,6 @@
-import { and, asc, eq, inArray, ne } from "drizzle-orm";
+import { and, asc, eq, inArray, like, ne } from "drizzle-orm";
 import { db } from "../db/client.js";
-import { forgeWaitingStarts, ticketBlockers, tickets, type ForgeWaitingOpts } from "../db/schema.js";
+import { actors, forgeWaitingStarts, ticketBlockers, tickets, type ForgeWaitingOpts } from "../db/schema.js";
 import { loadRelayConfig } from "../relay/config.js";
 import { startPipeline } from "./runs.js";
 import { addComment } from "../services/comments.js";
@@ -76,6 +76,34 @@ export async function releaseWaiting(start: WaitingStarter = defaultStarter): Pr
       .where(eq(tickets.id, row.ticketId)).limit(1);
     if (!t || t.status === "closed") {
       await db.delete(forgeWaitingStarts).where(eq(forgeWaitingStarts.ticketId, row.ticketId));
+      continue;
+    }
+    const [actor] = await db
+      .select({ id: actors.id, role: actors.role, revoked: actors.revoked })
+      .from(actors)
+      .where(eq(actors.id, row.actorId))
+      .limit(1);
+    if (!actor || actor.revoked || actor.role !== "admin") {
+      await db.delete(forgeWaitingStarts).where(eq(forgeWaitingStarts.ticketId, row.ticketId));
+      const [syncActor] = await db
+        .select({ id: actors.id })
+        .from(actors)
+        .where(and(like(actors.name, "sync:%"), eq(actors.revoked, false)))
+        .limit(1);
+      const authorId = syncActor?.id ?? (await db
+        .select({ id: actors.id })
+        .from(actors)
+        .where(and(eq(actors.role, "admin"), eq(actors.revoked, false)))
+        .limit(1))[0]?.id;
+      if (authorId) {
+        await addComment(
+          authorId,
+          row.ticketId,
+          "forge: waiting start removed: the person who asked for it may no longer start runs",
+          "comment",
+        ).catch(() => {});
+      }
+      emitEvent("ticket.changed", { id: row.ticketId });
       continue;
     }
     const blocking = await openBlockers(row.ticketId);

@@ -153,3 +153,50 @@ test("groups lessons by project and sums proposal count when all projects chosen
   expect(screen.getByText("Rule beta 1")).toBeInTheDocument();
   expect(screen.getByText("Rule beta 2")).toBeInTheDocument();
 });
+
+test("keeps edit box and row error on the same lesson when positions shift", async () => {
+  let shifted = false;
+  apiFetch.mockImplementation(async (path: string, opts?: any) => {
+    if (path.startsWith("/tickets")) return [];
+    if (path.startsWith("/forge/lessons/overview")) {
+      const proposals = shifted
+        ? [
+          { index: 0, text: "- New top lesson", seen: 1, auto: null, remark: null },
+          { index: 1, text: "- First lesson", seen: 2, auto: null, remark: null },
+          { index: 2, text: "- Second lesson", seen: 3, auto: null, remark: null },
+        ]
+        : [
+          { index: 0, text: "- First lesson", seen: 2, auto: null, remark: null },
+          { index: 1, text: "- Second lesson", seen: 3, auto: null, remark: null },
+        ];
+      return [{ projectId: p1, projectName: "Alpha", proposals, inUse: [] }];
+    }
+    if (path === "/forge/lessons/promote" && opts?.method === "POST") {
+      throw new Error("Limit reached");
+    }
+    return [];
+  });
+
+  const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  render(
+    <QueryClientProvider client={qc}>
+      <ProjectProvider><ForgeScreen /></ProjectProvider>
+    </QueryClientProvider>,
+  );
+  fireEvent.click(await screen.findByRole("button", { name: "2 proposed lessons" }));
+  const row2 = (await screen.findByText("Second lesson")).closest("div.rounded-lg") as HTMLElement;
+  fireEvent.click(within(row2).getByRole("button", { name: "Edit" }));
+  const box = screen.getByLabelText("Edit lesson");
+  fireEvent.change(box, { target: { value: "Edited second" } });
+  fireEvent.click(within(row2).getByRole("button", { name: "Use" }));
+  expect(await within(row2).findByText("Limit reached")).toBeInTheDocument();
+
+  shifted = true;
+  await qc.invalidateQueries({ queryKey: ["forge", "lessons"] });
+  await screen.findByText("New top lesson");
+
+  // Edit box and error must stay on "Second lesson" (now index 2), not jump to "First lesson" (now index 1)
+  expect(screen.getByText("First lesson")).toBeInTheDocument();
+  const editRow = screen.getByLabelText("Edit lesson").closest("div.rounded-lg") as HTMLElement;
+  expect(within(editRow).getByText("Limit reached")).toBeInTheDocument();
+});

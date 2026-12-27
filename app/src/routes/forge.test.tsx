@@ -1348,3 +1348,30 @@ test("Forge composer preset group is labelled Routing", async () => {
   render(wrap(<ForgeScreen />));
   expect(await screen.findByRole("group", { name: "Routing" })).toBeInTheDocument();
 });
+
+test("selecting a waiting ticket keeps Waits for row with Run anyway and Take back", async () => {
+  apiFetch.mockImplementation(async (path: string) => {
+    if (path === "/tickets") {
+      return [{
+        id: "t-wait",
+        title: "Waiting Ticket",
+        status: "open",
+        waitingStart: true,
+        blockedBy: [{ id: "b1", title: "Blocker Alpha", status: "open" }],
+      }];
+    }
+    if (path === "/forge/agents") return [];
+    if (path === "/forge/skills") return [];
+    if (path.includes("/sandbox")) return { exists: false };
+    if (path.split("?")[0] === "/forge/runs") return [];
+    if (path === "/forge/recovery") return { interrupted: [] };
+    if (path.includes("/comments")) return [];
+    return {};
+  });
+
+  render(wrap(<ForgeScreen />));
+  fireEvent.click(await screen.findByText("Waiting Ticket"));
+  expect(await screen.findByText("Waits for Blocker Alpha")).toBeInTheDocument();
+  expect(screen.getByRole("button", { name: "Run anyway" })).toBeInTheDocument();
+  expect(screen.getByRole("button", { name: "Take back" })).toBeInTheDocument();
+});

@@ -229,21 +229,28 @@ export function DetailScreen({ id }: { id: string }) {
                       const hits = blockerSearchQ.data.tickets.filter((hit) => !existing.has(hit.id));
                       if (!hits.length) return <div className="px-3 py-2 text-xs text-outline">No tickets found</div>;
                       return (
-                        <ul className="max-h-48 overflow-y-auto divide-y divide-white/5">
-                          {hits.slice(0, 20).map((hit) => (
-                            <li key={hit.id}>
-                              <button
-                                type="button"
-                                disabled={addBlocker.isPending}
-                                onClick={() => addBlocker.mutate(hit.id)}
-                                className="w-full text-left px-3 py-2 text-sm text-on-surface hover:bg-white/5 cursor-pointer flex items-center justify-between gap-2 disabled:opacity-50"
-                              >
-                                <span className="truncate">{hit.title}</span>
-                                <span className="text-xs text-outline shrink-0">{statusLabel(hit.status)}</span>
-                              </button>
-                            </li>
-                          ))}
-                        </ul>
+                        <>
+                          <ul className="max-h-48 overflow-y-auto divide-y divide-white/5">
+                            {hits.slice(0, 20).map((hit) => (
+                              <li key={hit.id}>
+                                <button
+                                  type="button"
+                                  disabled={addBlocker.isPending}
+                                  onClick={() => addBlocker.mutate(hit.id)}
+                                  className="w-full text-left px-3 py-2 text-sm text-on-surface hover:bg-white/5 cursor-pointer flex items-center justify-between gap-2 disabled:opacity-50"
+                                >
+                                  <span className="truncate">{hit.title}</span>
+                                  <span className="text-xs text-outline shrink-0">{statusLabel(hit.status)}</span>
+                                </button>
+                              </li>
+                            ))}
+                          </ul>
+                          {(hits.length > 20 || blockerSearchQ.data.truncated) && (
+                            <div className="px-3 py-2 text-xs text-outline border-t border-white/5">
+                              Showing the first 20. Type more of the title.
+                            </div>
+                          )}
+                        </>
                       );
                     })()}
                   </div>

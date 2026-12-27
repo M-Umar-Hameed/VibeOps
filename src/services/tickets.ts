@@ -1,4 +1,4 @@
-import { and, asc, eq, inArray } from "drizzle-orm";
+import { and, asc, eq, inArray, sql } from "drizzle-orm";
 import { db } from "../db/client.js";
 import { tickets, events, comments, actors, projects, ticketBlockers, type Ticket } from "../db/schema.js";
 import { NotFoundError, StaleVersionError, ConflictError, ForbiddenError, ValidationError } from "./errors.js";
@@ -69,6 +69,7 @@ async function assertNoCycle(tx: Executor, ticketId: string, blockerId: string):
 }
 
 async function setBlockers(tx: Executor, ticketId: string, ids: string[]): Promise<string[]> {
+  await tx.execute(sql`select pg_advisory_xact_lock(hashtext('ticket_blockers'))`);
   const unique = [...new Set(ids)];
   if (unique.length) {
     const found = await tx.select({ id: tickets.id }).from(tickets).where(inArray(tickets.id, unique));
@@ -88,6 +89,7 @@ export async function addBlocker(actorId: string, ticketId: string, blockerId: s
   if (ticketId === blockerId) throw new ValidationError("a ticket cannot block itself");
   let inserted = false;
   const list = await db.transaction(async (tx) => {
+    await tx.execute(sql`select pg_advisory_xact_lock(hashtext('ticket_blockers'))`);
     const found = await tx.select({ id: tickets.id }).from(tickets)
       .where(inArray(tickets.id, [ticketId, blockerId]));
     const foundSet = new Set(found.map((r) => r.id));

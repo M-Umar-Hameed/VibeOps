@@ -201,6 +201,16 @@ test("the same question asked in many chats speaks once, with its newest chat, a
   ], new Map());
   expect(knowledge.map((h) => h.sourceRef)).toEqual(["c3", "c4", "readme"]);
   expect(knowledge[0].content).toContain("newest");
+
+  // A later piece of an old try has no question of its own: the title tells that it is the same task.
+  const titled = (h: ReturnType<typeof hit>, title: string) => ({ ...h, title });
+  const later = partitionHits([
+    titled(hit("chat", "c1", "so item.weight it is", "2026-12-01T00:00:00Z"), "Add a weight"),
+    titled(hit("chat", "c3", "and the tests pass", "2026-12-03T00:00:00Z"), "Add a weight"),
+    titled(ask(3, "newest"), "Add a weight"),
+  ], new Map()).knowledge;
+  expect(later).toHaveLength(1);
+  expect(later[0].content).toContain("newest");
 });
 
 test("partitionHits dedupes a decision that was chunked into multiple hits", () => {

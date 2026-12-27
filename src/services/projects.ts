@@ -174,7 +174,7 @@ export async function gitInitProject(id: string): Promise<Project & { isGit: boo
   if (!p.repoPath) throw new ConflictError("project has no repoPath set");
   if (isGit(p.repoPath)) throw new ConflictError("repoPath is already a git repository");
   const { code, out } = await gitInit(p.repoPath);
-  if (code !== 0) throw new Error(out === GIT_MISSING ? out : `git init failed: ${out.trim()}`);
+  if (code !== 0) throw new ConflictError(out === GIT_MISSING ? out : `git init failed: ${out.trim()}`);
   return { ...p, isGit: true, folderMissing: false };
 }
 

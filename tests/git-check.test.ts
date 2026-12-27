@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { app } from "../src/api/app.js";
 import { createActor } from "../src/services/actors.js";
+import { createProject, updateProjectRepo } from "../src/services/projects.js";
 import { git, must } from "../src/forge/sandbox.js";
 import { GIT_MISSING, gitInstalled, resetGitCheck } from "../src/runtime/git-check.js";
 
@@ -30,6 +31,10 @@ test("without git every step says what to install", async () => {
     await expect(must(folder, "status")).rejects.toThrow(new RegExp(`^${GIT_MISSING.replace(/[.]/g, "\\.")}$`));
     const res = await app.request("/system/first-run", { headers: auth });
     expect((await res.json()).gitMissing).toBe(GIT_MISSING);
+    const project = await createProject({ key: "no-git-" + Math.random().toString(36).slice(2), name: "No git" });
+    await updateProjectRepo(project.id, folder);
+    const init = await app.request(`/projects/${project.id}/git-init`, { method: "POST", headers: auth });
+    expect([init.status, (await init.json()).error]).toEqual([409, GIT_MISSING]);
   } finally {
     if (PATH === undefined) delete process.env.PATH; else process.env.PATH = PATH;
     if (Path === undefined) delete process.env.Path; else process.env.Path = Path;

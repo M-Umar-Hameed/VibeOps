@@ -183,25 +183,28 @@ export async function recall(
   return { rules, rulesLeftOut, decisions: decided.slice(0, MAX_DECISIONS), knowledge, domains };
 }
 
-// The question a piece of a chat begins with; a later piece of an answer stands for its chat.
-const askedIn = (h: KnowledgeHit) => /^user: ([\s\S]*?)(?:\n\nassistant: |$)/.exec(h.content)?.[1].trim() || h.sourceRef;
+// The question a piece of a chat begins with; a later piece of an answer has none.
+const askedIn = (h: KnowledgeHit) => /^user: ([\s\S]*?)(?:\n\nassistant: |$)/.exec(h.content)?.[1].trim();
 
-// A task that was tried in five chats is no fivefold proof, and the wrong tries lead the next one: of the same question only the
-// newest chat speaks, each chat once, and all chats together leave room for notes and documents.
+// A task that was tried in five chats is no fivefold proof, and the wrong tries lead the next one: each chat speaks once, with the
+// piece that holds its question; of the same question (or the same title, for a piece without one) only the newest chat speaks;
+// and all chats together leave room for notes and documents.
 function fewChats(hits: KnowledgeHit[]): KnowledgeHit[] {
-  const newest = new Map<string, KnowledgeHit>();
+  const chats = new Map<string, KnowledgeHit>();
   for (const h of hits) {
     if (h.sourceKind !== "chat") continue;
-    const old = newest.get(askedIn(h));
-    if (!old || h.createdAt > old.createdAt) newest.set(askedIn(h), h);
+    const other = chats.get(h.sourceRef);
+    if (!other || (!askedIn(other) && askedIn(h))) chats.set(h.sourceRef, h);
   }
-  const chats = new Set<string>();
-  return hits.filter((h) => {
-    if (h.sourceKind !== "chat") return true;
-    if (newest.get(askedIn(h)) !== h || chats.has(h.sourceRef) || chats.size >= MAX_CHATS) return false;
-    chats.add(h.sourceRef);
-    return true;
-  });
+  const told = new Set<string>();
+  const newest = new Set([...chats.values()].sort((a, b) => b.createdAt.localeCompare(a.createdAt)).filter((h) => {
+    const names = [h.title, askedIn(h)].filter((s): s is string => !!s);
+    const again = names.some((n) => told.has(n));
+    for (const n of names) told.add(n);
+    return !again;
+  }));
+  const kept = new Set(hits.filter((h) => newest.has(h)).slice(0, MAX_CHATS));
+  return hits.filter((h) => h.sourceKind !== "chat" || kept.has(h));
 }
 
 // A note that was chunked into multiple embeddings can surface as several

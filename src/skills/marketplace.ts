@@ -90,7 +90,8 @@ async function cloneOrRefresh(url: string, dir: string): Promise<void> {
   }
   mkdirSync(marketplacesRoot(), { recursive: true });
   const clone = await git(marketplacesRoot(), "clone", "--depth", "1", url, dir);
-  if (clone.code !== 0) throw new Error(clone.out === GIT_MISSING ? clone.out : `git clone failed: ${clone.out.trim()}`);
+  if (clone.out === GIT_MISSING) throw new ConflictError(clone.out);
+  if (clone.code !== 0) throw new Error(`git clone failed: ${clone.out.trim()}`);
 }
 
 // Frontmatter scalar. A folded (">") or literal ("|") block scalar, with an optional

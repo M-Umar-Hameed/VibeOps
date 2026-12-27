@@ -248,7 +248,9 @@ export function git(cwd: string, ...args: string[]): Promise<{ code: number; out
 
 export async function must(cwd: string, ...args: string[]): Promise<string> {
   const { code, out } = await git(cwd, ...args);
-  if (code !== 0) throw new Error(out === GIT_MISSING ? out : `git ${args[0]} failed: ${out.trim()}`);
+  // A conflict and no plain error: its text reaches the person.
+  if (out === GIT_MISSING) throw new ConflictError(out);
+  if (code !== 0) throw new Error(`git ${args[0]} failed: ${out.trim()}`);
   return out;
 }
 

@@ -23,7 +23,10 @@ export function runTrack({ ticket, runStage, runStatus, lastStage, verdict, resu
       return { stage: verdict === "pass" ? 3 : 2, state: "failed", sentence: "The folder of this project is gone, so nothing can be promoted. Set it under Settings, Projects." };
     }
     if (verdict === "pass" && sandboxExists === false) {
-      return { stage: 2, state: "failed", sentence: "The review passed, but the copy with the change is gone. Run it again." };
+      return { stage: 2, state: "failed", sentence: "The review passed, but its sandbox is gone. Run it again." };
+    }
+    if (sandboxExists === false) {
+      return { stage: 2, state: "waiting", sentence: "There is no change to read here. Open the ticket to close it, or run it to get one." };
     }
     return verdict === "pass"
       ? { stage: 3, state: "waiting", sentence: "The review passed. Read the diff and promote it." }

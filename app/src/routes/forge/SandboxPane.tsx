@@ -236,7 +236,7 @@ export function SandboxPane({
         </div>
       ) : (
         <div className="text-sm text-outline">
-          {selectedTicket.status === "closed" ? "Closed, no sandbox" : "No sandbox yet. Run it to get code"}
+          {selectedTicket.status === "closed" ? "Closed, no sandbox" : sandbox?.lastVerdict ? "The sandbox is gone. Run it again to get code" : "No sandbox yet. Run it to get code"}
         </div>
       )}
     </div>

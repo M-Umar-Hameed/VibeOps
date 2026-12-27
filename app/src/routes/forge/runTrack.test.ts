@@ -14,12 +14,15 @@ test("a passed review waits at Promote", () => {
   expect(at("review")).toMatchObject({ stage: 2, state: "waiting" });
 });
 
-test("a passed review without its copy says that it has to run again", () => {
+test("a review without a sandbox says what is left to do", () => {
   const gone = "The folder of this project is gone, so nothing can be promoted. Set it under Settings, Projects.";
   expect(at("review", { verdict: "pass", folderMissing: true })).toEqual({ stage: 3, state: "failed", sentence: gone });
   expect(at("review", { verdict: "fail", folderMissing: true })).toEqual({ stage: 2, state: "failed", sentence: gone });
   expect(at("review", { verdict: "pass", sandboxExists: false })).toEqual({
-    stage: 2, state: "failed", sentence: "The review passed, but the copy with the change is gone. Run it again.",
+    stage: 2, state: "failed", sentence: "The review passed, but its sandbox is gone. Run it again.",
+  });
+  expect(at("review", { verdict: null, sandboxExists: false })).toEqual({
+    stage: 2, state: "waiting", sentence: "There is no change to read here. Open the ticket to close it, or run it to get one.",
   });
   expect(at("review", { verdict: "pass", sandboxExists: true })).toEqual({
     stage: 3, state: "waiting", sentence: "The review passed. Read the diff and promote it.",

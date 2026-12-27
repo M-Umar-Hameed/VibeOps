@@ -174,7 +174,7 @@ export const TicketListPane = memo(function TicketListPane({
                   {status === "review" && t.sandbox?.lastVerdict === "pass" && (
                     t.sandbox.exists
                       ? <div className="text-xs text-green-400 truncate">Review passed, waiting to be promoted</div>
-                      : <div className="text-xs text-outline truncate">Review passed, the copy is gone</div>
+                      : <div className="text-xs text-outline truncate">Review passed, the sandbox is gone</div>
                   )}
                   {status === "review" && t.sandbox?.lastVerdict === "fail" && (
                     <div className="text-xs text-error truncate">Review refused</div>

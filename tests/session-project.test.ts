@@ -103,6 +103,19 @@ describe("session-project.test.ts", () => {
     expect(await resolve(encodeClaudeProjectDir("C:\\Random\\Path"))).toBe(null);
   });
 
+  it("asks for each path of a project once, however many folders there are", async () => {
+    const asked: string[] = [];
+    const resolve = buildSessionProjectResolver({
+      projects: [{ id: "p1", repoPath: "C:/repos/one" }, { id: "p2", repoPath: "C:/repos/two" }],
+      ticketProject: async () => null,
+      sandboxDir: "C:/sandbox",
+      realpath: (p) => { asked.push(p); return p; },
+    });
+    for (let i = 0; i < 50; i++) await resolve(`C--repos-one-${i}`);
+    expect(await resolve("C--repos-two")).toBe("p2");
+    expect(asked.sort()).toEqual(["C:/repos/one", "C:/repos/two"]);
+  });
+
   it("loadSessionProjectResolver with real DB", async () => {
     const uniq2 = `sp-2-${Date.now()}-${Math.round(performance.now() * 1000)}`;
     const { actor } = await createActor({ name: uniq2, kind: "human", role: "member" });

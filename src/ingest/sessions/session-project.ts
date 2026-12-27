@@ -24,13 +24,19 @@ export type ResolverInput = {
 
 export function buildSessionProjectResolver(input: ResolverInput): (folder: string) => Promise<string | null> {
   const cache = new Map<string, string | null>();
-  const realpath = input.realpath ?? ((p: string) => {
+  const lookUp = input.realpath ?? ((p: string) => {
     try {
       return realpathSync.native(p);
     } catch {
       return null;
     }
   });
+  // Every folder asks for the same few project paths.
+  const realpaths = new Map<string, string | null>();
+  const realpath = (p: string) => {
+    if (!realpaths.has(p)) realpaths.set(p, lookUp(p));
+    return realpaths.get(p)!;
+  };
 
   return async (folder: string): Promise<string | null> => {
     const lowerFolder = folder.toLowerCase();
@@ -97,7 +103,13 @@ export async function loadSessionProjectResolver(sandboxDir = sandboxRoot()): Pr
     .from(projects)
     .where(isNotNull(projects.repoPath));
 
-  return buildSessionProjectResolver({ projects: projs, ticketProject: ticketProjectFromDb, sandboxDir });
+  // One question for all tickets: a home keeps a folder for every copy the Forge ever made. A ticket made since then is asked for alone.
+  let known: Promise<Map<string, string | null>> | undefined;
+  const ticketProject = async (id: string) => {
+    known ??= db.select({ id: tickets.id, projectId: tickets.projectId }).from(tickets).then((rows) => new Map(rows.map((t) => [t.id, t.projectId])));
+    return (await known).get(id.toLowerCase()) ?? ticketProjectFromDb(id);
+  };
+  return buildSessionProjectResolver({ projects: projs, ticketProject, sandboxDir });
 }
 
 export async function ticketProjectFromDb(ticketId: string): Promise<string | null> {

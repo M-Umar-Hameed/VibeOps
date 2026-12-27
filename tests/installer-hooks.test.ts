@@ -3,13 +3,15 @@ import { readFileSync } from "node:fs";
 
 const read = (name: string) => readFileSync(new URL(`../app/src-tauri/${name}`, import.meta.url), "utf8").replace(/\r\n/g, "\n");
 
-test("the installer hooks carry exactly the two watchdog scripts", () => {
+test("the installer hooks carry the two watchdog scripts, and no text that NSIS would cut", () => {
   const nsh = read("windows/hooks.nsh");
+  expect(nsh).toContain('File "/oname=$PLUGINSDIR\\keepalive-setup.ps1" "${VIBEOPS_HOOKS}\\keepalive-setup.ps1"');
+  expect(nsh).toContain('-File "$PLUGINSDIR\\keepalive-setup.ps1"');
   const blocks = [...nsh.matchAll(/-EncodedCommand ([A-Za-z0-9+/=]+)/g)]
     .map((m) => Buffer.from(m[1]!, "base64").toString("utf16le").replace(/\r\n/g, "\n"));
-  expect(blocks).toEqual([read("windows/keepalive-setup.ps1"), read("windows/keepalive-remove.ps1")]);
-  // NSIS cuts a longer string off without an error.
-  expect(Math.max(...nsh.split("\n").map((l) => l.length))).toBeLessThan(8192);
+  expect(blocks).toEqual([read("windows/keepalive-remove.ps1")]);
+  // The NSIS that Tauri brings has NSIS_MAX_STRLEN=1024 (makensis -HDRINFO) and cuts a longer text without an error.
+  expect(Math.max(...nsh.split("\n").map((l) => l.length))).toBeLessThan(1000);
 });
 
 test("setup and uninstall keep the watchdog quiet before they end the app", () => {

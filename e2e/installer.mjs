@@ -108,6 +108,7 @@ async function windows() {
   // The server starts helpers of its own under the same name.
   const running = ps("$p = Get-CimInstance Win32_Process; \"$(@($p | Where-Object Name -eq 'VibeOps.exe').Count) $(@($p | Where-Object { $_.Name -eq 'vibeops-server.exe' -and $_.CommandLine -match 'server\\.mjs' }).Count)\"");
   check("one window program and one server run", running === "1 1", running);
+  check("the watchdog is registered", ps("@(Get-ScheduledTask -TaskName VibeOps -ErrorAction SilentlyContinue).Count") === "1");
 
   kill("vibeops-server");
   await until("the killed server is gone", 20, async () => !(await serves(PORT)));

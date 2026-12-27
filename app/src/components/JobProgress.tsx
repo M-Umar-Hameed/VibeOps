@@ -1,6 +1,7 @@
 import { BTN } from "../lib/ui.js";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { api } from "../lib/api.js";
+import { elapsedLabel } from "../lib/run-summary.js";
 
 export type JobState = "queued" | "running" | "done" | "failed" | "cancelled";
 
@@ -44,10 +45,6 @@ export function useJobs(filter: { kind?: string; active?: boolean } = {}): Job[]
 
 export function JobProgress({ job, formatResult }: { job: Job; formatResult?: (r: any) => string }) {
   const qc = useQueryClient();
-  const elapsedSec = !isNaN(Date.parse(job.startedAt))
-    ? Math.max(0, Math.round((Date.now() - Date.parse(job.startedAt)) / 1000))
-    : 0;
-
   return (
     <div className="space-y-1.5 p-2 rounded-lg bg-surface-container border border-white/5 text-left">
       <div className="flex items-center justify-between gap-2 text-xs text-on-surface-variant">
@@ -71,7 +68,7 @@ export function JobProgress({ job, formatResult }: { job: Job; formatResult?: (r
 
       <div className="flex items-center justify-between gap-2">
         <span className="font-code-sm text-xs text-on-surface-variant/70">
-          {`${elapsedSec}s`}
+          {elapsedLabel(Date.parse(job.startedAt), Date.now())}
         </span>
         {isActive(job) && job.cancellable && (
           <button

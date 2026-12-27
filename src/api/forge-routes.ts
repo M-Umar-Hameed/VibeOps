@@ -2,7 +2,7 @@ import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync
 import { randomUUID } from "node:crypto";
 import type { ChildProcess } from "node:child_process";
 import { homedir } from "node:os";
-import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
+import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import type { Hono } from "hono";
 import { and, desc, eq, inArray, ne } from "drizzle-orm";
 import { db } from "../db/client.js";
@@ -431,7 +431,7 @@ export function registerForgeRoutes(app: Hono<AppEnv>): void {
     const started = startJob(
       "forge-review",
       `forge-review:${norm}`,
-      "Review change",
+      `Review of ${basename(target)}`,
       (ctx) => runReview({
         path: target,
         base: body.base as string | undefined,

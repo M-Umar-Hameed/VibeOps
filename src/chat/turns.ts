@@ -18,7 +18,7 @@ import { getEmbedder } from "../knowledge/embedder.js";
 import { runAgent, killTree, dropTestHome } from "../relay/invoke.js";
 import { homeTemp, newTestHome } from "../runtime/test-home.js";
 import { runAgentLoop, LOOP_INSTRUCTIONS, findContextWindow, DEFAULT_CONTEXT_TOKENS, type ChatMessage } from "./loop.js";
-import { forgetLoop, keepLoop, recallLoop } from "./loop-memory.js";
+import { forgetLoop, keepLoop, keepMemory, memoryLines, onceMemory, recallLoop } from "./loop-memory.js";
 import { contextWindow } from "./context-window.js";
 import { buildFileTools, type TodoItem } from "./file-tools.js";
 import { buildProgramTool, touchPrograms } from "./program.js";
@@ -352,6 +352,8 @@ function cmdEffort(cmd: string[]): EffortLevel | undefined {
 
 type LaneResult = { ok: boolean; text: string; error?: string; usage?: { tokens: number; cost: number }; use?: Meta["use"]; windowReported?: number };
 
+const fencedMemory = (text: string) => (text ? `${fenceUntrusted("memory", text)}\n${UNTRUSTED_CLAUSE}` : "");
+
 export async function runTurn(
   actor: Actor,
   sessionId: string,
@@ -377,6 +379,7 @@ export async function runTurn(
   const proposals: Proposal[] = [];
   const calls: ToolCall[] = [];
   const meta: Meta = { status: "interrupted" };
+  const sentMemory = (count: number) => { if (count) meta.memory = count; else delete meta.memory; };
   let text = "";
   let row: string | undefined;
   let timer: NodeJS.Timeout | undefined;
@@ -516,8 +519,8 @@ export async function runTurn(
     } catch (e) {
       console.warn(`chat: recall failed for ${sessionId}: ${errorReason(e)}`);
     }
-    if (memory) meta.memory = memory.split("\n").filter((l) => l.startsWith("- [")).length;
-    const memBlock = memory ? `${fenceUntrusted("memory", memory)}\n${UNTRUSTED_CLAUSE}` : "";
+    sentMemory(memoryLines(memory));
+    const memBlock = fencedMemory(memory);
     if (opts.plan) userBody = `${PLAN_FRONT}\n\n${userBody}`;
 
     const config = agentName ? loadRelayConfig(process.env.VIBEOPS_RELAY_CONFIG) : undefined;
@@ -617,9 +620,16 @@ export async function runTurn(
         const folder = work ? work.copy : await readFolder();
         const skills = chatSkills(folder, agentDef?.skillAllowlist);
         const skillIndex = chatSkillIndex(skills, "");
-        const front = [memBlock, inlineSkills(userBody, skills)].filter(Boolean).join("\n\n");
+        const skillsFront = inlineSkills(userBody, skills);
+        // A resumed session holds the memory it was given before: only the rest goes. A history replay starts a session and gets the whole block.
+        const once = onceMemory(sessionId, resume, memory);
+        sentMemory(once.count);
+        let wholeSent = false;
         const withHistory = () => {
           omit();
+          wholeSent = true;
+          sentMemory(memoryLines(memory));
+          const front = [memBlock, skillsFront].filter(Boolean).join("\n\n");
           return earlier.length
             ? `Earlier messages of this chat:\n${historyText({ messages: earlier, omitted: all.omitted })}\n\n${withFront(front, `user: ${userBody}`)}`
             : withFront(front, userBody);
@@ -687,7 +697,7 @@ export async function runTurn(
         // A turn that is stopped before its session begins is not in the session: only a session that answers counts again.
         if (session.sdkSessionId) await store.updateSessionRuntime(sessionId, { sdkSessionId: null });
         try {
-          out = await callChatAgent({ ...base, userBody: resume ? withFront(front, userBody) : withHistory(), resume });
+          out = await callChatAgent({ ...base, userBody: resume ? withFront([fencedMemory(once.text), skillsFront].filter(Boolean).join("\n\n"), userBody) : withHistory(), resume });
         } catch (e) {
           if (ac.signal.aborted || !resume) throw e;
         }
@@ -711,6 +721,8 @@ export async function runTurn(
           base.onSession(out.sessionId);
           await noted;
           await store.updateSessionRuntime(sessionId, { sdkSessionId: out.sessionId });
+          // A new session that was given only the rest of the memory holds less than the block: it is not recorded as holding all of it.
+          if (wholeSent || out.sessionId === resume) keepMemory(sessionId, out.sessionId, memory, out.sessionId === resume);
         }
         res = copyNote ? { ...out, text: copyNote + out.text } : out;
       }
@@ -844,9 +856,9 @@ export async function runTurn(
             const atFileBlock = !modelHasTools ? await atFileFront(sessionId, userBody) : "";
             if (goOn) {
               sentSystem = mem.system;
-              const sameMem = memBlock === mem.memBlock;
-              if (sameMem) delete meta.memory;
-              const front = [atFileBlock, sameMem ? "" : memBlock, skillBlock !== mem.skillBlock ? skillBlock : "", projInstr !== mem.projInstr ? projInstr : ""].filter(Boolean).join("\n\n");
+              const once = onceMemory(sessionId, "loop", memory);
+              sentMemory(once.count);
+              const front = [atFileBlock, fencedMemory(once.text), skillBlock !== mem.skillBlock ? skillBlock : "", projInstr !== mem.projInstr ? projInstr : ""].filter(Boolean).join("\n\n");
               // Older chats stand in the memory block: the owner's own words must not blend with them.
               loopMessages = [...mem.messages, { role: "user", content: withFront(front, userBody) }];
             } else {
@@ -874,6 +886,7 @@ export async function runTurn(
                 answerId: row, agent: agentName, model: useModelName, project: session.projectId, group,
                 system: sentSystem, memBlock, skillBlock, projInstr, context: loopRes.use?.context, messages: loopRes.messages,
               });
+              keepMemory(sessionId, "loop", memory, goOn);
             }
             const mappedLoopRes = loopRes.error?.startsWith("agent loop exceeded")
               ? { ...loopRes, error: `Stopped after ${maxRounds} rounds` }
@@ -998,12 +1011,15 @@ export async function runTurn(
             : undefined;
           // A stopped turn before its session answers must not leave the old session active.
           if (session.sdkSessionId) await store.updateSessionRuntime(sessionId, { sdkSessionId: null });
+          const once = onceMemory(sessionId, resumeId, memory);
+          const resumeFront = [atFileBlock, fencedMemory(once.text), inlineSkills(userBody, cliSkills)].filter(Boolean).join("\n\n");
 
           const stripPrompt = (s: string, p: string) => (p ? s.split(p).join("") : s);
           let noted: Promise<unknown> = Promise.resolve();
 
           const runProgramAttempt = async (useResume: string | undefined, unelevated: boolean) => {
-            const prompt = useResume ? withFront(front, userBody) : fullPrompt;
+            const prompt = useResume ? withFront(resumeFront, userBody) : fullPrompt;
+            sentMemory(useResume ? once.count : memoryLines(memory));
             const turnId = randomUUID();
             let attemptCmd: string[];
             let entry: Awaited<ReturnType<typeof chatEntry>>;
@@ -1123,6 +1139,8 @@ export async function runTurn(
               await store.rememberSdkSession(sessionId, attempt.stream.sessionId);
               await store.setProgramSessionGroup(sessionId, group);
               await store.updateSessionRuntime(sessionId, { sdkSessionId: attempt.stream.sessionId });
+              // The same rule as the SDK lane: a new session given only the rest of the memory is not recorded as holding all of it.
+              if (!attempt.resumed || attempt.stream.sessionId === resumeId) keepMemory(sessionId, attempt.stream.sessionId, memory, attempt.stream.sessionId === resumeId);
             }
             if (attempt.refused) {
               res = { ok: false, text: "", error: attempt.refused };

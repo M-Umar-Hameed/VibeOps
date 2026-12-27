@@ -21,8 +21,72 @@ export const MAX_CHARS = 2_000_000;
 
 const kept = new Map<string, LoopEntry>();
 
+// The memory lines a chat's program session has been given, keyed by the session (or "loop" for the own loop).
+type Seen = { key: string; rules: Set<string>; other: Set<string> };
+const seen = new Map<string, Seen>();
+const ITEM = "- [";
+const STILL_HOLDS = "(what you were given earlier in this chat still holds)";
+
+const SECTION = /^([A-Za-z ]+):$/;
+// The lines of each section of a memory block; "" holds the lines before any header (the head line among them).
+function sectionsOf(memory: string): Map<string, string[]> {
+  const secs = new Map<string, string[]>([["", []]]);
+  let cur = "";
+  for (const line of memory.split("\n")) {
+    const h = SECTION.exec(line);
+    if (h) {
+      cur = h[1];
+      if (!secs.has(cur)) secs.set(cur, []);
+    } else secs.get(cur)!.push(line);
+  }
+  return secs;
+}
+const items = (lines: string[] = []) => lines.filter((l) => l.startsWith(ITEM));
+
+export function memoryLines(memory: string): number {
+  return items(memory.split("\n")).length;
+}
+
+// The part of a memory block the session has not been given yet. Without a session that holds the earlier lines, the whole block.
+export function onceMemory(chatId: string, key: string | undefined, memory: string): { text: string; count: number } {
+  const known = key !== undefined ? seen.get(chatId) : undefined;
+  if (!known || known.key !== key) return { text: memory, count: memoryLines(memory) };
+  const secs = sectionsOf(memory);
+  // Only rules are named when they go: decisions and knowledge come from a search per message, so a missing one says nothing.
+  const gone = [...known.rules].filter((r) => !items(secs.get("Rules")).includes(r));
+  const out: string[] = [];
+  for (const [name, lines] of secs) {
+    const had = name === "Rules" ? known.rules : known.other;
+    const fresh = lines.filter((l) => (l.startsWith(ITEM) ? !had.has(l) : name === "Rules" && l !== ""));
+    if (!items(fresh).length) continue;
+    if (name) out.push(`${name}:`);
+    out.push(...fresh);
+  }
+  const sent = memoryLines(out.join("\n"));
+  if (!gone.length && !sent) return { text: "", count: 0 };
+  const [first] = memory.split("\n");
+  const head = first.startsWith(ITEM) ? [] : [first + (sent < memoryLines(memory) ? ` ${STILL_HOLDS}` : "")];
+  const named = gone.length ? ["No longer valid:", ...gone] : [];
+  return { text: [...head, ...named, ...out].join("\n"), count: sent + gone.length };
+}
+
+// After a turn gave memory to a session: the session holds the rules of this block and the lines it held before, when it is the same one.
+export function keepMemory(chatId: string, key: string, memory: string, same: boolean): void {
+  const prior = same ? seen.get(chatId) : undefined;
+  const secs = sectionsOf(memory);
+  const other = [...secs].filter(([name]) => name !== "Rules").flatMap(([, lines]) => items(lines));
+  seen.delete(chatId);
+  seen.set(chatId, {
+    key,
+    rules: new Set(items(secs.get("Rules"))),
+    other: new Set([...(prior?.key === key ? prior.other : []), ...other]),
+  });
+  while (seen.size > MAX_CHATS) seen.delete(seen.keys().next().value!);
+}
+
 export function forgetLoop(chatId: string): void {
   kept.delete(chatId);
+  seen.delete(chatId);
 }
 
 export function recallLoop(chatId: string): LoopEntry | undefined {

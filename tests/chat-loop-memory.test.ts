@@ -374,15 +374,16 @@ describe("chat loop memory", () => {
     mkdirSync(skillDir, { recursive: true });
     writeFileSync(path.join(skillDir, "SKILL.md"), "---\nname: quick-check\ndescription: Quick check skill\n---\nSKILL_BODY_MARKER\n");
 
+    // Outdated fixture: memory lines are compared by their "- [" form (the shape recall gives), so each fixture carries one.
     const recallSpy = vi.spyOn(recallMod, "recallBlock");
-    recallSpy.mockResolvedValueOnce("MEM_TURN_1");
+    recallSpy.mockResolvedValueOnce("- [global] MEM_TURN_1");
     const { actor, sess } = await setupSession({ dir });
     const { turn1LastBody } = await runFirstTurnWithTool(actor, sess.id);
     const turn1Sys = systemOf(turn1LastBody);
     expect(turn1Sys).not.toContain("MEM_TURN_1");
     expect(askedOf(turn1LastBody)).toContain("MEM_TURN_1");
 
-    recallSpy.mockResolvedValueOnce("MEM_TURN_2");
+    recallSpy.mockResolvedValueOnce("- [global] MEM_TURN_2");
     const { body: turn2Body } = await runFollowup(actor, sess.id, "/quick-check inspect");
     expect(hasToolMessages(turn2Body)).toBe(true);
     expect(systemOf(turn2Body)).toBe(turn1Sys);
@@ -396,7 +397,7 @@ describe("chat loop memory", () => {
     expect(lastUser.content.endsWith("\n\nThe owner's message:\n/quick-check inspect")).toBe(true);
 
     // The same memory again is not sent twice.
-    recallSpy.mockResolvedValueOnce("MEM_TURN_2");
+    recallSpy.mockResolvedValueOnce("- [global] MEM_TURN_2");
     const { body: turn3Body } = await runFollowup(actor, sess.id, "and now");
     expect(turn3Body.messages.at(-1).content).not.toContain("MEM_TURN_2");
   });

@@ -143,6 +143,41 @@ describe("chat memory and skills front", () => {
     expect(asst2.meta?.memory).toBe(1);
   });
 
+  it("a resumed Claude session gets only the memory it has not been given yet", async () => {
+    const { proj, actor } = await projectWithSkill("quiet-skill", "QUIET_SKILL_BODY");
+    const sess = await store.createSession("claude delta", "sonnet", proj.id, "read");
+
+    const calls: { userBody: string; resume?: string }[] = [];
+    setChatAgent(async (params) => {
+      calls.push({ userBody: params.userBody, resume: params.resume });
+      return { ok: true, text: `reply-${calls.length}`, sessionId: "claude-sess-delta" };
+    });
+
+    const memory = "Memory:\nRules:\n- [proj] DELTA_RULE_STAYS\nDecisions:\n- [proj] DELTA_DECISION_NEW";
+    recallBlockMock.mockResolvedValueOnce("Memory:\nRules:\n- [proj] DELTA_RULE_STAYS");
+    await runTurn(actor, sess.id, "first question");
+    recallBlockMock.mockResolvedValueOnce(memory);
+    await runTurn(actor, sess.id, "second question");
+    recallBlockMock.mockResolvedValueOnce(memory);
+    await runTurn(actor, sess.id, "third question");
+
+    expect(calls).toHaveLength(3);
+    expect(calls[0].userBody).toContain("DELTA_RULE_STAYS");
+    expect(calls[1].resume).toBe("claude-sess-delta");
+    expect(calls[1].userBody).toContain("DELTA_DECISION_NEW");
+    expect(calls[1].userBody).toContain("(what you were given earlier in this chat still holds)");
+    expect(calls[1].userBody).not.toContain("DELTA_RULE_STAYS");
+    expect(calls[2].resume).toBe("claude-sess-delta");
+    expect(calls[2].userBody).not.toContain("DELTA_");
+    expect(calls[2].userBody).not.toContain("still holds");
+
+    const msgs = await store.getMessages(sess.id);
+    const asst = msgs.filter((m) => m.role === "assistant");
+    expect(asst[0].meta?.memory).toBe(1);
+    expect(asst[1].meta?.memory).toBe(1);
+    expect(asst[2].meta?.memory).toBeUndefined();
+  });
+
   it("second message brings its own memory block and skill text on Codex", async () => {
     const { proj, actor } = await projectWithSkill("check-codex", "CODEX_SKILL_TURN2");
     const sess = await store.createSession("codex front", "codex::default", proj.id, "read");

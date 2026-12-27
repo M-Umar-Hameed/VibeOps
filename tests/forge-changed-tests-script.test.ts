@@ -35,20 +35,12 @@ test("related selection is capped at 40 files", () => {
   expect(findRelatedTests(dir, ["src/a.ts"]).length).toBe(40);
 });
 
-test("lanes cover every file once and share the slow file", () => {
+test("lanes cover every file once", () => {
   const files = ["tests/a.test.ts", "tests/b.test.ts", "tests/c.test.ts", "tests/d.test.ts", "tests/e.test.ts"];
-  const lanes = splitLanes(files, true, 4);
+  const lanes = splitLanes(files, 4);
   expect(lanes).toHaveLength(4);
   expect(lanes.flat().sort()).toEqual(files);
-
-  const slow = "tests/forge-runs.test.ts";
-  const shared = splitLanes([slow, "tests/a.test.ts"], true, 4);
-  expect(shared).toHaveLength(4);
-  expect(shared.every((l) => l.includes(slow))).toBe(true);
-  expect(shared.flat().filter((f) => f !== slow)).toEqual(["tests/a.test.ts"]);
-
-  expect(splitLanes([slow, "tests/a.test.ts"], false, 4)).toEqual([[slow], ["tests/a.test.ts"]]);
-  expect(splitLanes(["tests/a.test.ts"], true, 4)).toEqual([["tests/a.test.ts"]]);
+  expect(splitLanes(["tests/a.test.ts"], 4)).toEqual([["tests/a.test.ts"]]);
 });
 
 test("a failed lane fails the check and prints last", () => {

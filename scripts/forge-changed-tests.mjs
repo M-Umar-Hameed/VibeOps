@@ -47,22 +47,17 @@ export function findRelatedTests(root, changedSrc, changedTests = [], cap = 40) 
 
 // ponytail: fixed number, right for 12 cores and one check at a time; derive it from the core count if checks overlap often
 const LANES = 6;
-const SLOW = "tests/forge-runs.test.ts"; // takes about 17 minutes alone, so every lane runs a share of it (FORGE_RUNS_SHARD)
 
-// shardable: false for a sandbox whose copy of the slow file does not know FORGE_RUNS_SHARD yet.
-export function splitLanes(files, shardable, max = LANES) {
-  const slow = shardable && files.includes(SLOW);
-  const rest = files.filter((f) => !slow || f !== SLOW);
-  const n = slow ? max : Math.min(max, rest.length);
-  return Array.from({ length: n }, (_, i) => [...(slow ? [SLOW] : []), ...rest.filter((_, j) => j % n === i)]);
+export function splitLanes(files, max = LANES) {
+  const n = Math.min(max, files.length);
+  return Array.from({ length: n }, (_, i) => files.filter((_, j) => j % n === i));
 }
 
 // test-lane.mjs gives each lane its own home and embedded database.
 function runLane(files, i, n, env) {
   return new Promise((resolve) => {
     const child = spawn("node", ["scripts/test-lane.mjs", ...files], {
-      env: { ...env, FORGE_RUNS_SHARD: `${i + 1}/${n}` },
-      stdio: ["ignore", "pipe", "pipe"], windowsHide: true,
+      env, stdio: ["ignore", "pipe", "pipe"], windowsHide: true,
     });
     let out = "";
     child.stdout.on("data", (d) => { out += d; });
@@ -112,7 +107,7 @@ async function main() {
   const serverFiles = [...new Set([...server, ...relatedFiles])];
   if (serverFiles.length) {
     if (existsSync("scripts/test-lane.mjs")) {
-      const lanes = splitLanes(serverFiles, existsSync(SLOW) && readFileSync(SLOW, "utf8").includes("FORGE_RUNS_SHARD"));
+      const lanes = splitLanes(serverFiles);
       const results = await Promise.all(lanes.map((files, i) => runLane(files, i, lanes.length, env)));
       // Six lanes on a busy machine push some tests over their time limits, so a failed lane runs once more.
       // The whole lane, not only the failed file: a file that fails because of what an earlier file left in

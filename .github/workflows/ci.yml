@@ -11,6 +11,11 @@ on:
   # release-build.yml calls this before building, so no release ships while CI is red.
   workflow_call:
 
+# On Linux this package would fetch a graphics card library that VibeOps does not use, from a second server: its
+# time-out broke the first try of v0.3.0.
+env:
+  ONNXRUNTIME_NODE_INSTALL: skip
+
 jobs:
   test:
     runs-on: ubuntu-latest

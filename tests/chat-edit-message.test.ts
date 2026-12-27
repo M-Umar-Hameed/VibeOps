@@ -1,5 +1,5 @@
 import { afterAll, beforeEach, expect, test } from "vitest";
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { buildFileTools } from "../src/chat/file-tools.js";
@@ -14,6 +14,24 @@ const run = (...edits: { old: string; new: string }[]) => edit.run({ path: "cart
 
 beforeEach(() => writeFileSync(file, text));
 afterAll(() => rmSync(dir, { recursive: true, force: true }));
+
+test("a path with a slash in front is a file of the project when the project has its first folder", async () => {
+  const asked: unknown[] = [];
+  const tools = buildFileTools({ allow: async (_t, input) => { asked.push(input); return { kind: "allow" }; }, copyDir: dir, signal: new AbortController().signal, home: dir });
+  const call = (name: string, args: object) => tools.find((t) => t.name === name)!.run(args);
+  mkdirSync(join(dir, "vibeops-src"), { recursive: true });
+  writeFileSync(join(dir, "vibeops-src", "a.js"), "export const a = 1;\n");
+  expect(await call("read_file", { path: "/vibeops-src/a.js" })).toContain("export const a = 1;");
+  expect(await call("write_file", { path: "/vibeops-src/new.js", content: "x\n" })).toContain("vibeops-src/new.js");
+  expect(existsSync(join(dir, "vibeops-src", "new.js"))).toBe(true);
+  expect(await call("edit_file", { path: "\\vibeops-src\\a.js", edits: [{ old: "a = 1", new: "a = 2" }] })).toContain("edited");
+  expect(JSON.stringify(asked)).not.toMatch(/"path":"([A-Z]:)?(\/|\\\\)vibeops-src/);
+
+  // A folder the project does not have stays what it is, and the check refuses it as before.
+  asked.length = 0;
+  await call("read_file", { path: "/vibeops-not-there/a.js" });
+  expect(checkPathLimits((asked[0] as { path: string }).path, dir, null, false)).toMatch(/^refused: .* is outside the project folder/);
+});
 
 test("one line too many: the message names it, and no edit is written", async () => {
   const said = await run(

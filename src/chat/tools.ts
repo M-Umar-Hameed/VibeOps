@@ -14,7 +14,7 @@ import { listRunsWithHistory, getRunOutput, getSettledRunOutput } from "../forge
 import { fenceUntrusted } from "../relay/prompts.js";
 import { errorReason } from "../services/errors.js";
 import { db } from "../db/client.js";
-import { syncLinks, tickets, type Actor, type Step } from "../db/schema.js";
+import { syncLinks, tickets, ticketStatus, type Actor, type Step } from "../db/schema.js";
 import { inArray, sql } from "drizzle-orm";
 import { AsyncLocalStorage } from "node:async_hooks";
 import type { SkillMeta } from "../forge/skills.js";
@@ -166,7 +166,7 @@ export function buildChatTools(
     tool(
       "board_tickets",
       "List board tickets, optionally filtered by status.",
-      { status: z.string().optional() },
+      { status: z.enum(ticketStatus.enumValues).optional() },
       async ({ status }) => {
         const rows = await listTickets({ status, limit: 200 });
         await markExternalTickets(sessionId, rows.map((t) => t.id));

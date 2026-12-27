@@ -1,5 +1,8 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { createServer, type Server } from "node:http";
+import { sql } from "drizzle-orm";
+import { db } from "../src/db/client.js";
+import * as history from "../src/services/history.js";
 import * as store from "../src/chat/store.js";
 import { deleteNote, saveNote } from "../src/services/notes.js";
 import { runTurn } from "../src/chat/turns.js";
@@ -148,13 +151,18 @@ describe("http lane tool wiring", () => {
     chatHandler = (round, body, res) => {
       res.writeHead(200, { "Content-Type": "application/json", Connection: "close" });
       if (round === 2) toolResult = body.messages.at(-1).content;
-      const call = { id: "c1", type: "function", function: { name: "board_tickets", arguments: JSON.stringify({ status: "private\0text" }) } };
+      const call = { id: "c1", type: "function", function: { name: "board_tickets", arguments: "{}" } };
       res.end(JSON.stringify({ choices: [{ message: round === 1 ? { role: "assistant", tool_calls: [call] } : { role: "assistant", content: "done" } }] }));
     };
     const { actor } = await createActor({ name: uniq("http-tools-db"), kind: "human" });
     const sess = await store.createSession("failed query in a tool", "openrouter::m");
+    const spy = vi.spyOn(history, "listTickets").mockImplementation(() => db.execute(sql`select ${"private\0text"}::text`) as never);
 
-    await runTurn(actor, sess.id, "save it");
+    try {
+      await runTurn(actor, sess.id, "save it");
+    } finally {
+      spy.mockRestore();
+    }
 
     expect(toolResult).toBe('tool error: invalid byte sequence for encoding "UTF8": 0x00');
   });

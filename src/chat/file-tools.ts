@@ -311,6 +311,12 @@ export async function killProcessTree(child: ChildProcess): Promise<boolean> {
   return killedGroup;
 }
 
+// Small models write "/src/a.ts" for a file of the project. It counts as one when the project has the first folder of that path and the drive has nothing there.
+function inProject(root: string, p: string): string {
+  const rel = /^[\\/][^\\/]/.test(p) ? p.slice(1) : "";
+  return rel && !existsSync(p) && existsSync(path.join(root, rel.split(/[\\/]/)[0])) ? rel : p;
+}
+
 export function buildFileTools(opts: FileToolsOpts): LoopTool[] {
   const { allow, copyDir, signal, onTodo } = opts;
   const home = opts.home ?? newTestHome();
@@ -698,5 +704,9 @@ export function buildFileTools(opts: FileToolsOpts): LoopTool[] {
     },
   };
 
-  return [readFile, listFiles, search, editFile, writeFile, run, todo];
+  const withPath = [readFile, listFiles, search, editFile, writeFile].map((t): LoopTool => ({
+    ...t,
+    run: (args) => t.run(isObj(args) && typeof args.path === "string" ? { ...args, path: inProject(copyDir, args.path) } : args),
+  }));
+  return [...withPath, run, todo];
 }

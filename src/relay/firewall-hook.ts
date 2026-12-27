@@ -13,7 +13,7 @@ try {
     if (!workspace) throw new Error("no workspace: CLAUDE_PROJECT_DIR and cwd are unset");
     const lifted = (process.env.VIBEOPS_ALLOW_COMMAND ?? "").split(",").map((s) => s.trim()).filter(Boolean);
     const own = process.env.VIBEOPS_OWN_TMP ? [process.env.VIBEOPS_OWN_TMP] : [];
-    const hit = commandRisk(cmd, workspace, lifted, tool === "PowerShell" ? "powershell" : "posix", own);
+    const hit = commandRisk(cmd, workspace, lifted, tool === "PowerShell" ? "powershell" : "posix", own, input.cwd);
     if (hit) {
       process.stderr.write(`blocked by the forge firewall (${hit.id}): ${hit.reason}\n`);
       process.exit(2);

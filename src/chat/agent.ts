@@ -110,7 +110,8 @@ export type ChatTurnResult = {
 
 export type ToolDone = (done: { state: "ok" | "failed"; summary: string; result?: string }) => void;
 
-export type GateDecide = (tool: string, input: unknown) => Promise<{ kind: "allow" } | { kind: "refuse"; text: string }>;
+// cwd: where the shell of the session stands now.
+export type GateDecide = (tool: string, input: unknown, cwd?: string) => Promise<{ kind: "allow" } | { kind: "refuse"; text: string }>;
 
 const URL_RE = /https?:\/\/[^\s"'<>)\]]+/g;
 
@@ -199,18 +200,18 @@ export async function runChatTurn(params: {
   const level: ChatFreedom = params.level ?? "read";
   // Memoize per tool_use_id so PreToolUse and canUseTool do not ask the owner twice for one call.
   const decided = new Map<string, Promise<string | null>>();
-  const evaluate = async (name: string, input: unknown): Promise<string | null> => {
+  const evaluate = async (name: string, input: unknown, cwd?: string): Promise<string | null> => {
     if (isOwnMcp(name) || name === "WebSearch") return null;
     if (READ_TOOLS.includes(name)) return folder ? fileToolRefusal(folder, name, input) : `${name} is not available in chat`;
     if (!params.decide) return `${name} is not available in chat`;
-    const d = await params.decide(name, input);
+    const d = await params.decide(name, input, cwd);
     return d.kind === "allow" ? null : d.text;
   };
-  const refusal = (name: string, input: unknown, toolUseId?: string): Promise<string | null> => {
-    if (!toolUseId) return evaluate(name, input);
+  const refusal = (name: string, input: unknown, toolUseId?: string, cwd?: string): Promise<string | null> => {
+    if (!toolUseId) return evaluate(name, input, cwd);
     let p = decided.get(toolUseId);
     if (!p) {
-      p = evaluate(name, input);
+      p = evaluate(name, input, cwd);
       decided.set(toolUseId, p);
     }
     return p;
@@ -259,7 +260,7 @@ export async function runChatTurn(params: {
           PreToolUse: [
             { matcher: "Bash|PowerShell", hooks: [denyBackground] },
             { hooks: [async (h: any) => {
-              const why = await refusal(h.tool_name, h.tool_input, h.tool_use_id);
+              const why = await refusal(h.tool_name, h.tool_input, h.tool_use_id, h.cwd);
               return why ? { hookSpecificOutput: { hookEventName: "PreToolUse" as const, permissionDecision: "deny" as const, permissionDecisionReason: why } } : {};
             }] },
           ],

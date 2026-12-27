@@ -644,7 +644,7 @@ export async function runTurn(
           : CHAT_CAPABILITIES) + (instr ? `\n\n${instr}` : "");
         const maxRounds = await chatMaxRounds();
         const ownText = [...prior.filter((m) => m.role === "user").map((m) => m.body), userBody].join("\n");
-        const sdkAsk = (tool: string, input: unknown) => decide({ sessionId, turnId: state.turn, tool, input, own });
+        const sdkAsk = (tool: string, input: unknown, cwd?: string) => decide({ sessionId, turnId: state.turn, tool, input, own, ...(cwd && { cwd }) });
         const rawWebRead = buildSdkWebRead({
           sessionId,
           settings: { provider: "none", readProgram: (await loadSearchSettings()).readProgram },

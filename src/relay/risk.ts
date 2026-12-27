@@ -1,6 +1,6 @@
 import { existsSync } from "node:fs";
 import { homedir } from "node:os";
-import { delimiter, join } from "node:path";
+import { delimiter, join, resolve } from "node:path";
 import { vibeopsHome } from "../runtime/home.js";
 import { DEFAULT_PORT } from "../runtime/port.js";
 import { checkCommand, type Dialect, type LiftHit } from "./firewall.js";
@@ -90,12 +90,15 @@ function legacyId(h: LiftHit, cmd: string): string | undefined {
   return undefined;
 }
 
-export function commandRisk(cmd: string, workdir: string, lifted: readonly string[] = [], dialect: Dialect = "posix", own: readonly string[] = []): RiskHit | null {
+// cwd: where the shell stands now. An agent's shell stays in a folder it went into; judged from the top, its `cd ..` seemed
+// to leave the copy, and a delete in a folder elsewhere seemed to be inside.
+export function commandRisk(cmd: string, workdir: string, lifted: readonly string[] = [], dialect: Dialect = "posix", own: readonly string[] = [], cwd?: unknown): RiskHit | null {
   const skip = new Set(lifted);
   let last: LiftHit | undefined;
   try {
     const v = checkCommand(cmd, {
       workspace: workdir, dialect, guard: guard(), own,
+      ...(typeof cwd === "string" && cwd && { cwd: resolve(workdir, cwd) }),
       lift: (h) => {
         const id = legacyId(h, cmd);
         if (id !== undefined && skip.has(id)) return true;

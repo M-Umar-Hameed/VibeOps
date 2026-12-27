@@ -15,6 +15,15 @@ describe("commandRisk", () => {
       expect(id(c)).toBe("rm-outside");
     }
   });
+  it("a command is judged from the folder in which the shell stands", () => {
+    const from = (c: string, cwd: string) => commandRisk(c, WD, [], "posix", [], cwd)?.id ?? null;
+    const app = WD + (process.platform === "win32" ? "\\app" : "/app"), elsewhere = process.platform === "win32" ? "C:\\other" : "/other";
+    expect(from("cd .. && rm -rf build", app)).toBeNull();
+    expect(from("cd .. && rm -rf build", WD)).toBe("rm-outside");
+    expect(from("cd ../.. && rm -rf build", app)).toBe("rm-outside");
+    expect(from("rm -rf build", elsewhere)).toBe("rm-outside");
+    expect(from("cd .. && rm -rf build", "app")).toBeNull();
+  });
   it("rm inside the workdir is fine", () => {
     for (const c of ["rm -rf node_modules/.cache", "rm -rf build", "rm file.txt"]) expect(commandRisk(c, WD)).toBeNull();
   });

@@ -50,7 +50,7 @@ async function askChatGate(
 try {
   const chunks: Buffer[] = [];
   for await (const c of process.stdin) chunks.push(c as Buffer);
-  const input = JSON.parse(Buffer.concat(chunks).toString("utf8")) as { toolCall?: { name?: unknown; args?: { CommandLine?: unknown } }; cwd?: unknown; workspacePaths?: unknown };
+  const input = JSON.parse(Buffer.concat(chunks).toString("utf8")) as { toolCall?: { name?: unknown; args?: { CommandLine?: unknown; Cwd?: unknown } }; cwd?: unknown; workspacePaths?: unknown };
   const gateUrl = process.env.VIBEOPS_CHAT_GATE_URL ?? "";
   const gateKey = process.env.VIBEOPS_CHAT_GATE_KEY ?? "";
   const gateTurn = process.env.VIBEOPS_CHAT_GATE_TURN ?? "";
@@ -66,7 +66,7 @@ try {
     if (!workspace) throw new Error("no workspace: workspacePaths and cwd are unset");
     const lifted = (process.env.VIBEOPS_ALLOW_COMMAND ?? "").split(",").map((s) => s.trim()).filter(Boolean);
     const own = process.env.VIBEOPS_OWN_TMP ? [process.env.VIBEOPS_OWN_TMP] : [];
-    const hit = commandRisk(cmd, workspace, lifted, DIALECT, own);
+    const hit = commandRisk(cmd, workspace, lifted, DIALECT, own, input.toolCall.args?.Cwd);
     out(hit ? { decision: "deny", reason: `blocked by the forge firewall (${hit.id}): ${hit.reason}` } : { decision: "allow" });
   }
 } catch (e) {

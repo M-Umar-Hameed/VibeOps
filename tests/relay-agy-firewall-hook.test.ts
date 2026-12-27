@@ -1,6 +1,6 @@
 import { spawnSync } from "node:child_process";
 import { mkdtempSync, writeFileSync, rmSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { agyFirewallHookCommand } from "../src/relay/wall.js";
@@ -17,7 +17,7 @@ describe("relay-agy-firewall-hook", () => {
     rmSync(ws, { recursive: true, force: true });
   });
 
-  function run(toolCall: { name: string; args?: { CommandLine?: string } }, env: Record<string, string> = {}, extra: Record<string, unknown> = {}) {
+  function run(toolCall: { name: string; args?: { CommandLine?: string; Cwd?: string } }, env: Record<string, string> = {}, extra: Record<string, unknown> = {}) {
     const res = spawnSync(agyFirewallHookCommand(), {
       shell: true,
       input: JSON.stringify({ toolCall, cwd: ws, workspacePaths: [ws], hookEventName: "PreToolUse", ...extra }),
@@ -33,6 +33,12 @@ describe("relay-agy-firewall-hook", () => {
     const res = run({ name: "run_command", args: { CommandLine: "sh -c 'rm -rf /'" } });
     expect(res.decision).toBe("deny");
     expect(res.reason).toMatch(/blocked by the forge firewall/);
+  });
+
+  it("a delete is judged in the folder that the call names", () => {
+    const rm = (Cwd: string) => run({ name: "run_command", args: { CommandLine: process.platform === "win32" ? "Remove-Item -Recurse -Force build" : "rm -rf build", Cwd } });
+    expect(rm(join(ws, "app")).decision).toBe("allow");
+    expect(rm(homedir()).decision).toBe("deny");
   });
 
   it("git --no-pager push gives deny and reason contains git-push", () => {

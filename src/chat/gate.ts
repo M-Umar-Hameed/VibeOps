@@ -467,6 +467,7 @@ export async function decide(req: {
   own?: readonly string[];
   idle?: { afterMs: number; release(): void; reacquire(): Promise<void> };
   promptFile?: string;
+  cwd?: string;
 }): Promise<Decision> {
   const session = await store.getSession(req.sessionId);
   if (!session) return { kind: "refuse", text: "refused: session not found" };
@@ -502,7 +503,8 @@ export async function decide(req: {
     const cmd = extractCommand(req.input).trim();
     if (!cmd) return { kind: "refuse", text: "refused: empty command" };
     const dialect = req.tool.trim().toLowerCase() === "powershell" ? "powershell" : "posix";
-    const hit = commandRisk(cmd, copyDir!, req.lifted ?? [], dialect, req.own ?? []);
+    // agy names the folder of a command in the call itself.
+    const hit = commandRisk(cmd, copyDir!, req.lifted ?? [], dialect, req.own ?? [], req.cwd ?? (req.input as { Cwd?: unknown } | null)?.Cwd);
     if (hit) return { kind: "refuse", text: `refused by command firewall (${hit.id}): ${hit.reason}` };
   } else if (!foreignMcp) {
     const paths = extractPaths(req.input);

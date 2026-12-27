@@ -80,6 +80,24 @@ describe("relay-firewall-hook", () => {
     expect(res.stderr).toContain("vibeops-home");
   });
 
+  it("a worker whose shell went into a folder of its copy may go back to the top, not above", () => {
+    // The copies lie inside the guarded folder.
+    const guarded = join(ws + "-guard", ".vibeops");
+    const copy = join(guarded, "sandbox", "t1");
+    const from = (command: string, cwd: string) => spawnSync(firewallHookCommand(), {
+      shell: true,
+      input: JSON.stringify({ tool_name: "Bash", tool_input: { command }, cwd }),
+      env: { ...process.env, CLAUDE_PROJECT_DIR: copy, VIBEOPS_ALLOW_COMMAND: "", VIBEOPS_GUARD_HOME: guarded, VIBEOPS_HOME: ws },
+      encoding: "utf8",
+    });
+    expect(from("cd .. && npm run typecheck", join(copy, "app")).status).toBe(0);
+    expect(from("npm --prefix .. run typecheck", join(copy, "app")).status).toBe(0);
+    const above = from("cd ../.. && ls", join(copy, "app"));
+    expect(above.status).toBe(2);
+    expect(above.stderr).toContain("vibeops-home");
+    expect(from("cat ../../../credentials.json", join(copy, "app")).status).toBe(2);
+  });
+
   it("fails closed on missing script", () => {
     const cmd = firewallHookCommand().replace("firewall-hook.ts", "firewall-hook-missing.ts");
     const res = spawnSync(cmd, {

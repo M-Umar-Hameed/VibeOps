@@ -183,6 +183,18 @@ test("max runtime: a hung job is failed as timed out and its key freed", async (
   }
 });
 
+test("a long job keeps its result although many short ones ended while it ran", async () => {
+  let release!: (v: string) => void;
+  const long = startJob("long-kind", `long-${Math.random()}`, "Long", () => new Promise<string>((r) => { release = r; }));
+  await vi.waitFor(() => expect(getJob(long.job.id)?.state).toBe("running"));
+  for (let i = 0; i < 60; i++) await startJob("short-kind", `short-${i}-${Math.random()}`, "Short", async () => i).promise;
+  await new Promise((r) => setTimeout(r, 5));
+  release("report");
+  await long.promise;
+  expect(getJob(long.job.id)?.result).toBe("report");
+  expect(listJobs({ kind: "short-kind" }).length).toBeLessThan(60);
+});
+
 test("settleOnStop: cancel keeps the key busy until the run has stopped", async () => {
   const key = `settle:${Math.random()}`;
   let release!: () => void;

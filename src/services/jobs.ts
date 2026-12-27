@@ -26,7 +26,8 @@ const settlesOnStop = new Set<string>();
 const running = new Map<string, { job: Job; promise: Promise<unknown> }>();
 
 function prune() {
-  const finished = [...jobs.values()].filter((j) => j.finishedAt);
+  // By their end: a job that ran for an hour is the oldest by its start, and its result would be gone at once.
+  const finished = [...jobs.values()].filter((j) => j.finishedAt).sort((a, b) => Date.parse(a.finishedAt!) - Date.parse(b.finishedAt!));
   for (const j of finished.slice(0, Math.max(0, finished.length - KEEP_FINISHED))) jobs.delete(j.id);
 }
 

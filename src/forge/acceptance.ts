@@ -367,9 +367,10 @@ export async function relatedTestPaths(
   };
 }
 
-// A red test counts when the worker wrote it (its title is not in the base file) or the change broke it.
-export function countsAgainstTicket(title: string, baseSource: string | undefined, passesOnBase: boolean): boolean {
-  return baseSource === undefined || !baseSource.includes(title) || passesOnBase;
+// A red test is the worker's own when its file is new, or when the file was changed and did not name the title before.
+// In a file that stayed as it was, a title that is not written out ("works for ${kind}") is an old one put together at run time.
+export function writtenByWorker(title: string, was: string | undefined, now: string): boolean {
+  return was === undefined || (was !== now && !was.includes(title));
 }
 
 // Reporter of Node's test runner: one JSON line for each test that ran, not for suites and not for a test that only failed through its subtests.

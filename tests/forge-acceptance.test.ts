@@ -8,7 +8,7 @@ import {
   acceptanceCommandNode,
   acceptanceTarget,
   checkAcceptance,
-  countsAgainstTicket,
+  writtenByWorker,
   extraTestPaths,
   failingTests,
   failureDetailFromReport,
@@ -568,12 +568,14 @@ describe("failingTests", () => {
   });
 });
 
-describe("countsAgainstTicket", () => {
-  it("counts a title the worker wrote or a test the change broke, not one red before", () => {
-    expect(countsAgainstTicket("new one", "it('old one', () => {})", false)).toBe(true);
-    expect(countsAgainstTicket("new one", undefined, false)).toBe(true);
-    expect(countsAgainstTicket("old one", "it('old one', () => {})", true)).toBe(true);
-    expect(countsAgainstTicket("old one", "it('old one', () => {})", false)).toBe(false);
+describe("writtenByWorker", () => {
+  it("a new file or a title that a changed file did not name before, never one of a file that stayed as it was", () => {
+    const old = "it('old one', () => {})";
+    expect(writtenByWorker("new one", undefined, "it('new one', () => {})")).toBe(true);
+    expect(writtenByWorker("new one", old, old + "\nit('new one', () => {})")).toBe(true);
+    expect(writtenByWorker("old one", old, old + "\nit('new one', () => {})")).toBe(false);
+    const made = "for (const k of kinds) it(`works for ${k}`, () => {})";
+    expect(writtenByWorker("works for a", made, made)).toBe(false);
   });
 });
 

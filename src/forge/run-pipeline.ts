@@ -1,6 +1,6 @@
 import { isSlmWorker, evaluateTaskSizing, atomicDirective } from "./sizing.js";
 import { parsePlanSteps, formatStepPlanSlice } from "./plan-steps.js";
-import { statSync } from "node:fs";
+import { readFileSync, statSync } from "node:fs";
 import { join, posix } from "node:path";
 import { execFileSync, type ChildProcess } from "node:child_process";
 import { isLocalAgent, type RelayConfig, type RelayAgent } from "../relay/config.js";
@@ -33,7 +33,7 @@ import { eq } from "drizzle-orm";
 import { resolveChecks, runChecks, formatChecks, selectChecks, filterCheckOutputToChanged, environmentFailure, resolveRequiredTools, missingRequiredTools, resolveCheckTimeoutMs, type CheckResult } from "./checks.js";
 import { declaredFullPaths, overlappingDeclared, plannedFiles, missingPlannedFiles, filesOutsidePlan, parseNeedsFiles } from "./gate.js";
 import { isImpactOn, buildImpactBlock } from "./impact-list.js";
-import { BASE_TIMEOUT_MS, acceptanceLabel, parseAcceptanceTest, withTicketAcceptance, checkAcceptance, runAcceptanceTest, resolveAcceptanceRunner, testRunner, type AcceptanceRunner, titleInFile, acceptanceTarget, packageDirs, extraTestPaths, relatedTestPaths, RELATED_GROUP, RELATED_TIMEOUT_MS, countsAgainstTicket, failingTests, type FailingTest, withBaseSource, healBaseSource, type AcceptanceSpec, type AcceptanceOutcome } from "./acceptance.js";
+import { BASE_TIMEOUT_MS, acceptanceLabel, parseAcceptanceTest, withTicketAcceptance, checkAcceptance, runAcceptanceTest, resolveAcceptanceRunner, testRunner, type AcceptanceRunner, titleInFile, acceptanceTarget, packageDirs, extraTestPaths, relatedTestPaths, RELATED_GROUP, RELATED_TIMEOUT_MS, writtenByWorker, failingTests, type FailingTest, withBaseSource, healBaseSource, type AcceptanceSpec, type AcceptanceOutcome } from "./acceptance.js";
 import { type Run, type Stage, append, step, enterStage, recordSpawn, recordChecksSpawn, setCause, settle, bounce, setStatus, activeRuns } from "./run-state.js";
 import { track, noteAccount, modelOf, applyVerification, plannerFailure, stageModel, withFailureLine } from "./run-agents.js";
 import { knowledgeQuery, getKnowledgeSafe, getMemorySafe } from "./run-knowledge.js";
@@ -1058,31 +1058,43 @@ export async function pipeline(
   }
 }
 
-// Failures that count against the ticket. A red test counts when the worker wrote it or the change broke it.
+// Failures that count against the ticket: tests the worker wrote and tests the change broke. `rest` tells what became of the others.
 async function countAgainstBase(
   run: Run, workdir: string, ticketId: string, cwd: string, dir: string, failed: FailingTest[],
   onSpawn: (c: ChildProcess) => void, timeoutMs: number | undefined, runner: AcceptanceRunner,
-): Promise<FailingTest[]> {
+): Promise<{ counting: FailingTest[]; rest: string }> {
+  const files = (list: FailingTest[]) => [...new Set(list.map((f) => f.path))];
+  const isIn = (list: FailingTest[], f: FailingTest) => list.some((b) => b.path === f.path && b.fullName === f.fullName);
+  // A test that ran out of time on a busy computer must not cost the ticket a round.
+  step(run, `the ${failed.length} red tests once more`);
+  const again = await failingTests(cwd, files(failed), onSpawn, timeoutMs, runner).catch(() => undefined);
+  const red = again && !again.why ? failed.filter((f) => isIn(again.failed, f)) : failed;
+
   const base = await sandboxBaseCommit(workdir, ticketId);
-  const prefix = dir ? `${dir}/` : "";
-  const sources = new Map<string, string | undefined>();
-  for (const p of new Set(failed.map((f) => f.path))) {
-    const shown = await git(workdir, "show", `${base}:${prefix}${p}`);
-    sources.set(p, shown.code === 0 ? shown.out : undefined);
+  const own = new Set<FailingTest>();
+  for (const p of files(red)) {
+    const shown = await git(workdir, "show", `${base}:${dir ? `${dir}/` : ""}${p}`);
+    const lf = (s: string) => s.replace(/\r\n/g, "\n").trimEnd();
+    let now = "";
+    try { now = lf(readFileSync(join(cwd, p), "utf8")); } catch { /* counted as changed */ }
+    for (const f of red) if (f.path === p && writtenByWorker(f.title, shown.code === 0 ? lf(shown.out) : undefined, now)) own.add(f);
   }
-  const inBase = failed.filter((f) => sources.get(f.path)?.includes(f.title));
   // Only tests that already stood in the base file need the base-source run.
-  if (inBase.length) step(run, `the ${inBase.length} red tests on the old code`);
-  const onBase = inBase.length
-    ? await withBaseSource(workdir, ticketId, () => failingTests(cwd, [...new Set(inBase.map((f) => f.path))], onSpawn, timeoutMs, runner)).catch(() => undefined)
+  const old = red.filter((f) => !own.has(f));
+  if (old.length) step(run, `the ${old.length} red tests on the old code`);
+  const onBase = old.length
+    ? await withBaseSource(workdir, ticketId, () => failingTests(cwd, files(old), onSpawn, timeoutMs, runner)).catch(() => undefined)
     : undefined;
-  const counting: FailingTest[] = [];
+  const before = old.filter((f) => !onBase || !!onBase.why || isIn(onBase.failed, f));
   for (const f of failed) {
-    const redBefore = !!onBase && !onBase.why && onBase.failed.some((b) => b.path === f.path && b.fullName === f.fullName);
-    if (countsAgainstTicket(f.title, sources.get(f.path), !redBefore && !!onBase && !onBase.why)) counting.push(f);
-    else append(run, `\nalready red before: ${f.fullName}\n`);
+    if (!red.includes(f)) append(run, `\npassed in a second run: ${f.fullName}\n`);
+    else if (before.includes(f)) append(run, `\n${onBase && !onBase.why ? "already red before" : "not counted, no result on the old code"}: ${f.fullName}\n`);
   }
-  return counting;
+  const rest = [
+    failed.length > red.length ? `${failed.length - red.length} only in a second run` : "",
+    before.length ? `${before.length} already red before` : "",
+  ].filter(Boolean).join(", ");
+  return { counting: red.filter((f) => !before.includes(f)), rest };
 }
 
 async function checkTimeoutMs(projectId: string): Promise<number> {
@@ -1122,9 +1134,9 @@ async function relatedFiles(
   if (!ran) return { line: `related tests: not finished in 5 minutes (${paths.length} files)`, counting: [] };
   const files = ran < paths.length ? `${ran} of ${paths.length} files` : `${ran} files`;
   if (!failed.length) return { line: `related tests: ${files}, ${passed} passed${note}`, counting: [] };
-  const counting = await countAgainstBase(run, workdir, ticket.id, cwd, dir, failed, onSpawn, RELATED_TIMEOUT_MS, runner);
+  const { counting, rest } = await countAgainstBase(run, workdir, ticket.id, cwd, dir, failed, onSpawn, RELATED_TIMEOUT_MS, runner);
   if (counting.length) return { line: `related tests: ${counting.length} failed: ${counting.map((f) => f.fullName).join("; ")}${note}`, counting };
-  return { line: `related tests: ${files}, ${passed} passed, ${failed.length} already red before${note}`, counting };
+  return { line: `related tests: ${files}, ${passed} passed, ${rest}${note}`, counting };
 }
 
 // In every package of the change: the acceptance file (when there is one) and every other changed test file run whole on the branch; when none of them fails, the old test files that use a changed file run too.
@@ -1155,12 +1167,13 @@ async function wholeFile(
         const bytes = new Map(paths.map((p) => [p, statSync(join(cwd, p), { throwIfNoEntry: false })?.size ?? 0]));
         paths.sort((a, b) => bytes.get(a)! - bytes.get(b)!);
         const { failed, passed, missing, why } = await runGroups(run, cwd, paths, 1, Date.now() + await checkTimeoutMs(ticket.projectId), onSpawn, runner);
-        counting = failed.length ? await countAgainstBase(run, workdir, ticket.id, cwd, dir, failed, onSpawn, undefined, runner) : [];
-        const rest = missing.length ? `; no result (${why}): ${missing.join(", ")}` : "";
+        const charged = failed.length ? await countAgainstBase(run, workdir, ticket.id, cwd, dir, failed, onSpawn, undefined, runner) : { counting: [], rest: "" };
+        counting = charged.counting;
+        const open = missing.length ? `; no result (${why}): ${missing.join(", ")}` : "";
         lines.push(at(missing.length === paths.length ? `whole file: not run (${why})`
-          : !failed.length ? `whole file: ${passed} passed${rest}`
-          : !counting.length ? `whole file: ${passed} passed, ${failed.length} already red before${rest}`
-          : `whole file: ${counting.length} failed: ${counting.map((f) => f.fullName).join("; ")}${rest}`));
+          : !failed.length ? `whole file: ${passed} passed${open}`
+          : !counting.length ? `whole file: ${passed} passed, ${charged.rest}${open}`
+          : `whole file: ${counting.length} failed: ${counting.map((f) => f.fullName).join("; ")}${open}`));
       } else if (isFirst) lines.push(at("whole file: was the acceptance test"));
       if (counting.length) break;
       if (relatedOff) continue;

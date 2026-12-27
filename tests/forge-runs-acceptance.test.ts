@@ -514,7 +514,7 @@ describe("protected paths named in the plan", () => {
       const acc = vi.spyOn(acceptanceMod, "runAcceptanceTest")
         .mockResolvedValueOnce(red).mockResolvedValueOnce(green).mockResolvedValueOnce(red).mockResolvedValueOnce(green);
       const whole = vi.spyOn(acceptanceMod, "failingTests")
-        .mockResolvedValueOnce(three).mockResolvedValueOnce({ failed: [], passed: 11 });
+        .mockResolvedValueOnce(three).mockResolvedValueOnce(three).mockResolvedValue({ failed: [], passed: 11 });
       setScript("work,echo-prompt,review-pass", true);
       try {
         const { runId } = await startPipeline(actorId, relayConfig(), { ticketId: ticket.id, ...picks });
@@ -546,6 +546,48 @@ describe("protected paths named in the plan", () => {
         const reviews = (await listComments(ticket.id)).filter((c) => c.kind === "review");
         expect(reviews).toHaveLength(1);
         expect(reviews[0].body).toMatch(/VERDICT: FAIL$/);
+      } finally {
+        whole.mockRestore();
+        acc.mockRestore();
+      }
+    });
+
+    it("a test that passes in a second run costs no round", async () => {
+      const { actorId, ticket } = await start("Whole file flaky");
+      const acc = vi.spyOn(acceptanceMod, "runAcceptanceTest").mockResolvedValueOnce(red).mockResolvedValueOnce(green);
+      const whole = vi.spyOn(acceptanceMod, "failingTests")
+        .mockResolvedValueOnce({ failed: [fail("slow one")], passed: 8 }).mockResolvedValue({ failed: [], passed: 9 });
+      setScript("work,review-pass", true);
+      try {
+        const { runId } = await startPipeline(actorId, relayConfig(), { ticketId: ticket.id, ...picks });
+        expect((await waitForPersistedRun(runId)).status).toBe("passed");
+        expect(modes()).toEqual(["work", "review-pass"]);
+        const chunk = getRunOutput(runId, 0)?.chunk ?? "";
+        expect(chunk).toContain("passed in a second run: slow one");
+        expect(chunk).toContain("whole file: 8 passed, 1 only in a second run");
+      } finally {
+        whole.mockRestore();
+        acc.mockRestore();
+      }
+    });
+
+    it("a title put together at run time in a file that stayed as it was is judged by the old code", async () => {
+      const { actorId, ticket } = await start("Whole file made title");
+      mkdirSync(join(workdir, "tests"));
+      writeFileSync(join(workdir, "package.json"), JSON.stringify({ devDependencies: { vitest: "1" } }));
+      writeFileSync(join(workdir, "tests", "made.test.ts"), 'for (const k of ["a"]) it(`works for ${k}`, () => { void "forge-made.txt"; });\n');
+      execFileSync("git", ["add", "-A"], { cwd: workdir });
+      execFileSync("git", ["commit", "-m", "old test"], { cwd: workdir });
+      const acc = vi.spyOn(acceptanceMod, "runAcceptanceTest").mockResolvedValueOnce(red).mockResolvedValueOnce(green);
+      const whole = vi.spyOn(acceptanceMod, "failingTests").mockImplementation(async (_cwd, paths) =>
+        paths.includes("tests/made.test.ts") ? { failed: [fail("works for a", "tests/made.test.ts")], passed: 0 } : { failed: [], passed: 5 });
+      setScript("work,review-pass", true);
+      try {
+        const { runId } = await startPipeline(actorId, relayConfig(), { ticketId: ticket.id, ...picks });
+        expect((await waitForPersistedRun(runId)).status).toBe("passed");
+        const chunk = getRunOutput(runId, 0)?.chunk ?? "";
+        expect(chunk).toContain("already red before: works for a");
+        expect(chunk).toContain("related tests: 1 files, 0 passed, 1 already red before");
       } finally {
         whole.mockRestore();
         acc.mockRestore();

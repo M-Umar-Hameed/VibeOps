@@ -5,6 +5,7 @@ import { promisify } from "node:util";
 import { readClaudeAccount, readCodexAccount } from "../system/agent-login.js";
 import { winCommand } from "./win-bin.js";
 import { unreachableEndpoints } from "../forge/endpoint-status.js";
+import { getSetting } from "../services/settings.js";
 import type { RelayConfig } from "./config.js";
 
 const execFileAsync = promisify(execFile);
@@ -120,6 +121,8 @@ export type AgentDoctorStatus = {
   mcp?: McpRegStatus;
   // present only for a lane that cannot take the work role
   workRefused?: string;
+  // present only for a lane that needs no sign-in: a saved key, or a model on this computer
+  needs?: "key" | "nothing";
 };
 
 export function binBasename(cmd0: string): string {
@@ -192,10 +195,18 @@ export async function runDoctor(
   const names = Object.keys(config.agents);
 
   const rows = await Promise.all(names.map(async (name) => {
-    const cmd0 = config.agents[name].cmd?.[0];
+    const agent = config.agents[name];
+    const cmd0 = agent.loop === "own" ? undefined : agent.cmd?.[0];
+    const local = agent.local === true;
     if (!cmd0) {
-      // sdk agents have no CLI binary to probe; auth is the OAuth token / CLI login.
-      return { name, binary: name, probe: { ok: true }, auth: { known: false, connected: null }, lastChecked: new Date(now).toISOString() };
+      // No program to probe: the own agent loop, a provider with a saved key, or an sdk agent (its auth is the OAuth token / CLI login).
+      const byKey = !local && agent.keySetting;
+      return {
+        name, binary: name, probe: { ok: true },
+        auth: byKey ? { known: true, connected: !!(await getSetting(byKey)) } : { known: false, connected: null },
+        ...(local ? { needs: "nothing" as const } : byKey ? { needs: "key" as const } : {}),
+        lastChecked: new Date(now).toISOString(),
+      };
     }
     const cached = cache.get(cacheKey(name, cmd0));
     if (!opts.fresh && cached && cached.expiresAt > now) return cached.status;
@@ -204,7 +215,9 @@ export async function runDoctor(
     const workRefused = workRoleRefusal(cmd0);
     const status: AgentDoctorStatus = {
       name, binary: binBasename(cmd0), probe,
-      auth: probe.ok && binBasename(cmd0).toLowerCase() === "agy" ? await askAgy(cmd0) : checkAuth(cmd0, homeDir),
+      auth: local ? { known: false, connected: null }
+        : probe.ok && binBasename(cmd0).toLowerCase() === "agy" ? await askAgy(cmd0) : checkAuth(cmd0, homeDir),
+      ...(local ? { needs: "nothing" as const } : {}),
       ...(workRefused ? { workRefused } : {}),
       mcp: await mcpRegStatus(name, cmd0, homeDir, now, opts.fresh),
       lastChecked: new Date(now).toISOString(),

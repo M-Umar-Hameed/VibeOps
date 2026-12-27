@@ -32,16 +32,17 @@ test("GET /mcp/config carries no key or client snippets", async () => {
   expect(memberCfg.claudeCode.command).not.toContain(memberKey);
 
   install.mockClear();
-  const inst = await app.request("/mcp/install", {
-    method: "POST", headers: adminH, body: JSON.stringify({ client: "cursor" }),
-  });
-  expect(inst.status).toBe(200);
-  const installKey = install.mock.calls.at(-1)?.[2];
-  expect(installKey).not.toBe(adminKey);
-  // Install now mints a per-program key (mcp.cursor.laneKey) instead of sharing mcp.laneKey.
-  expect(installKey).not.toBe(memberKey);
-  expect(installKey).toBe(await getSetting("mcp.cursor.laneKey"));
-  expect((await resolveActor(installKey!)).role).toBe("member");
+  const installed = async (client: string) => {
+    const inst = await app.request("/mcp/install", { method: "POST", headers: adminH, body: JSON.stringify({ client }) });
+    expect(inst.status).toBe(200);
+    return install.mock.calls.at(-1)![2] as string;
+  };
+  // Only a program whose entry VibeOps keeps up to date itself has a key of its own.
+  expect(await installed("cursor")).toBe(memberKey);
+  const agyKey = await installed("agy");
+  expect(agyKey).not.toBe(memberKey);
+  expect(agyKey).toBe(await getSetting("mcp.agy.laneKey"));
+  expect((await resolveActor(agyKey)).role).toBe("member");
 });
 
 test("GET /mcp/command: admin gets the full command with the member key, member gets 403", async () => {

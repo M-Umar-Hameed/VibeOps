@@ -105,6 +105,23 @@ test("Run checks re-detects first, and shows why when that fails", async () => {
   await waitFor(() => expect(screen.getByText("forbidden")).toBeInTheDocument());
 });
 
+test("a lane with a key and a local model do not ask for a sign-in", async () => {
+  const row = { probe: { ok: true }, lastChecked: "2026-07-18T00:00:00.000Z" };
+  apiFetch.mockImplementation((path: string) => Promise.resolve(path === "/forge/doctor" ? [
+    { ...row, name: "openrouter", binary: "openrouter", needs: "key", auth: { known: true, connected: true } },
+    { ...row, name: "kimi-api", binary: "kimi-api", needs: "key", auth: { known: true, connected: false } },
+    { ...row, name: "my-model", binary: "claude", needs: "nothing", auth: { known: false, connected: null } },
+  ] : []));
+
+  render(wrap(<AgentDoctorCard />));
+
+  expect(await screen.findByText("Key saved")).toBeInTheDocument();
+  expect(screen.getByText("No key saved")).toBeInTheDocument();
+  expect(screen.getByText("No sign-in needed")).toBeInTheDocument();
+  expect(screen.getAllByText("How to connect")).toHaveLength(2);
+  expect(screen.queryByText("claude login")).toBeNull();
+});
+
 test("Run checks says which agents it removed from relay.json", async () => {
   apiFetch.mockImplementation((path: string, opts?: any) => {
     if (path === "/relay/bootstrap" && opts?.method === "POST") return Promise.resolve({ config: {}, added: [], removed: ["codex", "kimi"] });

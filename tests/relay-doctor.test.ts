@@ -7,6 +7,7 @@ import { agySignIn, runDoctor, pipelineStartWarnings, pipelineStartBlockingError
 import { harvestLessons, resetLessonsEndpointStatus } from "../src/forge/lessons.js";
 import { evaluateTaskSizing, resetSizingEndpointStatus } from "../src/forge/sizing.js";
 import type { RelayConfig } from "../src/relay/config.js";
+import { setSetting } from "../src/services/settings.js";
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 // Spawned directly as cmd[0], so the fixture has to be natively executable on the
@@ -209,6 +210,29 @@ test("runDoctor: uncheckable basename with mcp:true is not flagged", async () =>
   const cfg: RelayConfig = { workdir: tmpdir(), agents: { [name]: { cmd: [EXIT0], roles: ["plan"], mcp: true } } };
   const [s] = await runDoctor(cfg, { fresh: true });
   expect(s.mcp).toBeUndefined();
+});
+
+test("runDoctor: a saved key or a local model needs no sign-in, and the own agent loop needs no program", async () => {
+  const [byKey, noKey, own, viaProgram] = ["by-key", "no-key", "own-loop", "via-program"].map(uniq);
+  const keySetting = uniq("test.key");
+  await setSetting(keySetting, "x");
+  const http = { type: "http", cmd: [] as string[], roles: ["work"], baseUrl: "https://example.test/v1" } as const;
+  const cfg = {
+    workdir: tmpdir(),
+    agents: {
+      [byKey]: { ...http, keySetting },
+      [noKey]: { ...http, keySetting: uniq("test.key") },
+      [own]: { cmd: ["no-such-program"], roles: ["work"], local: true, loop: "own", baseUrl: "http://127.0.0.1:1" },
+      [viaProgram]: { cmd: [EXIT0], roles: ["work"], local: true, baseUrl: "http://127.0.0.1:1" },
+    },
+  } as unknown as RelayConfig;
+
+  const rows = await runDoctor(cfg, { fresh: true });
+
+  expect(rows.map((r) => [r.needs, r.probe.ok, r.auth.connected])).toEqual([
+    ["key", true, true], ["key", true, false], ["nothing", true, null], ["nothing", true, null],
+  ]);
+  expect(pipelineStartBlockingError(cfg, [own])).toBeNull();
 });
 
 test("runDoctor: lane without mcp has no mcp field", async () => {

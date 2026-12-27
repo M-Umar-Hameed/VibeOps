@@ -121,8 +121,8 @@ async function bootNormally() {
     if (reopened.length) console.log(`forge: reopened ${reopened.length} ticket(s) whose promote never merged`);
   }
   void handleInterruptedRuns()
-    .then(() => watchWaiting())
-    .catch((e) => console.warn(`forge: waiting watcher failed to start: ${(e as Error).message}`));
+    .catch((e) => console.warn(`forge: checking interrupted runs failed: ${(e as Error).message}`))
+    .then(() => watchWaiting());
 
   const pruneQueryLogs = () => void pruneKnowledgeQueryLogs()
     .catch((e) => console.warn(`knowledge query log cleanup failed: ${(e as Error).message}`));

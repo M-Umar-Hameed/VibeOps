@@ -8,12 +8,13 @@ import { eq } from "drizzle-orm";
 import { markInterruptedRuns, getRunOutput, awaitRun, stopRun, startTimeReader } from "../src/forge/runs.js";
 import { pidAlive } from "../src/db/lifecycle.js";
 import { db } from "../src/db/client.js";
-import { forgeRuns } from "../src/db/schema.js";
+import { agentSessions, forgeRuns } from "../src/db/schema.js";
 import { createActor } from "../src/services/actors.js";
 import { createProject } from "../src/services/projects.js";
 import { createTicket } from "../src/services/tickets.js";
 import { getTicket } from "../src/services/history.js";
 import { listComments } from "../src/services/comments.js";
+import { startAgentSession } from "../src/services/usage.js";
 
 process.env.EMBED_PROVIDER = "fake";
 
@@ -115,12 +116,15 @@ describe("forge boot reattach", () => {
     kill(pid);
     await poll(() => { try { process.kill(pid, 0); return false; } catch { return true; } });
     const id = await insertRow({ pid, logPath: tmpLog(), runToken: randomUUID(), procStartedAt: randomUUID() });
+    const session = await startAgentSession("work:left-over");
 
     const marked = await markInterruptedRuns();
     const [row] = await db.select().from(forgeRuns).where(eq(forgeRuns.id, id));
     expect(row.status).toBe("interrupted");
     expect(row.finishedAt).not.toBeNull();
     expect(marked).toContain(row.ticketId);
+    const [left] = await db.select().from(agentSessions).where(eq(agentSessions.id, session!));
+    expect(left.status).toBe("interrupted");
   });
 
   it("live pid + NON-matching start time: interrupted, never adopted (recycled-pid guard)", async () => {

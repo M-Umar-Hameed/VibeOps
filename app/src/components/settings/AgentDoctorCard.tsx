@@ -9,6 +9,7 @@ type DoctorStatus = {
   probe: { ok: boolean; error?: string };
   auth: { known: boolean; connected: boolean | null };
   mcp?: { registered: boolean; addCommand: string };
+  needs?: "key" | "nothing";
   lastChecked: string;
 };
 
@@ -33,7 +34,11 @@ const GENERIC_CONNECT = {
   note: "Authenticate this CLI in your terminal the way its provider expects. VibeOps only runs the program. It never sees or stores the credentials.",
 };
 
+const KEY_CONNECT = { note: "Uses the key you save under Optional provider API keys on this page." };
+
 function authLabel(s: DoctorStatus): string {
+  if (s.needs === "nothing") return "No sign-in needed";
+  if (s.needs === "key") return s.auth.connected ? "Key saved" : "No key saved";
   if (!s.auth.known) return "Sign-in unknown";
   return s.auth.connected ? AGENT_WORDS.ready : AGENT_WORDS.signin;
 }
@@ -114,7 +119,7 @@ export function AgentDoctorCard() {
           </div>
         ) : (
           statuses.map(s => {
-            const copy = CONNECT_COPY[s.binary] ?? GENERIC_CONNECT;
+            const copy: { command?: string; note: string } = s.needs === "key" ? KEY_CONNECT : CONNECT_COPY[s.binary] ?? GENERIC_CONNECT;
             return (
               <div key={s.name} className="flex flex-col border border-white/5 rounded-lg px-4 py-3">
                 <div className="flex items-center justify-between gap-4">
@@ -129,11 +134,11 @@ export function AgentDoctorCard() {
                     {s.mcp?.registered === false && <div className="text-error">MCP not registered</div>}
                   </div>
                 </div>
-                <details className="mt-2 text-xs">
+                {(s.needs !== "nothing" || s.mcp?.registered === false) && <details className="mt-2 text-xs">
                   <summary className="cursor-pointer text-on-surface-variant hover:text-on-surface">How to connect</summary>
                   <div className="mt-1 text-on-surface-variant">
-                    {copy.command && <code className="block bg-background rounded px-2 py-1 mb-1">{copy.command}</code>}
-                    <p>{copy.note}</p>
+                    {s.needs !== "nothing" && copy.command && <code className="block bg-background rounded px-2 py-1 mb-1">{copy.command}</code>}
+                    {s.needs !== "nothing" && <p>{copy.note}</p>}
                     {s.mcp?.registered === false && (
                       <>
                         <p className="mt-1">No vibeops MCP server is registered for this CLI, so the lane has no tools. VibeOps wires this automatically at startup; if it did not, register it by hand:</p>
@@ -141,7 +146,7 @@ export function AgentDoctorCard() {
                       </>
                     )}
                   </div>
-                </details>
+                </details>}
               </div>
             );
           })

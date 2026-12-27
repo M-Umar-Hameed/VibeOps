@@ -4,7 +4,7 @@ import { startTimeReader } from "../runtime/proc-start.js";
 import { loadRelayConfig } from "../relay/config.js";
 import { db } from "../db/client.js";
 import { pidAlive } from "../db/lifecycle.js";
-import { forgeRuns, type ForgeRun } from "../db/schema.js";
+import { agentSessions, forgeRuns, type ForgeRun } from "../db/schema.js";
 import { isNull, eq } from "drizzle-orm";
 import { bump } from "../services/metrics.js";
 import { listActors } from "../services/actors.js";
@@ -121,6 +121,8 @@ export async function markInterruptedRuns(): Promise<string[]> {
         .where(eq(forgeRuns.id, row.id));
       interrupted.push(row.ticketId);
     }
+    // No stage outlives the server that counts it, not even in a reattached run.
+    await db.update(agentSessions).set({ status: "interrupted", updatedAt: new Date() }).where(eq(agentSessions.status, "running"));
     bump("runs.interrupted", interrupted.length);
     if (reattached) console.log(`forge: reattached ${reattached} surviving run(s)`);
     return interrupted;

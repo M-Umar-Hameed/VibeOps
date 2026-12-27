@@ -17,6 +17,7 @@ import { agentBaseEnv, preferLogin } from "./provider-keys.js";
 import { parseUsageJson } from "./usage-json.js";
 import { claudeProjectDirName, followSession } from "./claude-session.js";
 import { guard } from "./risk.js";
+import { killBelow } from "./process-tree.js";
 import { localServerUrl } from "../runtime/port.js";
 import { homeTemp, newTestHome, releaseTestHome } from "../runtime/test-home.js";
 
@@ -152,6 +153,7 @@ export function killTree(child: ChildProcess): Promise<void> {
   if (process.platform === "win32") {
     spawn("taskkill", ["/pid", String(child.pid), "/T", "/F"], { windowsHide: true });
   } else {
+    killBelow(child.pid);
     child.kill("SIGKILL");
   }
   return new Promise((resolve) => {
@@ -172,6 +174,7 @@ export async function killPidTree(pid: number, timeoutMs = KILL_TIMEOUT_MS): Pro
   if (process.platform === "win32") {
     spawn("taskkill", ["/pid", String(pid), "/T", "/F"], { windowsHide: true });
   } else {
+    killBelow(pid);
     try { process.kill(pid, "SIGKILL"); } catch { /* already gone */ }
   }
   const start = Date.now();

@@ -106,11 +106,9 @@ function runOne(
     };
     child.on("close", (code) => finish(code ?? 1));
     child.on("error", (e) => { out += String(e); finish(1); });
-    // shell:true means the real command is a GRANDCHILD that inherits these pipes.
-    // "close" waits for stdio EOF, so if it outlives the shell — which is exactly
-    // what a killed hanging check looks like on POSIX — close never fires and this
-    // promise never settles. Same defect, same fix as relay/invoke.ts: settle a
-    // short drain after the process itself exits; close still wins the normal race.
+    // shell:true: the real command is a GRANDCHILD that inherits these pipes. A program
+    // that outlives the shell keeps the pipes open, so the promise settles a short time
+    // after the shell's own end; "close" still wins when the pipes close first.
     child.on("exit", (code) => {
       exitTimer = setTimeout(() => finish(code ?? 1), EXIT_DRAIN_MS);
       exitTimer.unref();

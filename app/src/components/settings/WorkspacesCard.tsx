@@ -376,8 +376,8 @@ export function ProjectsTab() {
           <div className="flex items-center justify-center py-8">
             <span className="material-symbols-outlined animate-spin text-on-surface-variant/30">progress_activity</span>
           </div>
-        ) : shown.length === 0 && projects.length > 0 ? (
-          <div className="text-sm text-on-surface-variant">No project matches</div>
+        ) : shown.length === 0 && !fetchError ? (
+          <div className="text-sm text-on-surface-variant">{projects.length ? "No project matches" : "No projects yet"}</div>
         ) : (
           <div className="flex flex-col">
             {shown.map((p) => (

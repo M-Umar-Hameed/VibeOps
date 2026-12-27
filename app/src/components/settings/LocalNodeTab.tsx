@@ -183,7 +183,7 @@ export function LocalNodeTab({ rejected }: { rejected: boolean }) {
             </button>
           </div>
 
-          {status !== "ok" && (
+          {status && status !== "ok" && (
             <div className="border-t border-white/10 pt-4 flex flex-col gap-2">
               <h4 className="text-sm font-semibold text-on-surface">Need a key?</h4>
               <p className="text-xs text-on-surface-variant">On the computer of the server, create a new key in a terminal:</p>

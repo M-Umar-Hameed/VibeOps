@@ -138,6 +138,7 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  vi.restoreAllMocks(); // a test that ran out of time leaves its spy behind, and every test after it fails
   delete process.env.VIBEOPS_SANDBOX_ROOT;
   delete process.env.FAKE_SCRIPT;
   delete process.env.FAKE_COUNTER_FILE;

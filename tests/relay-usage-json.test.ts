@@ -73,6 +73,11 @@ describe("runAgent usage exact", () => {
     expect(res.output).toContain("garbage");
     expect(chunks.join("")).toContain("garbage");
   });
+  it("a failed run names its reason and not the notice about connectors", async () => {
+    const text = "\u26a0 claude.ai connectors are disabled because ANTHROPIC_API_KEY or another auth source is set\nCredit balance is too low";
+    expect((await run(text)).res.output).toBe("Credit balance is too low");
+    expect((await run(text, "exact")).res.output).toBe("Credit balance is too low");
+  });
   it("streams raw json without the opt-in", async () => {
     const { res, chunks } = await run(CLAUDE);
     expect(res.usage).toBeUndefined();

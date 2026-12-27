@@ -1,3 +1,4 @@
+import { existsSync } from "node:fs";
 import { isNotNull } from "drizzle-orm";
 import { sweepUnindexedChats } from "../chat/turns.js";
 import { db } from "../db/client.js";
@@ -16,10 +17,10 @@ const MINUTE = 60_000;
 export async function reindexRepoDocs(
   runActive: () => boolean = () => listRuns().some((r) => r.status === "running"),
 ): Promise<boolean> {
-  const rows = await db.select({ id: projects.id, key: projects.key }).from(projects).where(isNotNull(projects.repoPath));
+  const rows = await db.select({ id: projects.id, key: projects.key, repoPath: projects.repoPath }).from(projects).where(isNotNull(projects.repoPath));
   for (const p of rows) {
     if (runActive()) return false;
-    if (!(await repoIndexed(p.id))) continue;
+    if (!existsSync(p.repoPath!) || !(await repoIndexed(p.id))) continue; // a folder that is gone is told on the Settings page
     // The job of the button "Index docs": two runs for one project would write the same rows.
     try { await startJob("index-repo", `index-repo:${p.id}`, "Index docs", (ctx) => indexRepoDocs(p.id, ctx), { trigger: "auto" }).promise; }
     catch (e) { console.warn(`repository documents of ${p.key} not read: ${errorReason(e)}`); }

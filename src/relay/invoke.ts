@@ -14,7 +14,7 @@ import { withAgyHook, needsAgyHook, type AgyHookOptions } from "../forge/agy-hoo
 import { registerEnvSecrets } from "../forge/redact.js";
 import { chooseAccount, allExhaustedResult, settleAccountResult, laneKind, noLogins } from "./accounts.js";
 import { agentBaseEnv, preferLogin } from "./provider-keys.js";
-import { parseUsageJson } from "./usage-json.js";
+import { dropNotice, parseUsageJson } from "./usage-json.js";
 import { claudeProjectDirName, followSession } from "./claude-session.js";
 import { guard } from "./risk.js";
 import { killBelow } from "./process-tree.js";
@@ -525,13 +525,13 @@ async function runAgentInner(
         if (exact) {
           // ponytail: the raw run log file keeps the JSON; only the parsed text reaches onData and output
           const parsed = parseUsageJson(output.text);
-          const text = parsed ? parsed.text : output.text;
+          const text = parsed ? parsed.text : dropNotice(output.text);
           const usage = parsed?.usage ?? sessionUsage;
           onData?.(text);
           resolve({ ok, output: keepEnds(text, OUTPUT_CAP), ...(usage && { usage }), ...exitInfo });
           return;
         }
-        resolve({ ok, output: output.text, ...(sessionUsage && { usage: sessionUsage }), ...exitInfo });
+        resolve({ ok, output: dropNotice(output.text), ...(sessionUsage && { usage: sessionUsage }), ...exitInfo });
       };
       child.on("close", (code) => finish(code === 0));
       // A spawn failure (binary renamed or missing) used to settle with an empty

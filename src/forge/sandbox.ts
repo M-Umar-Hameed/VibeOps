@@ -772,9 +772,10 @@ export function duplicateAddedTestTitles(diff: string): string[] {
   return [...seen].filter(([, n]) => n > 1).map(([key]) => key);
 }
 
+// The whole change: what a cap hides here is hidden from the reviewer and from the search for conflict markers too.
 export async function sandboxDiff(workdir: string, ticketId: string): Promise<string> {
-  const { out } = await git(workdir, "diff", `HEAD...${branchName(ticketId)}`);
-  return out.slice(0, DIFF_CAP);
+  const { code, out, err } = await gitRaw(workdir, ["diff", `HEAD...${branchName(ticketId)}`]);
+  return code === 0 ? out.toString("utf-8") : err;
 }
 
 export async function sandboxDiffSummary(workdir: string, ticketId: string): Promise<string> {

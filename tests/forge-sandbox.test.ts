@@ -77,6 +77,16 @@ describe("forge sandbox", () => {
     expect(git(workdir, "branch", "--list", `forge/${TID}`).trim()).toBe("");
   });
 
+  it("sandboxDiff gives the whole change, also behind 150,000 characters", async () => {
+    const sp = await ensureSandbox(workdir, TID);
+    writeFileSync(join(sp, "a-long.txt"), "a line of a long file\n".repeat(12_000));
+    writeFileSync(join(sp, "z-last.txt"), "the last file\n");
+    expect(await forgeCommit(TID, "long change")).toBe(true);
+    const diff = await sandboxDiff(workdir, TID);
+    expect(diff.length).toBeGreaterThan(200_000);
+    expect(diff).toContain("+the last file");
+  });
+
   it("sandboxDiffSummary returns a --stat style line for a changed file", async () => {
     const sp = await ensureSandbox(workdir, TID);
     writeFileSync(join(sp, "b.txt"), "new file\n");

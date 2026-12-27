@@ -25,6 +25,7 @@ import {
   dirtyCommit,
   duplicateAddedTestTitles,
   git,
+  gitRaw,
   viewDepsDirs,
   withReadOnlyView,
 } from "./sandbox.js";
@@ -280,12 +281,13 @@ export async function runReview(o: ReviewOptions): Promise<ReviewReport> {
 
     throwIfAborted(o.signal);
     const [diffRes, statRes, namesRes] = await Promise.all([
-      git(top, "diff", "--no-color", "--no-renames", `${base}...${head}`),
+      // Not the git helper: its cap would hide the end of a long change from the reviewer and from the search for secrets.
+      gitRaw(top, ["diff", "--no-color", "--no-renames", `${base}...${head}`]),
       git(top, "diff", "--stat", "--no-color", "--no-renames", `${base}...${head}`),
       git(top, "diff", "--name-only", "--no-color", "--no-renames", `${base}...${head}`),
     ]);
-    if (diffRes.code !== 0) return failReport(`git diff failed: ${diffRes.out.trim()}`, { base, head, notes });
-    const diff = diffRes.out;
+    if (diffRes.code !== 0) return failReport(`git diff failed: ${diffRes.err.trim()}`, { base, head, notes });
+    const diff = diffRes.out.toString("utf-8");
     const stat = statRes.out;
     const changedPaths = namesRes.out.split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
 

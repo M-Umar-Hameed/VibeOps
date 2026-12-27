@@ -50,6 +50,7 @@ export { attachmentsDir };
 
 const ATTACH_MAX_BYTES = 10 * 1024 * 1024;
 const SEND_BACK_MAX_CHARS = 40_000;
+const SHOWN_DIFF = 150_000;
 const PROMOTE_CHECKS_NOTE = "forge: the base branch moved since the review, so promote runs the checks on the merged result";
 
 // Magic-byte sniff at the trust boundary — never trust client filename/ext.
@@ -667,7 +668,8 @@ export function registerForgeRoutes(app: Hono<AppEnv>): void {
     const diff = c.req.query("worktree") === "true"
       ? await sandboxWorkingDiff(workdir, ticketId)
       : await sandboxDiff(workdir, ticketId);
-    return c.json({ diff });
+    // The page draws every line. What it does not get is said there, because a person decides by this view.
+    return c.json({ diff: diff.slice(0, SHOWN_DIFF), ...(diff.length > SHOWN_DIFF ? { cut: diff.length - SHOWN_DIFF } : {}) });
   });
 
   app.post("/forge/tickets/:id/explain-diff", requireAdmin, async (c) => {

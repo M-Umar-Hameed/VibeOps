@@ -185,6 +185,14 @@ describe("review command", () => {
     expectNoViewsLeft();
   });
 
+  it("sees what stands behind the first 150,000 characters of a change", async () => {
+    const repo = trackDir(makeFixtureRepo());
+    writeFileSync(join(repo, "a-long.txt"), "a line of a long file\n".repeat(12_000));
+    writeFileSync(join(repo, "z-leak.ts"), `export const k = "${"sk-" + "abcdefghij0123456789KL"}";\n`);
+    const report = await runReview({ path: repo, noModel: true });
+    expect(report.findings.some((f) => f.check === "secret" && f.file === "z-leak.ts")).toBe(true);
+  });
+
   it("a made-up key in an added line gives FAIL without a model call", async () => {
     const repo = trackDir(makeFixtureRepo());
     const fakeKey = "sk-" + "abcdefghij0123456789KL";

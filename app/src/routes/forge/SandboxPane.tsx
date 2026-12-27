@@ -38,6 +38,7 @@ export function SandboxPane({
 }: SandboxPaneProps) {
   const queryClient = useQueryClient();
   const [diff, setDiff] = useState<string | null>(null);
+  const [cut, setCut] = useState(0);
   const [diffParsed, setDiffParsed] = useState<DiffFile[]>([]);
   const [sandboxError, setSandboxError] = useState("");
   // The repository is on another branch than the reviewed one: the name of that branch.
@@ -76,6 +77,7 @@ export function SandboxPane({
         .then(d => {
           const text = (d as Diff).diff;
           setDiff(text);
+          setCut((d as Diff).cut ?? 0);
           if (text) setDiffParsed(parseUnifiedDiff(text).files);
         })
         .catch((e: any) => {
@@ -221,6 +223,11 @@ export function SandboxPane({
               onActivityFileConsumed={onActivityFileConsumed}
               onError={setSandboxError}
             />
+          )}
+          {viewDiff && diff && cut > 0 && (
+            <p className="text-xs text-on-surface-variant mt-2">
+              The change is longer than this page shows: {cut.toLocaleString("en")} characters at the end are missing.
+            </p>
           )}
         </div>
       ) : (

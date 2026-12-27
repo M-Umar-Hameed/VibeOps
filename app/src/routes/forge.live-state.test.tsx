@@ -74,6 +74,19 @@ test("the diff is refetched once the latest run changes", async () => {
   await screen.findByText(/new-from-run-b/);
 });
 
+test("a change that is longer than the page shows says how much is missing", async () => {
+  apiFetch.mockImplementation(async (path: string) => {
+    if (path === "/tickets") return [{ id: "t2", title: "Review Ticket", status: "review", version: 1, body: "b" }];
+    if (path === "/forge/tickets/t2/sandbox") return { exists: true, branch: "forge/t2", lastVerdict: "pass" };
+    if (path === "/forge/tickets/t2/diff") return { diff: "diff --git a/x.ts b/x.ts\n--- a/x.ts\n+++ b/x.ts\n@@ -1 +1 @@\n-old\n+new\n", cut: 184000 };
+    return baseMock(path) ?? {};
+  });
+  render(wrapWith(new QueryClient({ defaultOptions: { queries: { retry: false } } }), <ForgeScreen />));
+  fireEvent.click(await screen.findByText("Review Ticket"));
+  fireEvent.click(await screen.findByRole("button", { name: /View diff/i }));
+  expect(await screen.findByText(/longer than this page shows: 184,000 characters at the end are missing/)).toBeInTheDocument();
+});
+
 test("a failed run shows its reason and offers Resume", async () => {
   apiFetch.mockImplementation(async (path: string) => {
     if (path === "/tickets") return [{ id: "t1", title: "My Ticket", status: "planned", version: 1, body: "b" }];

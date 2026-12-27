@@ -7,7 +7,6 @@ import { history } from "../api/history.js";
 import { actors } from "../api/actors.js";
 import { projects } from "../api/projects.js";
 import { StaleVersionError, NotFoundError } from "../api/errors.js";
-import { system } from "../api/system.js";
 import { api } from "../lib/api.js";
 import { Avatar } from "../components/Avatar.js";
 import { AuditTimeline } from "../components/AuditTimeline.js";
@@ -28,7 +27,6 @@ export function DetailScreen({ id }: { id: string }) {
   const cq = useQuery({ queryKey: ["comments", id], queryFn: () => comments.list(id) });
   const aq = useQuery({ queryKey: ["actors"], queryFn: actors.list });
   const pq = useQuery({ queryKey: ["projects"], queryFn: projects.list });
-  const metricsQ = useQuery({ queryKey: ["systemMetrics"], queryFn: system.getMetrics });
   
   const actorName = (aid: string) => aq.data?.find((a) => a.id === aid)?.name ?? aid;
 
@@ -152,7 +150,7 @@ export function DetailScreen({ id }: { id: string }) {
             <span className="font-code-sm text-code-sm text-outline">{t.id.substring(0, 8)}</span>
           </div>
           <div className="flex flex-wrap gap-2 items-center">
-            <Link to="/forge" onClick={() => localStorage.setItem(SELECTED_TICKET_KEY, id)} className={BTN_MAIN}>
+            <Link to="/forge" onClick={() => localStorage.setItem(SELECTED_TICKET_KEY, id)} className={t.status === "closed" ? BTN : BTN_MAIN}>
               Open in Forge
             </Link>
             <select
@@ -298,9 +296,6 @@ export function DetailScreen({ id }: { id: string }) {
           {t.priority !== "normal" && meta("Priority", <Priority priority={t.priority} />)}
           {t.requiresVerification && meta("Close", <span>Needs verification</span>)}
         </dl>
-        <p className="mt-6 text-xs text-outline tabular-nums">
-          This computer: CPU {metricsQ.data?.cpuLoad ?? "--"}%, memory {metricsQ.data?.memoryUsed ?? "--"}%
-        </p>
       </aside>
     </div>
   );

@@ -75,7 +75,9 @@ export function ListScreen() {
 
   const pagedTickets = usePaged(rows ?? [], `${activeProjectId}|${projectId}|${status}|${debouncedQ}`);
   const showAssignee = pagedTickets.rows.some((t) => t.assigneeId);
-  const cols = showAssignee ? 5 : 4;
+  // With a project chosen in the sidebar every row would name the same project, so the column goes.
+  const showProject = !activeProjectId;
+  const cols = 3 + (showProject ? 1 : 0) + (showAssignee ? 1 : 0);
   const actorName = (id: string | null) => actQ.data?.find((a) => a.id === id)?.name ?? "Unassigned";
 
   const projectName = (id: string) => projQ.data?.find((p) => p.id === id)?.name ?? "";
@@ -153,7 +155,7 @@ export function ListScreen() {
               <tr className="h-9">
                 <th className="px-3 font-medium">Subject</th>
                 <th className="px-3 font-medium w-36">Status</th>
-                <th className="px-3 font-medium w-28">Project</th>
+                {showProject && <th className="px-3 font-medium w-44">Project</th>}
                 {showAssignee && <th className="px-3 font-medium w-36 hidden lg:table-cell">Assignee</th>}
                 <th className="px-3 font-medium w-20">ID</th>
               </tr>
@@ -191,7 +193,7 @@ export function ListScreen() {
                       {t.activeRun && <span data-testid="active-run-badge" className="text-xs text-outline truncate">{t.activeRun.stage}</span>}
                     </div>
                   </td>
-                  <td className="px-3 truncate">{projectName(t.projectId)}</td>
+                  {showProject && <td className="px-3 truncate" title={projectName(t.projectId)}>{projectName(t.projectId)}</td>}
                   {showAssignee && (
                     <td className="px-3 hidden lg:table-cell">
                       <div className="flex items-center gap-2 min-w-0">

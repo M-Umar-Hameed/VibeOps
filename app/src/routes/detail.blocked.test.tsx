@@ -20,7 +20,6 @@ vi.mock("../api/comments.js", () => ({ comments: { list: vi.fn(async () => []), 
 vi.mock("../api/history.js", () => ({ history: { get: vi.fn(async () => []) } }));
 vi.mock("../api/actors.js", () => ({ actors: { list: vi.fn(async () => []) } }));
 vi.mock("../api/projects.js", () => ({ projects: { list: vi.fn(async () => [{ id: "p1", key: "P1", name: "Alpha Project" }]) } }));
-vi.mock("../api/system.js", () => ({ system: { getMetrics: vi.fn(async () => ({ cpuLoad: 1, memoryUsed: 2 })) } }));
 vi.mock("@tanstack/react-router", () => ({
   Link: (p: any) => <a href={p.to?.replace("$id", p.params?.id ?? "")} onClick={p.onClick}>{p.children}</a>,
   useLocation: () => ({ state: {} }),

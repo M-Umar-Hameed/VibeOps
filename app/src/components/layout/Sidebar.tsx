@@ -34,6 +34,14 @@ function folderHint(p: Project, all: Project[]): string {
   return twin ? (p.repoPath?.split(/[\\/]/).pop() ?? "") : "";
 }
 
+// Names that begin alike differ at their end, so a long one is cut in the middle and keeps its end.
+function shortName(p: Project, all: Project[]): string {
+  const head = p.name.slice(0, 12).toLowerCase();
+  const twin = all.some((q) => q.id !== p.id && q.name.slice(0, 12).toLowerCase() === head);
+  if (p.name.length <= 26 || !twin) return p.name;
+  return `${p.name.slice(0, 13).trimEnd()}...${p.name.slice(-10).trimStart()}`;
+}
+
 // A long list folds to its first projects (they are the ones in use); the active one stays visible.
 const FOLD_OVER = 10;
 const FOLD_SHOWN = 8;
@@ -174,10 +182,11 @@ export function Sidebar({ setIsOpen = (_v: boolean) => {} }) {
                 onContextMenu={(e) => { e.preventDefault(); setMenu({ project: p, x: e.clientX, y: e.clientY }); }}
                 aria-pressed={activeProjectId === p.id}
                 title={p.repoPath ? `${p.name}\n${p.repoPath}` : p.name}
+                aria-label={p.name}
                 className={`flex-1 min-w-0 ${row(activeProjectId === p.id)}`}
               >
                 <span className={ICON}>folder</span>
-                <span className="truncate">{p.name}</span>
+                <span className="truncate">{shortName(p, projects)}</span>
                 {hint && <span className="ml-auto text-xs text-outline truncate max-w-[45%]">{hint}</span>}
               </button>
               <button

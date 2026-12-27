@@ -318,3 +318,25 @@ test("a loading board does not say it is empty", async () => {
   expect(await screen.findByText("Loading tickets")).toBeInTheDocument();
   expect(screen.queryByText("No tickets yet")).toBeNull();
 });
+
+test("the Project column is there only while no project is chosen, and its cell names the whole project", async () => {
+  vi.mocked(tickets.list).mockResolvedValue([{ id: "t1", projectId: "p1", title: "First", status: "open", priority: "normal", assigneeId: null }] as any);
+  render(<TestHarness />);
+  await waitFor(() => expect(screen.getByText("First")).toBeInTheDocument());
+  const projectCell = () => screen.queryAllByRole("cell").find((c) => c.textContent === "Existing Project");
+  await waitFor(() => expect(projectCell()?.getAttribute("title")).toBe("Existing Project"));
+  expect(screen.getByRole("columnheader", { name: "Project" })).toBeInTheDocument();
+
+  fireEvent.click(screen.getAllByText("Existing Project")[0]);
+  await waitFor(() => expect(screen.queryByRole("columnheader", { name: "Project" })).toBeNull());
+  expect(projectCell()).toBeUndefined();
+});
+
+test("the empty row spans the Project column only while no project is chosen", async () => {
+  vi.mocked(tickets.list).mockResolvedValue([]);
+  render(<TestHarness />);
+  expect(await screen.findByText("No tickets yet")).toHaveAttribute("colspan", "4");
+
+  fireEvent.click(screen.getAllByText("Existing Project")[0]);
+  await waitFor(() => expect(screen.getByText("No tickets yet")).toHaveAttribute("colspan", "3"));
+});

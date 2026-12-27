@@ -132,6 +132,23 @@ test("the tooltip of a project is its name and, when there is one, its folder on
   }
 });
 
+test("projects that begin alike are told apart by their end", () => {
+  shown.projects = [
+    { id: "1", name: "clip-forge, repairs by eye: cloth-tear", repoPath: null },
+    { id: "2", name: "clip-forge, repairs by eye: arena-3d", repoPath: null },
+    { id: "3", name: "A long name that no other project shares", repoPath: null },
+  ];
+  try {
+    render(<Sidebar />);
+    const shownText = (name: string) => screen.getByRole("button", { name }).querySelector(".truncate")!.textContent;
+    expect(shownText("clip-forge, repairs by eye: cloth-tear")).toBe("clip-forge, r...cloth-tear");
+    expect(shownText("clip-forge, repairs by eye: arena-3d")).toBe("clip-forge, r...: arena-3d");
+    expect(shownText("A long name that no other project shares")).toBe("A long name that no other project shares");
+  } finally {
+    shown.projects = [];
+  }
+});
+
 test("the actions button of a project row is in the tab order and shows on focus", () => {
   shown.projects = [{ id: "1", name: "monorepo", repoPath: "/work/monorepo" }];
   try {

@@ -87,7 +87,7 @@ export function TopBar() {
           <input
             ref={searchInputRef}
             className={`${FIELD} w-full pl-9 pr-16`}
-            aria-label="Search tickets" placeholder="Search"
+            aria-label="Search tickets" placeholder="Search tickets"
             type="text"
             value={q}
             onChange={(e) => {

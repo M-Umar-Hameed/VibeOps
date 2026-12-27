@@ -13,12 +13,13 @@ vi.mock("../api/history.js", () => ({ history: { get: vi.fn(async () => []) } })
 vi.mock("../api/actors.js", () => ({ actors: { list: vi.fn(async () => []) } }));
 vi.mock("../api/projects.js", () => ({ projects: { list: vi.fn(async () => [{ id: "p1", key: "P1", name: "Alpha Project" }]) } }));
 vi.mock("@tanstack/react-router", () => ({
-  Link: (p: any) => <a onClick={p.onClick}>{p.children}</a>,
+  Link: (p: any) => <a className={p.className} onClick={p.onClick}>{p.children}</a>,
   useLocation: () => ({ state: {} }),
 }));
 
 import { DetailScreen } from "./detail.js";
 import { SELECTED_TICKET_KEY } from "./forge/types.js";
+import { BTN, BTN_MAIN } from "../lib/ui.js";
 import { tickets } from "../api/tickets.js";
 const wrap = (ui: any) => <QueryClientProvider client={new QueryClient()}>{ui}</QueryClientProvider>;
 
@@ -45,6 +46,18 @@ test("Open in Forge writes SELECTED_TICKET_KEY", async () => {
   await waitFor(() => screen.getByText("T"));
   fireEvent.click(screen.getByText("Open in Forge"));
   expect(localStorage.getItem(SELECTED_TICKET_KEY)).toBe("t1");
+});
+
+test("Open in Forge is the filled button only while the ticket is not closed", async () => {
+  const closed = { id: "t1", projectId: "p1", title: "T", body: "b", status: "closed", priority: "normal", assigneeId: null, version: 1 };
+  const open = render(wrap(<DetailScreen id="t1" />));
+  await waitFor(() => screen.getByText("T"));
+  expect(screen.getByText("Open in Forge").className).toBe(BTN_MAIN);
+  open.unmount();
+  (tickets.get as any).mockResolvedValueOnce(closed);
+  render(wrap(<DetailScreen id="t1" />));
+  await waitFor(() => screen.getByText("T"));
+  expect(screen.getByText("Open in Forge").className).toBe(BTN);
 });
 
 test("the comment field stands after the history and does not cover it", async () => {
@@ -139,5 +152,4 @@ test("ticket page shows no placeholder knowledge panel", async () => {
   expect(screen.queryByText(/RAG Insights/)).toBeNull();
   expect(screen.queryByText(/Analyzing Nodes/)).toBeNull();
   expect(screen.queryByText(/I\/O WAIT/)).toBeNull();
-  expect(screen.getByText(/This computer: CPU/)).toBeInTheDocument();
 });

@@ -32,7 +32,7 @@ import { eq } from "drizzle-orm";
 import { resolveChecks, runChecks, formatChecks, selectChecks, filterCheckOutputToChanged, environmentFailure, resolveRequiredTools, missingRequiredTools, resolveCheckTimeoutMs, type CheckResult } from "./checks.js";
 import { declaredFullPaths, overlappingDeclared, plannedFiles, missingPlannedFiles, filesOutsidePlan, parseNeedsFiles } from "./gate.js";
 import { isImpactOn, buildImpactBlock } from "./impact-list.js";
-import { parseAcceptanceTest, withTicketAcceptance, checkAcceptance, runAcceptanceTest, resolveAcceptanceRunner, titleInFile, acceptanceTarget, extraTestPaths, relatedTestPaths, RELATED_GROUP, RELATED_TIMEOUT_MS, countsAgainstTicket, failingTests, type FailingTest, withBaseSource, healBaseSource, type AcceptanceSpec, type AcceptanceOutcome } from "./acceptance.js";
+import { BASE_TIMEOUT_MS, parseAcceptanceTest, withTicketAcceptance, checkAcceptance, runAcceptanceTest, resolveAcceptanceRunner, titleInFile, acceptanceTarget, extraTestPaths, relatedTestPaths, RELATED_GROUP, RELATED_TIMEOUT_MS, countsAgainstTicket, failingTests, type FailingTest, withBaseSource, healBaseSource, type AcceptanceSpec, type AcceptanceOutcome } from "./acceptance.js";
 import { type Run, type Stage, append, enterStage, recordSpawn, recordChecksSpawn, setCause, settle, bounce, setStatus, activeRuns } from "./run-state.js";
 import { track, noteAccount, modelOf, applyVerification, plannerFailure, stageModel, withFailureLine } from "./run-agents.js";
 import { knowledgeQuery, getKnowledgeSafe, getMemorySafe } from "./run-knowledge.js";
@@ -1156,7 +1156,7 @@ async function acceptanceGate(
     const onSpawn = (c: Parameters<typeof recordSpawn>[1]) => recordSpawn(run, c);
     const runner = resolveAcceptanceRunner(await getSetting(`forge.acceptanceRunner.${ticket.projectId}`));
     out = await checkAcceptance(accSpec, (where) => where === "base"
-      ? withBaseSource(workdir, ticket.id, () => runAcceptanceTest(sandbox, accSpec, onSpawn, runner))
+      ? withBaseSource(workdir, ticket.id, () => runAcceptanceTest(sandbox, accSpec, onSpawn, runner, BASE_TIMEOUT_MS))
       : runAcceptanceTest(sandbox, accSpec, onSpawn, runner));
     run.child = undefined;
   } catch (e) {

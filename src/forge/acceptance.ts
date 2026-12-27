@@ -228,6 +228,7 @@ export async function runAcceptanceTest(
   spec: { path: string; name: string },
   onSpawn?: (child: ChildProcess) => void,
   runner: AcceptanceRunner = "vitest",
+  timeoutMs = CHECK_TIMEOUT_MS,
 ): Promise<CheckResult & { testFailed?: boolean }> {
   const node = runner === "node";
   mkdirSync(join(cwd, ".forge", "tmp"), { recursive: true });
@@ -240,7 +241,7 @@ export async function runAcceptanceTest(
   const [r] = await runChecks(
     [node ? acceptanceCommandNode(runSpec, reportArg) : acceptanceCommand(runSpec, reportArg)],
     target.cwd,
-    CHECK_TIMEOUT_MS,
+    timeoutMs,
     onSpawn,
   );
   if (r.timedOut) return r;
@@ -395,6 +396,10 @@ async function attemptTwice(run: () => Promise<CheckResult>, check: EnvironmentC
   return matches(first, check) ? attempt() : first;
 }
 
+// On the old code a test may wait for something that never comes; longer than this it counts as red.
+// ponytail: one number for all; take a multiple of the branch run when a slow suite needs more.
+export const BASE_TIMEOUT_MS = 2 * 60_000;
+
 export async function checkAcceptance(
   spec: { path: string; name: string },
   runTest: (where: "base" | "branch") => Promise<CheckResult>,
@@ -411,8 +416,7 @@ export async function checkAcceptance(
   const base: CheckResult = first instanceof AcceptanceReportMissing
     ? { command: "", code: 1, tail: "[forge: no report on base run; treated as red]", timedOut: false }
     : first;
-  if (base.timedOut) throw new Error("base acceptance run timed out");
-  if (base.code !== 0 && base.code !== 1 && !isEnvironmentFailure(base)) {
+  if (!base.timedOut && base.code !== 0 && base.code !== 1 && !isEnvironmentFailure(base)) {
     throw new Error(`base runner exited with code ${base.code}`);
   }
   // A failed test may print "command not found" itself; only a database crash excuses it.
@@ -426,14 +430,15 @@ export async function checkAcceptance(
 
   const lines = [
     `ACCEPTANCE-TEST: ${spec.path}::${spec.name}`,
-    `base: exit ${base.code} (red expected)`,
+    `base: ${base.timedOut ? "timed out" : `exit ${base.code}`} (red expected)`,
     `branch: ${branch.timedOut ? "timed out" : `exit ${branch.code}`} (green expected)`,
   ];
-  if (base.code === 0 && base.tail) lines.push(`base tail:\n${base.tail}`);
+  const green = !base.timedOut && base.code === 0;
+  if (green && base.tail) lines.push(`base tail:\n${base.tail}`);
   if (branch.code !== 0 && branch.tail) lines.push(`branch tail:\n${branch.tail}`);
   const text = lines.join("\n");
 
-  if (base.code === 0) {
+  if (green) {
     return {
       ok: false,
       reason: `acceptance test passes on the base commit, so it does not prove the change: ${spec.path}::${spec.name}`,

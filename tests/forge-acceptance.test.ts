@@ -210,11 +210,29 @@ describe("checkAcceptance", () => {
     }
   });
 
-  it("base timeout throws so the pipeline skips the gate", async () => {
-    await expect(
-      checkAcceptance(spec, async () => ({ command: "vitest", code: 124, tail: "", timedOut: true })),
-    ).rejects.toThrow("timed out");
+  it("a test that does not end on the old code counts as red, and the branch is still tested", async () => {
+    for (const code of [0, 1]) {
+      const calls: string[] = [];
+      const res = await checkAcceptance(spec, async (where) => {
+        calls.push(where);
+        return where === "base" ? { command: "vitest", code: 124, tail: "", timedOut: true } : { command: "vitest", code, tail: "", timedOut: false };
+      });
+      expect(calls).toEqual(["base", "branch"]);
+      expect(res.ok).toBe(code === 0);
+      expect(res.text).toContain("base: timed out (red expected)");
+    }
   });
+
+  it("a run ends at the limit it is given", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "forge-acc-hang-"));
+    try {
+      writeFileSync(join(dir, "a.test.mjs"), 'import test from "node:test";\ntest("waits", () => new Promise((r) => setTimeout(r, 60_000)));\n');
+      const r = await runAcceptanceTest(dir, { path: "a.test.mjs", name: "waits" }, undefined, "node", 1_500);
+      expect(r.timedOut).toBe(true);
+    } finally {
+      rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
+    }
+  }, 30_000);
 
   const crash = "RuntimeError: Aborted(). Build with -sASSERTIONS for more info.";
   const run = (code: number, tail = "") => ({ command: "vitest", code, tail, timedOut: false });

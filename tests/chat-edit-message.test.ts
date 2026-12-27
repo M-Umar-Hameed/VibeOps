@@ -3,6 +3,7 @@ import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { buildFileTools } from "../src/chat/file-tools.js";
+import { checkPathLimits } from "../src/chat/gate.js";
 
 const dir = mkdtempSync(join(tmpdir(), "edit-message-"));
 const file = join(dir, "cart.test.js");
@@ -27,6 +28,12 @@ test("one line too many: the message names it, and no edit is written", async ()
 test("only the spaces differ: the message says which lines to copy", async () => {
   const said = await run({ old: 'test("one", () => {\n    check(a(1), 2);\n});', new: "x" });
   expect(said).toContain("Only the spaces differ: copy lines 3 to 5 exactly.");
+});
+
+test("an invented folder: the refusal names the file that is meant", () => {
+  const outside = join(tmpdir(), "workspace");
+  expect(checkPathLimits(join(outside, "cart.test.js"), dir, null, false)).toMatch(/is outside the project folder\. Paths are relative to that folder: cart\.test\.js$/);
+  expect(checkPathLimits(join(outside, "none.js"), dir, null, false)).toMatch(/is outside the project folder\. Paths are relative to that folder$/);
 });
 
 test("a text that is nowhere gets the nearest lines alone", async () => {

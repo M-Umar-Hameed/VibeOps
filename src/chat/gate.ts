@@ -1,4 +1,4 @@
-import { lstatSync, realpathSync, statSync } from "node:fs";
+import { existsSync, lstatSync, realpathSync, statSync } from "node:fs";
 import path from "node:path";
 import { eq } from "drizzle-orm";
 import { db } from "../db/client.js";
@@ -275,6 +275,14 @@ function chatCopyDir(sessionId: string): string | null {
   return sandboxExists(key) ? sandboxPath(key) : null;
 }
 
+// A model that does not know its folder invents one ("C:\\workspace\\src\\a.ts"): the answer names the file it means.
+function relativeHint(rawPath: string, root: string | undefined): string {
+  const parts = rawPath.split(/[\\/]+/).filter((p) => p && !p.includes(":") && p !== "." && p !== "..");
+  const tails = parts.map((_, i) => parts.slice(i).join("/"));
+  const meant = root && tails.find((t) => existsSync(path.join(root, t)));
+  return `. Paths are relative to that folder${meant ? `: ${meant}` : ""}`;
+}
+
 export function checkPathLimits(rawPath: string, copyDir: string | null, projectDir: string | null, write: boolean, own: readonly string[] = []): string | null {
   // Reading also reaches the project itself: linked dependencies of the copy lie there.
   const roots = [copyDir, write ? null : projectDir].filter((d): d is string => !!d);
@@ -319,7 +327,7 @@ export function checkPathLimits(rawPath: string, copyDir: string | null, project
 
   if (!roots.length && !ownDirs.length) return "refused: this chat has no project folder";
   if (!realTarget) return `refused: ${rawPath} could not be resolved inside the project folder`;
-  return inRoot ? null : `refused: ${rawPath} is outside the project folder`;
+  return inRoot ? null : `refused: ${rawPath} is outside the project folder${relativeHint(rawPath, roots[0])}`;
 }
 
 type Waiter = {

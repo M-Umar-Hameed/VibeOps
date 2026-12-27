@@ -278,7 +278,9 @@ export function LocalModelsCard() {
             ))}
           </>
         ) : (
-          <div className="text-sm text-on-surface-variant">No Ollama or LM Studio runs right now. Start it and look again.</div>
+          <div className="text-sm text-on-surface-variant">
+            {found ? "No Ollama or LM Studio runs right now. Start it and look again." : "Looking for Ollama and LM Studio"}
+          </div>
         )}
         <div>
           <button type="button" onClick={() => lookAgain()} className="text-xs text-primary hover:underline">

@@ -73,7 +73,8 @@ export async function serverContext(baseUrl: string, model: string, apiKey?: str
   const key = `${baseUrl}|${model}`;
   const hit = contextCache.get(key);
   if (hit && Date.now() - hit.at < CONTEXT_TTL_MS) return hit.context;
-  const { context } = await probeContext(baseUrl, model, apiKey);
+  // A program that unloaded the model says nothing about it; it will load it the same way again.
+  const { context = hit?.context } = await probeContext(baseUrl, model, apiKey);
   contextCache.set(key, { at: Date.now(), context });
   return context;
 }

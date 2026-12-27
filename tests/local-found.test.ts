@@ -192,6 +192,16 @@ describe("serverContext", () => {
     expect(await serverContext(base(ollama), "chat-a")).toBe(4096);
     expect(hits.filter((h) => h === "GET /api/ps")).toHaveLength(2);
   });
+
+  it("keeps the last size when the program unloaded the model", async () => {
+    const routes = ollamaRoutes();
+    const ollama = await serve(routes);
+    expect(await serverContext(base(ollama), "chat-a")).toBe(4096);
+    routes["/api/ps"] = { models: [] };
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(Date.now() + 61_000);
+    expect(await serverContext(base(ollama), "chat-a")).toBe(4096);
+  });
 });
 
 describe("findContextWindow", () => {

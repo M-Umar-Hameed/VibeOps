@@ -115,6 +115,20 @@ test("the switch sets aria-pressed, the message carries plan, and the switch goe
   expect(screen.getByRole("button", { name: "Plan first" })).toHaveAttribute("aria-pressed", "false");
 });
 
+test("a new chat has the switch too, and its first message carries it", async () => {
+  window.history.replaceState({}, "", "/chat");
+  const usual = apiFetch.getMockImplementation()!;
+  apiFetch.mockImplementation(async (path: string, o: any) => (path === "/chat/sessions" && o.method === "POST" ? session : usual(path, o)));
+  show();
+  fireEvent.click(await screen.findByRole("button", { name: "Plan first" }));
+  const box = screen.getByLabelText("Message");
+  fireEvent.change(box, { target: { value: "Add a search field" } });
+  fireEvent.keyDown(box, { key: "Enter" });
+
+  await waitFor(() => expect(postedMessages()).toHaveLength(1));
+  expect(postedMessages()[0]).toMatchObject({ body: "Add a search field", plan: true });
+});
+
 test("Do it shows only under the newest answer with a plan and sends its text once, with no plan", async () => {
   messages = [
     { id: "u1", role: "user", body: "Clean up the imports", createdAt: "2026-01-01T00:00:01Z" },

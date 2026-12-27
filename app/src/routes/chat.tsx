@@ -303,7 +303,7 @@ export function ChatScreen() {
   };
 
   // "Plan first" is offered only where the chat can change something.
-  const planable = !!sid && !!session?.projectId && session.freedom !== "read";
+  const planable = (sid ? (session?.projectId ? session.freedom : "read") : newFreedom) !== "read";
 
   // Every message goes through here: typed, starter, grant answer, retry.
   const send = (body: string, replaceFrom?: string, chosen = model, plan?: boolean) => {

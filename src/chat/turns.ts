@@ -51,7 +51,7 @@ import { chatSkillIndex, chatSkills, inlineSkills, skillReadTool, withFront } fr
 import { buildSdkWebRead, buildWebTools, loadSearchSettings, noteFound } from "./web.js";
 import { helperTool } from "./helper.js";
 import { beginWork, finishWork, formatStepSummary, turnLabel, workLimitMs, WORK_CAPABILITIES, type ChatWork } from "./work.js";
-import { rewindCopy } from "./workspace.js";
+import { copyWithWork, rewindCopy } from "./workspace.js";
 import { atFileFront } from "./files.js";
 
 // Composed onto the chat voice clause for the tool-capable SDK lane only. States
@@ -467,6 +467,7 @@ export async function runTurn(
       session = (await store.getSession(sessionId)) ?? session;
     }
     // A plan turn runs with the rights of Read; the stored level of the chat stays as it is.
+    const planInCopy = !!opts.plan && session.freedom !== "read" && !!session.projectId;
     if (opts.plan) session = { ...session, freedom: "read" };
     turnNumber = prior.filter((m) => m.role === "user" && !m.meta?.summary).length + 1;
     if (!prior.length && session.title === "New chat") {
@@ -591,6 +592,12 @@ export async function runTurn(
         return undefined;
       }
     };
+    // Where a turn that only reads looks. A plan: in the copy where the work goes on, because a program keeps its session only in the
+    // same folder. After work that was not taken over: in the copy too, because the project does not have it yet.
+    const readFolder = async (): Promise<string | undefined> => {
+      const copy = planInCopy ? (await openWork())?.copy : await copyWithWork(sessionId).catch(() => undefined);
+      return copy ?? projectFolder(session.projectId);
+    };
 
     if (lane === "sdk") {
       // SDK lane (and non-local claude CLI lanes): tool-capable, resumable. Legacy 'sonnet'/'opus' land here (no '::').
@@ -603,7 +610,7 @@ export async function runTurn(
         const resume = ["ok", "stopped", "timeout", "failed"].includes(before?.status ?? "") && before!.lane === "sdk" && before!.agent === meta.agent && (before!.project ?? null) === session.projectId ? session.sdkSessionId ?? undefined : undefined;
         if (writes) work = await openWork();
         if (copyNote) onData(copyNote);
-        const folder = work ? work.copy : await projectFolder(session.projectId);
+        const folder = work ? work.copy : await readFolder();
         const skills = chatSkills(folder, agentDef?.skillAllowlist);
         const skillIndex = chatSkillIndex(skills, "");
         const front = [memBlock, inlineSkills(userBody, skills)].filter(Boolean).join("\n\n");
@@ -753,7 +760,7 @@ export async function runTurn(
             const ask = (tool: string, input: unknown) => decide({ sessionId, turnId: state.turn, tool, input, own, ...(idle ? { idle } : {}) });
             let todoItems: TodoItem[] = [];
             if (writes && modelHasTools) work = await openWork();
-            const workDir = modelHasTools ? work?.copy ?? (await projectFolder(session.projectId)) : undefined;
+            const workDir = modelHasTools ? work?.copy ?? (await readFolder()) : undefined;
             const allFileTools = workDir
               ? [
                   ...buildFileTools({ allow: ask, copyDir: workDir, signal: ac.signal, home, onTodo: (items) => { todoItems = items; } }),
@@ -898,7 +905,6 @@ export async function runTurn(
       const cliApplied = applyEffort(agentDef, agentName!, modelName, cmd);
       cmd = cliApplied.cmd;
       const baseCmd = cmd;
-      const folder = await projectFolder(session.projectId);
       const freedom = session.freedom ?? "read";
       const marked = !!session.foreignRead;
       let notice: string | undefined;
@@ -914,6 +920,7 @@ export async function runTurn(
       }
       const writeCmd = isCodex && cliWrites ? chatCodexCmd(cmd) : null;
       if (writeCmd || (isAgy && freedom !== "read" && session.projectId)) work = await openWork();
+      const folder = work ? await projectFolder(session.projectId) : await readFolder();
       if (copyNote) notice = copyNote.trim();
       if (work) {
         if (writeCmd) cmd = writeCmd;

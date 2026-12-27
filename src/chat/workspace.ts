@@ -217,6 +217,15 @@ export async function chatCopyDiff(sessionId: string, commit?: string): Promise<
   return sandboxWorkingDiff(workdir, key, latest);
 }
 
+// The chat's copy while it holds work that the project does not have yet.
+export async function copyWithWork(sessionId: string): Promise<string | undefined> {
+  const key = chatKey(sessionId);
+  if (!sandboxExists(key)) return undefined;
+  const { workdir } = await copyContext(sessionId);
+  const { owners, legacy } = await copyOwners(workdir, key);
+  return (await copyCheckpoints(workdir, key, owners, legacy)).length ? sandboxPath(key) : undefined;
+}
+
 export async function chatCopyHasUnmergedCommits(sessionId: string): Promise<boolean> {
   const key = chatKey(sessionId);
   if (!sandboxExists(key)) return false;

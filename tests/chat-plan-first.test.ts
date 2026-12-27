@@ -160,15 +160,45 @@ describe("chat plan first", () => {
     expect((await store.getSession(sess.id))?.freedom).toBe("free");
   });
 
+  it("a plan and a chat at Read see what the chat changed before", async () => {
+    const proj = await makeProject(track(makeTempProjectDir()));
+    const { actor } = await createActor({ name: uniq("plan-sees"), kind: "human" });
+    const sess = await store.createSession("plan sees", "loc::local-test", proj.id);
+    await store.updateSessionRuntime(sess.id, { freedom: "free" });
+    vi.spyOn(configMod, "loadRelayConfig").mockReturnValue({
+      workdir: tmpdir(),
+      agents: {
+        loc: {
+          cmd: ["node"], roles: ["work"], local: true, baseUrl: base, contextTokens: 16000,
+          models: [{ name: "local-test", tier: "free", quality: 1 }],
+        },
+      },
+    });
+    const look = { toolCalls: [{ id: "r1", name: "read_file", args: JSON.stringify({ path: "note.txt" }) }] };
+
+    replies = [{ toolCalls: [{ id: "w1", name: "write_file", args: JSON.stringify({ path: "note.txt", content: "BRAVO\n" }) }] }, { content: "changed" }];
+    await runTurn(actor, sess.id, "change it");
+    expect(readFileSync(path.join(proj.repoPath!, "note.txt"), "utf-8")).toBe("ALPHA\n");
+
+    for (const plan of [true, false]) {
+      if (!plan) await store.updateSessionRuntime(sess.id, { freedom: "read" });
+      bodies = [];
+      replies = [look, { content: "seen" }];
+      await runTurn(actor, sess.id, "what is in the note", undefined, { plan });
+      const result = bodies[1].messages.filter((m: any) => m.role === "tool").at(-1).content;
+      expect(result).toContain("BRAVO");
+    }
+  });
+
   it("Claude lane: the plan turn gets level read; the next turn gets the chat's level and resumes the plan", async () => {
     const proj = await makeProject(track(makeTempProjectDir()));
     const { actor } = await createActor({ name: uniq("plan-claude"), kind: "human" });
     const sess = await store.createSession("plan claude", "sonnet", proj.id);
     await store.updateSessionRuntime(sess.id, { freedom: "free" });
 
-    const seen: { level?: string; resume?: string; userBody: string }[] = [];
+    const seen: { level?: string; resume?: string; userBody: string; folder?: string }[] = [];
     setChatAgent(async (p: any) => {
-      seen.push({ level: p.level, resume: p.resume, userBody: p.userBody });
+      seen.push({ level: p.level, resume: p.resume, userBody: p.userBody, folder: p.folder });
       return { ok: true, text: "PLAN_ANSWER_CLAUDE", sessionId: "sdk-plan-1" };
     });
 
@@ -179,6 +209,8 @@ describe("chat plan first", () => {
     await runTurn(actor, sess.id, "Do it as planned.");
     expect(seen[1].level).toBe("free");
     expect(seen[1].resume).toBe("sdk-plan-1");
+    // Claude finds a session only from the folder it began in.
+    expect(seen.map((s) => s.folder)).toEqual([sandboxPath(chatKey(sess.id)), sandboxPath(chatKey(sess.id))]);
     expect((await store.getSession(sess.id))?.freedom).toBe("free");
     const answers = (await store.getMessages(sess.id)).filter((m) => m.role === "assistant");
     expect(answers[0].meta?.plan).toBe(true);
@@ -205,6 +237,7 @@ describe("chat plan first", () => {
     const planCall = runAgentMock.mock.calls[0];
     expect(planCall[0].cmd).toContain("read-only");
     expect(planCall[0].cmd).not.toContain("workspace-write");
+    expect(planCall[2]).toBe(sandboxPath(chatKey(sess.id)));
     expect(planCall[1]).toContain("Make a plan only. Look at whatever you need, change nothing.");
 
     await runTurn(actor, sess.id, "Do it as planned.");

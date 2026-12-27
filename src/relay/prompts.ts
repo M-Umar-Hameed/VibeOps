@@ -184,6 +184,8 @@ export function composeReviewPrompt(
         `${fenceUntrusted("citations", citations)}`
       : "",
     `\nReview whether the diff satisfies the plan's acceptance criteria.`,
+    // Seen on 2026-12-27: two faults stood as a "caveat" or a "small departure" beside a PASS.
+    `A weakness never stands beside a PASS. When it changes what a person gets, loses or is told, it is a finding and the verdict is FAIL; when it cannot happen, say why in one sentence.`,
     `A compile, syntax, type or JSX-balance finding needs evidence: either the CHECKS output above or a compiler or typechecker you ran yourself, quoted. ` +
     `Do not raise one from counting braces or hunks in the diff text.`,
     // Reviewers run in a read-only checkout of the worker's branch (runs.ts

@@ -2,7 +2,7 @@ import { spawn, type ChildProcess } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { writeFile, unlink, rm } from "node:fs/promises";
 import { existsSync, mkdirSync, openSync, readSync, fstatSync, closeSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { homedir, tmpdir } from "node:os";
 import { delimiter, join, dirname } from "node:path";
 import type { RelayAgent, PromptDelivery } from "./config.js";
 import { endsCollector, keepEnds } from "./output.js";
@@ -15,6 +15,7 @@ import { registerEnvSecrets } from "../forge/redact.js";
 import { chooseAccount, allExhaustedResult, settleAccountResult, laneKind, noLogins } from "./accounts.js";
 import { agentBaseEnv, preferLogin } from "./provider-keys.js";
 import { parseUsageJson } from "./usage-json.js";
+import { claudeProjectDirName, followSession } from "./claude-session.js";
 import { guard } from "./risk.js";
 import { localServerUrl } from "../runtime/port.js";
 import { homeTemp, newTestHome, releaseTestHome } from "../runtime/test-home.js";
@@ -439,6 +440,12 @@ async function runAgentInner(
       let tailPos = tailStart;
       // Raw piped stderr, unfiltered, last 2000 chars. Fd mode has no separate stderr.
       let stderrRaw = "";
+      // Claude Code writes each step to its session file while it works; the stage prints only its answer.
+      const follow = kind === "claude" && !chat ? followSession({
+        dir: join(childEnv?.CLAUDE_CONFIG_DIR || join(homedir(), ".claude"), "projects", claudeProjectDirName(workdir)),
+        cwd: workdir,
+        onLine: (line) => onData?.(line + "\n"),
+      }) : undefined;
 
       const push = (s: string) => {
         output.push(s);
@@ -507,6 +514,8 @@ async function runAgentInner(
         if (exitTimer) clearTimeout(exitTimer);
         if (pollTimer) clearInterval(pollTimer);
         drainTail();
+        const session = follow?.stop();
+        const sessionUsage = session && { tokens: session.tokens, cost: 0 };
         // ponytail: fd mode merges stderr into the log, so the log tail stands in for stderr.
         const stderrTail = outFd !== undefined ? output.text.slice(-2000) : stderrRaw;
         const exitInfo = { exitCode: child.exitCode, signal: child.signalCode, ...(stderrTail && { stderrTail }), ...(timedOut && { timedOut: true }) };
@@ -514,11 +523,12 @@ async function runAgentInner(
           // ponytail: the raw run log file keeps the JSON; only the parsed text reaches onData and output
           const parsed = parseUsageJson(output.text);
           const text = parsed ? parsed.text : output.text;
+          const usage = parsed?.usage ?? sessionUsage;
           onData?.(text);
-          resolve({ ok, output: keepEnds(text, OUTPUT_CAP), ...(parsed && { usage: parsed.usage }), ...exitInfo });
+          resolve({ ok, output: keepEnds(text, OUTPUT_CAP), ...(usage && { usage }), ...exitInfo });
           return;
         }
-        resolve({ ok, output: output.text, ...exitInfo });
+        resolve({ ok, output: output.text, ...(sessionUsage && { usage: sessionUsage }), ...exitInfo });
       };
       child.on("close", (code) => finish(code === 0));
       // A spawn failure (binary renamed or missing) used to settle with an empty

@@ -140,6 +140,8 @@ Plan and review stages that run in VibeOps' own agent loop (`loop: "own"` or `ty
 }
 ```
 
+The steps of a stage (each tool call, with its target) are read from the session file Claude Code writes in its projects folder while it works, so the Forge log shows them live; only the final answer is printed by the program itself. Tokens are exact, cached reads included, and token limits count them.
+
 ---
 
 ## agy

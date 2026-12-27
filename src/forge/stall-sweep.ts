@@ -4,6 +4,7 @@ import { join } from "node:path";
 import { execFile } from "node:child_process";
 import { treeCpuReader } from "../runtime/proc-tree-cpu.js";
 import { killTree, killPidTree } from "../relay/invoke.js";
+import { claudeProjectDirName } from "../relay/claude-session.js";
 import { forgeCommit, sandboxPath } from "./sandbox.js";
 import { getTicket } from "../services/history.js";
 import { listActors } from "../services/actors.js";
@@ -85,9 +86,7 @@ export const worktreeFingerprintReader = {
   },
 };
 
-export function claudeProjectDirName(cwd: string): string {
-  return cwd.replace(/[^A-Za-z0-9]/g, "-");
-}
+export { claudeProjectDirName };
 
 export function workerTranscriptDir(
   run: { ticketId: string; accounts?: { work?: string }; agents: { work: string } },

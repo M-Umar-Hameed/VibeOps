@@ -287,6 +287,76 @@ export function LocalModelsCard() {
         </div>
       </div>
 
+      <div role="group" aria-label="Add server" className="space-y-3 border-t border-white/10 pt-4">
+        <h4 className="text-xs font-semibold text-on-surface-variant">Another server</h4>
+        <div className="grid grid-cols-1 @2xl:grid-cols-2 gap-3">
+          <div className="flex flex-col gap-1">
+            <label htmlFor="local-lane-url" className="text-xs font-semibold text-on-surface-variant">
+              Server URL
+            </label>
+            <input
+              id="local-lane-url"
+              value={baseUrl}
+              onChange={(e) => setBaseUrl(e.target.value)}
+              placeholder="http://127.0.0.1:8080/v1"
+              className={`${FIELD} font-code-sm`}
+            />
+          </div>
+          <div className="flex flex-col gap-1">
+            <label htmlFor="local-lane-model" className="text-xs font-semibold text-on-surface-variant">
+              Model name
+            </label>
+            <input
+              id="local-lane-model"
+              value={model}
+              onChange={(e) => setModel(e.target.value)}
+              placeholder="qwen2.5-coder"
+              className={`${FIELD} font-code-sm`}
+            />
+          </div>
+          <div className="flex flex-col gap-1">
+            <label htmlFor="local-lane-name" className="text-xs font-semibold text-on-surface-variant">
+              Lane name
+            </label>
+            <input
+              id="local-lane-name"
+              value={name}
+              onChange={(e) => setName(e.target.value)}
+              placeholder="local-qwen"
+              className={`${FIELD} font-code-sm`}
+            />
+          </div>
+          <div className="flex flex-col gap-1">
+            <label htmlFor="local-lane-ctx" className="text-xs font-semibold text-on-surface-variant">
+              Context size (optional)
+            </label>
+            <input
+              id="local-lane-ctx"
+              type="number"
+              min={1}
+              value={contextTokens}
+              onChange={(e) => setContextTokens(e.target.value)}
+              placeholder="65536"
+              className={`${FIELD} font-code-sm`}
+            />
+          </div>
+        </div>
+        <div className="flex items-center gap-3 flex-wrap">
+          <button
+            type="button"
+            onClick={handleSubmit}
+            disabled={!canSubmit}
+            title={submitDisabledTitle}
+            className={BTN}
+          >
+            Add and check
+          </button>
+          {createMutation.error && (
+            <span className="text-error text-xs">{(createMutation.error as Error).message}</span>
+          )}
+        </div>
+      </div>
+
       <div role="group" aria-label="Add model file" className="space-y-3 border-t border-white/10 pt-4">
         <h4 className="text-xs font-semibold text-on-surface-variant">A model file that VibeOps starts</h4>
         <div className="grid grid-cols-1 @2xl:grid-cols-3 gap-3">
@@ -378,76 +448,6 @@ export function LocalModelsCard() {
           </button>
           {createEngineMutation.error && (
             <span className="text-error text-xs">{(createEngineMutation.error as Error).message}</span>
-          )}
-        </div>
-      </div>
-
-      <div role="group" aria-label="Add server" className="space-y-3 border-t border-white/10 pt-4">
-        <h4 className="text-xs font-semibold text-on-surface-variant">Another server</h4>
-        <div className="grid grid-cols-1 @2xl:grid-cols-2 gap-3">
-          <div className="flex flex-col gap-1">
-            <label htmlFor="local-lane-url" className="text-xs font-semibold text-on-surface-variant">
-              Server URL
-            </label>
-            <input
-              id="local-lane-url"
-              value={baseUrl}
-              onChange={(e) => setBaseUrl(e.target.value)}
-              placeholder="http://127.0.0.1:8080/v1"
-              className={`${FIELD} font-code-sm`}
-            />
-          </div>
-          <div className="flex flex-col gap-1">
-            <label htmlFor="local-lane-model" className="text-xs font-semibold text-on-surface-variant">
-              Model name
-            </label>
-            <input
-              id="local-lane-model"
-              value={model}
-              onChange={(e) => setModel(e.target.value)}
-              placeholder="qwen2.5-coder"
-              className={`${FIELD} font-code-sm`}
-            />
-          </div>
-          <div className="flex flex-col gap-1">
-            <label htmlFor="local-lane-name" className="text-xs font-semibold text-on-surface-variant">
-              Lane name
-            </label>
-            <input
-              id="local-lane-name"
-              value={name}
-              onChange={(e) => setName(e.target.value)}
-              placeholder="local-qwen"
-              className={`${FIELD} font-code-sm`}
-            />
-          </div>
-          <div className="flex flex-col gap-1">
-            <label htmlFor="local-lane-ctx" className="text-xs font-semibold text-on-surface-variant">
-              Context size (optional)
-            </label>
-            <input
-              id="local-lane-ctx"
-              type="number"
-              min={1}
-              value={contextTokens}
-              onChange={(e) => setContextTokens(e.target.value)}
-              placeholder="65536"
-              className={`${FIELD} font-code-sm`}
-            />
-          </div>
-        </div>
-        <div className="flex items-center gap-3 flex-wrap">
-          <button
-            type="button"
-            onClick={handleSubmit}
-            disabled={!canSubmit}
-            title={submitDisabledTitle}
-            className={BTN}
-          >
-            Add and check
-          </button>
-          {createMutation.error && (
-            <span className="text-error text-xs">{(createMutation.error as Error).message}</span>
           )}
         </div>
       </div>

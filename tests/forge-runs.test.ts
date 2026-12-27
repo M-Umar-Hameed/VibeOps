@@ -3283,20 +3283,18 @@ describe("outside files retry", () => {
     expect(getRunOutput(runId, 0)?.status).toBe("passed");
   });
 
-  it("NEEDS-FILE: fails before review with cause gate and path/reason detail", async () => {
+  // A file with a reason now goes to the reviewer; the stops are in forge-asked-files.test.ts.
+  it("NEEDS-FILE: a file with a reason reaches review and the reviewer decides", async () => {
     const { actorId, ticket } = await seedTicket("Outside file needed");
     process.env.FAKE_OUTSIDE = "need";
     setScript("plan-files-ok,work,work,review-pass", true);
     const { runId } = await startPipeline(actorId, relayConfig(), {
       ticketId: ticket.id, planAgent: "fake", workAgent: "fake", reviewAgent: "fake",
     });
-    const persisted = await waitForPersistedRun(runId);
-    expect(persisted.status).toBe("failed");
-    expect(persisted.cause).toBe("gate");
-    expect(persisted.causeDetail).toContain("outside-extra.txt");
-    expect(persisted.causeDetail).toContain("shared helper");
+    await awaitRun(runId);
+    expect(getRunOutput(runId, 0)?.status).toBe("passed");
     expect(modes().filter((m) => m === "work")).toHaveLength(2);
-    expect(modes()).not.toContain("review-pass");
+    expect(modes()).toContain("review-pass");
   });
 
   it("still there without a line: review gate blocks as today", async () => {

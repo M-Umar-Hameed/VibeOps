@@ -302,6 +302,15 @@ evaluated and is a feature-sized project on Windows, not a bounded change:
   enumerated `forge.sensitivePaths` for the work-stage duration (prevents rather
   than reverts, same enumerated scope as the sentinel).
 
+### Files outside the plan (NEEDS-FILE)
+
+The file-set check compares the worker's changed files with the plan's `Files:` line and the ticket's `ALLOW-FILES` globs. A changed file outside both gets one local retry in the work stage. The worker takes that change back, or leaves it and writes `NEEDS-FILE: <path>: <reason>` into its report. After the retry:
+
+- Every remaining outside file has a NEEDS-FILE reason, none is protected, and the ticket has no sync link: the run goes on to review. The log says `the worker asks for files the plan did not name: <paths>; the reviewer decides`. The gate shows each such file as a warning with its reason, not a block. The reviewer gets the paths and reasons in a fenced `asked-files` part and decides for each: needed, or refused and named. The review comment ends with `Files outside of the plan, accepted by the reviewer: <paths>` (PASS) or `Files outside of the plan, refused: <paths>` (FAIL; `none named by the reviewer` when the verdict names none). A resumed review reads the list from the newest report comment.
+- A remaining file with no NEEDS-FILE line stays a gate block: the review runs, the verdict is forced to FAIL, and the run is `rejected`.
+- Some outside files have reasons and others do not, or a protected file has a reason, or the ticket is linked to an outside issue (its text comes from a stranger): the run fails at once with cause `gate`, and no review runs.
+- Protected paths stay a block in every case. On a resumed review the reviewer does not see them, and the gate blocks them.
+
 ## Concurrency
 
 - **Impact list (trial):** `forge.impactList` set to `on` adds a list of files to the plan prompt: up to 8 code names from the ticket, each with the tracked files that contain it (`git grep`, no index, no shell). It is off by default. The project setting wins over the global one. The run output says for every plan whether the list was present, so that you can compare rejected runs with and without it.

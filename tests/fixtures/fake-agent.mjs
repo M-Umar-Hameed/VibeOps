@@ -42,6 +42,7 @@ const OUTPUTS = {
   "review-pass": "looks good\nVERDICT: PASS",
   "review-fail": "broken\nVERDICT: FAIL\n- fix y",
   "review-fail-reason": "The widget is broken.\n- Critical: the widget crashes on empty input\nREASON: The widget crashes on empty input.\nVERDICT: FAIL\n- fix it",
+  "review-fail-asked": "outside-extra.txt is not needed for the ticket.\nREASON: outside-extra.txt is not needed.\nVERDICT: FAIL",
   "persona": "persona view: fine idea",
   "believer": "believer view: fine idea",
   "investor": "investor view: fine idea",
@@ -225,15 +226,16 @@ if (process.env.FAKE_WRITE && mode === "work") {
 if (process.env.FAKE_WRITE_STRAY && mode === "work") {
   writeFileSync(join(process.cwd(), "stray-file.txt"), "unexpected file\n");
 }
-// Outside-files retry fixture: first work call writes outside-extra.txt; second call keeps, reverts, or reports NEEDS-FILE.
+// Outside-files retry fixture: first work call writes outside-extra.txt (or FAKE_OUTSIDE_FILE); second call keeps, reverts, or reports NEEDS-FILE.
 if (process.env.FAKE_OUTSIDE && mode === "work") {
-  const extraPath = join(process.cwd(), "outside-extra.txt");
+  const outsideName = process.env.FAKE_OUTSIDE_FILE ?? "outside-extra.txt";
+  const extraPath = join(process.cwd(), outsideName);
   if (!existsSync(extraPath)) {
     writeFileSync(extraPath, "outside change\n");
   } else if (process.env.FAKE_OUTSIDE === "revert") {
     unlinkSync(extraPath);
   } else if (process.env.FAKE_OUTSIDE === "need") {
-    out += "\nNEEDS-FILE: outside-extra.txt: shared helper";
+    out += `\nNEEDS-FILE: ${outsideName}: shared helper`;
   }
 }
 if (process.env.FAKE_WRITE_MARKERS && mode === "work") {

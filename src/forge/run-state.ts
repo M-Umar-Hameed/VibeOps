@@ -16,6 +16,7 @@ import { db } from "../db/client.js";
 import { forgeRuns, syncLinks, type Ticket } from "../db/schema.js";
 import { eq } from "drizzle-orm";
 import { emitEvent } from "../api/events.js";
+import type { AskedFile } from "./gate.js";
 
 export const OUTPUT_CAP = 400_000;
 const KEEP_FINISHED = 20;
@@ -58,6 +59,7 @@ export type Run = {
   allowPaths?: string[]; gateOnlyPaths?: string[]; gateOnlySha?: string;
   limit?: { role: "plan" | "work" | "review"; account: string }; // usage limit hit this run (memory only)
   projectId?: string; title?: string; declared?: string[]; // plan overlap check (memory only)
+  askedFiles?: AskedFile[]; // outside files the worker asked for with a reason; the reviewer decides (memory only; resume re-reads the report)
   output: string; startedAt: string; finishedAt?: string;
   child?: ChildProcess; // the in-flight agent CLI for the current stage, if any
   checksChild?: ChildProcess; // the concurrently-running checks command, if any

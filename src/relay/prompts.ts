@@ -104,13 +104,14 @@ export type ReviewPromptArgs = {
   ticket: TicketLike; plan: string; report: string; diff: string;
   operatorNotes?: string; checks?: string; checksFailed?: boolean; protectedViolation?: string; amendments?: string; gate?: string; citations?: string; skills?: string;
   evidence?: string[]; outputs?: string[]; memory?: string; lessons?: string; operatorEvidence?: string[]; stageTools?: boolean;
+  askedFiles?: { path: string; reason: string }[];
 };
 
 // Required plan/report overload stays last so Parameters<typeof composeReviewPrompt>[0] keeps them as string.
 export function composeReviewPrompt(args: Omit<ReviewPromptArgs, "plan" | "report"> & { plan?: string; report?: string }): string;
 export function composeReviewPrompt(args: ReviewPromptArgs): string;
 export function composeReviewPrompt(
-  { ticket, plan, report, diff, operatorNotes, checks, checksFailed, protectedViolation, amendments, gate, citations, skills, evidence, outputs, memory, lessons, operatorEvidence, stageTools }: Omit<ReviewPromptArgs, "plan" | "report"> & { plan?: string; report?: string },
+  { ticket, plan, report, diff, operatorNotes, checks, checksFailed, protectedViolation, amendments, gate, citations, skills, evidence, outputs, memory, lessons, operatorEvidence, stageTools, askedFiles }: Omit<ReviewPromptArgs, "plan" | "report"> & { plan?: string; report?: string },
 ): string {
   return [
     `Ticket: ${ticket.title}`,
@@ -158,6 +159,10 @@ export function composeReviewPrompt(
       ? `\nMECHANICAL GATE (deterministic, run by the pipeline before you):\n${fenceUntrusted("gate", gate)}\n` +
         `Findings marked AUTOMATIC BLOCK have already blocked promotion; treat them as established fact. ` +
         `Warnings are advisory — weigh them in your judgement.`
+      : "",
+    askedFiles?.length
+      ? `\nThe plan did not name these files; the worker says why it needed them. Decide for each: needed for the ticket, or not. If one is not needed, refuse and name it.\n` +
+        fenceUntrusted("asked-files", askedFiles.map((a) => `${a.path}: ${a.reason}`).join("\n"))
       : "",
     // MEASURED LIMITATION (epic-C live run, 2026-08-12):
     // This obligation caught 1 of 2 false claims. CAUGHT: the WebSocket claim — reviewer

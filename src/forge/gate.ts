@@ -22,6 +22,7 @@ export type GateFinding = {
   line?: number;
 };
 export type GateResult = { findings: GateFinding[]; report: string; citations: string };
+export type AskedFile = { path: string; reason: string };
 
 // --- Pure helpers ---
 
@@ -252,6 +253,15 @@ export function resolveMutationCmd(setting: string | null, sandbox: string): (fi
   return () => null;
 }
 
+// The worker's "NEEDS-FILE: <path>: <reason>" lines; the first line per path wins.
+export function parseNeedsFiles(report: string): AskedFile[] {
+  const byPath = new Map<string, string>();
+  for (const m of report.matchAll(/^\s*NEEDS-FILE:\s*(\S+):\s*(.+?)\s*$/gm)) {
+    if (!byPath.has(m[1])) byPath.set(m[1], m[2]);
+  }
+  return [...byPath].map(([path, reason]) => ({ path, reason }));
+}
+
 // --- Orchestrator ---
 
 const REPORT_CAP = 8_000;
@@ -274,6 +284,7 @@ export async function runGate(deps: {
   mutationCmd: (file: string) => string | null;
   rangePatch?: string;
   changedPaths?: string[];
+  askedFiles?: AskedFile[];
 }): Promise<GateResult> {
   const findings: GateFinding[] = [];
   const { workdir, ticketId, planText, ticketBody, maxSourceFiles, mutationCmd } = deps;
@@ -325,12 +336,18 @@ export async function runGate(deps: {
   try {
     const changed = await getChangedPaths();
     const unexpected = filesOutsidePlan(changed, planText, ticketBody);
-    if (unexpected.length) {
+    // A file the worker asked for with a reason is for the reviewer to decide: a warning, not a block.
+    const asked = new Map((deps.askedFiles ?? []).map((a) => [a.path, a.reason]));
+    const blocked = unexpected.filter((p) => !asked.has(p));
+    if (blocked.length) {
       findings.push({
         check: "file-set",
         severity: "block",
-        detail: `File(s) outside the plan-declared set: ${unexpected.join(", ")}. To clear this block, either list each file in the plan's "Files:" line, or add an "ALLOW-FILES: <glob>" line to the ticket body (admin only).`,
+        detail: `File(s) outside the plan-declared set: ${blocked.join(", ")}. To clear this block, either list each file in the plan's "Files:" line, or add an "ALLOW-FILES: <glob>" line to the ticket body (admin only).`,
       });
+    }
+    for (const p of unexpected) {
+      if (asked.has(p)) findings.push({ check: "file-set", severity: "warn", detail: `File outside the plan, the worker says it is needed: ${p}: ${asked.get(p)}` });
     }
   } catch (e) {
     findings.push({ check: "file-set", severity: "warn", detail: `File-set check error: ${(e as Error).message}` });

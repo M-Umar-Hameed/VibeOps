@@ -185,6 +185,8 @@ export async function reviewStage(
   const changedPaths = await sandboxDiffNames(workdir, ticket.id);
   const violations = evaluateProtectedPaths(changedPaths, protectedGlobs, allowGlobs);
   run.protectedViolations = violations.length ? violations : undefined;
+  // Outside files the worker asked for (run-pipeline); a protected one stays a block.
+  const asked = (run.askedFiles ?? []).filter((a) => changedPaths.includes(a.path) && !violations.includes(a.path));
 
   const { run: checkCmds, skipped: skippedChecks } = selectChecks(checkEntries, await sandboxDiffNamesNoRenames(workdir, ticket.id).catch(() => null));
   const skippedText = skippedChecks.map((s) => `$ ${s.cmd}\nskipped (no changed path matches ${s.paths.join(", ")})`).join("\n\n");
@@ -217,6 +219,7 @@ export async function reviewStage(
     mutationCmd: resolveMutationCmd(await getSetting("forge.mutationProbe.command"), sandbox),
     changedPaths,
     rangePatch,
+    askedFiles: asked,
   });
   const gateBlocked = gate.findings.some(f => f.severity === "block");
   if (gate.report) append(run, `\n=== FORGE gate ===\n${gate.report}\n`);
@@ -290,7 +293,7 @@ export async function reviewStage(
         ticket, plan, report: reportOutput, diff: payload, operatorNotes: run.operatorNotes,
         checks: checksText, checksFailed,
         protectedViolation: protectedFinding, amendments, gate: gate.report || undefined,
-        citations: gate.citations || undefined, skills,
+        citations: gate.citations || undefined, skills, askedFiles: asked,
         evidence: evidence.paths.length ? evidence.paths : undefined,
         outputs,
         memory: memory || undefined,
@@ -369,7 +372,12 @@ export async function reviewStage(
   const reviewBody = gateBlocked
     ? `${verdict.raw}${checksBlockNote}${checksPassedNote}${checksSkippedNote}\n\n[forge: mechanical gate BLOCK — verdict forced to FAIL]\n${gate.report}\nVERDICT: FAIL`
     : `${verdict.raw}${checksBlockNote}${checksPassedNote}${checksSkippedNote}`;
-  await addComment(actorId, ticket.id, redactSecrets(reviewBody), "review");
+  // Last line of the comment: what the reviewer decided for each outside file.
+  const askedPaths = asked.map((a) => a.path);
+  const askedNote = !askedPaths.length ? ""
+    : verdict.pass ? `\nFiles outside of the plan, accepted by the reviewer: ${askedPaths.join(", ")}`
+    : `\nFiles outside of the plan, refused: ${askedPaths.filter((p) => verdict.raw.includes(p)).join(", ") || "none named by the reviewer"}`;
+  await addComment(actorId, ticket.id, redactSecrets(reviewBody + askedNote), "review");
 
   if (!pass) {
     // FAIL: back to planned; sandbox kept for the rework pass. The run settles

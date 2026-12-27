@@ -27,11 +27,11 @@ import { StaleVersionError, errorReason } from "../services/errors.js";
 import { listActors } from "../services/actors.js";
 import { captureMemory, reportTail } from "../services/memory-capture.js";
 import { onClaudeLogin } from "../relay/accounts.js";
-import { type Ticket, projects } from "../db/schema.js";
+import { type Ticket, projects, syncLinks } from "../db/schema.js";
 import { db } from "../db/client.js";
 import { eq } from "drizzle-orm";
 import { resolveChecks, runChecks, formatChecks, selectChecks, filterCheckOutputToChanged, environmentFailure, resolveRequiredTools, missingRequiredTools, resolveCheckTimeoutMs, type CheckResult } from "./checks.js";
-import { declaredFullPaths, overlappingDeclared, plannedFiles, missingPlannedFiles, filesOutsidePlan } from "./gate.js";
+import { declaredFullPaths, overlappingDeclared, plannedFiles, missingPlannedFiles, filesOutsidePlan, parseNeedsFiles } from "./gate.js";
 import { isImpactOn, buildImpactBlock } from "./impact-list.js";
 import { parseAcceptanceTest, withTicketAcceptance, checkAcceptance, runAcceptanceTest, resolveAcceptanceRunner, titleInFile, acceptanceTarget, extraTestPaths, countsAgainstTicket, failingTests, type FailingTest, withBaseSource, healBaseSource, type AcceptanceSpec, type AcceptanceOutcome } from "./acceptance.js";
 import { type Run, type Stage, append, enterStage, recordSpawn, recordChecksSpawn, setCause, settle, bounce, setStatus, activeRuns } from "./run-state.js";
@@ -202,6 +202,11 @@ async function specEditedSince(ticketId: string, since: Date, seededSpec: string
       && withoutGateDirectives(e.changes.body.from) !== withoutGateDirectives(e.changes.body.to))));
 }
 
+// A ticket linked to an outside issue: its text comes from a stranger, so a person decides on outside files.
+async function hasSyncLink(ticketId: string): Promise<boolean> {
+  return (await db.select({ id: syncLinks.id }).from(syncLinks).where(eq(syncLinks.ticketId, ticketId)).limit(1)).length > 0;
+}
+
 async function depsConfig(projectId: string): Promise<{ frontendDeps: string[]; depsDirs: string[]; minFreeBytes: number }> {
   return {
     frontendDeps: resolveFrontendDeps(await getSetting(`forge.frontendDeps.${projectId}`), await getSetting("forge.frontendDeps")),
@@ -315,6 +320,8 @@ export async function pipeline(
     const sandbox = await ensureSandbox(workdir, ticket.id, frontendDeps, depsDirs, minFreeBytes);
     await healBaseSource(ticket.id);
     append(run, `\n=== FORGE resume: straight to review (existing sandbox) ===\n`);
+    // Protected paths are dropped by reviewStage; a linked ticket keeps the block.
+    if (!(await hasSyncLink(ticket.id))) run.askedFiles = parseNeedsFiles(report);
     const resumeSkills = selectSkills(plan, agents.review.skillAllowlist);
     if (resumeSkills.names.length) append(run, `\nforge: skills attached: ${resumeSkills.names.join(", ")}\n`);
     // No work stage ran here, so the baseline is taken fresh, just before review.
@@ -904,15 +911,21 @@ export async function pipeline(
       const afterOutside = await sandboxDiffNamesNoRenames(workdir, ticket.id).catch(() => null);
       const still = afterOutside ? filesOutsidePlan(afterOutside, run.fastPath ? "" : plan, ticket.body ?? "") : [];
       const stillSet = new Set(still);
-      const needs = [...passReport.matchAll(/^\s*NEEDS-FILE:\s*(\S+):\s*(.+?)\s*$/gm)]
-        .map((m) => ({ path: m[1], reason: m[2] }))
-        .filter((n) => stillSet.has(n.path));
-      if (!run.stopped && still.length && needs.length) {
+      const needs = parseNeedsFiles(passReport).filter((n) => stillSet.has(n.path));
+      // Every outside file has a reason: the reviewer decides, unless one is protected or the ticket is linked.
+      const covered = still.length > 0 && still.every((p) => needs.some((n) => n.path === p));
+      const protectedStill = evaluateProtectedPaths(still, resolveProtectedPaths(await getSetting("forge.protectedPaths")), parseAllowProtected(ticket.body ?? "")).length > 0;
+      const reviewerDecides = covered && !protectedStill && !(await hasSyncLink(ticket.id));
+      if (!run.stopped && still.length && needs.length && !reviewerDecides) {
         const detail = needs.map((n) => `${n.path}: ${n.reason}`).join("; ");
         await bounce(run, actorId, `file outside the plan needed: ${detail}`, redactSecrets(passReport));
         setCause(run, "gate", detail);
         settle(run, "failed");
         return;
+      }
+      if (!run.stopped && reviewerDecides) {
+        run.askedFiles = needs;
+        append(run, `\nforge: the worker asks for files the plan did not name: ${needs.map((n) => n.path).join(", ")}; the reviewer decides\n`);
       }
     }
   }

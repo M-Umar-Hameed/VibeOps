@@ -1271,6 +1271,7 @@ export async function runTurn(
     limitControls.get(sessionId)?.clear();
     limitControls.delete(sessionId);
     unregisterGateTurn(state.turn);
+    if (opts.plan) store.clearCap(sessionId);
     await closeOpenQuestions(state.turn, "stopped").catch(() => {});
     if (work) {
       const r = await finishWork(sessionId, work, turnLabel(turnNumber, userBody));
@@ -1293,7 +1294,6 @@ export async function runTurn(
     if (!row) await store.appendMessage({ sessionId, role: "assistant", body: text, meta }).catch(() => {});
     else writing.delete(row);
     state.status = "idle";
-    if (opts.plan) store.clearCap(sessionId);
     running.delete(sessionId);
     stops.delete(sessionId);
     touchPrograms(sessionId);

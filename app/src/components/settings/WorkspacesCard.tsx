@@ -8,7 +8,9 @@ import { pickFolder, dialogAvailable } from "../../lib/native-dialog.js";
 import { saveProjectBriefFiles, briefFilesNotice } from "../../lib/notebooklm.js";
 import { StaleVersionError } from "../../api/errors.js";
 import { useProject } from "../../context/project.js";
+import { ConfirmButton } from "../ConfirmButton.js";
 import { useJobs, isActive, JobProgress } from "../JobProgress.js";
+import { deleteQuestion } from "../layout/ProjectContextMenu.js";
 
 const INDEX_FIRST = 'Export failed. Use "Index docs" first, then retry.';
 function briefError(e: unknown): string {
@@ -19,6 +21,7 @@ function briefError(e: unknown): string {
 // The body of a row of the list; name, folder and state stand in the line above it.
 export function ProjectWorkspaceRow({ project }: { project: Project }) {
   const queryClient = useQueryClient();
+  const { projects, refreshProjects } = useProject();
   const [editValue, setEditValue] = useState("");
   const [error, setError] = useState("");
   const [scriptPromoteError, setScriptPromoteError] = useState("");
@@ -50,6 +53,14 @@ export function ProjectWorkspaceRow({ project }: { project: Project }) {
     },
     onSettled: () => {
       queryClient.invalidateQueries({ queryKey: ["projects", project.id, "settings"] });
+    },
+  });
+
+  const remove = useMutation({
+    mutationFn: async () => { await api.del(`/projects/${project.id}`); },
+    onSuccess: async () => {
+      await refreshProjects();
+      queryClient.invalidateQueries({ queryKey: ["projects"] });
     },
   });
 
@@ -264,6 +275,13 @@ export function ProjectWorkspaceRow({ project }: { project: Project }) {
         {scriptPromoteError && (
           <div className="text-xs text-error">{scriptPromoteError}</div>
         )}
+      </div>
+
+      <div className="flex flex-wrap items-center gap-2 mt-1">
+        <ConfirmButton question={deleteQuestion(project, projects)} confirmLabel="Delete" onConfirm={() => remove.mutate()} disabled={remove.isPending}>
+          Delete project
+        </ConfirmButton>
+        {remove.error && <span role="alert" className="text-xs text-error">{(remove.error as Error).message}</span>}
       </div>
 
       {error && (

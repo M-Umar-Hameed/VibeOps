@@ -381,6 +381,16 @@ test("a path that is typed and not saved outlives the closing of its row", async
   expect(screen.getByLabelText("Workspace folder")).toHaveValue("/tmp/typed");
 });
 
+test("a project is deleted from its row only after the question", async () => {
+  activeProjectId = "1";
+  render(wrap(<ProjectsTab />));
+  fireEvent.click(await screen.findByRole("button", { name: "Delete project" }));
+  expect(screen.getByText(/^Delete "Git Project"\? Removes the project and all its tickets/)).toBeInTheDocument();
+  expect(apiFetch).not.toHaveBeenCalledWith("/projects/1", expect.objectContaining({ method: "DELETE" }));
+  fireEvent.click(screen.getByRole("button", { name: "Delete" }));
+  await waitFor(() => expect(apiFetch).toHaveBeenCalledWith("/projects/1", expect.objectContaining({ method: "DELETE" })));
+});
+
 test("the row of a project opens when it is chosen while the page is open", async () => {
   const client = new QueryClient();
   const { rerender } = render(wrapWithClient(<ProjectsTab />, client));

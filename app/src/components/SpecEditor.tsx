@@ -3,6 +3,7 @@ import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { tickets } from "../api/tickets.js";
 import { StaleVersionError } from "../api/errors.js";
 import { BTN, FIELD } from "../lib/ui.js";
+import { Markdown } from "./Markdown.js";
 
 const SHOWN_LINES = 20;
 const ALERT = "border border-error/40 bg-error-container/40 px-4 py-3 rounded-lg text-error text-sm";
@@ -78,7 +79,7 @@ export function SpecEditor({ ticket, onSave }: { ticket: Ticket; onSave?: (t: Ti
         )}
       </div>
       {displayBody ? (
-        <div className="text-sm text-on-surface leading-relaxed whitespace-pre-wrap break-words max-w-[70ch]">{showText}</div>
+        <div className="text-sm text-on-surface leading-relaxed break-words max-w-[70ch]"><Markdown text={showText} /></div>
       ) : (
         <span className="text-sm text-outline">No spec yet</span>
       )}

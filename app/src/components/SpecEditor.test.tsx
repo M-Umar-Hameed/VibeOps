@@ -22,3 +22,16 @@ test("after a version conflict the kept draft saves against the fresh version", 
   fireEvent.click(screen.getByText("Save"));
   await waitFor(() => expect(update).toHaveBeenLastCalledWith("t1", 2, { body: "mine" }));
 });
+
+// Tickets are written as Markdown; the folded text may end inside a code block.
+test("the spec is shown formatted, also when the fold cuts a code block", () => {
+  const body = ["## Order", "", "Sort by `lastUsed`.", "", ...Array.from({ length: 8 }, (_, i) => `- point ${i}`), "", "```ts", ...Array.from({ length: 10 }, (_, i) => `const v${i} = ${i};`), "```"].join("\n");
+  render(<QueryClientProvider client={new QueryClient()}><SpecEditor ticket={{ id: "t1", title: "T", status: "open", body, version: 1 }} /></QueryClientProvider>);
+  expect(screen.getByRole("heading", { name: "Order" })).toBeInTheDocument();
+  expect(screen.getByText("lastUsed").tagName).toBe("CODE");
+  expect(screen.queryByText(/```/)).toBeNull();
+  expect(screen.getByText(/v1 =/)).toBeInTheDocument();
+  expect(screen.queryByText(/v9 =/)).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: "Show all" }));
+  expect(screen.getByText(/v9 =/)).toBeInTheDocument();
+});

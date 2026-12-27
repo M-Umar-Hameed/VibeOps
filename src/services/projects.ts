@@ -6,6 +6,7 @@ import { db } from "../db/client.js";
 import { projects, projectSettings, tickets, comments, embeddings, events, notes, syncLinks, syncCommentLinks, forgeRuns, aiUsageLogs, type Project, chatSchedules, chatSessions } from "../db/schema.js";
 import { ConflictError, NotFoundError } from "./errors.js";
 import { normalizeBinding } from "../sync/binding.js";
+import { GIT_MISSING, gitErrorText } from "../runtime/git-check.js";
 // clearProjectKnowledge is dynamically imported in deleteProject to break a
 // cycle: knowledge.ts → vault-path.ts → projects.ts → knowledge.ts.
 
@@ -162,7 +163,7 @@ function gitInit(cwd: string): Promise<{ code: number; out: string }> {
     child.stdout?.on("data", (d) => { out += d.toString("utf-8"); });
     child.stderr?.on("data", (d) => { out += d.toString("utf-8"); });
     child.on("close", (code) => res({ code: code ?? 1, out }));
-    child.on("error", (e) => res({ code: 1, out: String(e) }));
+    child.on("error", (e) => res({ code: 1, out: gitErrorText(e, cwd) }));
   });
 }
 
@@ -173,7 +174,7 @@ export async function gitInitProject(id: string): Promise<Project & { isGit: boo
   if (!p.repoPath) throw new ConflictError("project has no repoPath set");
   if (isGit(p.repoPath)) throw new ConflictError("repoPath is already a git repository");
   const { code, out } = await gitInit(p.repoPath);
-  if (code !== 0) throw new Error(`git init failed: ${out.trim()}`);
+  if (code !== 0) throw new Error(out === GIT_MISSING ? out : `git init failed: ${out.trim()}`);
   return { ...p, isGit: true, folderMissing: false };
 }
 

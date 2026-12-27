@@ -43,6 +43,14 @@ test("wizard renders when firstRun is true", async () => {
   await waitFor(() => expect(screen.getByText("Welcome to VibeOps")).toBeInTheDocument());
 });
 
+test("a computer without Git gets the line under the banner", async () => {
+  (api.get as any).mockImplementation((path: string) =>
+    Promise.resolve(path === "/system/first-run" ? { firstRun: false, gitMissing: "Install Git from https://git-scm.com, then restart." } : {}));
+  render(wrap(<Root />));
+  expect(await screen.findByRole("alert")).toHaveTextContent("Install Git from https://git-scm.com, then restart.");
+  expect(screen.getByRole("link", { name: "https://git-scm.com" })).toBeInTheDocument();
+});
+
 test("the wizard also comes when the server answers later than the window", async () => {
   let asked = 0;
   (api.get as any).mockImplementation((path: string) => {

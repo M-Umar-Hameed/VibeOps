@@ -3,6 +3,7 @@ import { createHash } from "node:crypto";
 import { cpSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync } from "node:fs";
 import { homedir } from "node:os";
 import { basename, dirname, join, resolve, sep } from "node:path";
+import { GIT_MISSING, gitErrorText } from "../runtime/git-check.js";
 import { getSetting, setSetting } from "../services/settings.js";
 import { ConflictError, NotFoundError } from "../services/errors.js";
 
@@ -77,7 +78,7 @@ function git(cwd: string, ...args: string[]): Promise<{ code: number; out: strin
     child.stdout?.on("data", cap);
     child.stderr?.on("data", cap);
     child.on("close", (code) => resolve({ code: code ?? 1, out: out.slice(0, DIFF_CAP) }));
-    child.on("error", (e) => resolve({ code: 1, out: String(e) }));
+    child.on("error", (e) => resolve({ code: 1, out: gitErrorText(e, cwd) }));
   });
 }
 
@@ -89,7 +90,7 @@ async function cloneOrRefresh(url: string, dir: string): Promise<void> {
   }
   mkdirSync(marketplacesRoot(), { recursive: true });
   const clone = await git(marketplacesRoot(), "clone", "--depth", "1", url, dir);
-  if (clone.code !== 0) throw new Error(`git clone failed: ${clone.out.trim()}`);
+  if (clone.code !== 0) throw new Error(clone.out === GIT_MISSING ? clone.out : `git clone failed: ${clone.out.trim()}`);
 }
 
 // Frontmatter scalar. A folded (">") or literal ("|") block scalar, with an optional

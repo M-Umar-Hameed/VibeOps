@@ -50,6 +50,16 @@ test("it is a modal dialog that Esc does not close", () => {
   expect(cancel.defaultPrevented).toBe(true);
 });
 
+test("step 1 shows the text when Git is missing, and nothing when it is there", () => {
+  const text = "Git is not installed on this computer. Install it from https://git-scm.com, then restart VibeOps.";
+  const view = render(<QueryClientProvider client={new QueryClient()}><Wizard onComplete={onComplete} gitMissing={text} /></QueryClientProvider>);
+  expect(screen.getByRole("alert")).toHaveTextContent(text);
+  expect(screen.getByRole("link", { name: "https://git-scm.com" })).toHaveAttribute("href", "https://git-scm.com");
+  view.unmount();
+  show();
+  expect(screen.queryByRole("alert")).toBeNull();
+});
+
 test("the first start has two steps, and no ticket is asked for", async () => {
   show();
   expect(screen.getByText("Step 1 of 2: name your first project")).toBeInTheDocument();

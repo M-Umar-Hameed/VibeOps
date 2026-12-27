@@ -7,11 +7,22 @@ import { api } from "../lib/api.js";
 import { projects } from "../api/projects.js";
 import { pickFolder, dialogAvailable } from "../lib/native-dialog.js";
 import { useProject } from "../context/project.js";
-import { go } from "./Markdown.js";
+import { go, openOutside } from "./Markdown.js";
 
 type DoctorStatus = { name: string; binary: string; probe: { ok: boolean; error?: string }; auth?: { known: boolean; connected: boolean | null } };
 
-export function Wizard({ onComplete }: { onComplete: () => void }) {
+// Same line as the error line of ConnectionBanner; the address in the text opens in the browser.
+export function GitMissingLine({ text }: { text: string }) {
+  return (
+    <div role="alert" className="px-4 py-2 text-xs text-error bg-surface-container border-b border-white/5">
+      {text.split(/(https?:\/\/[^\s,]+)/).map((part, i) => i % 2
+        ? <a key={i} href={part} target="_blank" rel="noreferrer noopener" className="underline" onClick={(e) => { e.preventDefault(); void openOutside(part); }}>{part}</a>
+        : part)}
+    </div>
+  );
+}
+
+export function Wizard({ onComplete, gitMissing }: { onComplete: () => void; gitMissing?: string | null }) {
   const [step, setStep] = useState(1);
   const [canBrowse, setCanBrowse] = useState(false);
   const { setActiveProject, refreshProjects } = useProject();
@@ -79,6 +90,7 @@ export function Wizard({ onComplete }: { onComplete: () => void }) {
         <h2 id="wizard-title" className="text-[20px] font-semibold text-on-surface">Welcome to VibeOps</h2>
         {step === 1 && (
           <form onSubmit={handleCreateProject} className="flex flex-col gap-4">
+            {gitMissing && <GitMissingLine text={gitMissing} />}
             <p className="text-on-surface-variant">Step 1 of 2: name your first project</p>
             <input required aria-label="Project name" placeholder="Project name" value={name} onChange={e => setName(e.target.value)} className={FIELD} />
             <div className="flex gap-2">

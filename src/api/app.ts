@@ -27,6 +27,7 @@ import { getBackupStatus } from "../services/offsite.js";
 import { getSystemMetrics, getSystemLogs, getAiUsage, getSystemStatus, getKnowledgeUsage, recordError } from "../services/system.js";
 import { deleteSetting, getSetting, isSecretSetting, maskSecret, setSetting } from "../services/settings.js";
 import { applyTempDir, checkTempDir } from "../runtime/temp-dir.js";
+import { GIT_MISSING, gitInstalled } from "../runtime/git-check.js";
 import { getCorsOrigins } from "../services/settings-cache.js";
 import { applyVaultProjectMap, getVaultStatus, startWatcher, stopWatcher, rescanProjectVaults, getProjectVaultStatus } from "../ingest/watch.js";
 import { fetchDocs } from "../knowledge/docs.js";
@@ -819,7 +820,7 @@ app.get("/system/agents", requireAdmin, async (c) => {
 
 app.get("/system/first-run", async (c) => {
   const projs = await listProjects();
-  return c.json({ firstRun: projs.length === 0 });
+  return c.json({ firstRun: projs.length === 0, gitMissing: (await gitInstalled()) ? null : GIT_MISSING });
 });
 
 app.post("/relay/bootstrap", requireAdmin, async (c) => {

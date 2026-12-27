@@ -8,6 +8,7 @@ import { ConflictError } from "../services/errors.js";
 import { getSetting } from "../services/settings.js";
 import { redactSecrets } from "./redact.js";
 import { vibeopsHome } from "../runtime/home.js";
+import { GIT_MISSING, gitErrorText } from "../runtime/git-check.js";
 import { restoreAgyHook } from "./agy-hook.js";
 import { hooksDisabledArgs, rememberHooksUse } from "./sentinel.js";
 
@@ -241,13 +242,13 @@ export function git(cwd: string, ...args: string[]): Promise<{ code: number; out
     child.stdout?.on("data", cap);
     child.stderr?.on("data", cap);
     child.on("close", (code) => resolve({ code: code ?? 1, out: out.slice(0, DIFF_CAP) }));
-    child.on("error", (e) => resolve({ code: 1, out: String(e) }));
+    child.on("error", (e) => resolve({ code: 1, out: gitErrorText(e, cwd) }));
   });
 }
 
 export async function must(cwd: string, ...args: string[]): Promise<string> {
   const { code, out } = await git(cwd, ...args);
-  if (code !== 0) throw new Error(`git ${args[0]} failed: ${out.trim()}`);
+  if (code !== 0) throw new Error(out === GIT_MISSING ? out : `git ${args[0]} failed: ${out.trim()}`);
   return out;
 }
 
@@ -381,7 +382,7 @@ export function gitRaw(
     child.stderr?.setEncoding("utf-8");
     child.stderr?.on("data", (d: string) => { if (err.length < DIFF_CAP) err += d; });
     child.on("close", (code) => resolve({ code: code ?? 1, out: Buffer.concat(outChunks), err: err.slice(0, DIFF_CAP) }));
-    child.on("error", (e) => resolve({ code: 1, out: Buffer.alloc(0), err: String(e) }));
+    child.on("error", (e) => resolve({ code: 1, out: Buffer.alloc(0), err: gitErrorText(e, cwd) }));
     if (opts?.input !== undefined) {
       child.stdin?.on("error", () => {});
       child.stdin?.end(opts.input);

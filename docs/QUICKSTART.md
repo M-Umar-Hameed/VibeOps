@@ -6,6 +6,7 @@ This guide will take you from installation to your first successfully promoted t
 
 ## Prerequisites
 - Node.js 20 or newer
+- Git, from https://git-scm.com (VibeOps makes its working copies with it)
 - An autonomous coding agent installed on your machine (e.g. Claude Code, Antigravity, or Codex)
 
 ## 1. Start VibeOps

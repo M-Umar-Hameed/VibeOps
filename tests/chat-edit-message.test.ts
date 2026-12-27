@@ -24,7 +24,8 @@ test("a path with a slash in front is a file of the project when the project has
   expect(await call("read_file", { path: "/vibeops-src/a.js" })).toContain("export const a = 1;");
   expect(await call("write_file", { path: "/vibeops-src/new.js", content: "x\n" })).toContain("vibeops-src/new.js");
   expect(existsSync(join(dir, "vibeops-src", "new.js"))).toBe(true);
-  expect(await call("edit_file", { path: "\\vibeops-src\\a.js", edits: [{ old: "a = 1", new: "a = 2" }] })).toContain("edited");
+  const other = process.platform === "win32" ? "\\vibeops-src\\a.js" : "/vibeops-src/a.js";
+  expect(await call("edit_file", { path: other, edits: [{ old: "a = 1", new: "a = 2" }] })).toContain("edited");
   expect(JSON.stringify(asked)).not.toMatch(/"path":"([A-Z]:)?(\/|\\\\)vibeops-src/);
 
   // A folder the project does not have stays what it is, and the check refuses it as before.

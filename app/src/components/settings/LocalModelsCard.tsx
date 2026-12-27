@@ -69,9 +69,13 @@ function formatEngineStatus(engine: EngineState | undefined, laneName: string, n
   return label;
 }
 
+type FoundModel = { id: string; context?: number; lane?: string };
+type FoundServer = { program: string; baseUrl: string; models: FoundModel[] };
+
 const STEP_LABELS: Record<string, string> = {
   server: "server",
   speed: "speed",
+  context: "context",
   tools: "tool call",
   task: "edit task",
 };
@@ -117,6 +121,14 @@ export function LocalModelsCard() {
     },
   });
 
+  const { data: found, refetch: lookAgain } = useQuery({
+    queryKey: ["local", "found"],
+    queryFn: async () => {
+      const res = await api.get("/relay/agents/local/found");
+      return (Array.isArray(res?.servers) ? res.servers : []) as FoundServer[];
+    },
+  });
+
   const { data: engine } = useQuery({
     queryKey: ["local-engine"],
     queryFn: () => api.get("/local-engine") as Promise<EngineState>,
@@ -136,6 +148,7 @@ export function LocalModelsCard() {
       api.post("/relay/agents/local", payload),
     onSuccess: (_data, vars) => {
       queryClient.invalidateQueries({ queryKey: ["forge", "agents"] });
+      queryClient.invalidateQueries({ queryKey: ["local", "found"] });
       setName("");
       setBaseUrl("");
       setModel("");
@@ -205,19 +218,77 @@ export function LocalModelsCard() {
     });
   };
 
+  const addFound = (server: FoundServer, foundModel: FoundModel) => {
+    const taken = new Set((agents ?? []).map((a) => a.name));
+    // The lane name rule has no dots, so they become hyphens.
+    const base = ("local-" + foundModel.id.replace(/[^A-Za-z0-9-]/g, "-")).slice(0, 32);
+    let laneName = base;
+    for (let n = 2; taken.has(laneName); n++) {
+      const suffix = "-" + n;
+      laneName = base.slice(0, 32 - suffix.length) + suffix;
+    }
+    createMutation.mutate({ name: laneName, baseUrl: server.baseUrl, model: foundModel.id });
+  };
+
   const localLanes = (agents ?? []).filter((a) => a.local === true);
   const checking = checkMutation.isPending ? checkMutation.variables : null;
+  const servers = found ?? [];
 
   return (
     <div id="local-models" className="card rounded-xl p-6 flex flex-col gap-4">
       <div>
         <h3 className="text-[15px] font-semibold text-on-surface">Local models</h3>
         <p className="text-xs text-on-surface-variant mt-1">
-          Model servers on this computer with an OpenAI-compatible address, for the work stage
+          Models on this computer, for the chat and for every stage of the Forge
         </p>
       </div>
 
+      <div className="space-y-3 border-t border-white/10 pt-4">
+        {servers.length > 0 ? (
+          <>
+            <h4 className="text-xs font-semibold text-on-surface-variant">Found on this computer</h4>
+            {servers.map((server) => (
+              <div key={server.baseUrl} className="space-y-1">
+                <div className="flex items-center gap-2 flex-wrap">
+                  <span className="text-sm text-on-surface">{server.program}</span>
+                  <span className="font-code-sm text-xs text-on-surface-variant">{server.baseUrl}</span>
+                </div>
+                {server.models.length === 0 && (
+                  <div className="text-xs text-on-surface-variant">{server.program} runs here and has no model yet.</div>
+                )}
+                {server.models.map((foundModel) => (
+                  <div key={foundModel.id} className="flex items-center gap-3 flex-wrap pl-3">
+                    <span className="font-code-sm text-sm text-on-surface">{foundModel.id}</span>
+                    {foundModel.lane ? (
+                      <span className="text-xs text-on-surface-variant">in use as {foundModel.lane}</span>
+                    ) : (
+                      <button
+                        type="button"
+                        onClick={() => addFound(server, foundModel)}
+                        disabled={createMutation.isPending}
+                        title={createMutation.isPending ? "Adding lane" : undefined}
+                        className={BTN}
+                      >
+                        Add
+                      </button>
+                    )}
+                  </div>
+                ))}
+              </div>
+            ))}
+          </>
+        ) : (
+          <div className="text-sm text-on-surface-variant">No Ollama or LM Studio runs right now. Start it and look again.</div>
+        )}
+        <div>
+          <button type="button" onClick={() => lookAgain()} className="text-xs text-primary hover:underline">
+            Look again
+          </button>
+        </div>
+      </div>
+
       <div role="group" aria-label="Add model file" className="space-y-3 border-t border-white/10 pt-4">
+        <h4 className="text-xs font-semibold text-on-surface-variant">A model file that VibeOps starts</h4>
         <div className="grid grid-cols-1 @2xl:grid-cols-3 gap-3">
           <div className="flex flex-col gap-1 @2xl:col-span-2">
             <label htmlFor="engine-lane-path" className="text-xs font-semibold text-on-surface-variant">
@@ -312,19 +383,8 @@ export function LocalModelsCard() {
       </div>
 
       <div role="group" aria-label="Add server" className="space-y-3 border-t border-white/10 pt-4">
+        <h4 className="text-xs font-semibold text-on-surface-variant">Another server</h4>
         <div className="grid grid-cols-1 @2xl:grid-cols-2 gap-3">
-          <div className="flex flex-col gap-1">
-            <label htmlFor="local-lane-name" className="text-xs font-semibold text-on-surface-variant">
-              Lane name
-            </label>
-            <input
-              id="local-lane-name"
-              value={name}
-              onChange={(e) => setName(e.target.value)}
-              placeholder="local-qwen"
-              className={`${FIELD} font-code-sm`}
-            />
-          </div>
           <div className="flex flex-col gap-1">
             <label htmlFor="local-lane-url" className="text-xs font-semibold text-on-surface-variant">
               Server URL
@@ -346,6 +406,18 @@ export function LocalModelsCard() {
               value={model}
               onChange={(e) => setModel(e.target.value)}
               placeholder="qwen2.5-coder"
+              className={`${FIELD} font-code-sm`}
+            />
+          </div>
+          <div className="flex flex-col gap-1">
+            <label htmlFor="local-lane-name" className="text-xs font-semibold text-on-surface-variant">
+              Lane name
+            </label>
+            <input
+              id="local-lane-name"
+              value={name}
+              onChange={(e) => setName(e.target.value)}
+              placeholder="local-qwen"
               className={`${FIELD} font-code-sm`}
             />
           </div>

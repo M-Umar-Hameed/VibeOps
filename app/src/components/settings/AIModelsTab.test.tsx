@@ -72,7 +72,8 @@ test("Local Node / Ollama passthrough control is removed", async () => {
   render(wrap(<AIModelsTab />));
   await waitFor(() => expect(screen.getByText("Anthropic")).toBeInTheDocument());
   expect(screen.queryByText("Local Node")).toBeNull();
-  expect(screen.queryByText(/Ollama/i)).toBeNull();
+  // The found-servers line names Ollama now; only the removed passthrough control must stay gone.
+  expect(screen.queryByText(/Ollama passthrough/i)).toBeNull();
 });
 
 test("concurrent run cap renders fetched value and patches on change", async () => {

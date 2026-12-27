@@ -226,20 +226,25 @@ describe("local model onboarding check", () => {
     expect(res.status).toBe(200);
     const body = await res.json();
     expect(body.ok).toBe(true);
-    expect(body.steps).toHaveLength(4);
-    expect(body.steps.map((s: any) => s.name)).toEqual(["server", "speed", "tools", "task"]);
+    expect(body.steps).toHaveLength(5);
+    expect(body.steps.map((s: any) => s.name)).toEqual(["server", "speed", "context", "tools", "task"]);
     expect(body.steps.every((s: any) => s.ok === true && typeof s.ms === "number")).toBe(true);
     expect(body.steps[0].detail).toContain('model "qwen-test" listed (2 models)');
     expect(body.steps[1].detail).toBe("25.0 tok/s");
-    expect(body.steps[2].detail).toContain("package.json");
-    expect(body.steps[3].detail).toContain("turns 3");
+    expect(body.steps[2].detail).toBe("the server does not tell its context size");
+    expect(body.steps[3].detail).toContain("package.json");
+    expect(body.steps[4].detail).toContain("turns 3");
 
     expect(readFileSync(promptOut, "utf-8")).toBe(TASK_PROMPT);
     expect(existsSync(readFileSync(cwdOut, "utf-8"))).toBe(false);
 
+    // The context step asks the program endpoints of the server (none exists in this mock) once each.
     expect(calls).toEqual([
       "GET /v1/models stream=false",
       "POST /v1/chat/completions stream=false",
+      "GET /api/version stream=false",
+      "GET /api/v1/models stream=false",
+      "GET /props stream=false",
       "POST /v1/chat/completions stream=true",
     ]);
 
@@ -280,7 +285,7 @@ describe("local model onboarding check", () => {
     expect(res.status).toBe(200);
     const body = await res.json();
     expect(body.ok).toBe(true);
-    expect(body.steps).toHaveLength(4);
+    expect(body.steps).toHaveLength(5);
     expect(body.steps[0].detail).toContain('model "qwen-test" listed (1 models)');
     expect(body.steps[1].detail).toMatch(/^\d+\.\d tok\/s$/);
   });
@@ -482,10 +487,10 @@ describe("local model onboarding check", () => {
     expect(res.status).toBe(200);
     const body = await res.json();
     expect(body.ok).toBe(false);
-    expect(body.steps).toHaveLength(3);
-    expect(body.steps[2].name).toBe("tools");
-    expect(body.steps[2].ok).toBe(false);
-    expect(body.steps[2].detail).toBe("no tool_use block");
+    expect(body.steps).toHaveLength(4);
+    expect(body.steps[3].name).toBe("tools");
+    expect(body.steps[3].ok).toBe(false);
+    expect(body.steps[3].detail).toBe("no tool_use block");
   });
 
   it("tools fails when tool_use is missing file_path string", async () => {
@@ -515,10 +520,10 @@ describe("local model onboarding check", () => {
     expect(res.status).toBe(200);
     const body = await res.json();
     expect(body.ok).toBe(false);
-    expect(body.steps).toHaveLength(3);
-    expect(body.steps[2].name).toBe("tools");
-    expect(body.steps[2].ok).toBe(false);
-    expect(body.steps[2].detail).toBe("tool_use missing file_path string");
+    expect(body.steps).toHaveLength(4);
+    expect(body.steps[3].name).toBe("tools");
+    expect(body.steps[3].ok).toBe(false);
+    expect(body.steps[3].detail).toBe("tool_use missing file_path string");
   });
 
   it("refuses non-local agent, unknown agent, unauthenticated, and non-admin callers", async () => {
@@ -579,7 +584,7 @@ describe("local model onboarding check", () => {
     expect(saved.agents["lane-delete"]).toBeUndefined();
   });
 
-  it("task fails when worker leaves the type error, preserves steps 1-3, and removes temp folder", async () => {
+  it("task fails when worker leaves the type error, preserves the steps before it, and removes temp folder", async () => {
     const baseUrl = await startMockServer((req, res, body) => {
       if (req.url === "/v1/models") {
         res.writeHead(200, { "Content-Type": "application/json" });
@@ -608,11 +613,11 @@ describe("local model onboarding check", () => {
     expect(res.status).toBe(200);
     const body = await res.json();
     expect(body.ok).toBe(false);
-    expect(body.steps).toHaveLength(4);
-    expect(body.steps.slice(0, 3).every((s: any) => s.ok === true)).toBe(true);
-    expect(body.steps[3].name).toBe("task");
-    expect(body.steps[3].ok).toBe(false);
-    expect(body.steps[3].detail.startsWith("tsc still failing")).toBe(true);
+    expect(body.steps).toHaveLength(5);
+    expect(body.steps.slice(0, 4).every((s: any) => s.ok === true)).toBe(true);
+    expect(body.steps[4].name).toBe("task");
+    expect(body.steps[4].ok).toBe(false);
+    expect(body.steps[4].detail.startsWith("tsc still failing")).toBe(true);
     expect(existsSync(readFileSync(cwdOut, "utf-8"))).toBe(false);
 
     const rawSetting = await getSetting("forge.localCheck.lane-leave");
@@ -649,10 +654,10 @@ describe("local model onboarding check", () => {
     expect(res.status).toBe(200);
     const body = await res.json();
     expect(body.ok).toBe(false);
-    expect(body.steps).toHaveLength(4);
-    expect(body.steps[3].name).toBe("task");
-    expect(body.steps[3].ok).toBe(false);
-    expect(body.steps[3].detail).toBe("signature changed");
+    expect(body.steps).toHaveLength(5);
+    expect(body.steps[4].name).toBe("task");
+    expect(body.steps[4].ok).toBe(false);
+    expect(body.steps[4].detail).toBe("signature changed");
     expect(existsSync(readFileSync(cwdOut, "utf-8"))).toBe(false);
   });
 
@@ -686,10 +691,10 @@ describe("local model onboarding check", () => {
       { taskTimeoutMs: 1500 },
     );
     expect(res.ok).toBe(false);
-    expect(res.steps).toHaveLength(4);
-    expect(res.steps[3].name).toBe("task");
-    expect(res.steps[3].ok).toBe(false);
-    expect(res.steps[3].detail).toContain("timed out");
+    expect(res.steps).toHaveLength(5);
+    expect(res.steps[4].name).toBe("task");
+    expect(res.steps[4].ok).toBe(false);
+    expect(res.steps[4].detail).toContain("timed out");
     expect(existsSync(readFileSync(cwdOut, "utf-8"))).toBe(false);
   });
 
@@ -724,7 +729,9 @@ describe("local model onboarding check", () => {
       { upstreamKey: "sk-check-secret" },
     );
 
-    expect(auths).toEqual(["Bearer sk-check-secret", "Bearer sk-check-secret"]);
+    // The context step's probes of the server carry the key too, so the check is the same as the chat's.
+    expect(auths.length).toBeGreaterThanOrEqual(2);
+    expect(auths.every((a) => a === "Bearer sk-check-secret")).toBe(true);
     expect(res.steps[0].ok).toBe(true);
     expect(res.steps[1].ok).toBe(true);
   });
@@ -804,6 +811,80 @@ describe("local model onboarding check", () => {
     expect(res.steps[1].ok).toBe(true);
     expect(res.steps[1].detail).toContain("50.0 tok/s");
     expect(res.steps[1].detail).toContain("queued behind another request");
+  });
+});
+
+describe("context step", () => {
+  const modelOnly = (req: IncomingMessage, res: ServerResponse, body: any, extra: Record<string, unknown>): boolean => {
+    if (req.url === "/v1/models") {
+      res.writeHead(200, { "Content-Type": "application/json" });
+      res.end(JSON.stringify({ data: [{ id: "qwen-test" }] }));
+      return true;
+    }
+    if (req.url === "/v1/chat/completions" && body?.stream === false) {
+      res.writeHead(200, { "Content-Type": "application/json" });
+      res.end(JSON.stringify({ timings: { predicted_per_second: 25 } }));
+      return true;
+    }
+    if (req.url && extra[req.url] !== undefined) {
+      res.writeHead(200, { "Content-Type": "application/json" });
+      res.end(JSON.stringify(extra[req.url]));
+      return true;
+    }
+    return false;
+  };
+
+  it.each([
+    {
+      program: "Ollama",
+      routes: {
+        "/api/version": { version: "0.9.0" },
+        "/api/ps": { models: [{ name: "qwen-test", model: "qwen-test", context_length: 4096 }] },
+      },
+      detail:
+        "Ollama gives this model 4,096 tokens, an agent needs 16,384 at least, better 65,536. Set OLLAMA_CONTEXT_LENGTH=65536, or the slider in the settings of the Ollama app, and start Ollama again.",
+    },
+    {
+      program: "LM Studio",
+      routes: { "/api/v1/models": { models: [{ key: "qwen-test", loaded_instances: [{ config: { context_length: 4096 } }] }] } },
+      detail: "LM Studio gives this model 4,096 tokens. Load the model with a larger context length in LM Studio.",
+    },
+    {
+      program: "llama-server",
+      routes: { "/props": { default_generation_settings: { n_ctx: 4096 } } },
+      detail: "The server gives this model 4,096 tokens. Start the server with a larger context.",
+    },
+  ])("fails for $program below 16,384 with the words that say what to change, and stops before tools", async ({ routes, detail }) => {
+    const baseUrl = await startMockServer((req, res, body) => {
+      if (!modelOnly(req, res, body, routes)) {
+        res.writeHead(404);
+        res.end();
+      }
+    });
+    const h = await adminHeaders();
+    await createLane(h, "lane-ctx-small", baseUrl);
+    const res = await app.request("/relay/agents/local/lane-ctx-small/check", { method: "POST", headers: h });
+    const body = await res.json();
+    expect(body.ok).toBe(false);
+    expect(body.steps.map((s: any) => s.name)).toEqual(["server", "speed", "context"]);
+    expect(body.steps[2]).toMatchObject({ ok: false, detail });
+  });
+
+  it("passes with the tokens that the Ollama model has loaded", async () => {
+    const baseUrl = await startMockServer((req, res, body) => {
+      if (!modelOnly(req, res, body, {
+        "/api/version": { version: "0.9.0" },
+        "/api/ps": { models: [{ name: "qwen-test", model: "qwen-test", context_length: 65536 }] },
+      })) {
+        res.writeHead(404);
+        res.end();
+      }
+    });
+    const h = await adminHeaders();
+    await createLane(h, "lane-ctx-big", baseUrl);
+    const res = await app.request("/relay/agents/local/lane-ctx-big/check", { method: "POST", headers: h });
+    const body = await res.json();
+    expect(body.steps[2]).toMatchObject({ name: "context", ok: true, detail: "65,536 tokens" });
   });
 });
 

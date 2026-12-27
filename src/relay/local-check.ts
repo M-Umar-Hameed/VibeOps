@@ -7,12 +7,14 @@ import { pathToFileURL } from "node:url";
 import { promisify } from "node:util";
 import { readEngineLane } from "../local-llm/engine-config.js";
 import { engine } from "../local-llm/engine.js";
+import { probeContext } from "../local-llm/found.js";
 import { resolveCmd, type RelayAgent } from "./config.js";
 import { runAgent } from "./dispatch.js";
 
 const execFileAsync = promisify(execFile);
 
 export const MIN_TOK_PER_S = 10;
+export const MIN_CONTEXT_TOKENS = 16_384;
 export const SERVER_TIMEOUT_MS = 10_000;
 export const SPEED_MAX_TOKENS = 300;
 export const SPEED_TIMEOUT_MS = 300_000;
@@ -25,7 +27,7 @@ export const SPEED_PROMPT =
 export const TASK_PROMPT = "Fix the type error in src/add.ts without changing the function signature.";
 
 export type CheckStep = {
-  name: "server" | "speed" | "tools" | "task";
+  name: "server" | "speed" | "context" | "tools" | "task";
   ok: boolean;
   detail: string;
   ms: number;
@@ -160,6 +162,27 @@ async function runSpeedStep(
     ? `${tokPerSec.toFixed(1)} tok/s (waited ${Math.round(elapsedSeconds)}s, queued behind another request)`
     : `${tokPerSec.toFixed(1)} tok/s`;
   return { ok: true, detail };
+}
+
+async function runContextStep(
+  baseUrl: string,
+  model: string,
+  upstreamKey?: string,
+): Promise<{ ok: boolean; detail: string }> {
+  const { program, context } = await probeContext(baseUrl, model, upstreamKey);
+  if (context === undefined) return { ok: true, detail: "the server does not tell its context size" };
+  const tokens = context.toLocaleString("en-US");
+  if (context >= MIN_CONTEXT_TOKENS) return { ok: true, detail: `${tokens} tokens` };
+  if (program === "Ollama") {
+    return {
+      ok: false,
+      detail: `Ollama gives this model ${tokens} tokens, an agent needs 16,384 at least, better 65,536. Set OLLAMA_CONTEXT_LENGTH=65536, or the slider in the settings of the Ollama app, and start Ollama again.`,
+    };
+  }
+  if (program === "LM Studio") {
+    return { ok: false, detail: `LM Studio gives this model ${tokens} tokens. Load the model with a larger context length in LM Studio.` };
+  }
+  return { ok: false, detail: `The server gives this model ${tokens} tokens. Start the server with a larger context.` };
 }
 
 async function runToolsStep(
@@ -385,6 +408,10 @@ export async function runLocalCheck(
   );
   steps.push(speedStep);
   if (!speedStep.ok) return { ok: false, steps };
+
+  const contextStep = await execStep("context", () => runContextStep(baseUrl, model, upstreamKey));
+  steps.push(contextStep);
+  if (!contextStep.ok) return { ok: false, steps };
 
   const toolsStep = await execStep("tools", () => runToolsStep(name, agent, model, callAdapter));
   steps.push(toolsStep);

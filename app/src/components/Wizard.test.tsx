@@ -106,3 +106,35 @@ test("with a program found, Open the chat is there and no way list is shown", as
   expect(screen.getByRole("button", { name: "Open the chat" })).toBeInTheDocument();
   expect(screen.queryByRole("link", { name: "Local models" })).toBeNull();
 });
+
+test("with no program and a model server found, the line names it and links to its card", async () => {
+  get.mockImplementation((path: string) =>
+    Promise.resolve(
+      path === "/relay/agents/local/found"
+        ? { servers: [{ program: "Ollama", baseUrl: "http://127.0.0.1:11434/v1", models: [{ id: "a" }, { id: "b" }, { id: "c" }] }] }
+        : [{ name: "claude", binary: "claude", probe: { ok: false } }],
+    ),
+  );
+  const view = show();
+  await toStep2();
+  expect(await screen.findByText(/A model on this computer: Ollama runs here with 3 models\./)).toBeInTheDocument();
+  const link = screen.getByRole("link", { name: "Use one" });
+  expect(link).toHaveAttribute("href", "/settings?tab=ai#local-models");
+  expect(screen.queryByRole("link", { name: "Local models" })).toBeNull();
+  view.unmount();
+});
+
+test("with no program and a model server found without models, the line is the usual one", async () => {
+  get.mockImplementation((path: string) =>
+    Promise.resolve(
+      path === "/relay/agents/local/found"
+        ? { servers: [{ program: "Ollama", baseUrl: "http://127.0.0.1:11434/v1", models: [] }] }
+        : [{ name: "claude", binary: "claude", probe: { ok: false } }],
+    ),
+  );
+  const view = show();
+  await toStep2();
+  expect(await screen.findByRole("link", { name: "Local models" })).toHaveAttribute("href", "/settings?tab=ai#local-models");
+  expect(screen.queryByRole("link", { name: "Use one" })).toBeNull();
+  view.unmount();
+});

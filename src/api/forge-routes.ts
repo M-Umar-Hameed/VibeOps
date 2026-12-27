@@ -13,6 +13,7 @@ import { relayConfigPath, writeRelayConfig } from "../relay/bootstrap-config.js"
 import { addLocalLane, localLaneConfigDir, localLanesRoot, upstreamKeySetting } from "../relay/local-lane.js";
 import { engine } from "../local-llm/engine.js";
 import { runLocalCheck } from "../relay/local-check.js";
+import { findLocalServers } from "../local-llm/found.js";
 import { runDoctor } from "../relay/doctor.js";
 import { parseVerdict, fenceUntrusted, UNTRUSTED_CLAUSE } from "../relay/prompts.js";
 import { startPipeline, resolvePicks, downEngineLanes, composite, listRunsWithHistory, getRunOutput, getSettledRunOutput, stopRun, resolveWorkdir, hasActiveRun, latestRunStatus, reviewDiffPayload, activeStageForTicket, latestRunPolicy, latestRunPolicies, markPolicyWaived, listInterruptedRuns, cleanupMergedSandboxes, parsePair, RUN_STATUSES, type RunListOpts, resolveMinFreeBytes } from "../forge/runs.js";
@@ -1155,6 +1156,13 @@ export function registerForgeRoutes(app: Hono<AppEnv>): void {
   app.post("/relay/agents/local", requireAdmin, async (c) => {
     const r = await addLocalLane(await c.req.json().catch(() => null));
     return c.json(r.body, r.status as 201);
+  });
+
+  app.get("/relay/agents/local/found", requireAdmin, async (c) => {
+    let agents: Record<string, { baseUrl?: string; models?: { name: string }[] }> = {};
+    try { agents = forgeConfig().agents; } catch {}
+    const lanes = Object.entries(agents).map(([name, a]) => ({ name, baseUrl: a.baseUrl, model: a.models?.[0]?.name }));
+    return c.json({ servers: await findLocalServers({ lanes }) });
   });
 
   app.delete("/relay/agents/local/:name", requireAdmin, async (c) => {

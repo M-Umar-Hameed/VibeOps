@@ -541,3 +541,91 @@ test("add model file shows server error inline under the form", async () => {
   fireEvent.click(form.getByRole("button", { name: "Add model file" }));
   expect(await form.findByText("path must be an existing .gguf file")).toBeInTheDocument();
 });
+
+const OLLAMA_URL = "http://127.0.0.1:11434/v1";
+const ollamaWith = (models: unknown[]) => ({ program: "Ollama", baseUrl: OLLAMA_URL, models });
+
+function mockFound(servers: unknown[], agents: unknown[] = []) {
+  apiFetch.mockReset().mockImplementation((path: string, opts?: any) => {
+    if (path === "/forge/agents" && !opts) return Promise.resolve(agents);
+    if (path === "/relay/agents/local/found" && !opts) return Promise.resolve({ servers });
+    if (path === "/relay/agents/local" && opts?.method === "POST") return Promise.resolve({ name: opts.body.name });
+    if (path.endsWith("/check") && opts?.method === "POST") return Promise.resolve({ ok: true, steps: [] });
+    return Promise.resolve({ value: "" });
+  });
+}
+
+const foundCalls = () => apiFetch.mock.calls.filter((c) => c[0] === "/relay/agents/local/found").length;
+
+test("found servers show the program, the address and an Add button for each model", async () => {
+  mockFound([ollamaWith([{ id: "qwen2.5-coder:7b", context: 4096 }, { id: "llama3.1" }])]);
+  render(wrap(<LocalModelsCard />));
+  expect(await screen.findByText("Found on this computer")).toBeInTheDocument();
+  expect(screen.getByText("Ollama")).toBeInTheDocument();
+  expect(screen.getByText(OLLAMA_URL)).toBeInTheDocument();
+  expect(screen.getByText("qwen2.5-coder:7b")).toBeInTheDocument();
+  expect(screen.getByText("llama3.1")).toBeInTheDocument();
+  expect(screen.getAllByRole("button", { name: "Add" })).toHaveLength(2);
+});
+
+test("Add makes a lane named after the model and starts its check", async () => {
+  mockFound([ollamaWith([{ id: "qwen2.5-coder:7b" }])]);
+  render(wrap(<LocalModelsCard />));
+  fireEvent.click(await screen.findByRole("button", { name: "Add" }));
+  await waitFor(() =>
+    expect(apiFetch).toHaveBeenCalledWith("/relay/agents/local", {
+      method: "POST",
+      body: { name: "local-qwen2-5-coder-7b", baseUrl: OLLAMA_URL, model: "qwen2.5-coder:7b" },
+    }),
+  );
+  await waitFor(() =>
+    expect(apiFetch).toHaveBeenCalledWith("/relay/agents/local/local-qwen2-5-coder-7b/check", {
+      method: "POST",
+      body: undefined,
+    }),
+  );
+});
+
+test("Add takes a number behind the lane name when the name is taken", async () => {
+  mockFound(
+    [ollamaWith([{ id: "qwen2.5-coder:7b" }])],
+    [{ name: "local-qwen2-5-coder-7b", roles: ["work"], models: [], local: true, baseUrl: OLLAMA_URL }],
+  );
+  render(wrap(<LocalModelsCard />));
+  fireEvent.click(await screen.findByRole("button", { name: "Add" }));
+  await waitFor(() =>
+    expect(apiFetch).toHaveBeenCalledWith("/relay/agents/local", {
+      method: "POST",
+      body: { name: "local-qwen2-5-coder-7b-2", baseUrl: OLLAMA_URL, model: "qwen2.5-coder:7b" },
+    }),
+  );
+});
+
+test("a model that a lane already uses says in use as, without Add", async () => {
+  mockFound([ollamaWith([{ id: "qwen2.5-coder:7b", lane: "local-qwen" }])]);
+  render(wrap(<LocalModelsCard />));
+  expect(await screen.findByText("in use as local-qwen")).toBeInTheDocument();
+  expect(screen.queryByRole("button", { name: "Add" })).toBeNull();
+});
+
+test("a server without a model says so", async () => {
+  mockFound([ollamaWith([])]);
+  render(wrap(<LocalModelsCard />));
+  expect(await screen.findByText("Ollama runs here and has no model yet.")).toBeInTheDocument();
+});
+
+test("with nothing found one line says what to start, and Look again asks again", async () => {
+  mockFound([]);
+  render(wrap(<LocalModelsCard />));
+  expect(await screen.findByText("No Ollama or LM Studio runs right now. Start it and look again.")).toBeInTheDocument();
+  const before = foundCalls();
+  fireEvent.click(screen.getByRole("button", { name: "Look again" }));
+  await waitFor(() => expect(foundCalls()).toBe(before + 1));
+});
+
+test("the two forms have titles", async () => {
+  mockFound([]);
+  render(wrap(<LocalModelsCard />));
+  expect(await screen.findByText("Another server")).toBeInTheDocument();
+  expect(screen.getByText("A model file that VibeOps starts")).toBeInTheDocument();
+});

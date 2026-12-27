@@ -7,6 +7,7 @@ import { errorReason } from "../services/errors.js";
 import { formatTodo, type LoopTool, type TodoItem } from "./file-tools.js";
 import { addUsage, addUse, failedRequest, formatRefusal, providerError, requestSignal, sendPatiently, type HttpTurnResult, type ToolDef } from "./http-lane.js";
 import { contextWindow } from "./context-window.js";
+import { serverContext } from "../local-llm/found.js";
 import { needsSummary } from "./roster.js";
 import { completePairs, type LoopMessage } from "./loop-memory.js";
 
@@ -86,13 +87,18 @@ export function cutResult(text: string, contextTokens: number): string {
 }
 
 export async function findContextWindow(
-  agent: Pick<RelayAgent, "contextTokens" | "env">,
+  agent: Pick<RelayAgent, "contextTokens" | "env" | "local">,
   baseUrl: string,
   apiKey: string,
   model: string,
   catalogLen?: number,
 ): Promise<number | undefined> {
   const known = contextWindow(agent, model, undefined, catalogLen);
+  // A local server may load the model with less context than the lane was set to; the smaller number counts.
+  if (agent.local) {
+    const served = await serverContext(baseUrl, model, apiKey);
+    if (served !== undefined) return known === undefined ? served : Math.min(known, served);
+  }
   if (known !== undefined) return known;
   try {
     const res = await fetch(`${baseUrl}/models`, {

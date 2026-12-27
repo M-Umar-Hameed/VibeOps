@@ -148,6 +148,12 @@ describe("chat agent loop", () => {
           res.end(JSON.stringify(modelsPayload));
           return;
         }
+        // The context probes of a local lane ask GET /api/version, /api/ps and /props: they are not chat rounds.
+        if (req.method === "GET") {
+          res.writeHead(404, { Connection: "close" });
+          res.end();
+          return;
+        }
         round++;
         const body = raw ? JSON.parse(raw) : {};
         bodies.push(body);

@@ -120,6 +120,12 @@ describe("runLoopAgent", () => {
         res.end(JSON.stringify({ data: [{ id: "local-test", context_length: 8000 }] }));
         return;
       }
+      // The context probes of a local lane ask GET /api/version, /api/ps and /props: they are not chat rounds.
+      if (req.method === "GET") {
+        res.writeHead(404, { Connection: "close" });
+        res.end();
+        return;
+      }
       let raw = "";
       req.on("data", (c) => { raw += c; });
       req.on("end", () => {

@@ -23,11 +23,14 @@ export function Wizard({ onComplete }: { onComplete: () => void }) {
   const [isSubmitting, setIsSubmitting] = useState(false);
 
   const docQ = useQuery({ queryKey: ["doctor"], queryFn: () => api.get("/forge/doctor?fresh=true"), enabled: step === 2 });
+  const foundQ = useQuery({ queryKey: ["local", "found"], queryFn: () => api.get("/relay/agents/local/found"), enabled: step === 2 });
   const [bootstrapErr, setBootstrapErr] = useState("");
 
   const dialogRef = useRef<HTMLDialogElement>(null);
   const agents = ((docQ.data as DoctorStatus[]) || []).filter((s) => s.probe.ok);
   const noAgent = step === 2 && !docQ.isLoading && agents.length === 0;
+  const foundServer = (((foundQ.data as { servers?: { program: string; models: unknown[] }[] } | undefined)?.servers) ?? [])
+    .find((s) => s.models.length > 0);
 
   useEffect(() => { dialogAvailable().then(setCanBrowse); }, []);
   useEffect(() => { if (!dialogRef.current?.open) dialogRef.current?.showModal(); }, []);
@@ -96,7 +99,11 @@ export function Wizard({ onComplete }: { onComplete: () => void }) {
                 {noAgent ? (
                   <>
                     <p className="text-sm text-on-surface-variant">A program with your own subscription: Claude Code, Codex, Gemini or Antigravity. Install it, sign in there, then <button type="button" onClick={() => { docQ.refetch(); }} className="text-primary hover:underline">Look again</button></p>
-                    <p className="text-sm text-on-surface-variant">A model on this computer: <a href="/settings?tab=ai#local-models" onClick={(e) => openSettings(e, "local-models")} className="text-primary hover:underline">Local models</a></p>
+                    {foundServer ? (
+                      <p className="text-sm text-on-surface-variant">A model on this computer: {foundServer.program} runs here with {foundServer.models.length} {foundServer.models.length === 1 ? "model" : "models"}. <a href="/settings?tab=ai#local-models" onClick={(e) => openSettings(e, "local-models")} className="text-primary hover:underline">Use one</a></p>
+                    ) : (
+                      <p className="text-sm text-on-surface-variant">A model on this computer: <a href="/settings?tab=ai#local-models" onClick={(e) => openSettings(e, "local-models")} className="text-primary hover:underline">Local models</a></p>
+                    )}
                     <p className="text-sm text-on-surface-variant">An API key, for example from OpenRouter: <a href="/settings?tab=ai#api-keys" onClick={(e) => openSettings(e, "api-keys")} className="text-primary hover:underline">API keys</a></p>
                   </>
                 ) : ((docQ.data as DoctorStatus[]) || []).map((s: DoctorStatus) => (

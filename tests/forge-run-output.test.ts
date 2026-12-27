@@ -12,6 +12,7 @@ import { createProject } from "../src/services/projects.js";
 import { createTicket } from "../src/services/tickets.js";
 import { app } from "../src/api/app.js";
 import { settleAll } from "../src/forge/runs.js";
+import { runs } from "../src/forge/run-state.js";
 import { vibeopsHome } from "../src/runtime/home.js";
 
 process.env.EMBED_PROVIDER = "fake";
@@ -163,6 +164,30 @@ describe("forge run output", () => {
 
     const res = await app.request(`/forge/runs/${row.id}/output?after=0`, { method: "GET", headers: h });
     expect(res.status).toBe(404);
+  });
+
+  it("a finished run keeps its whole text when the server has forgotten it", async () => {
+    const h = await adminHeaders();
+    const { id: ticketId } = await seedTicket();
+    process.env.FAKE_SCRIPT = "plan,work,review-pass";
+    process.env.FAKE_COUNTER_FILE = counterFile;
+    process.env.FAKE_WRITE = "1";
+    const res = await app.request("/forge/pipeline", {
+      method: "POST", headers: h,
+      body: JSON.stringify({ ticketId, planAgent: "fake", workAgent: "fake", reviewAgent: "fake" }),
+    });
+    const { runId } = await res.json();
+    logFiles.push(join(runsDir, `${runId}.log`));
+    await settleAll();
+    const live = await (await app.request(`/forge/runs/${runId}/output?after=0`, { headers: h })).json();
+    expect(live.source).toBeUndefined();
+
+    runs.delete(runId); // as after a restart
+    const kept = await (await app.request(`/forge/runs/${runId}/output?after=0`, { headers: h })).json();
+    expect(kept.source).toBe("log");
+    expect(kept.chunk).toBe(live.chunk);
+    expect(kept.chunk).toContain("=== FORGE review");
+    expect(kept.chunk).toContain("VERDICT: PASS");
   });
 
   it("live run", async () => {

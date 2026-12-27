@@ -168,13 +168,15 @@ export function settle(run: Run, status: Status): void {
   run.finishedAt = new Date().toISOString();
   emitEvent("run.settled", { runId: run.id, ticketId: run.ticketId, status });
   run.pid = undefined; // a settled row must never look live (S2-A1)
-  // Child wrote the log raw via fd (invoke.ts ponytail); rewrite it redacted once the run settles.
-  // ponytail: best-effort, whole-file read; live tail before settle reads the raw file but only via append() (redacted).
+  // Child wrote the log raw via fd (invoke.ts ponytail). Once the run settles, its whole text takes the place of that: the agents' words, redacted,
+  // and what the pipeline itself said (stages, steps, gate, checks), which is nowhere else after a restart.
+  // The raw log holds more only after a restart during the run, or past OUTPUT_CAP: then it stays, redacted.
+  let clean = "";
+  try { clean = redactSecrets(readFileSync(run.logPath, "utf-8")); } catch { /* no agent ran */ }
   try {
-    const raw = readFileSync(run.logPath, "utf-8");
-    const clean = redactSecrets(raw);
-    if (clean !== raw) writeFileSync(run.logPath, clean);
-  } catch { /* absent/unreadable log: nothing to redact */ }
+    mkdirSync(dirname(run.logPath), { recursive: true });
+    writeFileSync(run.logPath, run.output.length > clean.length ? run.output : clean);
+  } catch { /* a full disk: the run ends all the same */ }
   // Still never allowed to break a pipeline, but the promise is kept so run.done
   // can await it. hasActiveRun consults the DB after the in-memory map goes quiet,
   // so until this row lands a settled run still reads as active. That gap used to

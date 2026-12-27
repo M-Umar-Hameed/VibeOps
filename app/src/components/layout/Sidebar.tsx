@@ -33,12 +33,44 @@ function folderHint(p: Project): string {
   return p.name.toLowerCase().includes(folder.toLowerCase()) ? "" : folder;
 }
 
+// A long list folds to its first projects (they are the ones in use); the active one stays visible.
+const FOLD_OVER = 10;
+const FOLD_SHOWN = 8;
+const SHOW_ALL_KEY = "vibeops.sidebar.allProjects";
+
+// Blocked storage: the choice then lasts only while the sidebar is mounted.
+function readShowAll(): boolean {
+  try {
+    return localStorage.getItem(SHOW_ALL_KEY) === "1";
+  } catch {
+    return false;
+  }
+}
+
+function writeShowAll(on: boolean): void {
+  try {
+    if (on) localStorage.setItem(SHOW_ALL_KEY, "1");
+    else localStorage.removeItem(SHOW_ALL_KEY);
+  } catch {
+    // blocked storage: nothing to keep
+  }
+}
+
 export function Sidebar({ setIsOpen = (_v: boolean) => {} }) {
   const location = useLocation();
   const path = location.pathname;
   const { projects, activeProjectId, setActiveProject, refreshProjects } = useProject();
 
   const isActive = (route: string) => path === route;
+
+  const [showAll, setShowAll] = useState(readShowAll);
+  const folded = projects.length > FOLD_OVER && !showAll;
+  const hiddenActive = folded ? projects.slice(FOLD_SHOWN).find((p) => p.id === activeProjectId) : undefined;
+  const shownProjects = folded ? [...projects.slice(0, FOLD_SHOWN), ...(hiddenActive ? [hiddenActive] : [])] : projects;
+  const toggleShowAll = () => {
+    setShowAll(!showAll);
+    writeShowAll(!showAll);
+  };
 
   const [isAdding, setIsAdding] = useState(false);
   const [addName, setAddName] = useState("");
@@ -132,7 +164,7 @@ export function Sidebar({ setIsOpen = (_v: boolean) => {} }) {
             All projects
           </button>
 
-          {projects.map(p => (
+          {shownProjects.map(p => (
             <div key={p.id} className="relative flex items-center gap-0.5">
               <button
                 onClick={() => { setActiveProject(p.id); setIsOpen(false); }}
@@ -158,6 +190,13 @@ export function Sidebar({ setIsOpen = (_v: boolean) => {} }) {
               </button>
             </div>
           ))}
+
+          {projects.length > FOLD_OVER && (
+            <button type="button" onClick={toggleShowAll} className={`w-full ${row(false)}`}>
+              <span className={ICON}>{showAll ? "expand_less" : "expand_more"}</span>
+              {showAll ? "Show fewer" : `Show all ${projects.length}`}
+            </button>
+          )}
 
           <div className="pt-2">
             {!isAdding ? (

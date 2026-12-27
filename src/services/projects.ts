@@ -1,7 +1,7 @@
 import { existsSync, statSync, readdirSync, readFileSync } from "node:fs";
 import { join, basename, resolve } from "node:path";
 import { spawn } from "node:child_process";
-import { eq, and, or, asc, ne, inArray, sql } from "drizzle-orm";
+import { eq, and, or, asc, ne, inArray, isNotNull, sql } from "drizzle-orm";
 import { db } from "../db/client.js";
 import { projects, projectSettings, tickets, comments, embeddings, events, notes, syncLinks, syncCommentLinks, forgeRuns, aiUsageLogs, type Project, chatSchedules, chatSessions } from "../db/schema.js";
 import { ConflictError, NotFoundError } from "./errors.js";
@@ -67,9 +67,16 @@ export function relatives(projectId: string) {
     or (repo_key is not null and repo_key = (select repo_key from projects where id = ${projectId}::uuid)))`;
 }
 
-export async function listProjects(): Promise<(Project & { isGit: boolean })[]> {
+// Newest first: the last time a ticket or a chat of the project changed, or its creation. Ties by name.
+export async function listProjects(): Promise<(Project & { isGit: boolean; lastUsed: string })[]> {
   const rows = await db.select().from(projects);
-  return rows.map((p) => ({ ...p, isGit: p.repoPath ? isGit(p.repoPath) : false }));
+  const ticketUse = await db.select({ id: tickets.projectId, at: sql<Date>`max(${tickets.updatedAt})`.mapWith(tickets.updatedAt) }).from(tickets).groupBy(tickets.projectId);
+  const chatUse = await db.select({ id: chatSessions.projectId, at: sql<Date>`max(${chatSessions.updatedAt})`.mapWith(chatSessions.updatedAt) }).from(chatSessions).where(isNotNull(chatSessions.projectId)).groupBy(chatSessions.projectId);
+  const used = new Map<string | null, number>();
+  for (const u of [...ticketUse, ...chatUse]) used.set(u.id, Math.max(used.get(u.id) ?? 0, u.at.getTime()));
+  return rows
+    .map((p) => ({ ...p, isGit: p.repoPath ? isGit(p.repoPath) : false, lastUsed: new Date(Math.max(p.createdAt.getTime(), used.get(p.id) ?? 0)).toISOString() }))
+    .sort((a, b) => Date.parse(b.lastUsed) - Date.parse(a.lastUsed) || a.name.localeCompare(b.name));
 }
 
 export async function createProject(input: { key: string; name: string }, executor: Executor = db): Promise<Project> {

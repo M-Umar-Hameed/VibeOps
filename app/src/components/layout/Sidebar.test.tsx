@@ -1,4 +1,4 @@
-import { expect, test, vi } from "vitest";
+import { beforeEach, expect, test, vi } from "vitest";
 import { render, screen, within, fireEvent, waitFor } from "@testing-library/react";
 
 vi.mock("../../lib/api.js", () => ({ 
@@ -13,9 +13,9 @@ vi.mock("../../lib/native-dialog.js", () => ({
   dialogAvailable: vi.fn(async () => false), pickFolder: vi.fn() 
 }));
 
-const shown = vi.hoisted(() => ({ projects: [] as { id: string; name: string; repoPath: string | null }[] }));
+const shown = vi.hoisted(() => ({ projects: [] as { id: string; name: string; repoPath: string | null }[], active: null as string | null }));
 vi.mock("../../context/project.js", () => ({
-  useProject: () => ({ projects: shown.projects, activeProjectId: null, setActiveProject: vi.fn(), refreshProjects: vi.fn() }),
+  useProject: () => ({ projects: shown.projects, activeProjectId: shown.active, setActiveProject: vi.fn(), refreshProjects: vi.fn() }),
   ProjectProvider: (p: any) => <div>{p.children}</div>
 }));
 
@@ -27,6 +27,15 @@ vi.mock("@tanstack/react-router", () => ({
 import { Sidebar } from "./Sidebar.js";
 import { api } from "../../lib/api.js";
 import { projects } from "../../api/projects.js";
+
+// The fold choice is kept in localStorage; each test starts unfolded and with no active project.
+beforeEach(() => {
+  localStorage.clear();
+  shown.active = null;
+});
+
+const many = (n: number) => Array.from({ length: n }, (_, i) => ({ id: `p${i}`, name: `Project ${String(i).padStart(2, "0")}`, repoPath: null }));
+const projectRows = () => screen.queryAllByRole("button", { name: /^Actions for / });
 
 test("Knowledge is visible in the menu without opening a group", () => {
   render(<Sidebar />);
@@ -102,6 +111,65 @@ test("the folder stands beside a project only when it says something new", () =>
     expect(rowOf("Shop")).toBe("folderShoptickets");
     expect(rowOf("No folder")).toBe("folderNo folder");
   } finally {
+    shown.projects = [];
+  }
+});
+
+test("a long list folds to 8 projects, a click shows all, and the choice stays", () => {
+  shown.projects = many(12);
+  try {
+    const first = render(<Sidebar />);
+    expect(projectRows()).toHaveLength(8);
+    fireEvent.click(screen.getByRole("button", { name: /Show all 12/ }));
+    expect(projectRows()).toHaveLength(12);
+    expect(localStorage.getItem("vibeops.sidebar.allProjects")).toBe("1");
+    fireEvent.click(screen.getByRole("button", { name: /Show fewer/ }));
+    expect(projectRows()).toHaveLength(8);
+    expect(localStorage.getItem("vibeops.sidebar.allProjects")).toBeNull();
+
+    fireEvent.click(screen.getByRole("button", { name: /Show all 12/ }));
+    first.unmount();
+    render(<Sidebar />);
+    expect(projectRows()).toHaveLength(12);
+    expect(screen.getByRole("button", { name: /Show fewer/ })).toBeInTheDocument();
+  } finally {
+    shown.projects = [];
+  }
+});
+
+test("the active project stays visible while the list is folded", () => {
+  shown.projects = many(12);
+  shown.active = "p10";
+  try {
+    render(<Sidebar />);
+    expect(projectRows()).toHaveLength(9);
+    expect(screen.getByRole("button", { name: "Actions for Project 10" })).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Actions for Project 09" })).toBeNull();
+  } finally {
+    shown.projects = [];
+  }
+});
+
+test("ten projects are all shown and no fold row stands", () => {
+  shown.projects = many(10);
+  try {
+    render(<Sidebar />);
+    expect(projectRows()).toHaveLength(10);
+    expect(screen.queryByRole("button", { name: /Show all|Show fewer/ })).toBeNull();
+  } finally {
+    shown.projects = [];
+  }
+});
+
+test("blocked storage does not break the sidebar", () => {
+  const getItem = vi.spyOn(Storage.prototype, "getItem").mockImplementation(() => { throw new Error("blocked"); });
+  shown.projects = many(12);
+  try {
+    render(<Sidebar />);
+    expect(projectRows()).toHaveLength(8);
+    expect(screen.getByRole("button", { name: /Show all 12/ })).toBeInTheDocument();
+  } finally {
+    getItem.mockRestore();
     shown.projects = [];
   }
 });

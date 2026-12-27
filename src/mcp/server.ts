@@ -63,9 +63,17 @@ export async function buildServer(apiKey: string, turn?: string, browserWaitMs =
     });
   };
 
-  const knownProject = async (id?: string) => {
-    if (id !== undefined && !(await listProjects()).some((p) => p.id === id)) throw new NotFoundError(`project not found: ${id}`);
+  // Agents know a project by its key or its name as often as by its id.
+  const knownProject = async (said?: string): Promise<string | undefined> => {
+    if (said === undefined) return undefined;
+    const all = await listProjects(), low = said.toLowerCase();
+    const one = all.find((p) => p.id === said) ?? all.find((p) => p.key.toLowerCase() === low);
+    const named = one ? [one] : all.filter((p) => p.name.toLowerCase() === low);
+    if (named.length > 1) throw new ConflictError(`${named.length} projects are named ${said}, use the id: ${named.map((p) => p.id).join(", ")}`);
+    if (!named.length) throw new NotFoundError(`project not found: ${said}`);
+    return named[0].id;
   };
+  const refOf = async (scope?: string, refId?: string) => (scope === "project" ? knownProject(refId) : refId);
   const inChat = (projectId?: string) => chatSink(turn, actor.id, projectId);
   const stepInChat = (name: string, input: unknown, summary: string) => inChat()?.step(name, input)({ state: "ok", summary });
   const binding = (k?: string | null) => k === "rule" || k === "decision";
@@ -89,7 +97,8 @@ export async function buildServer(apiKey: string, turn?: string, browserWaitMs =
 
   server.registerTool("create_ticket",
     { inputSchema: { projectId: z.string(), title, body: z.string().max(1_000_000).optional(), blockedBy: z.array(z.string()).optional() } },
-    async (a) => {
+    async (given) => {
+      const a = { ...given, projectId: (await knownProject(given.projectId))! };
       if (a.blockedBy?.length) refuseInChat("create_ticket", { title: a.title }, "a chat cannot set blockedBy; the owner does that");
       // While a chat turn of a command line lane runs, the owner decides.
       const sink = await proposeInChat({ kind: "ticket", title: a.title, text: a.body ?? "", scope: "project", refId: a.projectId }, inChat);
@@ -137,8 +146,7 @@ export async function buildServer(apiKey: string, turn?: string, browserWaitMs =
         status: z.enum(["open", "in_progress", "closed", "planned", "review"]).optional(),
       } },
     async ({ q, limit, projectId, status }) => {
-      const pid = projectId || scope?.projectId || undefined;
-      await knownProject(pid);
+      const pid = await knownProject(projectId || scope?.projectId || undefined);
       const { total, tickets } = await searchTicketsPreview(q, { limit, projectId: pid, status });
       return { content: [{ type: "text", text: JSON.stringify({ total, returned: tickets.length, tickets }) }] };
     });
@@ -159,7 +167,7 @@ export async function buildServer(apiKey: string, turn?: string, browserWaitMs =
     { inputSchema: { body: text, scope: z.enum(["global", "project", "ticket"]), refId: z.string().optional(), title: z.string().optional() } },
     async ({ body, scope, refId, title }) => {
       await chatWriteRefusal("save_note", { title, scope });
-      const saved = await saveNote(actor.id, { body, scope, refId, title });
+      const saved = await saveNote(actor.id, { body, scope, refId: await refOf(scope, refId), title });
       stepInChat("save_note", { title, scope }, "note saved");
       return { content: [{ type: "text", text: JSON.stringify(saved) }] };
     });
@@ -167,7 +175,8 @@ export async function buildServer(apiKey: string, turn?: string, browserWaitMs =
   server.registerTool("save_decision",
     { description: "Record a decision with its rationale so it is recalled unasked in matching contexts. Only for choices or constraints the owner stated. Never record a tool limitation, a failure, a missing permission, or your own inability - those are transient. If one of the similarActive decisions is now wrong, save again with supersedesId, or mark it superseded with update_note.",
       inputSchema: { text, rationale: z.string(), domain: z.string().optional(), scope: z.enum(["global", "project", "ticket"]).optional(), refId: z.string().optional(), supersedesId: z.string().optional() } },
-    async ({ text, rationale, domain, scope, refId, supersedesId }) => {
+    async ({ text, rationale, domain, scope, refId: ref, supersedesId }) => {
+      const refId = await refOf(scope, ref);
       if (await proposeInChat({ kind: "decision", text, rationale, domain, scope, refId, supersedesId }, inChat)) return { content: [{ type: "text", text: "shown to the owner, not saved yet" }] };
       const saved = await saveNote(actor.id, { body: text, rationale, domain, kind: "decision", scope: scope ?? "global", refId, supersedesId });
       // The decision is already saved; a failed lookup must not turn that into an error.
@@ -180,7 +189,8 @@ export async function buildServer(apiKey: string, turn?: string, browserWaitMs =
   server.registerTool("save_rule",
     { description: "Record a standing rule for a domain; it fires in every matching context once active. Rules saved by an agent or a member outside a chat are stored with status \"proposed\" and wait for the owner's acceptance in VibeOps, Knowledge; rules saved with a human admin's key count at once. domain is optional; a rule without a domain is stored with domain null and fires everywhere in its scope. A project-scoped rule fires in its project whatever its domain. Only for choices or constraints the owner stated. Never record a tool limitation, a failure, a missing permission, or your own inability - those are transient.",
       inputSchema: { text, domain: z.string().optional(), scope: z.enum(["global", "project", "ticket"]).optional(), refId: z.string().optional() } },
-    async ({ text, domain, scope, refId }) => {
+    async ({ text, domain, scope, refId: ref }) => {
+      const refId = await refOf(scope, ref);
       if (await proposeInChat({ kind: "rule", text, domain, scope, refId }, inChat)) {
         return { content: [{ type: "text", text: "shown to the owner, not saved yet" }] };
       }
@@ -235,8 +245,7 @@ export async function buildServer(apiKey: string, turn?: string, browserWaitMs =
     { description: "List saved notes, decisions, rules and handoffs. Includes rules saved by agents that wait for the owner with status \"proposed\".",
       inputSchema: { scope: z.enum(["global", "project", "ticket"]).optional(), refId: z.string().optional(), limit: z.number().optional() } },
     async (f) => {
-      if (f.scope === "project") await knownProject(f.refId);
-      return { content: [{ type: "text", text: JSON.stringify(await listNotes(f)) }] };
+      return { content: [{ type: "text", text: JSON.stringify(await listNotes({ ...f, refId: await refOf(f.scope, f.refId) })) }] };
     });
 
   server.registerTool("laya_decide",
@@ -263,8 +272,7 @@ export async function buildServer(apiKey: string, turn?: string, browserWaitMs =
       inputSchema: { query: z.string(), limit: z.number().optional(), project: z.string().optional(), projectId: z.string().optional() },
     },
     async ({ query, limit, project, projectId }) => {
-      const projectScope = project || projectId || scope?.projectId || undefined;
-      await knownProject(projectScope);
+      const projectScope = await knownProject(project || projectId || scope?.projectId || undefined);
       const hits = await searchKnowledge(query, { limit, projectId: projectScope, caller: "mcp:search_knowledge" });
       if (hits.length) await markForeignFromKnowledge(inChat()?.sessionId, hits);
       const caveat = searchCaveat(hits);
@@ -277,8 +285,7 @@ export async function buildServer(apiKey: string, turn?: string, browserWaitMs =
     async ({ ref, project, projectId }) => {
       if (actor.kind === "human" && actor.role !== "admin") throw new ForbiddenError("forbidden");
       if (!ref) {
-        const pid = project || projectId || scope?.projectId || undefined;
-        await knownProject(pid);
+        const pid = await knownProject(project || projectId || scope?.projectId || undefined);
         return { content: [{ type: "text", text: JSON.stringify(await recentSessions({ projectId: pid })) }] };
       }
       const h = await handover(ref);

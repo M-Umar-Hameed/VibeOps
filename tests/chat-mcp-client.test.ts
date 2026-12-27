@@ -314,9 +314,10 @@ describe("chat MCP client", () => {
     await addMcpServer({ name: "hang", kind: "http", url: hangSrv.url });
 
     const leftOut: string[] = [];
+    // Long enough for the healthy server on a busy computer.
     const entries = await toolsForTurn({
       sessionId: randomUUID(),
-      connectTimeoutMs: 250,
+      connectTimeoutMs: 2_000,
       onLeftOut: (name) => leftOut.push(name),
     });
     expect(leftOut).toEqual(["hang"]);

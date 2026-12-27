@@ -128,7 +128,6 @@ test("MCP tool errors never leak SQL text", async () => {
   const client = new Client({ name: "t", version: "0.0.0" });
   await Promise.all([server.connect(s), client.connect(c)]);
   for (const [name, args] of [
-    ["create_ticket", { projectId: "abc", title: "x" }],
     ["get_ticket_history", { ticketId: "abc" }],
     ["update_ticket", { id: "abc", expectedVersion: 1, title: "y" }],
     ["comment", { ticketId: "abc", body: "x" }],

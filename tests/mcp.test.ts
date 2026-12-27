@@ -142,6 +142,25 @@ test("search_knowledge takes projectId for project, and an unknown project is an
   }
 });
 
+test("a project can be named by its key or its name; a name that two projects have asks for the id", async () => {
+  const { actor, call } = await client();
+  const key = `Key-${randomUUID()}`, name = `Shop ${randomUUID()}`, body = `only here ${randomUUID()}`;
+  const project = await createProject({ key, name });
+  await saveNote(actor.id, { body, scope: "project", refId: project.id });
+  for (const said of [key.toLowerCase(), name.toUpperCase()]) {
+    expect((await call("search_knowledge", { query: body, project: said })).text).toContain(body);
+    expect((await call("list_notes", { scope: "project", refId: said })).text).toContain(body);
+  }
+  const made = JSON.parse((await call("create_ticket", { projectId: name, title: "by name" })).text);
+  expect(made.projectId).toBe(project.id);
+  expect((await call("save_note", { scope: "project", refId: key, body: "by key" })).text).toContain(project.id);
+  const twin = await createProject({ key: `twin-${randomUUID()}`, name });
+  const res = await call("search_tickets", { q: "x", projectId: name });
+  expect(res.error).toBe(true);
+  expect(res.text).toContain(twin.id);
+  expect(res.text).toContain(project.id);
+});
+
 test("update_ticket changes the body", async () => {
   const { actor, call } = await client();
   const project = await createProject({ key: `body-${randomUUID()}`, name: "Body" });

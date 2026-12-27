@@ -353,30 +353,31 @@ export function Composer({ chat, project, later, files, pending, onSend, onStop,
           }}
           className="block w-full resize-none overflow-y-auto bg-transparent px-3 pt-3 pb-1 text-sm leading-5 max-h-[218px] outline-transparent"
         />
-        <div className="flex flex-wrap items-center gap-1 px-2 pb-2">
-          <button
-            type="button"
-            aria-label="Attach a file"
-            title="Attach a file"
-            onClick={() => picker.current?.click()}
-            className="h-7 w-7 shrink-0 flex items-center justify-center rounded-md text-outline hover:text-on-surface hover:bg-surface-container-highest transition-colors duration-150"
-          >
-            <span aria-hidden="true" className="material-symbols-outlined text-[18px]">attach_file</span>
-          </button>
-          {onSendLater && draft.text.trim().length > 0 && !pending && (
+        <div className="flex items-end gap-1 px-2 pb-2">
+          <div className="flex flex-1 min-w-0 flex-wrap items-center gap-1">
             <button
-              ref={sendLaterRef}
               type="button"
-              aria-label="Send later"
-              title="Send later"
-              onClick={onSendLater}
+              aria-label="Attach a file"
+              title="Attach a file"
+              onClick={() => picker.current?.click()}
               className="h-7 w-7 shrink-0 flex items-center justify-center rounded-md text-outline hover:text-on-surface hover:bg-surface-container-highest transition-colors duration-150"
             >
-              <span aria-hidden="true" className="material-symbols-outlined text-[18px]">schedule</span>
+              <span aria-hidden="true" className="material-symbols-outlined text-[18px]">attach_file</span>
             </button>
-          )}
-          {row}
-          <div className="flex-1 min-w-0" />
+            {onSendLater && draft.text.trim().length > 0 && !pending && (
+              <button
+                ref={sendLaterRef}
+                type="button"
+                aria-label="Send later"
+                title="Send later"
+                onClick={onSendLater}
+                className="h-7 w-7 shrink-0 flex items-center justify-center rounded-md text-outline hover:text-on-surface hover:bg-surface-container-highest transition-colors duration-150"
+              >
+                <span aria-hidden="true" className="material-symbols-outlined text-[18px]">schedule</span>
+              </button>
+            )}
+            {row}
+          </div>
           {pending && onStop ? (
             <>
               {armed && <span className="text-xs text-on-surface-variant">Press Esc again to stop</span>}

@@ -301,6 +301,17 @@ export async function proposeSquashMessage(sessionId: string): Promise<string> {
   return body ? `${subject}\n\n${body}` : subject;
 }
 
+// A chat has no ticket to rework: say what the person presses instead.
+async function chatMerge(merge: () => Promise<void>): Promise<void> {
+  try {
+    await merge();
+  } catch (e) {
+    const files = (e as { files?: string[] }).files;
+    if (!files?.length) throw e;
+    throw new ConflictError(`The project changed ${files.join(", ")} after this copy was made. Press "Update the copy", then take over again.`);
+  }
+}
+
 export async function takeOverSquash(sessionId: string, message: string): Promise<void> {
   forgetLoop(sessionId);
   const trimmed = typeof message === "string" ? message.trim() : "";
@@ -331,7 +342,7 @@ export async function takeOverSquash(sessionId: string, message: string): Promis
     await setBranchConfig(workdir, key, "vibeopsfp", await dirtyTree(workdir, true));
     return;
   }
-  await squashSandbox(workdir, key, trimmed);
+  await chatMerge(() => squashSandbox(workdir, key, trimmed));
 }
 
 export async function keepAsBranch(sessionId: string, name: string): Promise<{ branch: string }> {
@@ -389,7 +400,7 @@ export async function takeOver(sessionId: string): Promise<void> {
   }
 
   if (!dirty && allOwnersAncestors) {
-    await promoteSandbox(workdir, key, session.title, false);
+    await chatMerge(() => promoteSandbox(workdir, key, session.title, false));
     const newHead = (await must(workdir, "rev-parse", "HEAD")).trim();
     await git(path, "merge", "--ff-only", newHead);
     await addBranchConfig(workdir, key, "vibeopsowner", newHead);

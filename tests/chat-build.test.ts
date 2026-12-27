@@ -222,6 +222,54 @@ describe("chat build", () => {
     }
   });
 
+  it("a promote says so in the message of the passed build and in no other", async () => {
+    setScript("plan,work,review-pass", true);
+    const { headers } = await adminHeaders();
+    const project = await createProject({ key: uniq("cb-prom"), name: "CB Prom" });
+    const { session, message } = await seedProposal(project.id, {
+      kind: "ticket",
+      title: "Promoted build",
+      text: "Do the thing.",
+      state: "open",
+    });
+    const res = await app.request(`/chat/messages/${message.id}/proposals/0`, {
+      method: "POST",
+      headers,
+      body: JSON.stringify({ accept: true, build: true }),
+    });
+    const proposal = await res.json();
+    await pollRunDone(headers, proposal.runId);
+    const [before] = await waitForBuildMessages(session.id, 1);
+    const otherBody = `The build of Other passed its review. It is not in your project yet: read it and promote it.`;
+    const other = await store.appendMessage({
+      sessionId: session.id,
+      role: "assistant",
+      body: otherBody,
+      meta: { status: "ok", agent: "forge", build: { ticketId: randomUUID(), runId: randomUUID(), status: "passed" } },
+    });
+
+    const changed: string[] = [];
+    const listener = (e: { type: string; payload: { id?: string } }) => {
+      if (e.type === "chat.changed" && e.payload?.id) changed.push(e.payload.id);
+    };
+    events.on("event", listener);
+    try {
+      emitEvent("ticket.promoted", { id: proposal.ref });
+      const deadline = Date.now() + 10_000;
+      let now = before;
+      while (now.body === before.body && Date.now() < deadline) {
+        await new Promise((r) => setTimeout(r, 50));
+        now = (await store.getMessages(session.id)).find((m) => m.id === before.id)!;
+      }
+      expect(now.body).toBe(before.body.replace("It is not in your project yet: read it and promote it.", "It is in your project."));
+      expect(now.body).toContain("It is in your project.");
+      expect((await store.getMessages(session.id)).find((m) => m.id === other.id)!.body).toBe(otherBody);
+      expect(changed).toContain(session.id);
+    } finally {
+      events.off("event", listener);
+    }
+  });
+
   // forge.secondRounds 0: this case checks that a refusal is the end the chat hears; the round itself is in forge-second-round.test.ts.
   it("result message arrives for rejected and a later run gets its own message", () => withSetting("forge.secondRounds", "0", async () => {
     setScript("plan,work,review-fail-reason", true);

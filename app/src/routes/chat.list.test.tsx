@@ -62,7 +62,7 @@ test("session list shows active-project and global sessions, hides other project
   expect(screen.queryByText("Other P2")).not.toBeInTheDocument();
 });
 
-test("a title takes up to two lines, so titles that differ only at the end read apart", async () => {
+test("a title is one line and the whole title is on the button, so rows have one height", async () => {
   const shared = "plan ".repeat(12);
   apiFetch.mockImplementation(async (path: string) => {
     if (path.replace("?projectId=p1", "") === "/chat/sessions")
@@ -72,8 +72,34 @@ test("a title takes up to two lines, so titles that differ only at the end read 
   });
 
   render(wrap(<ChatScreen />));
-  expect((await screen.findByText(`${shared}alpha`)).className).toContain("line-clamp-2");
-  expect(screen.getByText(`${shared}beta`).className).toContain("line-clamp-2");
+  const alpha = await screen.findByText(`${shared}alpha`);
+  expect(alpha.className).toContain("truncate");
+  expect(alpha.closest("button")).toHaveAttribute("title", `${shared}alpha`);
+  expect(alpha.closest("[class*='h-12']")).not.toBeNull();
+});
+
+test("the dot of a new answer is not the amber dot of a chat that needs you", async () => {
+  let running = true;
+  apiFetch.mockImplementation(async (path: string) => {
+    if (path.replace("?projectId=p1", "") === "/chat/sessions")
+      return {
+        sessions: [
+          { ...sess("dot-1", "Answered", "p1"), running, last: "assistant", updatedAt: running ? "2026-01-02T00:00:00Z" : "2026-01-03T00:00:00Z" },
+          { ...sess("dot-2", "Waits", "p1"), state: "needs", updatedAt: "2026-01-02T00:00:00Z" },
+        ],
+        more: false,
+      };
+    if (path === "/chat/models") return [];
+    return {};
+  });
+
+  render(wrap(<ChatScreen />));
+  const needs = await screen.findByLabelText("Needs you");
+  running = false;
+  vi.advanceTimersByTime(5000);
+  const fresh = await screen.findByLabelText("New answer");
+  expect(needs.className).toContain("bg-primary-fixed-dim");
+  expect(fresh.className).not.toContain("bg-primary-fixed-dim");
 });
 
 test("the effort level of a chat never shows with its hash", async () => {

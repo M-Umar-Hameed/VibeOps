@@ -69,7 +69,7 @@ export function MoveSelect({ session: s, projects, onDone }: { session: ChatSess
 
 type PanelButton = { open: boolean; onToggle: () => void; buttonRef?: React.RefObject<HTMLButtonElement | null> };
 
-export function ChatHeader({ session: s, projects, omitted, actions, onChats, files, graph }: {
+export function ChatHeader({ session: s, projects, omitted, actions, onChats, files, graph, panelOpen }: {
   session: ChatSession | undefined;
   projects: Project[];
   omitted?: number;
@@ -77,6 +77,7 @@ export function ChatHeader({ session: s, projects, omitted, actions, onChats, fi
   onChats: () => void;
   files?: PanelButton;
   graph?: PanelButton;
+  panelOpen?: boolean;
 }) {
   const queryClient = useQueryClient();
   const [editing, setEditing] = useState<Editing>(null);
@@ -86,6 +87,7 @@ export function ChatHeader({ session: s, projects, omitted, actions, onChats, fi
   const [trustError, setTrustError] = useState("");
   const webBtnRef = useRef<HTMLButtonElement>(null);
   const wasWebOpen = useRef(false);
+  const wasPanelOpen = useRef(false);
 
   useEffect(() => {
     setWebOpen(false);
@@ -96,6 +98,12 @@ export function ChatHeader({ session: s, projects, omitted, actions, onChats, fi
     if (!webOpen && wasWebOpen.current) webBtnRef.current?.focus();
     wasWebOpen.current = webOpen;
   }, [webOpen]);
+
+  // The buttons are not shown while the panel is open, so the focus can only go back once they are.
+  useEffect(() => {
+    if (wasPanelOpen.current && !panelOpen) files?.buttonRef?.current?.focus();
+    wasPanelOpen.current = !!panelOpen;
+  }, [panelOpen]);
 
   useEffect(() => {
     if (!webOpen) return;
@@ -177,7 +185,7 @@ export function ChatHeader({ session: s, projects, omitted, actions, onChats, fi
               )}
             </div>
           )}
-          {([["Files", files], ["Graph", graph]] as const).map(([name, b]) => b && (
+          {!panelOpen && ([["Files", files], ["Graph", graph]] as const).map(([name, b]) => b && (
             <button key={name} ref={b.buttonRef} type="button" aria-label={name} aria-expanded={b.open} onClick={b.onToggle}
               className={`h-9 px-3 shrink-0 rounded-lg border text-sm transition-colors duration-150 ${
                 b.open

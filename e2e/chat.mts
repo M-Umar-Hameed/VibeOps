@@ -804,7 +804,7 @@ try {
     await page.goto(urlB, { waitUntil: "domcontentloaded" });
     await page.locator("button", { hasText: /^Take over$/ }).waitFor({ state: "visible", timeout: 15_000 });
     await page.locator("button", { hasText: /^Take over$/ }).click();
-    const alert = page.locator('[role="alert"]', { hasText: /conflict/i });
+    const alert = page.locator('[role="alert"]', { hasText: /Update the copy/ });
     await alert.waitFor({ state: "visible", timeout: 15_000 });
     await shot(page, "05-take-over-conflict.png");
   }, (err) => err === "console: Failed to load resource: the server responded with a status of 409 (Conflict)");

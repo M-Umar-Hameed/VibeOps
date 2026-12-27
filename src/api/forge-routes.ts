@@ -46,6 +46,7 @@ import { deleteSetting, getSetting, setSetting } from "../services/settings.js";
 import { fetchCatalog } from "../chat/catalog.js";
 import { getKnownModelsForAgent } from "../relay/known-models.js";
 import { requireAdmin } from "./auth.js";
+import { emitEvent } from "./events.js";
 import { getCandidates, getInUse, getLessons, getProposals, promoteCandidate, rejectCandidate, removeInUse, type LessonEntry } from "../forge/lessons.js";
 
 export { attachmentsDir };
@@ -822,6 +823,7 @@ export function registerForgeRoutes(app: Hono<AppEnv>): void {
       // project. Non-blocking, swallow failures — matches the first-time index at runs.ts:316.
       indexRepoDocs(ticket.projectId)
         .catch((e) => console.warn(`repo re-index after promote failed: ${errorReason(e)}`));
+      emitEvent("ticket.promoted", { id: ticketId });
       return c.json(updated);
     });
     if (run.length === 0 || !((await sandboxBaseMoved(workdir, ticketId)) || (await promoteChecksOwed(ticketId)))) return promote();

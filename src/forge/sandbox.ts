@@ -968,10 +968,10 @@ export async function promoteSandbox(workdir: string, ticketId: string, title: s
     if (await mergeHead()) await git(workdir, "merge", "--abort");
     const files = conflicts.out.split("\n").map((l) => l.replace(/\r$/, "").trim()).filter(Boolean);
     if (files.length) {
-      throw new ConflictError(
+      throw Object.assign(new ConflictError(
         `promote blocked: ${branchName(ticketId)} conflicts with the base in ${files.length} file(s): ${files.join(", ")}. ` +
         `The sandbox and branch are left intact; rework the ticket and re-run, or resolve the conflict before promoting again.`,
-      );
+      ), { files });
     }
     throw new Error(`promote merge failed: ${merge.out.trim().slice(0, 300)}`);
   }
@@ -998,10 +998,10 @@ export async function squashSandbox(workdir: string, ticketId: string, message: 
     await git(workdir, "reset", "--merge");
     const files = conflicts.out.split("\n").map((l) => l.replace(/\r$/, "").trim()).filter(Boolean);
     if (files.length) {
-      throw new ConflictError(
+      throw Object.assign(new ConflictError(
         `squash blocked: ${branchName(ticketId)} conflicts with the base in ${files.length} file(s): ${files.join(", ")}. ` +
         `The sandbox and branch are left intact; resolve the conflict before trying again.`,
-      );
+      ), { files });
     }
     throw new Error(`squash merge failed: ${redactSecrets(merge.out.trim())}`);
   }

@@ -49,9 +49,9 @@ function ProgramRow({
   };
 
   const label = [
-    program.command,
     elapsedLabel(program.startedAt, now),
     program.address ? hostPort(program.address) : "",
+    program.command,
   ].filter(Boolean).join(", ");
 
   const openAddress = () => {

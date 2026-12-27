@@ -122,17 +122,20 @@ test("opens and closes the file panel by button and Esc", async () => {
 
   fireEvent.click(btn);
   const panel = screen.getByRole("complementary", { name: "File panel" });
-  expect(btn).toHaveAttribute("aria-expanded", "true");
+  // The panel has the same words as tabs and its own close button.
+  const header = document.querySelector("header")!;
+  expect(within(header).queryByRole("button", { name: "Files" })).toBeNull();
 
   const input = within(panel).getByLabelText("Find a file or text");
   input.focus();
   fireEvent.keyDown(input, { key: "Escape" });
   expect(screen.queryByRole("complementary", { name: "File panel" })).toBeNull();
-  expect(document.activeElement).toBe(btn);
+  const back = within(header).getByRole("button", { name: "Files" });
+  expect(document.activeElement).toBe(back);
 
-  fireEvent.click(btn);
+  fireEvent.click(back);
   expect(screen.getByRole("complementary", { name: "File panel" })).toBeInTheDocument();
-  fireEvent.click(btn);
+  fireEvent.click(within(screen.getByRole("complementary", { name: "File panel" })).getByRole("button", { name: "Close files" }));
   expect(screen.queryByRole("complementary", { name: "File panel" })).toBeNull();
 });
 
@@ -324,6 +327,7 @@ test("the graph has its own button, also in a chat without a project", async () 
   const panel = await screen.findByLabelText("File panel");
   expect(within(panel).getAllByText(/Searched the web for/).length).toBeGreaterThan(0); // the node and its title
   expect(within(panel).queryByRole("button", { name: "Changes" })).toBeNull();
-  fireEvent.click(button);
+  expect(within(document.querySelector("header")!).queryByRole("button", { name: "Graph" })).toBeNull();
+  fireEvent.click(within(panel).getByRole("button", { name: "Close files" }));
   expect(screen.queryByLabelText("File panel")).toBeNull();
 });

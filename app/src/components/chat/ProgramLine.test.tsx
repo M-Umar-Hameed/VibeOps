@@ -68,8 +68,8 @@ test("renders two lines and handles Open, Output and Stop", async () => {
 
   mount();
 
-  await screen.findByText(/npm run dev, 4m \d+s, localhost:5173/);
-  expect(screen.getByText(/npm run watch, \d+s/)).toBeTruthy();
+  await screen.findByText(/^4m \d+s, localhost:5173, npm run dev$/);
+  expect(screen.getByText(/^\d+s, npm run watch$/)).toBeTruthy();
 
   const openButtons = screen.getAllByRole("button", { name: "Open" });
   expect(openButtons).toHaveLength(1);

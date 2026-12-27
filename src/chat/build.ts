@@ -14,6 +14,8 @@ import * as store from "./store.js";
 
 const SECTION_CAP = 1500;
 const REASON_RE = /^\s*REASON:\s*(.+?)\s*$/gim;
+const NOT_PROMOTED = "It is not in your project yet: read it and promote it.";
+const PROMOTED = "It is in your project.";
 
 function cutAtLine(text: string, max = SECTION_CAP): string {
   const trimmed = text.trim();
@@ -51,7 +53,7 @@ async function formatBuildMessage(ticketId: string, runId: string, status: strin
     const comments = await listComments(ticketId);
     const report = [...comments].reverse().find((c) => c.kind === "report");
     const review = [...comments].reverse().find((c) => c.kind === "review");
-    const parts = [`The build of ${title} passed its review. It is not in your project yet: read it and promote it.`];
+    const parts = [`The build of ${title} passed its review. ${NOT_PROMOTED}`];
     if (report?.body.trim()) parts.push(`**What changed**\n\n${cutAtLine(readable(report.body))}`);
     if (review?.body) {
       const cleaned = readable(stripForgeFooter(review.body));
@@ -112,12 +114,29 @@ async function onSettled(ev: { runId: string; ticketId: string; status: string }
   }
 }
 
+async function onPromoted(ticketId: string): Promise<void> {
+  for (const sessionId of await store.findBuildSessions(ticketId)) {
+    let changed = false;
+    for (const m of await store.getMessages(sessionId)) {
+      if (m.meta?.build?.ticketId !== ticketId || !m.body.includes(NOT_PROMOTED)) continue;
+      await store.updateMessage(m.id, { body: m.body.replace(NOT_PROMOTED, PROMOTED) });
+      changed = true;
+    }
+    if (changed) emitEvent("chat.changed", { id: sessionId });
+  }
+}
+
 let started = false;
 
 export function startBuildListener(): void {
   if (started) return;
   started = true;
   events.on("event", (e: { type: string; payload: unknown }) => {
+    if (e.type === "ticket.promoted") {
+      const id = (e.payload as { id?: string })?.id;
+      if (id) void onPromoted(id).catch((err) => console.warn(`chat: promoted note failed for ${id}: ${errorReason(err)}`));
+      return;
+    }
     if (e.type !== "run.settled") return;
     const p = e.payload as { runId?: string; ticketId?: string; status?: string };
     if (!p?.runId || !p?.ticketId || !p?.status) return;

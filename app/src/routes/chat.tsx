@@ -130,10 +130,7 @@ export function ChatScreen() {
     updatePanel({ open: true });
   }, [updatePanel]);
 
-  const closePanel = useCallback(() => {
-    updatePanel({ open: false });
-    filesBtnRef.current?.focus();
-  }, [updatePanel]);
+  const closePanel = useCallback(() => updatePanel({ open: false }), [updatePanel]);
 
   const rosterQ = useQuery<RosterEntry[]>({
     queryKey: ["chat", "models"],
@@ -774,6 +771,8 @@ export function ChatScreen() {
     }
   }, [openFileInPanel, pending, live, lastAssistant?.id]);
 
+  const panelShown = panel.open && (hasProject || panelView === "graph" || panelView === "preview");
+
   return (
     <div className="absolute inset-0 !m-0 flex">
       <ChatList openId={sid} activeProjectId={activeProjectId} projects={projects} options={options} actions={actions}
@@ -787,6 +786,7 @@ export function ChatScreen() {
           onChats={() => setDrawer(true)}
           files={hasProject ? { open: panel.open && (panelView === "files" || panelView === "changes"), onToggle: () => togglePanel("files"), buttonRef: filesBtnRef } : undefined}
           graph={hasGraph ? { open: panel.open && panelView === "graph", onToggle: () => togglePanel("graph") } : undefined}
+          panelOpen={panelShown}
         />
         {!sid ? (
           <NewChat projects={projects} projectId={newProject} options={options} model={model} onStart={(t) => send(t)} onContinued={openChat}>
@@ -915,7 +915,7 @@ export function ChatScreen() {
           </>
         )}
       </section>
-      {sid && panel.open && (hasProject || panelView === "graph" || panelView === "preview") && (
+      {sid && panelShown && (
         <FilePanel
           sessionId={sid}
           pending={pending}

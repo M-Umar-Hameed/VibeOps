@@ -115,6 +115,18 @@ test("an open ticket suggestion has Build, Create only and Discard in this order
   expect(discardBtns).toHaveLength(2);
 });
 
+test("a ticket suggestion shows its title as the main line and says what Build does", async () => {
+  detail = {
+    ...detail,
+    messages: [user, reply("a1", { status: "ok", proposals: [{ kind: "ticket", title: "Fix login", text: "details", state: "open" }] })],
+  };
+  show();
+  const buildBtn = await screen.findByRole("button", { name: "Build" });
+  expect(screen.getByText("Fix login").className).toContain("font-medium");
+  expect(screen.getByText("Create this ticket?").className).not.toContain("font-medium");
+  expect(buildBtn).toHaveAttribute("title", "Creates the ticket and starts the Forge");
+});
+
 test("Build sends accept and build", async () => {
   detail = {
     ...detail,

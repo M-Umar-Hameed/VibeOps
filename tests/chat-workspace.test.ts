@@ -236,6 +236,23 @@ describe("chat workspace", () => {
     rmSync(join(workdir, "added.txt"));
   });
 
+  it("a take-over that conflicts names the files and the button, not a ticket", async () => {
+    const sess = await store.createSession("conflict", "default", projectId);
+    const dir = await ensureChatCopy(sess.id);
+    writeFileSync(join(dir, "a.txt"), "chat version\n");
+    await checkpoint(sess.id, "edit a");
+    writeFileSync(join(workdir, "a.txt"), "base version\n");
+    git(workdir, "add", "-A");
+    git(workdir, "commit", "-m", "base edit a");
+
+    const err = await takeOver(sess.id).then(() => null, (e: Error) => e);
+    expect(err).toBeInstanceOf(ConflictError);
+    expect(err!.message).toContain("a.txt");
+    expect(err!.message).toContain("Update the copy");
+    expect(err!.message).not.toMatch(/ticket|sandbox/i);
+    expect(readFileSync(join(dir, "a.txt"), "utf-8")).toBe("chat version\n");
+  });
+
   it("updateFromBase merges base changes, refuses when dirty, and keeps conflicts with markers", async () => {
     const sess = await store.createSession("update test", "default", projectId);
     const dir = await ensureChatCopy(sess.id);

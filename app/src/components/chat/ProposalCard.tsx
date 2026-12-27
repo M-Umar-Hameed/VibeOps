@@ -5,10 +5,11 @@ import { BuildRunLine } from "./BuildLine.js";
 
 export const button = "h-9 px-3 rounded-lg bg-surface-container-high border border-white/10 text-on-surface text-sm hover:bg-surface-container-highest disabled:opacity-50 disabled:cursor-not-allowed";
 
-export function Card({ question, children, actions }: { question: string; children?: ReactNode; actions?: ReactNode }) {
+export function Card({ question, title, children, actions }: { question: string; title?: string; children?: ReactNode; actions?: ReactNode }) {
   return (
     <div className="rounded-xl border border-white/10 bg-surface-container p-3 space-y-2">
-      <p className="font-medium">{question}</p>
+      <p className={title ? "text-xs text-on-surface-variant" : "font-medium"}>{question}</p>
+      {title && <p className="font-medium">{title}</p>}
       {children}
       {actions && <div className="flex flex-wrap gap-2">{actions}</div>}
     </div>
@@ -46,14 +47,14 @@ export function ProposalCard({ proposal: p, project, hasProject, busy, onAnswer 
     ? `Create this ticket${p.project ? ` for ${p.project}` : ""}?`
     : `Save this ${noun.toLowerCase()} for ${p.project ?? project ?? "all projects"}?`;
   return (
-    <Card question={question} actions={onAnswer && (
+    <Card question={question} title={p.title} actions={onAnswer && (
       p.kind === "ticket" ? (
         <>
           <button
             type="button"
             className={button}
             disabled={busy || !canBuild}
-            title={!canBuild ? "Pick a project for this chat first" : undefined}
+            title={canBuild ? "Creates the ticket and starts the Forge" : "Pick a project for this chat first"}
             onClick={() => onAnswer(true, true)}
           >
             Build
@@ -68,7 +69,6 @@ export function ProposalCard({ proposal: p, project, hasProject, busy, onAnswer 
         </>
       )
     )}>
-      {p.title && <p>{p.title}</p>}
       <p className={field}>{p.text}</p>
       {p.kind === "ticket" && onAnswer && !canBuild && (
         <p className="text-xs text-outline">Pick a project for this chat first</p>

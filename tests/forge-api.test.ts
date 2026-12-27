@@ -12,6 +12,7 @@ import { createProject } from "../src/services/projects.js";
 import { createTicket, updateTicket } from "../src/services/tickets.js";
 import { getTicket } from "../src/services/history.js";
 import { app } from "../src/api/app.js";
+import { events } from "../src/api/events.js";
 import { lastVerdict, promotesIdle, withWorkdirLock } from "../src/api/forge-routes.js";
 import { updateProjectRepo } from "../src/services/projects.js";
 import { indexRepoDocs, searchKnowledge, repoIndexed } from "../src/services/knowledge.js";
@@ -367,6 +368,30 @@ describe("forge API", () => {
     const promoteAfter = await app.request(`/forge/tickets/${ticket.id}/promote`, { method: "POST", headers: h });
     expect(promoteAfter.status).toBe(200);
     expect((await promoteAfter.json()).status).toBe("closed");
+  });
+
+  it("a promote that worked sends ticket.promoted once, a refused one sends nothing", async () => {
+    const h = await adminHeaders();
+    const ticket = await seedTicket();
+    setScript("plan,work,review-fail", true);
+    const startRes = await app.request("/forge/pipeline", {
+      method: "POST", headers: h,
+      body: JSON.stringify({ ticketId: ticket.id, planAgent: "fake", workAgent: "fake", reviewAgent: "fake" }),
+    });
+    await pollUntilDone(h, (await startRes.json()).runId);
+
+    const sent: unknown[] = [];
+    const listener = (e: { type: string; payload: unknown }) => { if (e.type === "ticket.promoted") sent.push(e.payload); };
+    events.on("event", listener);
+    try {
+      expect((await app.request(`/forge/tickets/${ticket.id}/promote`, { method: "POST", headers: h })).status).toBe(409);
+      expect(sent).toEqual([]);
+      await app.request(`/forge/tickets/${ticket.id}/approve`, { method: "POST", headers: h });
+      expect((await app.request(`/forge/tickets/${ticket.id}/promote`, { method: "POST", headers: h })).status).toBe(200);
+      expect(sent).toEqual([{ id: ticket.id }]);
+    } finally {
+      events.off("event", listener);
+    }
   });
 
   it("protected-path violation blocks promote; approve does NOT clear it, waive-policy does", async () => {

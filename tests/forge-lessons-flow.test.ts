@@ -285,6 +285,21 @@ describe("forge lessons flow", () => {
     expect(props[0].t).toEqual([]);
   });
 
+  it("replaces stranger ticket wording on first own ticket sighting and keeps it afterwards", async () => {
+    const { admin, project } = await setup();
+    embedStub.fn = async (texts) => texts.map(() => [1, 0, 0]);
+    await withSetting("forge.lessons.auto", "false", async () => {
+      await recordSighting(admin.id, project.id, "Stranger phrasing rule", { ticketId: randomUUID(), external: true, now: 10 });
+      await recordSighting(admin.id, project.id, "Own ticket phrasing rule", { ticketId: randomUUID(), external: false, now: 20 });
+      await recordSighting(admin.id, project.id, "Later own phrasing rule", { ticketId: randomUUID(), external: false, now: 30 });
+      const props = await getProposals(project.id);
+      expect(props).toHaveLength(1);
+      expect(props[0].text).toBe("- Own ticket phrasing rule");
+      expect(props[0].n).toBe(3);
+      expect(props[0].t).toHaveLength(2);
+    });
+  });
+
   it("evicts the least-recently-seen in-use rule when auto-promote exceeds 1500 chars", async () => {
     const { admin, project } = await setup();
     const entries = Array.from({ length: 10 }, (_, i) => `- ${"x".repeat(140)}-${i} [[n=2 l=${1000 + i}]]`);

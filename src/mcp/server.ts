@@ -4,7 +4,7 @@ import { resolveActor } from "../services/actors.js";
 import { createTicket, updateTicket } from "../services/tickets.js";
 import { addComment } from "../services/comments.js";
 import { getTicket, getTicketHistory, searchTicketsPreview, withBlockedBy } from "../services/history.js";
-import { acceptNote, saveNote, updateNote, deleteNote, listNotes, similarActiveDecisions, getNote } from "../services/notes.js";
+import { acceptNote, isHumanAdmin, saveNote, updateNote, deleteNote, listNotes, similarActiveDecisions, getNote } from "../services/notes.js";
 import { getKnowledgeSource, searchCaveat, searchKnowledge } from "../services/knowledge.js";
 import { handover, recentSessions } from "../services/handover.js";
 import { listProjects } from "../services/projects.js";
@@ -69,7 +69,7 @@ export async function buildServer(apiKey: string, turn?: string, browserWaitMs =
   const inChat = (projectId?: string) => chatSink(turn, actor.id, projectId);
   const stepInChat = (name: string, input: unknown, summary: string) => inChat()?.step(name, input)({ state: "ok", summary });
   const binding = (k?: string | null) => k === "rule" || k === "decision";
-  const humanAdmin = actor.kind === "human" && actor.role === "admin";
+  const humanAdmin = isHumanAdmin(actor);
 
   const refuseInChat = (name: string, input: unknown, why: string) => {
     const sink = inChat();
@@ -215,12 +215,10 @@ export async function buildServer(apiKey: string, turn?: string, browserWaitMs =
       }
       const nextPatch = current.kind === "rule" && current.status === "proposed" && finalKind !== "rule" && patch.status === undefined
         ? { ...patch, status: "active" as const }
-        : !humanAdmin && finalKind === "rule" && (current.kind !== "rule" || current.status === "proposed" || (patch.status === "active" && current.status !== "active"))
-          ? { ...patch, status: "proposed" as const }
-          : patch;
+        : patch;
       const updated = await updateNote(actor.id, id, expectedVersion, nextPatch);
       stepInChat("update_note", { id }, "note updated");
-      return { content: [{ type: "text", text: JSON.stringify(updated) }] };
+      return { content: [{ type: "text", text: updated.id !== id ? PROPOSED_RULE_TEXT : JSON.stringify(updated) }] };
     });
 
   server.registerTool("delete_note",

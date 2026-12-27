@@ -14,6 +14,7 @@ vi.mock("../src/browser/channel.js", () => ({
 }));
 
 import { ensureMcpWiring, getLaneKey } from "../src/mcp/autowire.js";
+import { laneActor } from "../src/chat/cli-mcp.js";
 import { installClientConfig } from "../src/mcp/clients.js";
 import { buildServer } from "../src/mcp/server.js";
 import { resolveActor } from "../src/services/actors.js";
@@ -55,6 +56,8 @@ afterAll(async () => {
   for (const d of tmpDirs) rmSync(d, { recursive: true, force: true });
   await deleteSetting("mcp.laneKey");
   await deleteSetting("mcp.agy.laneKey");
+  await deleteSetting("mcp.gemini.laneKey");
+  await deleteSetting("mcp.kimi.laneKey");
 });
 
 async function connect(apiKey: string) {
@@ -209,4 +212,26 @@ test("the per-program lane key setting is secret and not in a backup", async () 
   await getLaneKey("agy");
   const dump = await dumpDurable();
   expect(dump.settings.some((s) => s.key === "mcp.agy.laneKey")).toBe(false);
+});
+
+test("only agy and gemini get keys of their own; kimi and others keep the first key", async () => {
+  await deleteSetting("mcp.laneKey");
+  await deleteSetting("mcp.agy.laneKey");
+  await deleteSetting("mcp.gemini.laneKey");
+  await deleteSetting("mcp.kimi.laneKey");
+
+  const firstKey = await getLaneKey();
+  const agyKey = await getLaneKey("agy");
+  const geminiKey = await getLaneKey("gemini");
+  const kimiKey = await getLaneKey("kimi");
+  const otherKey = await getLaneKey("codex");
+
+  expect(agyKey).not.toBe(firstKey);
+  expect(geminiKey).not.toBe(firstKey);
+  expect(geminiKey).not.toBe(agyKey);
+  expect(kimiKey).toBe(firstKey);
+  expect(otherKey).toBe(firstKey);
+
+  const firstActor = await resolveActor(firstKey);
+  expect(await laneActor("kimi")).toBe(firstActor.id);
 });

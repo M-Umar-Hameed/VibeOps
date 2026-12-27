@@ -52,6 +52,14 @@ function makeSkill(root: string, name: string, description: string, body: string
   writeFileSync(path.join(dir, "SKILL.md"), `---\nname: ${name}\ndescription: ${description}\n---\n${body}\n`);
 }
 
+function writeSseToolCall(res: any, id: string, name: string, args: string) {
+  res.writeHead(200, { "Content-Type": "text/event-stream", Connection: "close" });
+  res.write(`data: ${JSON.stringify({ choices: [{ index: 0, delta: { tool_calls: [{ index: 0, id, type: "function", function: { name, arguments: args } }] } }] })}\n\n`);
+  res.write(`data: ${JSON.stringify({ choices: [{ index: 0, delta: {}, finish_reason: "tool_calls" }] })}\n\n`);
+  res.write("data: [DONE]\n\n");
+  res.end();
+}
+
 function writeSse(res: any, content: string) {
   res.writeHead(200, { "Content-Type": "text/event-stream", Connection: "close" });
   res.write(`data: ${JSON.stringify({ choices: [{ index: 0, delta: { content } }] })}\n\n`);
@@ -284,5 +292,71 @@ describe("chat memory and skills front", () => {
     expect(assts[0].meta?.memory).toBe(1);
     expect(assts[1].meta?.memory).toBeUndefined();
     expect(msgsA.filter((m) => m.role === "user")[0].body).toBe("question one with /loop-skill");
+  });
+
+  it("own loop sends memBlock to helper and resends changed project instructions on goOn", async () => {
+    const { proj, actor, dir } = await projectWithSkill("helper-skill", "HELPER_SKILL_BODY");
+    const reqs: any[] = [];
+    server = createServer((req, res) => {
+      let raw = "";
+      req.on("data", (c: Buffer) => (raw += c));
+      req.on("end", () => {
+        if (req.method === "GET" && req.url?.includes("/models")) {
+          res.writeHead(200, { "Content-Type": "application/json", Connection: "close" });
+          res.end(JSON.stringify({ data: [{ id: "local-test", context_length: 16000 }] }));
+          return;
+        }
+        const body = JSON.parse(raw);
+        reqs.push(body);
+        if (reqs.length === 1) {
+          writeSseToolCall(res, "hc1", "helper", JSON.stringify({ task: "inspect once", reading_only: true }));
+        } else {
+          writeSse(res, "done");
+        }
+      });
+    });
+    await new Promise<void>((r) => server!.listen(0, "127.0.0.1", r));
+    const base = `http://127.0.0.1:${(server.address() as { port: number }).port}/v1`;
+    configRef.current.agents.loc = {
+      cmd: ["node"],
+      roles: ["work"],
+      local: true,
+      baseUrl: base,
+      contextTokens: 16_000,
+      models: [{ name: "local-test", tier: "free", quality: 1 }],
+    };
+
+    const sess = await store.createSession("helper and projInstr", "loc::local-test", proj.id, "read");
+
+    recallBlockMock.mockResolvedValueOnce("Memory:\n- [proj] HELPER_RULE_MARKER");
+    await runTurn(actor, sess.id, "run helper");
+
+    // reqs[0]: main turn 1; reqs[1]: helper call; reqs[2]: main turn 1 final answer.
+    expect(reqs.length).toBeGreaterThanOrEqual(3);
+    const helperSys = reqs[1].messages[0].content as string;
+    expect(helperSys).toContain(LOOP_INSTRUCTIONS);
+    expect(helperSys).toContain("PROJECT_INSTR_MARKER");
+    expect(helperSys).toContain("helper-skill");
+    expect(helperSys).toContain("HELPER_RULE_MARKER");
+
+    const mainSys1 = reqs[0].messages[0].content as string;
+    const beforeTurn2 = reqs.length;
+
+    // Change AGENTS.md before turn 2 (goOn branch).
+    writeFileSync(path.join(dir, "AGENTS.md"), "PROJECT_INSTR_UPDATED_V2\n");
+    recallBlockMock.mockResolvedValueOnce("Memory:\n- [proj] HELPER_RULE_MARKER");
+    await runTurn(actor, sess.id, "second question after instr change");
+
+    const turn2Req = reqs[beforeTurn2];
+    expect(turn2Req.messages[0].content).toBe(mainSys1);
+    expect(turn2Req.messages.at(-1).content).toContain("PROJECT_INSTR_UPDATED_V2");
+    expect(turn2Req.messages.at(-1).content).toContain("The owner's message:\nsecond question after instr change");
+
+    // Turn 3 with unchanged updated AGENTS.md does not resend it.
+    const beforeTurn3 = reqs.length;
+    recallBlockMock.mockResolvedValueOnce("Memory:\n- [proj] HELPER_RULE_MARKER");
+    await runTurn(actor, sess.id, "third question same instr");
+    const turn3Req = reqs[beforeTurn3];
+    expect(turn3Req.messages.at(-1).content).not.toContain("PROJECT_INSTR_UPDATED_V2");
   });
 });

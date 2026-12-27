@@ -24,6 +24,12 @@ function assertNoteSize(body: unknown, title: unknown): void {
   if (typeof title === "string" && title.length > NOTE_TITLE_MAX) throw new ValidationError(`title exceeds ${NOTE_TITLE_MAX} characters`);
 }
 
+const RULE_CONTENT_FIELDS = ["title", "body", "domain", "rationale", "scope", "refId"] as const;
+
+export function isHumanAdmin(actor: { kind?: string | null; role?: string | null } | undefined): boolean {
+  return actor?.kind === "human" && actor?.role === "admin";
+}
+
 // An owner-written note may be changed by its author or an admin; other members save a new note instead.
 async function assertMayChange(tx: Executor, actorId: string, note: Note): Promise<void> {
   if (note.provenance !== "owner" || note.actorId === actorId) return;
@@ -181,6 +187,47 @@ export async function updateNote(
       if ((current as Record<string, unknown>)[k] !== v) changes[k] = { from: (current as Record<string, unknown>)[k], to: v };
     }
 
+    const [actor] = await tx.select({ kind: actors.kind, role: actors.role }).from(actors).where(eq(actors.id, actorId)).limit(1);
+    const finalKind = (clean.kind ?? current.kind) as NoteKind;
+    const contentChanged = RULE_CONTENT_FIELDS.some((k) => k in changes);
+    const activating = changes.status?.to === "active";
+    const becomingRule = current.kind !== "rule" && finalKind === "rule";
+    const needsProposal = !isHumanAdmin(actor) && finalKind === "rule" && (contentChanged || activating || becomingRule);
+
+    if (needsProposal && current.kind === "rule" && current.status === "active" && !becomingRule && !(changes.status && changes.status.to !== "active")) {
+      const nextBody = typeof clean.body === "string" ? clean.body : current.body;
+      const prefix = `Replaces rule ${current.id}`;
+      const body = nextBody.startsWith(prefix) ? nextBody : `${prefix}\n${nextBody}`;
+      assertNoteSize(body, (clean.title as string | undefined) ?? current.title);
+      const [proposal] = await tx.insert(notes).values({
+        actorId,
+        title: (clean.title as string | undefined) ?? current.title,
+        body,
+        scope: current.scope,
+        refId: current.refId,
+        kind: "rule",
+        domain: "domain" in clean ? (clean.domain as string | null) : current.domain,
+        rationale: (clean.rationale as string | undefined) ?? current.rationale,
+        source: current.source,
+        status: "proposed",
+        confidence: current.confidence,
+        provenance: "agent",
+        indexed: false,
+      }).returning();
+      await tx.insert(events).values({ actorId, noteId: proposal.id, action: "note.saved" });
+      return proposal;
+    }
+
+    if (needsProposal) {
+      clean.status = "proposed";
+      clean.provenance = "agent";
+      for (const k of ["status", "provenance"] as const) {
+        if ((current as Record<string, unknown>)[k] !== clean[k]) {
+          changes[k] = { from: (current as Record<string, unknown>)[k], to: clean[k] };
+        }
+      }
+    }
+
     const [updated] = await tx.update(notes)
       .set({ ...clean, version: current.version + 1, indexed: false })
       .where(and(eq(notes.id, id), eq(notes.version, expectedVersion)))
@@ -223,13 +270,13 @@ export async function acceptNote(
 ): Promise<Note> {
   const note = await db.transaction(async (tx) => {
     const [actor] = await tx.select({ kind: actors.kind, role: actors.role }).from(actors).where(eq(actors.id, actorId)).limit(1);
-    if (actor?.kind !== "human" || actor?.role !== "admin") throw new ForbiddenError("only the owner can accept a rule");
+    if (!isHumanAdmin(actor)) throw new ForbiddenError("only the owner can accept a rule");
     const [current] = await tx.select().from(notes).where(eq(notes.id, id)).limit(1);
     if (!current || current.deletedAt) throw new NotFoundError(`note ${id}`);
     if (current.kind !== "rule" || current.status !== "proposed") throw new ConflictError("only a proposed rule can be accepted");
     if (current.version !== expectedVersion) throw new StaleVersionError(expectedVersion, current.version);
     const [updated] = await tx.update(notes)
-      .set({ status: "active", provenance: "owner", version: current.version + 1, indexed: false })
+      .set({ actorId, status: "active", provenance: "owner", version: current.version + 1, indexed: false })
       .where(and(eq(notes.id, id), eq(notes.version, expectedVersion)))
       .returning();
     if (!updated) throw new StaleVersionError(expectedVersion, current.version);
@@ -237,7 +284,11 @@ export async function acceptNote(
       actorId,
       noteId: id,
       action: "note.accepted",
-      changes: { status: { from: current.status, to: "active" }, provenance: { from: current.provenance, to: "owner" } },
+      changes: {
+        actorId: { from: current.actorId, to: actorId },
+        status: { from: current.status, to: "active" },
+        provenance: { from: current.provenance, to: "owner" },
+      },
     });
     return updated;
   });

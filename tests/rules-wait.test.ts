@@ -8,7 +8,7 @@ import { app } from "../src/api/app.js";
 import { buildServer } from "../src/mcp/server.js";
 import { createActor } from "../src/services/actors.js";
 import { createProject } from "../src/services/projects.js";
-import { acceptNote, deleteNote, getNote, saveNote, sweepUnindexedNotes } from "../src/services/notes.js";
+import { acceptNote, deleteNote, getNote, saveNote, sweepUnindexedNotes, updateNote } from "../src/services/notes.js";
 import { recall, recallBlock, rulesFor } from "../src/services/recall.js";
 import { getKnowledgeSource, searchKnowledge, upsertSourceDoc } from "../src/services/knowledge.js";
 import { getMemorySafe } from "../src/forge/run-knowledge.js";
@@ -321,5 +321,110 @@ test("update_note activating a superseded or rejected rule without a human admin
   } finally {
     await ag.close();
     await mem.close();
+  }
+});
+
+test("after accept, the original agent cannot rewrite the rule via update_note, PATCH /notes/:id, or updateNote", async () => {
+  const { actor: owner } = await createActor({ name: uniq("rw-ow-acc"), kind: "human", role: "admin" });
+  const { actor: agent, apiKey: agentKey } = await createActor({ name: uniq("rw-ag-acc"), kind: "agent" });
+  const project = await createProject({ key: uniq("rw-pacc"), name: uniq("Accept Guard Proj") });
+  const { call, close } = await mcpClient(agentKey);
+  try {
+    const oldBody = `Accepted original rule ${uniq("body")}`;
+    const newBody = `Rewritten rule ${uniq("body")}`;
+    await call("save_rule", { text: oldBody, scope: "project", refId: project.id });
+    const [proposed] = await db.select().from(notes).where(eq(notes.body, oldBody));
+    const accepted = await acceptNote(owner.id, proposed.id, proposed.version, emb);
+    expect(accepted.actorId).toBe(owner.id);
+
+    const [ev] = await db.select().from(events).where(and(eq(events.noteId, proposed.id), eq(events.action, "note.accepted")));
+    expect(ev.actorId).toBe(owner.id);
+    expect(ev.changes?.actorId).toEqual({ from: agent.id, to: owner.id });
+
+    const mcpRes = await call("update_note", { id: accepted.id, expectedVersion: accepted.version, body: newBody });
+    expect(mcpRes.error).toBe(true);
+
+    const httpRes = await app.request(`/notes/${accepted.id}`, {
+      method: "PATCH",
+      headers: { Authorization: `Bearer ${agentKey}`, "Content-Type": "application/json" },
+      body: JSON.stringify({ expectedVersion: accepted.version, body: newBody }),
+    });
+    expect(httpRes.status).toBe(403);
+
+    const after = await getNote(accepted.id);
+    expect(after.status).toBe("active");
+    expect(after.body).toBe(oldBody);
+    const block = await recallBlock(oldBody, { projectId: project.id }, emb);
+    expect(block).toContain(oldBody);
+    expect(block).not.toContain(newBody);
+  } finally {
+    await close();
+  }
+});
+
+test("agent editing its own active rule saves a proposal and keeps the active rule unchanged", async () => {
+  const { actor: owner } = await createActor({ name: uniq("rw-ow-act"), kind: "human", role: "admin" });
+  const { actor: agent, apiKey: agentKey } = await createActor({ name: uniq("rw-ag-act"), kind: "agent" });
+  const project = await createProject({ key: uniq("rw-pact"), name: uniq("Active Rule Edit Proj") });
+  const { call, close } = await mcpClient(agentKey);
+  try {
+    const oldBody = `Active agent rule ${uniq("body")}`;
+    const mcpBody = `MCP replacement ${uniq("body")}`;
+    const httpBody = `HTTP replacement ${uniq("body")}`;
+    const adminBody = `Admin edited ${uniq("body")}`;
+    const active = await saveNote(agent.id, { body: oldBody, kind: "rule", scope: "project", refId: project.id, provenance: "agent" }, emb);
+
+    const mcpRes = await call("update_note", { id: active.id, expectedVersion: active.version, body: mcpBody });
+    expect(mcpRes.error).toBe(false);
+    expect(mcpRes.text).toBe(PROPOSAL_REPLY);
+
+    const [mcpProp] = (await db.select().from(notes).where(and(eq(notes.refId, project.id), eq(notes.status, "proposed"))))
+      .filter((n) => n.body.includes(mcpBody));
+    expect(mcpProp).toBeDefined();
+    expect(mcpProp.id).not.toBe(active.id);
+    expect(mcpProp.status).toBe("proposed");
+    expect(mcpProp.provenance).toBe("agent");
+    expect(mcpProp.body.split("\n")[0]).toContain(active.id);
+
+    const httpRes = await app.request(`/notes/${active.id}`, {
+      method: "PATCH",
+      headers: { Authorization: `Bearer ${agentKey}`, "Content-Type": "application/json" },
+      body: JSON.stringify({ expectedVersion: active.version, body: httpBody }),
+    });
+    expect(httpRes.status).toBe(200);
+    const httpProp = await httpRes.json();
+    expect(httpProp.id).not.toBe(active.id);
+    expect(httpProp.status).toBe("proposed");
+    expect(httpProp.provenance).toBe("agent");
+    expect(httpProp.body.split("\n")[0]).toContain(active.id);
+
+    const stillActive = await getNote(active.id);
+    expect(stillActive.status).toBe("active");
+    expect(stillActive.body).toBe(oldBody);
+    const block = await recallBlock(oldBody, { projectId: project.id }, emb);
+    expect(block).toContain(oldBody);
+    expect(block).not.toContain(mcpBody);
+    expect(block).not.toContain(httpBody);
+
+    // Non-body content change (domain) also spawns a proposal instead of mutating the active rule.
+    const domProp = await updateNote(agent.id, active.id, active.version, { domain: "billing" }, emb);
+    expect(domProp.id).not.toBe(active.id);
+    expect(domProp.status).toBe("proposed");
+    expect(domProp.provenance).toBe("agent");
+    expect(domProp.domain).toBe("billing");
+    expect((await getNote(active.id)).domain).toBeNull();
+
+    // Direct updateNote on a proposed rule with status "active" by the agent keeps it proposed with provenance "agent".
+    const stayedProp = await updateNote(agent.id, mcpProp.id, mcpProp.version, { status: "active" }, emb);
+    expect(stayedProp.status).toBe("proposed");
+    expect(stayedProp.provenance).toBe("agent");
+
+    // Human admin edits the active rule in place as today.
+    const adminUpdated = await updateNote(owner.id, active.id, active.version, { body: adminBody }, emb);
+    expect(adminUpdated.id).toBe(active.id);
+    expect(adminUpdated.status).toBe("active");
+    expect(adminUpdated.body).toBe(adminBody);
+  } finally {
+    await close();
   }
 });

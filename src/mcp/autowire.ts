@@ -36,10 +36,11 @@ async function isOldOwnEntry(url: string, current: string, key: string | undefin
     && !!key && resolveActor(key).then(() => true, () => false);
 }
 
-// One key per program: a chat knows a program that cannot send the turn's id by its key, so a key that two programs share
-// lets the calls of one count as the chat of the other. Claude Code and what a person connects by hand keep the first key.
+// Only programs whose MCP entry VibeOps reads and rewrites itself get a key of their own; others keep the first key so existing installs still match.
+const OWN_KEY = new Set(["agy", "gemini"]);
+
 export async function getLaneKey(client?: string): Promise<string> {
-  const own = !!client && client !== "claude";
+  const own = !!client && OWN_KEY.has(client);
   const setting = own ? `mcp.${client}.laneKey` : "mcp.laneKey";
   const saved = await getSetting(setting);
   // A revoked key is replaced, else every new connection would get a dead one.

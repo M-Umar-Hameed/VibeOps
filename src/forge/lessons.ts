@@ -327,7 +327,7 @@ export async function recordSighting(
     const prev = proposals[propIdx];
     const t = [...prev.t];
     if (!external && tid && !t.includes(tid)) t.push(tid);
-    const updated: LessonEntry = { ...prev, n: prev.n + 1, t, l: now };
+    const updated: LessonEntry = { ...prev, text: !external && !prev.t.length && !prev.x ? line : prev.text, n: prev.n + 1, t, l: now };
 
     if (!external && !updated.x && updated.t.length >= 2 && (await isAutoEnabled())) {
       const promoted: LessonEntry = { text: updated.text, n: updated.n, t: updated.t, a: 0, l: now, u: updated.n };

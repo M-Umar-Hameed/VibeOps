@@ -785,7 +785,7 @@ export async function runTurn(
                   r.done({ ...d, summary: formatStepSummary(name, input, d) }),
               };
             };
-            const helperSystem = [LOOP_INSTRUCTIONS, projInstr, skillIndex].filter(Boolean).join("\n\n");
+            const helperSystem = [LOOP_INSTRUCTIONS, projInstr, skillIndex, memBlock].filter(Boolean).join("\n\n");
             const helperExtra = modelHasTools
               ? [
                   helperTool({
@@ -831,7 +831,7 @@ export async function runTurn(
               sentSystem = mem.system;
               const sameMem = memBlock === mem.memBlock;
               if (sameMem) delete meta.memory;
-              const front = [atFileBlock, sameMem ? "" : memBlock, skillBlock !== mem.skillBlock ? skillBlock : ""].filter(Boolean).join("\n\n");
+              const front = [atFileBlock, sameMem ? "" : memBlock, skillBlock !== mem.skillBlock ? skillBlock : "", projInstr !== mem.projInstr ? projInstr : ""].filter(Boolean).join("\n\n");
               // Older chats stand in the memory block: the owner's own words must not blend with them.
               loopMessages = [...mem.messages, { role: "user", content: withFront(front, userBody) }];
             } else {

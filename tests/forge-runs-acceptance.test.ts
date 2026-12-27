@@ -552,6 +552,37 @@ describe("protected paths named in the plan", () => {
       }
     });
 
+    it("a conflict that comes up while the tests run is resolved in the same run, and the tests run again", async () => {
+      const { actorId, ticket } = await start("Base moves during the tests");
+      process.env.FAKE_WRITE_PATH = "forge-made.txt";
+      const acc = vi.spyOn(acceptanceMod, "runAcceptanceTest")
+        .mockResolvedValueOnce(red).mockResolvedValueOnce(green).mockResolvedValueOnce(red).mockResolvedValueOnce(green);
+      let moved = false;
+      const whole = vi.spyOn(acceptanceMod, "failingTests").mockImplementation(async () => {
+        if (!moved) {
+          moved = true;
+          writeFileSync(join(workdir, "forge-made.txt"), "from another ticket\n");
+          execFileSync("git", ["add", "-A"], { cwd: workdir });
+          execFileSync("git", ["commit", "-m", "another ticket landed"], { cwd: workdir });
+        }
+        return { failed: [], passed: 5 };
+      });
+      setScript("work,work,review-pass");
+      try {
+        const { runId } = await startPipeline(actorId, relayConfig(), { ticketId: ticket.id, ...picks });
+        const persisted = await waitForPersistedRun(runId);
+        expect(persisted.status).toBe("passed");
+        expect(modes()).toEqual(["work", "work", "review-pass"]);
+        expect(acc).toHaveBeenCalledTimes(4);
+        const chunk = getRunOutput(runId, 0)?.chunk ?? "";
+        expect(chunk).toContain("forge: base conflict in forge-made.txt");
+        expect(readFileSync(join(sandboxPath(ticket.id), "forge-made.txt"), "utf8")).not.toContain("<<<<<<<");
+      } finally {
+        whole.mockRestore();
+        acc.mockRestore();
+      }
+    });
+
     it("a test that passes in a second run costs no round", async () => {
       const { actorId, ticket } = await start("Whole file flaky");
       const acc = vi.spyOn(acceptanceMod, "runAcceptanceTest").mockResolvedValueOnce(red).mockResolvedValueOnce(green);

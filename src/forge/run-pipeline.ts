@@ -15,7 +15,7 @@ import { worktreeFingerprintReader } from "./stall-sweep.js";
 import { runAgent } from "../relay/dispatch.js";
 import { abortLoopAgent } from "../relay/loop-agent.js";
 import { redactSecrets } from "./redact.js";
-import { sandboxDiffNameStatus, sandboxBaseCommit, ensureSandbox, forgeCommit, forgeIdentity, sandboxDiff, sandboxDiffNamesNoRenames, sandboxExists, snapshotDeps, emptyDepsDirs, detectDepsLeak, withReadOnlyView, resolveDepsDirs, resolveFrontendDeps, listExportOutputs, attachmentsDir, EVIDENCE_MAX_BYTES, stageOperatorEvidence, mirrorOperatorEvidence, OPERATOR_EVIDENCE_MAX_FILES, OPERATOR_EVIDENCE_MAX_TOTAL, sandboxHeadHash, sandboxHeadCommitTime, hasCommitsToPromote, syncSandboxWithBase, conflictMarkerFiles, sandboxDiffNames, sandboxHeadFiles, git, sandboxBaseBranch, branchName } from "./sandbox.js";
+import { sandboxDiffNameStatus, sandboxBaseCommit, ensureSandbox, forgeCommit, forgeIdentity, sandboxDiff, sandboxDiffNamesNoRenames, sandboxExists, snapshotDeps, emptyDepsDirs, detectDepsLeak, withReadOnlyView, resolveDepsDirs, resolveFrontendDeps, listExportOutputs, attachmentsDir, EVIDENCE_MAX_BYTES, stageOperatorEvidence, mirrorOperatorEvidence, OPERATOR_EVIDENCE_MAX_FILES, OPERATOR_EVIDENCE_MAX_TOTAL, sandboxHeadHash, sandboxHeadCommitTime, hasCommitsToPromote, syncSandboxWithBase, sandboxBaseMoved, conflictMarkerFiles, sandboxDiffNames, sandboxHeadFiles, git, sandboxBaseBranch, branchName } from "./sandbox.js";
 import { resolveSensitivePaths, snapshotSensitive, detectAndRestore, snapshotGitControl, detectGitControlChange, rememberHooksUse, hooksDisabledArgs, type GitControl, type Snapshot } from "./sentinel.js";
 import { stripGateDirectives, parseExportTo, parseEvidence, parseAllowCommand, resolveProtectedPaths, parseAllowProtected, evaluateProtectedPaths } from "./policy.js";
 import { RISK_IDS } from "../relay/risk.js";
@@ -983,7 +983,9 @@ export async function pipeline(
   }
   let baseNote: string | undefined;
   let baseFailed = false;
-  if (!crashed && !run.stopped && !run.limit && !run.stallReason) {
+  // Takes the base into the branch; one worker pass resolves a conflict. True when there was one and it is resolved.
+  const takeBase = async (): Promise<boolean> => {
+    if (crashed || run.stopped || run.limit || run.stallReason) return false;
     await forgeCommit(ticket.id, `WIP (before the base merge) ${ticket.title}`);
     const baseSync = await syncSandboxWithBase(workdir, ticket.id, true);
     append(run, baseSyncLine(baseSync));
@@ -1014,6 +1016,7 @@ export async function pipeline(
       const after = mergeOpen ? undefined : await syncSandboxWithBase(workdir, ticket.id);
       if (!mergeOpen && !marks.length && after?.state === "current") {
         baseNote = `BASE-MERGE: the worker resolved the base conflict in ${files.join(", ")}`;
+        return true;
       } else {
         baseFailed = true;
         if (mergeOpen) await git(sandbox, "merge", "--abort");
@@ -1021,11 +1024,13 @@ export async function pipeline(
         append(run, `\nforge: base conflict pass failed (${why}); ending via review\n`);
       }
     }
-  }
+    return false;
+  };
+  await takeBase();
   await addComment(actorId, ticket.id, redactSecrets(workReport + laterReports), "report");
 
   // A crashed worker skips the test run; a "none" line still reaches the reviewer.
-  const gate: { ended: boolean; text?: string } = baseFailed
+  let gate: { ended: boolean; text?: string } = baseFailed
     ? { ended: false }
     : crashed && parseAcceptanceTest(plan).kind === "test" ? { ended: false, text: "ACCEPTANCE-TEST: not run (the worker crashed)" } : await acceptanceGate(run, actorId, ticket, plan, workdir, sandbox, () => settleIfInterrupted("WIP"), async (findings) => {
     await retryWork("acceptance", composeWorkPrompt({
@@ -1039,6 +1044,13 @@ export async function pipeline(
     await addComment(actorId, ticket.id, redactSecrets(workReport + laterReports), "report");
   });
   if (gate.ended) return;
+  // The tests take minutes, and another ticket may have landed meanwhile. A clean merge is left to the review stage;
+  // a conflict gets the worker's pass here too, and the tests run once more on what came out of it.
+  if (!baseFailed && await sandboxBaseMoved(workdir, ticket.id) && await takeBase()) {
+    await addComment(actorId, ticket.id, redactSecrets(workReport + laterReports), "report");
+    gate = await acceptanceGate(run, actorId, ticket, plan, workdir, sandbox, () => settleIfInterrupted("WIP"));
+    if (gate.ended) return;
+  }
 
   ticket = await setStatus(actorId, ticket.id, "review");
 

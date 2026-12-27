@@ -48,7 +48,8 @@ jobs:
       - name: The version before
         if: runner.os == 'Windows'
         run: |
-          before=$(gh release list --exclude-drafts --exclude-pre-releases --json tagName --jq '.[].tagName' | grep -vx "${TAG:-none}" | head -1)
+          # Newest first. With a tag the one below it counts, not a newer one.
+          before=$(gh release list --exclude-drafts --exclude-pre-releases --json tagName --jq '.[].tagName' | awk -v tag="$TAG" 'tag == "" || below; $0 == tag { below = 1 }' | head -1)
           echo "the version before is $before"
           gh release download "$before" --dir before --pattern '*-setup.exe'
 

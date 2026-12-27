@@ -33,7 +33,7 @@ import { eq } from "drizzle-orm";
 import { resolveChecks, runChecks, formatChecks, selectChecks, filterCheckOutputToChanged, environmentFailure, resolveRequiredTools, missingRequiredTools, resolveCheckTimeoutMs, type CheckResult } from "./checks.js";
 import { declaredFullPaths, overlappingDeclared, plannedFiles, missingPlannedFiles, filesOutsidePlan, parseNeedsFiles } from "./gate.js";
 import { isImpactOn, buildImpactBlock } from "./impact-list.js";
-import { BASE_TIMEOUT_MS, acceptanceLabel, parseAcceptanceTest, withTicketAcceptance, checkAcceptance, runAcceptanceTest, resolveAcceptanceRunner, testRunner, type AcceptanceRunner, titleInFile, acceptanceTarget, packageDirs, extraTestPaths, relatedShare, relatedTestPaths, RELATED_GROUP, RELATED_TIMEOUT_MS, writtenByWorker, failingTests, type FailingTest, withBaseSource, healBaseSource, type AcceptanceSpec, type AcceptanceOutcome } from "./acceptance.js";
+import { BASE_TIMEOUT_MS, acceptanceLabel, parseAcceptanceTest, withTicketAcceptance, checkAcceptance, runAcceptanceTest, resolveAcceptanceRunner, testRunner, type AcceptanceRunner, titleInFile, acceptanceTarget, packageDirs, extraTestPaths, codeOfChange, relatedShare, relatedTestPaths, RELATED_GROUP, RELATED_TIMEOUT_MS, writtenByWorker, failingTests, type FailingTest, withBaseSource, healBaseSource, type AcceptanceSpec, type AcceptanceOutcome } from "./acceptance.js";
 import { type Run, type Stage, append, step, enterStage, recordSpawn, recordChecksSpawn, setCause, settle, bounce, setStatus, activeRuns } from "./run-state.js";
 import { track, noteAccount, modelOf, applyVerification, plannerFailure, stageModel, withFailureLine } from "./run-agents.js";
 import { knowledgeQuery, getKnowledgeSafe, getMemorySafe } from "./run-knowledge.js";
@@ -1300,17 +1300,25 @@ async function acceptanceGate(
     settle(run, "failed");
     return { ended: true };
   }
+  // Only test files changed and the test is green without them being the reason: nothing the worker does can turn it red.
+  const testsAlone = out.base === "green" && !codeOfChange(await sandboxDiffNameStatus(workdir, ticket.id)).length;
   if (out.cause !== "acceptance_timeout" && repair) {
     append(run, `\n[forge: ${out.reason}; running one local repair before the verdict]\n`);
-    await repair(`${out.text}\n\n${out.base === "green"
+    await repair(`${out.text}\n\n${testsAlone
+      ? "You changed only test files, so there is no old code to compare with. When the ticket asks for a change of the code, make it now. When it asks for tests alone, leave everything as it is and say so in the report."
+      : out.base === "green"
       ? "This test passes on the old code too, so it does not prove the change. Change the test (same file, same name) so that it fails without your source change and passes with it: assert the new behaviour itself. Leave other tests alone."
       : "This test fails with your change. Repair the source or the test; it must still fail on the old code."}`);
     if (await interrupted()) return { ended: true };
     return acceptanceGate(run, actorId, ticket, plan, workdir, sandbox, interrupted);
   }
-  await addComment(actorId, ticket.id, redactSecrets(`forge: ${out.reason}\n\n${out.text}\nVERDICT: FAIL`), "review");
+  const reason = testsAlone
+    ? `${out.reason}. Only test files changed, so there is no old code to compare with: a ticket that asks for tests alone needs the line "ACCEPTANCE-TEST: none (reason)"`
+    : out.reason;
+  await addComment(actorId, ticket.id, redactSecrets(`forge: ${reason}\n\n${out.text}\nVERDICT: FAIL`), "review");
   await setStatus(actorId, ticket.id, "planned");
-  setCause(run, out.cause ?? "acceptance_test", out.reason);
+  // Not in the list of second-round.ts: the line of the ticket is wrong, not the work.
+  setCause(run, testsAlone ? "acceptance_line" : out.cause ?? "acceptance_test", reason);
   settle(run, "rejected");
   return { ended: true };
 }

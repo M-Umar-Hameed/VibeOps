@@ -198,6 +198,27 @@ describe("plan and work of a forge run", () => {
     expect(run).toHaveBeenCalled();
   });
 
+  it("a change of tests alone that is green on the old code tells the writer which line the ticket needs", async () => {
+    const { actorId, ticket } = await seedTicket("Tests alone");
+    await updateTicket(actorId, ticket.id, ticket.version, { body: "write tests\nFAST-PATH\nALLOW-FILES: tests/x.test.ts\nACCEPTANCE-TEST: tests/x.test.ts" });
+    vi.spyOn(acceptanceMod, "runAcceptanceTest").mockImplementation(async (_cwd, spec) => ({ command: spec.path, code: 0, tail: "", timedOut: false }));
+    setScript("work,work");
+    process.env.FAKE_WRITE_PATH = "tests/x.test.ts"; // the only file of the change
+    try {
+      const { runId } = await withSetting(`forge.acceptanceRunner.${ticket.projectId}`, "vitest", async () => {
+        const r = await startPipeline(actorId, relayConfig(), { ticketId: ticket.id, planAgent: "fake", workAgent: "fake", reviewAgent: "fake" });
+        await awaitRun(r.runId);
+        return r;
+      });
+      expect(getRunOutput(runId, 0)?.chunk ?? "").toContain("running one local repair before the verdict");
+      const [row] = await listRunsWithHistory(ticket.id);
+      expect(row).toMatchObject({ status: "rejected", cause: "acceptance_line" });
+      expect(row.causeDetail).toContain('needs the line "ACCEPTANCE-TEST: none (reason)"');
+    } finally {
+      delete process.env.FAKE_WRITE_PATH;
+    }
+  });
+
   it("FAST-PATH file-set gate uses ALLOW-FILES only, ignoring prose paths", async () => {
     const { actorId, ticket } = await seedTicket("Fast path file-set");
     await updateTicket(actorId, ticket.id, ticket.version, {

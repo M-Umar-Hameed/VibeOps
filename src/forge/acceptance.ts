@@ -569,11 +569,19 @@ export async function healBaseSource(ticketId: string): Promise<void> {
   rmSync(list, { force: true });
 }
 
+// The files of a change that go back for the run on the old code: all but the tests and what lies beside them. When the whole
+// change lies there (a helper of the tests, say), those files are the code, and only the test files themselves stay.
+export function codeOfChange<T extends { path: string }>(diff: T[]): T[] {
+  const code = diff.filter((d) => !isTestPath(d.path));
+  return code.length ? code : diff.filter((d) => !RUNNABLE_TEST_RE.test(d.path));
+}
+
 // `oldTests`: changed test files go back too, to ask how the tests stood before the change.
 export async function withBaseSource<T>(workdir: string, ticketId: string, fn: () => Promise<T>, oldTests = false): Promise<T> {
   const diff = await sandboxDiffNameStatus(workdir, ticketId);
-  const modified = diff.filter((d) => d.status === "M" && (oldTests || !isTestPath(d.path))).map((d) => d.path);
-  const added = diff.filter((d) => d.status === "A" && !isTestPath(d.path)).map((d) => d.path);
+  const code = new Set(codeOfChange(diff));
+  const modified = diff.filter((d) => d.status === "M" && (oldTests || code.has(d))).map((d) => d.path);
+  const added = diff.filter((d) => d.status === "A" && code.has(d)).map((d) => d.path);
   // ponytail: D (deleted) source files are not reverted; upgrade path: restore them from base too.
 
   const toRestore = [...modified, ...added];

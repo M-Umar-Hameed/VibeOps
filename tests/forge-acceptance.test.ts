@@ -749,6 +749,23 @@ describe("withBaseSource", () => {
     expect(existsSync(list())).toBe(false);
   });
 
+  it("a helper of the tests stays beside changed code, and goes back when it is the change itself", async () => {
+    const back = async (...diff: { status: "A" | "M"; path: string }[]) => {
+      const checkout = mockDiff();
+      const gone = vi.spyOn(sandbox, "sandboxDeletePaths").mockResolvedValue(undefined);
+      vi.spyOn(sandbox, "sandboxDiffNameStatus").mockResolvedValue(diff);
+      await withBaseSource("/tmp/w", TID, async () => "ok");
+      const paths = [...(checkout.mock.calls.find((c) => c[1] === "base-sha")?.[2] ?? []), ...(gone.mock.calls[0]?.[1] ?? [])];
+      vi.restoreAllMocks();
+      return paths;
+    };
+    const helper = { status: "M" as const, path: "test/helpers/page.ts" }, spec = { status: "M" as const, path: "test/helpers/page.test.ts" };
+    expect(await back({ status: "M", path: "src/a.ts" }, helper, spec)).toEqual(["src/a.ts"]);
+    expect(await back(helper, spec)).toEqual(["test/helpers/page.ts"]);
+    expect(await back({ status: "A", path: "test/helpers/new.ts" }, spec)).toEqual(["test/helpers/new.ts"]);
+    expect(await back(spec)).toEqual([]);
+  });
+
   it("a failed restore keeps the list and healBaseSource finishes it", async () => {
     const checkout = mockDiff().mockResolvedValueOnce(undefined).mockRejectedValueOnce(new Error("checkout failed"));
     await expect(withBaseSource("/tmp/w", TID, async () => "ok")).rejects.toThrow("checkout failed");

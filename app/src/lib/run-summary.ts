@@ -67,6 +67,7 @@ const CAUSE_LABEL: Record<string, string> = {
   check_timeout: "the checks ran out of time",
   acceptance_test: "the acceptance test",
   acceptance_timeout: "the acceptance test ran out of time",
+  acceptance_line: "the acceptance line of the ticket",
   no_changes: "no changes made",
   step_timeout: "time over",
   conflict_markers: "conflict markers",

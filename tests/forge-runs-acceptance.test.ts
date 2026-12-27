@@ -22,6 +22,10 @@ describe("protected paths named in the plan", () => {
   beforeEach(() => {
     cwdOut = join(counterDir, "cwd.txt");
     process.env.FAKE_CWD_OUT = cwdOut;
+    // The gate starts only in a project that names its test program.
+    writeFileSync(join(workdir, "package.json"), JSON.stringify({ devDependencies: { vitest: "1" } }));
+    execFileSync("git", ["add", "-A"], { cwd: workdir });
+    execFileSync("git", ["commit", "-m", "package"], { cwd: workdir });
   });
   afterEach(() => {
     delete process.env.FAKE_PROMPT_OUT;
@@ -600,6 +604,47 @@ describe("protected paths named in the plan", () => {
       } finally {
         whole.mockRestore();
       }
+    });
+
+    // Replaces the package.json of the base: the repository then names the given test program, or none.
+    const nameRunner = (scripts: Record<string, string>, files: Record<string, string> = {}) => {
+      writeFileSync(join(workdir, "package.json"), JSON.stringify({ scripts }));
+      for (const [p, text] of Object.entries(files)) writeFileSync(join(workdir, p), text);
+      execFileSync("git", ["add", "-A"], { cwd: workdir });
+      execFileSync("git", ["commit", "-m", "runner"], { cwd: workdir });
+    };
+
+    it("with node --test in a script, a broken old test is repaired once, then refused (nothing mocked)", async () => {
+      const { actorId, ticket } = await seedTicket("Node runner old test red");
+      await addComment(actorId, ticket.id, "1. do the thing\nTouches: forge-made.txt\nACCEPTANCE-TEST: none (nothing to prove)", "plan");
+      await updateTicket(actorId, ticket.id, ticket.version, { status: "planned" });
+      nameRunner({ test: "node --test" }, {
+        "old.test.mjs": 'import test from "node:test";\nimport assert from "node:assert/strict";\nimport { existsSync } from "node:fs";\n// forge-made.txt\ntest("old", () => { assert.equal(existsSync(new URL("./forge-made.txt", import.meta.url)), false); });\n',
+      });
+      setScript("work,echo-prompt,review-pass", true);
+      const { runId } = await startPipeline(actorId, relayConfig(), { ticketId: ticket.id, ...picks });
+      const persisted = await waitForPersistedRun(runId, 60_000);
+      expect(persisted.status).toBe("rejected");
+      expect(persisted.cause).toBe("acceptance_test");
+      expect(persisted.causeDetail).toBe("1 other test fails on the work branch: old");
+      expect(modes()).toEqual(["work", "echo-prompt"]);
+      expect(getRunOutput(runId, 0)?.chunk ?? "").toContain("related tests: 1 failed: old");
+    }, 90_000);
+
+    it("a project that names no test program logs that and reaches the review", async () => {
+      const { actorId, ticket } = await seedTicket("No runner named");
+      await addComment(actorId, ticket.id, "1. do the thing\nTouches: forge-made.txt\nACCEPTANCE-TEST: tests/a.test.ts::x", "plan");
+      await updateTicket(actorId, ticket.id, ticket.version, { status: "planned" });
+      nameRunner({ test: "jest" });
+      const acc = vi.spyOn(acceptanceMod, "runAcceptanceTest");
+      setScript("work,review-pass", true);
+      const { runId } = await startPipeline(actorId, relayConfig(), { ticketId: ticket.id, ...picks });
+      expect((await waitForPersistedRun(runId)).status).toBe("passed");
+      expect(modes()).toEqual(["work", "review-pass"]);
+      expect(acc).not.toHaveBeenCalled();
+      const chunk = getRunOutput(runId, 0)?.chunk ?? "";
+      expect(chunk).toContain('forge: acceptance test not run: this project names neither vitest nor "node --test"');
+      expect(chunk).toContain('ACCEPTANCE-TEST: not run (this project names neither vitest nor "node --test")');
     });
 
     it("a file without a result does not take those of the others with it", async () => {

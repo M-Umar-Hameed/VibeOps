@@ -1,7 +1,7 @@
 import { isSlmWorker, evaluateTaskSizing, atomicDirective } from "./sizing.js";
 import { parsePlanSteps, formatStepPlanSlice } from "./plan-steps.js";
 import { statSync } from "node:fs";
-import { join } from "node:path";
+import { join, posix } from "node:path";
 import { execFileSync, type ChildProcess } from "node:child_process";
 import { isLocalAgent, type RelayConfig, type RelayAgent } from "../relay/config.js";
 import { splitEffort } from "../relay/effort.js";
@@ -33,7 +33,7 @@ import { eq } from "drizzle-orm";
 import { resolveChecks, runChecks, formatChecks, selectChecks, filterCheckOutputToChanged, environmentFailure, resolveRequiredTools, missingRequiredTools, resolveCheckTimeoutMs, type CheckResult } from "./checks.js";
 import { declaredFullPaths, overlappingDeclared, plannedFiles, missingPlannedFiles, filesOutsidePlan, parseNeedsFiles } from "./gate.js";
 import { isImpactOn, buildImpactBlock } from "./impact-list.js";
-import { BASE_TIMEOUT_MS, acceptanceLabel, parseAcceptanceTest, withTicketAcceptance, checkAcceptance, runAcceptanceTest, resolveAcceptanceRunner, titleInFile, acceptanceTarget, packageDirs, extraTestPaths, relatedTestPaths, RELATED_GROUP, RELATED_TIMEOUT_MS, countsAgainstTicket, failingTests, type FailingTest, withBaseSource, healBaseSource, type AcceptanceSpec, type AcceptanceOutcome } from "./acceptance.js";
+import { BASE_TIMEOUT_MS, acceptanceLabel, parseAcceptanceTest, withTicketAcceptance, checkAcceptance, runAcceptanceTest, resolveAcceptanceRunner, testRunner, type AcceptanceRunner, titleInFile, acceptanceTarget, packageDirs, extraTestPaths, relatedTestPaths, RELATED_GROUP, RELATED_TIMEOUT_MS, countsAgainstTicket, failingTests, type FailingTest, withBaseSource, healBaseSource, type AcceptanceSpec, type AcceptanceOutcome } from "./acceptance.js";
 import { type Run, type Stage, append, step, enterStage, recordSpawn, recordChecksSpawn, setCause, settle, bounce, setStatus, activeRuns } from "./run-state.js";
 import { track, noteAccount, modelOf, applyVerification, plannerFailure, stageModel, withFailureLine } from "./run-agents.js";
 import { knowledgeQuery, getKnowledgeSafe, getMemorySafe } from "./run-knowledge.js";
@@ -1061,7 +1061,7 @@ export async function pipeline(
 // Failures that count against the ticket. A red test counts when the worker wrote it or the change broke it.
 async function countAgainstBase(
   run: Run, workdir: string, ticketId: string, cwd: string, dir: string, failed: FailingTest[],
-  onSpawn: (c: ChildProcess) => void, timeoutMs?: number,
+  onSpawn: (c: ChildProcess) => void, timeoutMs: number | undefined, runner: AcceptanceRunner,
 ): Promise<FailingTest[]> {
   const base = await sandboxBaseCommit(workdir, ticketId);
   const prefix = dir ? `${dir}/` : "";
@@ -1074,7 +1074,7 @@ async function countAgainstBase(
   // Only tests that already stood in the base file need the base-source run.
   if (inBase.length) step(run, `the ${inBase.length} red tests on the old code`);
   const onBase = inBase.length
-    ? await withBaseSource(workdir, ticketId, () => failingTests(cwd, [...new Set(inBase.map((f) => f.path))], onSpawn, timeoutMs)).catch(() => undefined)
+    ? await withBaseSource(workdir, ticketId, () => failingTests(cwd, [...new Set(inBase.map((f) => f.path))], onSpawn, timeoutMs, runner)).catch(() => undefined)
     : undefined;
   const counting: FailingTest[] = [];
   for (const f of failed) {
@@ -1091,13 +1091,13 @@ async function checkTimeoutMs(projectId: string): Promise<number> {
 
 // Runs test files in groups until `end`: one slow file must not take the results of the others with it.
 async function runGroups(
-  run: Run, cwd: string, paths: string[], size: number, end: number, onSpawn: (c: ChildProcess) => void,
+  run: Run, cwd: string, paths: string[], size: number, end: number, onSpawn: (c: ChildProcess) => void, runner: AcceptanceRunner,
 ): Promise<{ failed: FailingTest[]; passed: number; missing: string[]; why: string }> {
   const sum = { failed: [] as FailingTest[], passed: 0, missing: paths, why: "timed out" };
   for (let i = 0; i < paths.length && !run.stopped && end - Date.now() > 5_000; i += size) {
     const group = paths.slice(i, i + size);
     step(run, `tests of ${group.join(", ")}`);
-    const res = await failingTests(cwd, group, onSpawn, end - Date.now()).catch((e: unknown) => ({ failed: [], passed: 0, why: e instanceof Error ? e.message : String(e) }));
+    const res = await failingTests(cwd, group, onSpawn, end - Date.now(), runner).catch((e: unknown) => ({ failed: [], passed: 0, why: e instanceof Error ? e.message : String(e) }));
     if (res.why) {
       sum.why = res.why;
       continue;
@@ -1112,17 +1112,17 @@ async function runGroups(
 // Old test files that use a changed file, with a time limit of their own. Only failures can refuse (through `counting`).
 async function relatedFiles(
   run: Run, ticket: Ticket, workdir: string, sandbox: string, acceptancePath: string, dir: string, cwd: string,
-  diff: { status: "A" | "M" | "D"; path: string }[], onSpawn: (c: ChildProcess) => void, end: number,
+  diff: { status: "A" | "M" | "D"; path: string }[], onSpawn: (c: ChildProcess) => void, end: number, runner: AcceptanceRunner,
 ): Promise<{ line: string; counting: FailingTest[] } | undefined> {
   const { paths, left } = await relatedTestPaths(sandbox, diff, acceptancePath, dir);
   if (!paths.length) return undefined;
   const note = left ? ` (${left} left out)` : "";
-  const { failed, passed, missing } = await runGroups(run, cwd, paths, RELATED_GROUP, end, onSpawn);
+  const { failed, passed, missing } = await runGroups(run, cwd, paths, RELATED_GROUP, end, onSpawn, runner);
   const ran = paths.length - missing.length;
   if (!ran) return { line: `related tests: not finished in 5 minutes (${paths.length} files)`, counting: [] };
   const files = ran < paths.length ? `${ran} of ${paths.length} files` : `${ran} files`;
   if (!failed.length) return { line: `related tests: ${files}, ${passed} passed${note}`, counting: [] };
-  const counting = await countAgainstBase(run, workdir, ticket.id, cwd, dir, failed, onSpawn, RELATED_TIMEOUT_MS);
+  const counting = await countAgainstBase(run, workdir, ticket.id, cwd, dir, failed, onSpawn, RELATED_TIMEOUT_MS, runner);
   if (counting.length) return { line: `related tests: ${counting.length} failed: ${counting.map((f) => f.fullName).join("; ")}${note}`, counting };
   return { line: `related tests: ${files}, ${passed} passed, ${failed.length} already red before${note}`, counting };
 }
@@ -1130,9 +1130,9 @@ async function relatedFiles(
 // In every package of the change: the acceptance file (when there is one) and every other changed test file run whole on the branch; when none of them fails, the old test files that use a changed file run too.
 // The folders run one after the other and stop at the first with failures that count. Never throws a rejection: whatever stops the run only becomes a line.
 async function wholeFile(
-  run: Run, ticket: Ticket, workdir: string, sandbox: string, spec?: { path: string; name: string },
+  run: Run, ticket: Ticket, workdir: string, sandbox: string, spec?: { path: string; name: string }, ran?: AcceptanceRunner,
 ): Promise<{ line: string; counting: FailingTest[] }> {
-  if (resolveAcceptanceRunner(await getSetting(`forge.acceptanceRunner.${ticket.projectId}`)) === "node") return { line: "whole file: not run (runner node)", counting: [] };
+  const forced = resolveAcceptanceRunner(await getSetting(`forge.acceptanceRunner.${ticket.projectId}`));
   const onSpawn = (c: Parameters<typeof recordSpawn>[1]) => recordSpawn(run, c);
   const own = spec && acceptanceTarget(sandbox, spec.path);
   const first = spec && own ? spec.path.slice(0, spec.path.length - own.path.length).replace(/\/$/, "") : undefined;
@@ -1141,20 +1141,21 @@ async function wholeFile(
   let relatedMs = RELATED_TIMEOUT_MS; // for all folders together
   const lines: string[] = [];
   let counting: FailingTest[] = [];
-  const dirs = packageDirs(sandbox, diff, first);
+  const dirs = packageDirs(sandbox, diff, first, forced);
   for (const [i, dir] of dirs.entries()) {
     const at = (line: string) => (i ? `${dir || "."}: ${line}` : line);
     const cwd = dir ? join(sandbox, dir) : sandbox;
     try {
       const isFirst = own !== undefined && dir === first;
+      const runner = (isFirst ? ran : undefined) ?? testRunner(sandbox, dir, forced) ?? "vitest";
       // Without a test name the acceptance run was the whole file already.
       const paths = [...(isFirst && spec?.name ? [own.path] : []), ...extraTestPaths(sandbox, diff, spec?.path ?? "", dir)];
       if (paths.length) {
         // The smallest first: a file that takes all the time is most often a big one.
         const bytes = new Map(paths.map((p) => [p, statSync(join(cwd, p), { throwIfNoEntry: false })?.size ?? 0]));
         paths.sort((a, b) => bytes.get(a)! - bytes.get(b)!);
-        const { failed, passed, missing, why } = await runGroups(run, cwd, paths, 1, Date.now() + await checkTimeoutMs(ticket.projectId), onSpawn);
-        counting = failed.length ? await countAgainstBase(run, workdir, ticket.id, cwd, dir, failed, onSpawn) : [];
+        const { failed, passed, missing, why } = await runGroups(run, cwd, paths, 1, Date.now() + await checkTimeoutMs(ticket.projectId), onSpawn, runner);
+        counting = failed.length ? await countAgainstBase(run, workdir, ticket.id, cwd, dir, failed, onSpawn, undefined, runner) : [];
         const rest = missing.length ? `; no result (${why}): ${missing.join(", ")}` : "";
         lines.push(at(missing.length === paths.length ? `whole file: not run (${why})`
           : !failed.length ? `whole file: ${passed} passed${rest}`
@@ -1164,7 +1165,7 @@ async function wholeFile(
       if (counting.length) break;
       if (relatedOff) continue;
       const began = Date.now();
-      const related = await relatedFiles(run, ticket, workdir, sandbox, spec?.path ?? "", dir, cwd, diff, onSpawn, began + relatedMs).catch((e: unknown) => ({
+      const related = await relatedFiles(run, ticket, workdir, sandbox, spec?.path ?? "", dir, cwd, diff, onSpawn, began + relatedMs, runner).catch((e: unknown) => ({
         line: `related tests: not run (${e instanceof Error ? e.message : String(e)})`, counting: [] as FailingTest[],
       }));
       relatedMs -= Date.now() - began;
@@ -1176,7 +1177,7 @@ async function wholeFile(
       lines.push(at(`whole file: not run (${e instanceof Error ? e.message : String(e)})`));
     }
   }
-  // A change outside every vitest package gets no line: other test programs are not looked for here.
+  // A change outside every package with a test runner gets no line.
   return { line: lines.join("\n") || (dirs.length ? "tests of the change: none found" : ""), counting };
 }
 
@@ -1197,8 +1198,8 @@ async function acceptanceGate(
     return sync.state !== "conflict"; // reviewStage reports a conflict
   };
   // The other tests of the change, after the acceptance test passed or without one; `head` is what the reviewer reads before their lines.
-  const otherTests = async (head: string, spec?: { path: string; name: string }): Promise<{ ended: boolean; text?: string }> => {
-    const whole = await wholeFile(run, ticket, workdir, sandbox, spec).catch((e: unknown) => ({
+  const otherTests = async (head: string, spec?: { path: string; name: string }, ran?: AcceptanceRunner): Promise<{ ended: boolean; text?: string }> => {
+    const whole = await wholeFile(run, ticket, workdir, sandbox, spec, ran).catch((e: unknown) => ({
       line: `whole file: not run (${e instanceof Error ? e.message : String(e)})`, counting: [] as FailingTest[],
     }));
     run.child = undefined;
@@ -1223,12 +1224,22 @@ async function acceptanceGate(
     settle(run, "rejected");
     return { ended: true };
   };
-  if (accSpec.kind !== "test") {
+  // The setting, else the nearest folder above the test file with a test program of its own.
+  let runner: AcceptanceRunner | undefined;
+  if (accSpec.kind === "test") {
+    const forced = resolveAcceptanceRunner(await getSetting(`forge.acceptanceRunner.${ticket.projectId}`));
+    runner = forced;
+    for (let dir = posix.dirname(accSpec.path); !runner; dir = posix.dirname(dir)) {
+      runner = testRunner(sandbox, dir === "." ? "" : dir) ?? undefined;
+      if (dir === ".") break;
+    }
+  }
+  if (accSpec.kind !== "test" || !runner) {
     // Said in the log and to the reviewer: nothing has proved this change.
     let head = "";
     if (accSpec.kind === "none") head = `ACCEPTANCE-TEST: none (${accSpec.reason})`;
     else {
-      const why = acceptanceWhy(accSpec);
+      const why = accSpec.kind === "test" ? `this project names neither vitest nor "node --test"` : acceptanceWhy(accSpec);
       append(run, `\nforge: acceptance test not run: ${why}\n`);
       head = `ACCEPTANCE-TEST: not run (${why})`;
     }
@@ -1241,7 +1252,6 @@ async function acceptanceGate(
   let out: AcceptanceOutcome;
   try {
     const onSpawn = (c: Parameters<typeof recordSpawn>[1]) => recordSpawn(run, c);
-    const runner = resolveAcceptanceRunner(await getSetting(`forge.acceptanceRunner.${ticket.projectId}`));
     const limit = await checkTimeoutMs(ticket.projectId);
     out = await checkAcceptance(accSpec, (where) => {
       step(run, `${acceptanceLabel(accSpec)} on the ${where === "base" ? "old" : "new"} code`);
@@ -1258,7 +1268,7 @@ async function acceptanceGate(
     return { ended: false, text: redactSecrets(`ACCEPTANCE-TEST: not run (${why})`) };
   }
   if (await interrupted()) return { ended: true };
-  if (out.ok) return otherTests(out.text, accSpec);
+  if (out.ok) return otherTests(out.text, accSpec, runner);
   append(run, out.text);
   if (out.cause === "environment") {
     await bounce(run, actorId, out.reason, `environment failure - not a code failure; fix the sandbox, then Resume. No rework started\n\n${out.text}`);

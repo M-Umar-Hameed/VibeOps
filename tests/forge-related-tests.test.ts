@@ -132,6 +132,7 @@ function initRepo(): string {
   mkdirSync(join(dir, "src"), { recursive: true });
   mkdirSync(join(dir, "tests"), { recursive: true });
   writeFileSync(join(dir, "readme.md"), "base\n");
+  writeFileSync(join(dir, "package.json"), JSON.stringify({ devDependencies: { vitest: "1" } }));
   writeFileSync(join(dir, "src", "lib.ts"), "export const value = 1;\n");
   writeFileSync(join(dir, OLD), `import { value } from "../src/lib.js";\nit("${OLD_TITLE}", () => {});\n`);
   g("add", "-A");

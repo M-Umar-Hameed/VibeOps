@@ -1,7 +1,8 @@
 import { execFileSync, type ChildProcess } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join, posix, relative } from "node:path";
+import { basename, join, posix, relative } from "node:path";
+import { pathToFileURL } from "node:url";
 import { CHECK_TIMEOUT_MS, isDatabaseCrash, isEnvironmentFailure, runChecks, type CheckResult } from "./checks.js";
 import { isTestPath } from "./gate.js";
 import { sandboxBaseCommit, sandboxCheckout, sandboxDeletePaths, sandboxDiffNameStatus, sandboxPath } from "./sandbox.js";
@@ -91,8 +92,9 @@ export function withTicketAcceptance(plan: string, ticketBody: string): string {
 
 export type AcceptanceRunner = "vitest" | "node";
 
-export function resolveAcceptanceRunner(raw: string | null | undefined): AcceptanceRunner {
-  return raw?.trim().toLowerCase() === "node" ? "node" : "vitest";
+export function resolveAcceptanceRunner(raw: string | null | undefined): AcceptanceRunner | undefined {
+  const v = raw?.trim().toLowerCase();
+  return v === "node" || v === "vitest" ? v : undefined;
 }
 
 function escapeName(name: string): string {
@@ -282,11 +284,24 @@ const RUNNABLE_TEST_RE = /\.(test|spec)\.[cm]?[jt]sx?$/;
 const VITE_CONFIG_RE = /^vite(st)?\.config\.[cm]?[jt]s$/;
 
 // Folder ("" for the root) whose vitest runs the file: in a workspace a package without an entry or a config of its own belongs to the one above.
-function packageOf(root: string, path: string): string {
+function packageOf(root: string, path: string, forced?: AcceptanceRunner): string {
   for (let dir = posix.dirname(path); dir !== "." && dir !== "/"; dir = posix.dirname(dir)) {
-    if (runsVitest(root, dir)) return dir;
+    if (testRunner(root, dir, forced) !== null) return dir;
   }
   return "";
+}
+
+const NODE_TEST_SCRIPT_RE = /\bnode\b[^&|;]*\s--test\b/;
+
+// The test program of one folder ("" for the root): `forced` where a package.json stands, else vitest, else Node's own runner named in a script.
+export function testRunner(root: string, dir: string, forced?: AcceptanceRunner): AcceptanceRunner | null {
+  if (forced && (dir === "" || existsSync(join(root, dir, "package.json")))) return forced;
+  if (runsVitest(root, dir)) return "vitest";
+  try {
+    const pkg = JSON.parse(readFileSync(join(root, dir, "package.json"), "utf8")) as { scripts?: Record<string, unknown> };
+    if (Object.values(pkg.scripts ?? {}).some((s) => typeof s === "string" && NODE_TEST_SCRIPT_RE.test(s))) return "node";
+  } catch { /* no readable package.json */ }
+  return null;
 }
 
 function runsVitest(root: string, dir: string): boolean {
@@ -301,9 +316,9 @@ function runsVitest(root: string, dir: string): boolean {
 }
 
 // Folders ("" for the root) whose vitest runs the tests of the changed files, deleted ones too; `first`, where the acceptance test ran, stands first.
-export function packageDirs(root: string, diff: { status: string; path: string }[], first?: string): string[] {
-  const dirs = new Set([...(first === undefined ? [] : [first]), ...diff.map((d) => packageOf(root, d.path))]);
-  return [...dirs].filter((d) => d === first || runsVitest(root, d));
+export function packageDirs(root: string, diff: { status: string; path: string }[], first?: string, forced?: AcceptanceRunner): string[] {
+  const dirs = new Set([...(first === undefined ? [] : [first]), ...diff.map((d) => packageOf(root, d.path, forced))]);
+  return [...dirs].filter((d) => d === first || testRunner(root, d, forced) !== null);
 }
 
 // Added or changed vitest files in the acceptance folder `dir` ("" for the root), relative to that folder; files of a package below `dir` run there, not here.
@@ -357,31 +372,69 @@ export function countsAgainstTicket(title: string, baseSource: string | undefine
   return baseSource === undefined || !baseSource.includes(title) || passesOnBase;
 }
 
+// Reporter of Node's test runner: one JSON line for each test that ran, not for suites and not for a test that only failed through its subtests.
+const NODE_REPORTER = `export default async function* (source) {
+  for await (const { type, data } of source) {
+    if ((type !== "test:pass" && type !== "test:fail") || data.details?.type === "suite") continue;
+    const error = data.details?.error;
+    if (error?.failureType === "subtestsFailed") continue;
+    const cause = error?.cause ?? error;
+    yield JSON.stringify({ ok: type === "test:pass", skipped: !!(data.skip || data.todo), name: data.name, file: data.file, message: cause ? String(cause.stack ?? cause) : "" }) + "\\n";
+  }
+}
+`;
+
+type NodeTestLine = { ok?: boolean; skipped?: boolean; name?: string; file?: string; message?: string };
+
+function readNodeReport(cwd: string, text: string): { failed: FailingTest[]; passed: number } {
+  const failed: FailingTest[] = [];
+  let passed = 0;
+  for (const line of text.split(/\r?\n/)) {
+    let t: NodeTestLine;
+    try { t = JSON.parse(line) as NodeTestLine; } catch { continue; }
+    if (t.skipped) continue;
+    const name = String(t.name ?? "");
+    const file = String(t.file ?? "");
+    if (t.ok) {
+      if (!file || !name.endsWith(basename(file))) passed++;
+    } else {
+      failed.push({ path: relative(cwd, file).replace(/\\/g, "/"), title: name, fullName: name, message: String(t.message ?? "").replace(ANSI_RE, "").slice(0, FAILURE_DETAIL_CAP) });
+    }
+  }
+  return { failed, passed };
+}
+
 // Runs whole test files, one after the other: tests that share one database fail side by side. `why` is set when the run gave no usable result (timeout, crash, environment).
 export async function failingTests(
   cwd: string,
   paths: string[],
   onSpawn?: (child: ChildProcess) => void,
   timeoutMs = CHECK_TIMEOUT_MS,
+  runner: AcceptanceRunner = "vitest",
 ): Promise<{ failed: FailingTest[]; passed: number; why?: string }> {
   paths = paths.filter((p) => existsSync(join(cwd, p)));
   if (paths.length === 0) throw new AcceptanceReportMissing("no test file to run");
   const dir = mkdtempSync(join(tmpdir(), "forge-report-"));
   try {
-    const report = join(dir, "report.json");
-    const [r] = await runChecks(
-      [`npx vitest run ${paths.map((p) => `"${p}"`).join(" ")} --no-file-parallelism --reporter=json --outputFile="${report.replace(/\\/g, "/")}"`],
-      cwd,
-      timeoutMs,
-      onSpawn,
-    );
+    const node = runner === "node";
+    const report = join(dir, node ? "report.jsonl" : "report.json");
+    const quoted = paths.map((p) => `"${p}"`).join(" ");
+    let command = `npx vitest run ${quoted} --no-file-parallelism --reporter=json --outputFile="${report.replace(/\\/g, "/")}"`;
+    if (node) {
+      const reporter = join(dir, "report.mjs");
+      writeFileSync(reporter, NODE_REPORTER);
+      command = `node --test --test-concurrency=1 --test-reporter="${pathToFileURL(reporter).href}" --test-reporter-destination="${report.replace(/\\/g, "/")}" ${quoted}`;
+    }
+    const [r] = await runChecks([command], cwd, timeoutMs, onSpawn);
     const none = { failed: [], passed: 0 };
     if (r.timedOut) return { ...none, why: "timed out" };
     if (isDatabaseCrash(r)) return { ...none, why: "database crash" };
     if (r.code !== 0 && r.code !== 1) return { ...none, why: `runner exited with code ${r.code}` };
     let data: { numPassedTests?: unknown; testResults?: unknown };
     try {
-      data = JSON.parse(readFileSync(report, "utf8"));
+      const text = readFileSync(report, "utf8");
+      if (node) return readNodeReport(cwd, text);
+      data = JSON.parse(text);
     } catch {
       throw new AcceptanceReportMissing(r.tail);
     }

@@ -9,6 +9,7 @@ import { updateTicket } from "../src/services/tickets.js";
 import { addComment, listComments } from "../src/services/comments.js";
 import { getTicket } from "../src/services/history.js";
 import { ConflictError } from "../src/services/errors.js";
+import { withSetting } from "./helpers/settings.js";
 import { uniq, seedTicket, workdir, relayConfig, setScript, waitForPersistedRun } from "./helpers/forge-runs.js";
 
 describe("plan and work of a forge run", () => {
@@ -187,8 +188,8 @@ describe("plan and work of a forge run", () => {
     const run = vi.spyOn(acceptanceMod, "runAcceptanceTest").mockImplementation(async (_cwd, spec) => ({ command: spec.path, code: spec.name === "" ? 0 : 1, tail: "", timedOut: false }));
     await updateTicket(actorId, ticket.id, bad.version, { body: "do x\nFAST-PATH\nALLOW-FILES: forge-made.txt\nACCEPTANCE-TEST: tests/x.test.ts" });
     setScript("work,work,review-pass", true);
-    const { runId } = await start(ticket.id, actorId);
-    await awaitRun(runId);
+    // The repository names no test program: the setting does.
+    const { runId } = await withSetting(`forge.acceptanceRunner.${ticket.projectId}`, "vitest", () => start(ticket.id, actorId).then(async (r) => { await awaitRun(r.runId); return r; }));
     const out = getRunOutput(runId, 0)?.chunk ?? "";
     expect(out).toContain("=== FORGE acceptance test ===");
     expect(out).toContain("ACCEPTANCE-TEST: tests/x.test.ts\n");

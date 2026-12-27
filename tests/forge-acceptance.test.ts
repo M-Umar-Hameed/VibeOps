@@ -601,12 +601,12 @@ describe("extraTestPaths", () => {
 });
 
 describe("resolveAcceptanceRunner", () => {
-  it("defaults to vitest and accepts node", () => {
-    expect(resolveAcceptanceRunner(null)).toBe("vitest");
-    expect(resolveAcceptanceRunner(undefined)).toBe("vitest");
-    expect(resolveAcceptanceRunner("")).toBe("vitest");
+  it("gives undefined for nothing or something else, and vitest or node", () => {
+    expect(resolveAcceptanceRunner(null)).toBeUndefined();
+    expect(resolveAcceptanceRunner(undefined)).toBeUndefined();
+    expect(resolveAcceptanceRunner("")).toBeUndefined();
     expect(resolveAcceptanceRunner("vitest")).toBe("vitest");
-    expect(resolveAcceptanceRunner("bogus")).toBe("vitest");
+    expect(resolveAcceptanceRunner("bogus")).toBeUndefined();
     expect(resolveAcceptanceRunner(" Vitest ")).toBe("vitest");
     expect(resolveAcceptanceRunner("node")).toBe("node");
     expect(resolveAcceptanceRunner(" NODE ")).toBe("node");

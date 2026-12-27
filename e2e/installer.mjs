@@ -105,7 +105,9 @@ async function windows() {
   }
   const installed = ps(`(Get-Item '${exe}').VersionInfo.FileVersion`);
   check(`version ${versionOf(setup)} is installed`, installed === versionOf(setup), installed);
-  check("one window program and one server run", ps("(Get-Process VibeOps,vibeops-server | Group-Object Name | ForEach-Object { $_.Count }) -join ' '") === "1 1");
+  // The server starts helpers of its own under the same name.
+  const running = ps("$p = Get-CimInstance Win32_Process; \"$(@($p | Where-Object Name -eq 'VibeOps.exe').Count) $(@($p | Where-Object { $_.Name -eq 'vibeops-server.exe' -and $_.CommandLine -match 'server\\.mjs' }).Count)\"");
+  check("one window program and one server run", running === "1 1", running);
 
   kill("vibeops-server");
   await until("the killed server is gone", 20, async () => !(await serves(PORT)));
@@ -161,6 +163,7 @@ async function mac() {
 
 async function linux() {
   const deb = find(newDir, ".deb");
+  must("sudo", ["apt-get", "update", "-q"], { stdio: ["ignore", "ignore", "inherit"] });
   must("sudo", ["apt-get", "install", "-y", deb, "xvfb", "dbus-x11", "x11-utils", "imagemagick"], { stdio: ["ignore", "ignore", "inherit"] });
   const env = { ...process.env, DISPLAY: ":99" };
   spawn("Xvfb", [":99", "-screen", "0", "1280x900x24"], { detached: true, stdio: "ignore" }).unref();

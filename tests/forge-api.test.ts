@@ -1950,7 +1950,8 @@ it("reopens a ticket closed by a promote whose merge never landed, and no other"
   const git = (...a: string[]) => execFileSync("git", a, { cwd: workdir });
   const project = await createProject({ key: uniq("forge-api-proj"), name: "Lost promotes" });
   const closedAfterPromote = async (last = "forge: promoted into main") => {
-    const ticket = await createTicket(actor.id, { projectId: project.id, title: "Lost promote" });
+    // Same title, same change and same second would give two tickets the very same commit.
+    const ticket = await createTicket(actor.id, { projectId: project.id, title: uniq("Lost promote") });
     rmSync(counterFile, { force: true });
     setScript("plan,work,review-pass", true);
     await runToPassed(h, ticket.id);

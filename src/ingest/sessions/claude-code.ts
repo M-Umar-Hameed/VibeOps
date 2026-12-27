@@ -10,6 +10,7 @@ import {
   loadSessionProjectResolver,
   defaultSkipDirs,
   isSkippedSessionDir,
+  startedInTemp,
 
   isWarmupTranscript,
   isForgeAgentTranscript,
@@ -153,6 +154,9 @@ export function makeClaudeCodeSource(
           } catch {
             continue;
           }
+
+          const one = entries.find((n) => n.endsWith(".jsonl"));
+          if (!one || startedInTemp(proj, () => sessionCwd(readHead(join(pdir, one))))) continue;
 
           for (const name of entries) {
             if (!name.endsWith(".jsonl")) continue;

@@ -86,15 +86,18 @@ test("a session that a program started in the temporary folder is no memory", as
   const dir = mkdtempSync(join(tmpdir(), "ccode-temp-"));
   const projects = join(dir, "projects");
   const folder = (d: string) => join(projects, d.replace(/[^a-zA-Z0-9]/g, "-"));
-  const write = (d: string, name: string) => {
+  const write = (d: string, name: string, cwd?: string) => {
     mkdirSync(folder(d), { recursive: true });
-    writeFileSync(join(folder(d), `${name}.jsonl`), JSON.stringify({ type: "user", message: { content: "make the start bigger" } }));
+    writeFileSync(join(folder(d), `${name}.jsonl`), JSON.stringify({ type: "user", cwd, message: { content: "make the start bigger" } }));
   };
-  write(join(tmpdir(), "some-program-4711"), "asked-by-a-program");
+  write(join(tmpdir(), "some-program-4711"), "asked-by-a-program", join(tmpdir(), "some-program-4711"));
+  write(join(tmpdir(), "old-program"), "asked-without-a-folder");
   write(join(dirname(tmpdir()), "work"), "asked-by-a-person");
+  // Its session folder has the same beginning as one below the temporary folder.
+  write(`${tmpdir()}-notes`, "asked-beside-the-temporary-folder", `${tmpdir()}-notes`);
   try {
     const docs = await makeClaudeCodeSource(projects).listSessionDocs(30);
-    expect(docs.map((d) => d.ref)).toEqual(["asked-by-a-person"]);
+    expect(docs.map((d) => d.ref).sort()).toEqual(["asked-beside-the-temporary-folder", "asked-by-a-person"]);
   } finally {
     rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   }

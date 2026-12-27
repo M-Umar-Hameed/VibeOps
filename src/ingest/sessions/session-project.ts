@@ -4,7 +4,7 @@ import { join, basename, dirname } from "node:path";
 import { and, eq, isNotNull, inArray, isNull } from "drizzle-orm";
 import { db } from "../../db/client.js";
 import { embeddings, projects, sessionNames, tickets } from "../../db/schema.js";
-import { sandboxRoot } from "../../forge/sandbox.js";
+import { inside, sandboxRoot } from "../../forge/sandbox.js";
 import { tempFolders } from "../../runtime/temp-dir.js";
 import { getSetting, setSetting } from "../../services/settings.js";
 import { readIndexTail, readHead } from "./tail.js";
@@ -121,20 +121,27 @@ export async function ticketProjectFromDb(ticketId: string): Promise<string | nu
   return t?.projectId ?? null;
 }
 
-// Programs that ask an agent from the temporary folder leave a session for every question: no work of a person, no memory.
 export function defaultSkipDirs(): string[] {
-  const temp = tempFolders().flatMap((d) => { try { return [d, realpathSync.native(d)]; } catch { return [d]; } });
-  if (process.platform !== "win32") return temp;
-  return [join(homedir(), "AppData", "Local", "VibeOps", "resources", "server"), ...temp];
+  if (process.platform !== "win32") return [];
+  return [join(homedir(), "AppData", "Local", "VibeOps", "resources", "server")];
 }
 
-// The folders themselves and everything below them.
 export function isSkippedSessionDir(folder: string, skipDirs: string[]): boolean {
   const encoded = encodeClaudeProjectDir(folder).toLowerCase();
-  return skipDirs.some((sd) => {
-    const skip = encodeClaudeProjectDir(sd).toLowerCase();
-    return encoded === skip || encoded.startsWith(`${skip}-`);
-  });
+  for (const sd of skipDirs) {
+    if (encodeClaudeProjectDir(sd).toLowerCase() === encoded) return true;
+  }
+  return false;
+}
+
+// Programs that ask an agent from the temporary folder leave a session for every question: no work of a person, no memory.
+// The name of a session folder cannot tell /tmp/x from /tmp-x, so the folder written in the session itself decides.
+export function startedInTemp(encodedFolder: string, cwd: () => string | undefined): boolean {
+  const temp = tempFolders().flatMap((d) => { try { return [d, realpathSync.native(d)]; } catch { return [d]; } });
+  const name = encodedFolder.toLowerCase();
+  if (!temp.some((d) => `${name}-`.startsWith(`${encodeClaudeProjectDir(d).toLowerCase()}-`))) return false;
+  const at = cwd();
+  return !at || temp.some((d) => inside(at, d));
 }
 
 // Warmup detection: userTurnTexts extracted from the session

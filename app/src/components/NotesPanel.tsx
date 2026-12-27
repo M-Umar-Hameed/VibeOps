@@ -246,7 +246,7 @@ export function NotesPanel({ seed }: { seed?: { text: string; n: number } | null
               className="w-full flex items-center justify-between gap-3 px-3 h-11 rounded-lg hover:bg-white/5 transition-colors cursor-pointer text-left"
               onClick={() => handleRowClick(n)}
             >
-              <span className="text-sm text-on-surface truncate">{n.title || n.body.split("\n")[0].slice(0, 80)}</span>
+              <span className="text-sm text-on-surface truncate">{n.title || n.body.split("\n")[0]}</span>
               <span className={badgeClass}>{statusLabel(n.scope)}</span>
             </button>
 

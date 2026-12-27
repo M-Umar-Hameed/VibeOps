@@ -41,8 +41,8 @@ export function hitTitle(h: Pick<Hit, "sourceKind" | "sourceRef" | "content" | "
   if (h.sourceKind === "vault" || h.sourceKind === "repo") return h.sourceRef.replace(/^[0-9a-f-]{36}:/, "");
   if (h.sourceKind === "note") {
     const line = h.content.split("\n").map((l) => l.trim()).find((l) => l.length > 0) ?? "";
-    const plain = line.replace(/^(?:[#>*+-]+|\d+\.)\s*/, "").replace(/[`*_[\]]/g, "").trim().slice(0, 80);
-    return plain || "Untitled note";
+    const plain = line.replace(/^(?:[#>*+-]+|\d+\.)\s*/, "").replace(/[`*_[\]]/g, "").trim();
+    return (plain.length > 80 ? `${plain.slice(0, 80).replace(/\s+\S*$/, "")}...` : plain) || "Untitled note";
   }
   if (h.sourceKind === "session" || h.sourceKind === "chat") {
     const label = h.sourceKind === "session" ? "Session" : "Chat";

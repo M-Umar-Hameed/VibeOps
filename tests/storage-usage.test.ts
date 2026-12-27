@@ -1,5 +1,5 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
-import { mkdtempSync, mkdirSync, writeFileSync, rmSync } from "node:fs";
+import { existsSync, mkdtempSync, mkdirSync, utimesSync, writeFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { execFileSync } from "node:child_process";
@@ -150,6 +150,17 @@ describe("storage sizes", () => {
     const body = await res.json();
     expect(Object.keys(body.freed).sort()).toEqual(["chatCopiesBytes", "leftoversBytes", "sandboxesBytes"]);
     expect(typeof body.totalBytes).toBe("number");
+  });
+
+  it("clean up takes the read-only copies a killed server left behind", async () => {
+    const [old, fresh] = ["old-view", "fresh-view"].map((n) => join(sandboxRoot, "views", n));
+    put(join(old, "f"), 10);
+    put(join(fresh, "f"), 10);
+    const past = new Date(Date.now() - 25 * 3_600_000);
+    utimesSync(old, past, past);
+    await cleanUp();
+    expect(existsSync(old)).toBe(false);
+    expect(existsSync(fresh)).toBe(true);
   });
 
   it("a count that began before cleanUp does not store its old sizes", async () => {

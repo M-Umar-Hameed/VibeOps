@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { getLessons, lessonsClause } from "./lessons.js";
 import { parseAcceptanceTest } from "./acceptance.js";
-import { existsSync, statSync, readdirSync, rmSync } from "node:fs";
+import { existsSync } from "node:fs";
 import { join } from "node:path";
 import { vibeopsHome } from "../runtime/home.js";
 import { startTimeReader } from "../runtime/proc-start.js";
@@ -11,7 +11,7 @@ import { pipelineStartWarnings, pipelineStartBlockingError } from "../relay/doct
 import { parseVerdict } from "../relay/prompts.js";
 import { killTree, killPidTree } from "../relay/invoke.js";
 import { availableAccount } from "../relay/accounts.js";
-import { hasCommitsToPromote, discardSandbox, listSandboxTicketIds, listChatCopyIds, chatKey, sandboxSizeBytes, isLiveWorktree, deleteOrphanIfLinkFree, pruneWorktreeRegistrations, listForgeBranches, branchTipUnmerged, deleteMergedBranch, viewsRoot, sandboxExists, checkSandboxDisk, diskFullMessage, DiskFullError } from "./sandbox.js";
+import { hasCommitsToPromote, discardSandbox, listSandboxTicketIds, listChatCopyIds, chatKey, sandboxSizeBytes, isLiveWorktree, deleteOrphanIfLinkFree, pruneWorktreeRegistrations, listForgeBranches, branchTipUnmerged, deleteMergedBranch, sweepOldViews, sandboxExists, checkSandboxDisk, diskFullMessage, DiskFullError } from "./sandbox.js";
 import { chatExists, chatIdPrefixExists } from "../chat/store.js";
 import { discardOrphanChatCopy } from "../chat/workspace.js";
 import { pickAgents, escalate, pairsForRole, resolveStrategy, type Pick, type RoutingStrategy } from "./router.js";
@@ -153,14 +153,7 @@ export async function cleanupMergedSandboxes(config: RelayConfig): Promise<Sandb
     discarded.push(key);
     reclaimedBytes += res.bytes;
   }
-  // Views are removed when their stage ends; one a Windows lock kept alive is
-  // reclaimed here. ponytail: age-based, views have no owner record; a live-view
-  // registry is the upgrade path if a stage ever runs longer than 24 hours.
-  const viewCutoff = Date.now() - 24 * 60 * 60 * 1000;
-  for (const name of existsSync(viewsRoot()) ? readdirSync(viewsRoot()) : []) {
-    const p = join(viewsRoot(), name);
-    try { if (statSync(p).mtimeMs < viewCutoff) rmSync(p, { recursive: true, force: true }); } catch {}
-  }
+  await sweepOldViews();
   // Git-side residue that outlives the on-disk sandbox dirs: prunable worktree
   // registrations (a sandbox dir deleted behind git's back) and merged forge/*
   // branches of CLOSED tickets (promote leaves the branch every time). The loop

@@ -3,7 +3,7 @@ import { existsSync, mkdirSync, readlinkSync, rmdirSync, unlinkSync, symlinkSync
 import { dirname, join, resolve, isAbsolute, normalize, relative, parse, sep } from "node:path";
 import { homedir, tmpdir } from "node:os";
 import { randomBytes } from "node:crypto";
-import { readdir, readlink, stat } from "node:fs/promises";
+import { readdir, readlink, rm, stat } from "node:fs/promises";
 import { ConflictError } from "../services/errors.js";
 import { getSetting } from "../services/settings.js";
 import { redactSecrets } from "./redact.js";
@@ -419,6 +419,21 @@ export type ViewStage = "plan" | "review" | "explain";
 
 export function viewsRoot(): string {
   return join(sandboxRoot(), "views");
+}
+
+// A read-only copy goes when its stage ends. One that a lock or a killed server left behind goes after a day.
+// ponytail: by age, a copy has no record of its owner; a register of live copies is the way if a stage ever runs longer than 24 hours.
+export async function sweepOldViews(now = Date.now()): Promise<number> {
+  let removed = 0;
+  for (const name of existsSync(viewsRoot()) ? readdirSync(viewsRoot()) : []) {
+    const path = join(viewsRoot(), name);
+    try {
+      if (now - statSync(path).mtimeMs < 24 * 60 * 60 * 1000) continue;
+      await rm(path, { recursive: true, force: true });
+      removed++;
+    } catch { /* still locked: tried again the next day */ }
+  }
+  return removed;
 }
 
 export async function viewDepsDirs(projectId: string): Promise<string[]> {

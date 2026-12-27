@@ -12,7 +12,7 @@ import { leftoversSize, sweepLeftovers, treeBytes } from "../runtime/leftovers.j
 import { hasActiveRun } from "../forge/run-queries.js";
 import {
   attachmentsDir, chatKey, diskSpaceReader, isLiveWorktree, keepSandboxBranch, listChatCopyIds, listSandboxTicketIds,
-  must, resetSandboxUsageCache, sandboxPath, sandboxSizeBytes, sandboxUsage,
+  must, resetSandboxUsageCache, sandboxPath, sandboxSizeBytes, sandboxUsage, sweepOldViews,
 } from "../forge/sandbox.js";
 import { sweepIdleChatCopies } from "../chat/workspace.js";
 
@@ -133,6 +133,7 @@ export async function cleanUp(): Promise<CleanupResult> {
   const leftovers = await sweepLeftovers();
   const sandboxes = await sweepOldSandboxes(await keepSandboxDays());
   const chats = await sweepIdleChatCopies();
+  await sweepOldViews();
   resetStorageCache();
   return {
     freed: { leftoversBytes: leftovers.bytes, sandboxesBytes: sandboxes.bytes, chatCopiesBytes: chats.bytes },
@@ -145,7 +146,8 @@ export function startDailyStorageSweep(): void {
   const run = () => void (async () => {
     const s = await sweepOldSandboxes(await keepSandboxDays());
     const c = await sweepIdleChatCopies();
-    if (s.discarded.length || c.removed.length) console.log(`storage: removed ${s.discarded.length} sandboxes, ${c.removed.length} chat copies, ${((s.bytes + c.bytes) / 1048576).toFixed(1)} MB`);
+    const views = await sweepOldViews();
+    if (s.discarded.length || c.removed.length || views) console.log(`storage: removed ${s.discarded.length} sandboxes, ${c.removed.length} chat copies, ${((s.bytes + c.bytes) / 1048576).toFixed(1)} MB, and ${views} old read-only copies`);
   })().catch((e) => console.warn(`storage: daily sweep failed: ${(e as Error).message}`));
   setTimeout(run, 5 * 60_000).unref();
   setInterval(run, DAY_MS).unref();

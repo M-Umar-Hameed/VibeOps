@@ -368,6 +368,30 @@ test("every project is one closed row, the chosen one is open", async () => {
   expect(apiFetch).not.toHaveBeenCalledWith("/projects/1/settings", expect.anything());
 });
 
+test("a path that is typed and not saved outlives the closing of its row", async () => {
+  activeProjectId = "1";
+  render(wrap(<ProjectsTab />));
+  fireEvent.change(await screen.findByLabelText("Workspace folder"), { target: { value: "/tmp/typed" } });
+  const row = document.querySelector("details[open]") as HTMLDetailsElement;
+  fireEvent.click(row.querySelector("summary")!);
+  await waitFor(() => expect(row.open).toBe(false));
+  await new Promise((r) => setTimeout(r, 20));
+  fireEvent.click(row.querySelector("summary")!);
+  await waitFor(() => expect(row.open).toBe(true));
+  expect(screen.getByLabelText("Workspace folder")).toHaveValue("/tmp/typed");
+});
+
+test("the row of a project opens when it is chosen while the page is open", async () => {
+  const client = new QueryClient();
+  const { rerender } = render(wrapWithClient(<ProjectsTab />, client));
+  await screen.findByText("Git Project");
+  expect(document.querySelectorAll("details[open]")).toHaveLength(0);
+  activeProjectId = "2";
+  rerender(wrapWithClient(<ProjectsTab />, client));
+  await waitFor(() => expect(document.querySelectorAll("details[open]")).toHaveLength(1));
+  expect(document.querySelector("details[open] summary")).toHaveTextContent("Not Git Project");
+});
+
 test("the filter finds a project by name and by folder", async () => {
   const many = Array.from({ length: 12 }, (_, i) => ({
     id: `p${i}`, key: `K${i}`, name: `Project ${i}`, createdAt: "2023", repoPath: `/work/dir${i}`, isGit: true,

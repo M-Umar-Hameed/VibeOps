@@ -300,13 +300,16 @@ export function ProjectWorkspaceRow({ project, hideName = false }: { project: Pr
   );
 }
 
-function ProjectRow({ project, startOpen }: { project: Project; startOpen: boolean }) {
-  const [open, setOpen] = useState(startOpen);
+function ProjectRow({ project, chosen }: { project: Project; chosen: boolean }) {
+  const [open, setOpen] = useState(chosen);
+  // A row that was open once stays in the page, so a path not saved yet and an error outlive its closing.
+  const [seen, setSeen] = useState(chosen);
+  useEffect(() => { if (chosen) setOpen(true); }, [chosen]);
   const folder = project.repoPath || "Default folder";
   return (
     <details
       open={open}
-      onToggle={(e) => setOpen(e.currentTarget.open)}
+      onToggle={(e) => { setOpen(e.currentTarget.open); setSeen(true); }}
       className="border-b border-white/5 last:border-0"
     >
       <summary className="flex items-center gap-3 py-3 cursor-pointer list-none rounded-lg focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-primary-fixed-dim">
@@ -323,7 +326,7 @@ function ProjectRow({ project, startOpen }: { project: Project; startOpen: boole
           <span className="inline-flex items-center gap-1.5 text-xs text-on-surface-variant shrink-0"><span className="w-2 h-2 rounded-full bg-outline" />Not a git repository</span>
         ) : null}
       </summary>
-      {open && (
+      {(open || seen) && (
         <div className="pb-4">
           <ProjectWorkspaceRow project={project} hideName />
         </div>
@@ -381,7 +384,7 @@ export function ProjectsTab() {
         ) : (
           <div className="flex flex-col">
             {shown.map((p) => (
-              <ProjectRow key={p.id} project={p} startOpen={p.id === activeProjectId} />
+              <ProjectRow key={p.id} project={p} chosen={p.id === activeProjectId} />
             ))}
           </div>
         )}

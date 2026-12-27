@@ -16,7 +16,7 @@ VibeOps needs no AI provider API key; a key is optional in Settings. You install
 | codex | `npm install -g @openai/codex` | `codex login` |
 | kimi | `pip install kimi-cli` (or `uv tool install kimi-cli`) | run `kimi` once; the setup wizard stores your Moonshot key locally |
 
-The first start asks who does the work, in two steps. Any one of these is enough: a program with your own subscription (the table above), a model on this computer (**Settings > AI models > Local models**), or an API key, for example from OpenRouter (**Settings > AI models > Optional provider API keys**). When no program is found, the second step names all three ways, with links to the right card. **Open the chat** ends the welcome dialog and opens the chat. The first start makes no ticket.
+The first start asks who does the work, in two steps. Any one of these is enough: a program with your own subscription (the table above), a model on this computer (**Settings > AI models > Local models**), or an API key, for example from OpenRouter (**Settings > AI models > Optional provider API keys**). When no program is found, the second step names all three ways, each with its button. **Open the chat** (or **Do this later**, while there is no agent yet) ends the welcome dialog and opens the chat. The first start makes no ticket.
 
 Once logged in, **Settings** opens on **AI models**. The **Agent logins** card has a **Run checks** button. Click it to confirm each connection. The **Accounts** card lists your signed-in accounts, and **Add account** adds one. See [docs/AGENT_CLIS.md](AGENT_CLIS.md) for detailed relay wiring instructions.
 

@@ -17,7 +17,7 @@ import { latestHandoff } from "../services/handoff.js";
 import { recentSessions, STOPPED_LABEL, type SessionHead } from "../services/handover.js";
 import { ConflictError, ForbiddenError, NotFoundError, clientError, publicMessage, errorReason, errorStack, databaseDown } from "../services/errors.js";
 import { listProjects, addProject, updateProjectRepo, gitInitProject, getProjectSettings, setProjectSetting, scanFolder, importProjects, deleteProject, normalizePath } from "../services/projects.js";
-import { clearProjectKnowledge } from "../services/knowledge.js";
+import { clearProjectKnowledge, forgetSession } from "../services/knowledge.js";
 import { activeRunForProject, activeRunForTicket } from "../forge/runs.js";
 import { syncProject } from "../sync/run.js";
 import { listActors, createActor, revokeActor } from "../services/actors.js";
@@ -551,6 +551,14 @@ app.get("/knowledge/sessions", async (c) => {
   const limit = Number.isFinite(n) && n > 0 ? n : undefined;
   const projectId = c.req.query("project") || undefined;
   return c.json(await listSessionDocs(limit, projectId));
+});
+
+app.delete("/knowledge/sessions", requireAdmin, async (c) => {
+  const ref = c.req.query("ref");
+  if (!ref) return c.json({ error: "Missing ref" }, 400);
+  const removed = await forgetSession(ref);
+  if (!removed) throw new NotFoundError("session not in the memory");
+  return c.json({ removed });
 });
 
 app.get("/knowledge/sources", async (c) => {

@@ -2,7 +2,7 @@ import { sdkSessionIds } from "../../chat/store.js";
 import { and, eq, like, sql } from "drizzle-orm";
 import { db } from "../../db/client.js";
 import { embeddings, sessionCursors } from "../../db/schema.js";
-import { upsertSourceDocsBatched, appendSourceDoc, EMBED_BATCH } from "../../services/knowledge.js";
+import { upsertSourceDocsBatched, appendSourceDoc, forgottenSessions, EMBED_BATCH } from "../../services/knowledge.js";
 import { getEmbedder, type Embedder } from "../../knowledge/embedder.js";
 import type { SessionSource } from "./source.js";
 import { compressSessionText } from "./compress.js";
@@ -68,7 +68,8 @@ export async function ingestSessions(
       continue;
     }
     const ownChats = new Set(await sdkSessionIds());
-    docs = docs.filter((d) => !isOwnChatSession(src.source, d.ref, ownChats));
+    const forgotten = await forgottenSessions();
+    docs = docs.filter((d) => !isOwnChatSession(src.source, d.ref, ownChats) && !forgotten.has(d.ref));
     const seenRefs = new Set<string>();
     docs = docs.filter((d) => (seenRefs.has(d.ref) ? false : (seenRefs.add(d.ref), true)));
     if (src.source === "antigravity") {

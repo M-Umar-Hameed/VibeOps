@@ -18,6 +18,7 @@ vi.mock("../api/knowledge.js", () => ({ knowledge: {
   map: (...a: any[]) => knowledgeMap(...a),
   points: (...a: any[]) => knowledgePoints(...a),
   entry: (...a: any[]) => knowledgeEntry(...a),
+  forgetSession: (ref: string) => apiFetch("/knowledge/sessions", { method: "DELETE", query: { ref } }),
   content: async () => ({ pieces: [], next: null }),
   brainPage: {
     head: async () => ({ name: "Shop", documents: 1, newLast30: 1, lastUsed: null }),
@@ -392,6 +393,28 @@ test("an open source lists similar documents and opens one of them", async () =>
   fireEvent.click(near);
   await waitFor(() => expect(knowledgeGetSource).toHaveBeenCalledWith("note", "n-9"));
   await waitFor(() => expect(apiFetch).toHaveBeenCalledWith("/knowledge/similar", { query: { kind: "note", ref: "n-9", project: "proj-A" } }));
+});
+
+test("a session in the panel can be taken out of the memory, after a question, and the panel closes", async () => {
+  mockSources([source({ kind: "session", ref: "sess-1", title: "Fix login" })]);
+  render(wrap(<KnowledgeScreen />));
+  openIndex();
+  fireEvent.click(await screen.findByRole("button", { name: /Fix login/ }));
+  fireEvent.click(await screen.findByRole("button", { name: "Take out of the memory" }));
+  expect(apiFetch).not.toHaveBeenCalledWith("/knowledge/sessions", expect.anything());
+  expect(screen.getByText("Take this session out of the memory? Its file on this computer stays.")).toBeInTheDocument();
+  fireEvent.click(screen.getByRole("button", { name: "Take out" }));
+  await waitFor(() => expect(apiFetch).toHaveBeenCalledWith("/knowledge/sessions", { method: "DELETE", query: { ref: "sess-1" } }));
+  await waitFor(() => expect(screen.queryByText("Similar documents")).toBeNull());
+});
+
+test("a document of another kind has no button to take it out", async () => {
+  mockSources([source({ kind: "vault", ref: "a.md" })]);
+  render(wrap(<KnowledgeScreen />));
+  openIndex();
+  fireEvent.click(await screen.findByRole("button", { name: "a.md" }));
+  await screen.findByText("Similar documents");
+  expect(screen.queryByRole("button", { name: "Take out of the memory" })).toBeNull();
 });
 
 test("a source with nothing similar says None, and a similar failure keeps the text", async () => {

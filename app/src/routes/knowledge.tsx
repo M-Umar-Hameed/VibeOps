@@ -4,6 +4,7 @@ import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { useNavigate } from "@tanstack/react-router";
 import { knowledge, type MapKind } from "../api/knowledge.js";
 import { BrainMap } from "../components/knowledge/BrainMap.js";
+import { ForgetSession } from "../components/knowledge/ForgetSession.js";
 import { go } from "../components/Markdown.js";
 import { apiFetch } from "../api/client.js";
 import { NotesPanel } from "../components/NotesPanel.js";
@@ -669,6 +670,11 @@ export function KnowledgeScreen() {
                 </>
               );
             })() : null}
+            {activeSource?.kind === "session" && (
+              <div className="mt-6">
+                <ForgetSession sessionRef={activeSource.ref} onDone={() => setActiveSource(null)} />
+              </div>
+            )}
             {activeSource && (
               <div className="mt-8 pt-6 border-t border-white/10 space-y-2">
                 <h3 className="text-[15px] font-semibold text-on-surface">Similar documents</h3>

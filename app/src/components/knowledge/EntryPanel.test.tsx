@@ -5,9 +5,10 @@ import type { Entry, MapKind } from "../../api/knowledge.js";
 
 const entryFn = vi.fn();
 const contentFn = vi.fn();
+const forgetFn = vi.fn();
 const continueChatFn = vi.fn();
 const handoverTextFn = vi.fn();
-vi.mock("../../api/knowledge.js", () => ({ knowledge: { entry: (...a: any[]) => entryFn(...a), content: (...a: any[]) => contentFn(...a) } }));
+vi.mock("../../api/knowledge.js", () => ({ knowledge: { entry: (...a: any[]) => entryFn(...a), content: (...a: any[]) => contentFn(...a), forgetSession: (...a: any[]) => forgetFn(...a) } }));
 vi.mock("../../api/chat.js", () => ({
   MODEL_KEY: "vibeops.chat.model",
   continueChat: (...a: any[]) => continueChatFn(...a),
@@ -36,6 +37,7 @@ beforeEach(() => {
   entryFn.mockReset();
   contentFn.mockReset().mockResolvedValue({ pieces: [], next: null });
   continueChatFn.mockReset();
+  forgetFn.mockReset().mockResolvedValue({ removed: 3 });
   handoverTextFn.mockReset();
   localStorage.clear();
 });
@@ -160,10 +162,20 @@ test("session shows both buttons and Go on in the chat opens the new chat", asyn
   });
 });
 
+test("a session can be taken out of the memory, after a question, and the entry closes", async () => {
+  show(base("session", { program: "Codex", first: "Fix it", last: "Halfway" }, { ref: "sess-42" }));
+  fireEvent.click(await screen.findByRole("button", { name: "Take out of the memory" }));
+  expect(forgetFn).not.toHaveBeenCalled();
+  fireEvent.click(screen.getByRole("button", { name: "Take out" }));
+  await waitFor(() => expect(forgetFn).toHaveBeenCalledWith("sess-42"));
+  await waitFor(() => expect(handlers.onClose).toHaveBeenCalled());
+});
+
 test("chat shows only Copy hand-over", async () => {
   show(base("chat", { model: "m", messages: 3, first: "Hi", last: "Ok", chatId: "c-9" }));
   expect(await screen.findByRole("button", { name: "Copy hand-over" })).toBeInTheDocument();
   expect(screen.queryByRole("button", { name: "Go on in the chat" })).toBeNull();
+  expect(screen.queryByRole("button", { name: "Take out of the memory" })).toBeNull();
 });
 
 test("Copy hand-over puts the text on the clipboard and says Copied", async () => {

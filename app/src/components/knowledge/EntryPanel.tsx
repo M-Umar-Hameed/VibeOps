@@ -4,6 +4,7 @@ import { continueChat, handoverText, MODEL_KEY } from "../../api/chat.js";
 import { knowledge, type Entry, type MapKind } from "../../api/knowledge.js";
 import { BTN } from "../../lib/ui.js";
 import { Markdown } from "../Markdown.js";
+import { ForgetSession } from "./ForgetSession.js";
 import { KIND_NAME } from "./layoutPoints.js";
 
 const when = (iso: string) => new Date(iso).toLocaleDateString();
@@ -27,7 +28,7 @@ const Line = ({ label, children }: { label: string; children: ReactNode }) => (
 );
 const Text = ({ children }: { children: string }) => <p className="text-sm text-on-surface whitespace-pre-wrap break-words">{children}</p>;
 
-function HandoverActions({ e, onOpenChat }: { e: Entry; onOpenChat: (chatId: string) => void }) {
+function HandoverActions({ e, onOpenChat, onClose }: { e: Entry; onOpenChat: (chatId: string) => void; onClose: () => void }) {
   const qc = useQueryClient();
   const [copied, setCopied] = useState(false);
   const goMut = useMutation({
@@ -61,6 +62,7 @@ function HandoverActions({ e, onOpenChat }: { e: Entry; onOpenChat: (chatId: str
           Go on in the chat
         </button>
       )}
+      {e.kind === "session" && <ForgetSession sessionRef={e.ref} onDone={onClose} />}
       <button
         type="button"
         className={BTN}
@@ -76,7 +78,7 @@ function HandoverActions({ e, onOpenChat }: { e: Entry; onOpenChat: (chatId: str
   );
 }
 
-function About({ e, onOpenChat, onOpenTicket }: { e: Entry; onOpenChat: (chatId: string) => void; onOpenTicket: (ref: string) => void }) {
+function About({ e, onOpenChat, onOpenTicket, onClose }: { e: Entry; onOpenChat: (chatId: string) => void; onOpenTicket: (ref: string) => void; onClose: () => void }) {
   const a = e.about;
   const span = (
     <p className="text-xs text-on-surface-variant">{when(e.date)}{e.until && when(e.until) !== when(e.date) ? ` to ${when(e.until)}` : ""}</p>
@@ -98,7 +100,7 @@ function About({ e, onOpenChat, onOpenTicket }: { e: Entry; onOpenChat: (chatId:
         {span}
         {a.first && <Line label="Asked first">{a.first}</Line>}
         {a.last && <Line label="What came out">{a.last}</Line>}
-        <HandoverActions key={e.ref} e={e} onOpenChat={onOpenChat} />
+        <HandoverActions key={e.ref} e={e} onOpenChat={onOpenChat} onClose={onClose} />
       </Part>
     );
   }
@@ -111,7 +113,7 @@ function About({ e, onOpenChat, onOpenTicket }: { e: Entry; onOpenChat: (chatId:
         {a.first && <Line label="First question">{a.first}</Line>}
         {a.last && <Line label="Last answer">{a.last}</Line>}
         <button type="button" className={BTN} onClick={() => onOpenChat(a.chatId)}>Open the chat</button>
-        <HandoverActions key={e.ref} e={e} onOpenChat={onOpenChat} />
+        <HandoverActions key={e.ref} e={e} onOpenChat={onOpenChat} onClose={onClose} />
       </Part>
     );
   }
@@ -195,7 +197,7 @@ export function EntryPanel({ entry, nameOf = (_k, r, t) => t ?? r, onClose, onBa
               {KIND_NAME[e.kind]}, {when(e.date)}{by ? `, ${by}` : ""}, <button type="button" className="text-primary hover:underline cursor-pointer" onClick={() => onOpenBrain(e.projectId ?? "main")}>{e.project}</button>
             </p>
           </header>
-          <About e={e} onOpenChat={onOpenChat} onOpenTicket={onOpenTicket} />
+          <About e={e} onOpenChat={onOpenChat} onOpenTicket={onOpenTicket} onClose={onClose} />
           <Part title="What it holds">
             <button type="button" aria-expanded={open === key} className="text-sm text-primary hover:underline cursor-pointer" onClick={() => setOpen(open === key ? null : key)}>
               {`${count(e.holds.pieces, "piece")}, ${count(e.holds.words, "word")}`}

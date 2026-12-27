@@ -8,6 +8,7 @@ import { db } from "../db/client.js";
 import { embeddings, embeddingTerms, notes, projects, sessionNames, tickets } from "../db/schema.js";
 import { ConflictError, NotFoundError, errorReason } from "./errors.js";
 import { relatives } from "./projects.js";
+import { getSetting, setSetting } from "./settings.js";
 
 type Executor = typeof db | Parameters<Parameters<typeof db.transaction>[0]>[0];
 import { CHUNKER_VERSION, chunkMarkdown } from "../knowledge/chunker.js";
@@ -385,6 +386,27 @@ export async function deleteSessionDocs(refs: string[]): Promise<void> {
   if (!refs.length) return;
   await db.delete(embeddings).where(and(eq(embeddings.sourceKind, "session"), inArray(embeddings.sourceRef, refs)));
   await db.delete(sessionNames).where(inArray(sessionNames.sourceRef, refs));
+}
+
+const FORGOTTEN_SESSIONS = "knowledge.forgottenSessions";
+
+export async function forgottenSessions(): Promise<Set<string>> {
+  try {
+    const list: unknown = JSON.parse((await getSetting(FORGOTTEN_SESSIONS)) ?? "[]");
+    return new Set(Array.isArray(list) ? list.filter((r): r is string => typeof r === "string") : []);
+  } catch {
+    return new Set();
+  }
+}
+
+// Takes one session out and remembers its ref, so the next reading of the session files does not bring it back.
+export async function forgetSession(ref: string): Promise<number> {
+  const where = and(eq(embeddings.sourceKind, "session"), eq(embeddings.sourceRef, ref));
+  const [{ n }] = await db.select({ n: dsql<number>`count(*)::int` }).from(embeddings).where(where);
+  if (!n) return 0;
+  await deleteSessionDocs([ref]);
+  await setSetting(FORGOTTEN_SESSIONS, JSON.stringify([...(await forgottenSessions()).add(ref)]));
+  return n;
 }
 
 export async function deleteChatDoc(ref: string, executor: Executor = db): Promise<void> {

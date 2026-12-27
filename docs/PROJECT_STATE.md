@@ -1,6 +1,6 @@
 # VibeOps - what it is, what we set out to build, where it stands
 
-Last updated 2026-12-27. This file describes master at commit `2d59ab30`. This is the one document to read first. It says what the app is for, what the intended scope was, what has actually shipped, and what is still open. Detailed architecture lives in `VibeOps.md`; per-feature designs live in `docs/superpowers/specs/`; the end-user walkthrough is `docs/USER_GUIDE.md`.
+Last updated 2026-12-27. This file describes master at commit `7a39a77e`. This is the one document to read first. It says what the app is for, what the intended scope was, what has actually shipped, and what is still open. Detailed architecture lives in `VibeOps.md`; per-feature designs live in `docs/superpowers/specs/`; the end-user walkthrough is `docs/USER_GUIDE.md`.
 
 ## What the app is
 
@@ -48,8 +48,8 @@ Phases 1 to 4 were the original plan (ticket engine, knowledge/RAG, desktop app,
 
 ## What we have achieved, by the numbers
 
-- 2188 commits over 173 days; tags v0.1.0 through v0.2.2. The app version is stamped from the tag by `.github/workflows/release-build.yml`; the committed version fields (`package.json`, `app/package.json`, `tauri.conf.json` at 0.1.8, `Cargo.toml` at 0.1.0) lag the tags. The next release needs a version above 0.2.3, because test builds carry that number.
-- Test suite on 2026-12-27: 3,757 server tests at `65eb80ba` (the server code did not change since), 1,076 app tests at `2d59ab30`, and two browser runs (`e2e/chat.mts` 12 steps, `e2e/first-run.mts` 7 steps), all green. The update test (`e2e/upgrade.mjs`, see `docs/RELEASING.md`) passes from v0.1.9, v0.2.0, v0.2.1 and v0.2.2.
+- 2290 commits over 173 days; tags v0.1.0 through v0.2.2. The app version is stamped from the tag by `.github/workflows/release-build.yml`; the committed version fields (`package.json`, `app/package.json`, `tauri.conf.json` at 0.1.8, `Cargo.toml` at 0.1.0) lag the tags. The next release needs a version above 0.2.3, because test builds carry that number.
+- Test suite on 2026-12-27: 3,774 server tests against Postgres at `7a39a77e`, 3,760 with the built-in database at `db311277`, 1,076 app tests, and two browser runs (`e2e/chat.mts` 12 steps, `e2e/first-run.mts` 7 steps), all green. The server suite also passes on Linux; GitHub's own tests were red from 8 to 27 December because nobody had tried that. The update test (`e2e/upgrade.mjs`, see `docs/RELEASING.md`) passes from v0.1.9, v0.2.0, v0.2.1 and v0.2.2.
 - 35 design specs under `docs/superpowers/specs/`, each implemented through the forge or, where the pipeline was too slow for the slice, directly with the same review discipline.
 - The board is the record: every incident this project hit (stalled runs, orphaned agents, corrupted embedded DB, release mismatches, extension disconnects, silent chat failures) exists as a ticket with its diagnosis and fix.
 

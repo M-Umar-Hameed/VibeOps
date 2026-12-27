@@ -45,10 +45,11 @@ test("the shared test stack is pinned", () => {
   expect(compose).toMatch(/^name: tickets$/m);
 });
 
-test.skipIf(EMBEDDED)("a worker has a database of its own, current and empty at the start", async () => {
+test.skipIf(EMBEDDED)("a test file begins with a database of its own, current and empty", async () => {
   expect(process.env.DATABASE_URL).toMatch(/\/vibeops_test_\d+_\d+$/);
   const entries = JSON.parse(readFileSync("drizzle/meta/_journal.json", "utf-8")).entries.length;
-  const [row] = await sql`SELECT current_database() AS name, (SELECT count(*)::int FROM drizzle.__drizzle_migrations) AS applied`;
+  const [row] = await sql`SELECT current_database() AS name, (SELECT count(*)::int FROM drizzle.__drizzle_migrations) AS applied, (SELECT count(*)::int FROM actors) AS people`;
   expect(process.env.DATABASE_URL).toContain(row.name);
+  expect(row.people).toBe(0);
   expect(row.applied).toBe(entries);
 });

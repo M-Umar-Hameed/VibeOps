@@ -20,8 +20,7 @@ export default async function setup() {
     await closeDb();
     return;
   }
-  // Files that run at the same time must not see each other's rows: one empty database per run, and every worker
-  // copies it for itself (worker-db.ts).
+  // Files must not see each other's rows: one empty database per run, copied for every file (worker-db.ts).
   const started = Date.now();
   const name = `vibeops_test_${started}`;
   const admin = postgres(`${PG_BASE}/postgres`, { max: 1 });

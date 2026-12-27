@@ -1,15 +1,16 @@
 import postgres from "postgres";
 
-// Each worker of the Postgres lane has its own copy of the run's database (global-setup.ts). It runs its files one
-// after the other, as the embedded lane does. Import nothing of src/ here: it connects when it is imported.
+// In the Postgres lane every test file begins with an empty, current database: the one of the run (global-setup.ts) is
+// copied into the place of this worker, over what the file before left there. Import nothing of src/ here: it connects
+// when it is imported.
 const run = process.env.VIBEOPS_TEST_DB;
 if (run) {
   const own = `${run}_${process.env.VITEST_POOL_ID}`;
   const name = (url: string) => url.slice(url.lastIndexOf("/") + 1);
   const admin = postgres(run.slice(0, -name(run).length) + "postgres", { max: 1 });
   try {
-    const [made] = await admin`SELECT 1 FROM pg_database WHERE datname = ${name(own)}`;
-    if (!made) await admin.unsafe(`CREATE DATABASE ${name(own)} TEMPLATE ${name(run)}`);
+    await admin.unsafe(`DROP DATABASE IF EXISTS ${name(own)} WITH (FORCE)`);
+    await admin.unsafe(`CREATE DATABASE ${name(own)} TEMPLATE ${name(run)}`);
   } finally {
     await admin.end();
   }

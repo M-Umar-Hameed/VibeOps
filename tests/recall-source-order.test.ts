@@ -39,7 +39,7 @@ test("decisions written on purpose stand first and are never cut by automatic on
   const r = await recall("where is the lantern config kept", { projectId: project.id }, embedder);
   // The three match equally well, so their order among themselves is open.
   expect(r.decisions.slice(0, 3).map((d) => d.id).sort()).toEqual(manual.map((d) => d.id).sort());
-  expect(r.decisions.slice(3).every((d) => autoIds.has(d.id))).toBe(true);
+  expect(r.decisions.slice(3).filter((d) => !autoIds.has(d.id)).map((d) => d.body)).toEqual([]);
   expect(r.decisions).toHaveLength(5);
 
   const block = formatRecall(r);

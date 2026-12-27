@@ -351,7 +351,7 @@ directory. A manual `cp -r` still has no guard, so the advice above stands.
 
 Useful scripts: `npm run ingest:sessions` (index recent agent sessions), `npm run ingest:watch` (standalone vault watcher), `npm run mcp` (stdio MCP server for external-Postgres setups), `npm test`.
 
-`npm test` picks its own lane: with the test Postgres up (`npm run db:up`) it runs the parallel suite, each worker in a database of its own; with it down it either falls back to a serial run against a throwaway embedded PGlite (`VIBEOPS_TEST_EMBEDDED=1`) or exits in seconds with the command to fix it. It never hangs hunting for a database. The embedded lane refuses to touch `~/.vibeops`, so a test run can never open the live app's database.
+`npm test` picks its own lane: with the test Postgres up (`npm run db:up`) it runs the parallel suite, each file with an empty database of its own; with it down it either falls back to a serial run against a throwaway embedded PGlite (`VIBEOPS_TEST_EMBEDDED=1`) or exits in seconds with the command to fix it. It never hangs hunting for a database. The embedded lane refuses to touch `~/.vibeops`, so a test run can never open the live app's database.
 
 ## Connect an agent
 

@@ -1,8 +1,8 @@
 import { describe, it, expect, afterEach } from "vitest";
 import { randomUUID } from "node:crypto";
-import { inArray } from "drizzle-orm";
+import { eq, inArray } from "drizzle-orm";
 import { db } from "../src/db/client.js";
-import { agentSessions, forgeRuns } from "../src/db/schema.js";
+import { agentSessions, aiUsageLogs, forgeRuns } from "../src/db/schema.js";
 import { getAiUsage } from "../src/services/system.js";
 import { accountRunCounts } from "../src/api/relay-accounts-routes.js";
 
@@ -43,6 +43,17 @@ describe("usage numbers", () => {
       .filter((r) => (r.agentName === agentA || r.agentName === agentB) && r.status === "running")
       .reduce((s, r) => s + Number(r.count), 0);
     expect(runningTotal).toBe(2);
+  });
+
+  it("adds up more than two billion tokens", async () => {
+    const provider = `big-${randomUUID().slice(0, 8)}`;
+    try {
+      await db.insert(aiUsageLogs).values([0, 1].map(() => ({ provider, model: "work", tokens: 2_000_000_000, cost: 2_000_000_000 })));
+      const row = (await getAiUsage()).usage.find((u) => u.provider === provider);
+      expect(row).toMatchObject({ tokens: 4_000_000_000, cost: 4_000_000_000, estimatedTokens: 4_000_000_000 });
+    } finally {
+      await db.delete(aiUsageLogs).where(eq(aiUsageLogs.provider, provider));
+    }
   });
 
   it("counts account runs across all forge_runs rows beyond 500", async () => {

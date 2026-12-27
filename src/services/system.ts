@@ -127,9 +127,10 @@ export async function getAiUsage(perTicketLimit = 10) {
   const usageStats = await db.select({
     provider: aiUsageLogs.provider,
     model: aiUsageLogs.model,
-    tokens: sql<number>`cast(sum(${aiUsageLogs.tokens}) as integer)`,
-    cost: sql<number>`cast(sum(${aiUsageLogs.cost}) as integer)`,
-    estimatedTokens: sql<number>`cast(coalesce(sum(case when ${aiUsageLogs.exact} is true then 0 else ${aiUsageLogs.tokens} end), 0) as integer)`
+    // The sums pass two billion after some months; as integer the whole page would fail then.
+    tokens: sql<number>`cast(sum(${aiUsageLogs.tokens}) as double precision)`,
+    cost: sql<number>`cast(sum(${aiUsageLogs.cost}) as double precision)`,
+    estimatedTokens: sql<number>`cast(coalesce(sum(case when ${aiUsageLogs.exact} is true then 0 else ${aiUsageLogs.tokens} end), 0) as double precision)`
   }).from(aiUsageLogs).groupBy(aiUsageLogs.provider, aiUsageLogs.model);
 
   const agentStats = await db.select({
@@ -141,7 +142,7 @@ export async function getAiUsage(perTicketLimit = 10) {
   const perTicket = await db.select({
     ticketId: aiUsageLogs.ticketId,
     title: sql<string>`coalesce(${tickets.title}, cast(${aiUsageLogs.ticketId} as text))`,
-    tokens: sql<number>`cast(sum(${aiUsageLogs.tokens}) as integer)`,
+    tokens: sql<number>`cast(sum(${aiUsageLogs.tokens}) as double precision)`,
     calls: sql<number>`cast(count(*) as integer)`
   })
   .from(aiUsageLogs)

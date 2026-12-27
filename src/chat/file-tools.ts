@@ -129,6 +129,27 @@ function tokenSet(s: string): Set<string> {
   return new Set(s.toLowerCase().split(/[^a-z0-9_]+/).filter((t) => t.length >= 2));
 }
 
+// Where the old text of an edit stops to match: a small model often has all of it right but one line, and tries the same again.
+function whereItStops(content: string, old: string): string {
+  const file = content.split("\n");
+  const want = old.split("\n");
+  const longest = (line: (s: string) => string) => {
+    let best = { at: 0, n: 0 };
+    for (let at = 0; at < file.length; at++) {
+      let n = 0;
+      while (n < want.length && at + n < file.length && line(file[at + n]) === line(want[n])) n++;
+      if (n > best.n) best = { at, n };
+    }
+    return best;
+  };
+  const loose = longest((s) => s.trim());
+  if (loose.n === want.length) return ` Only the spaces differ: copy lines ${loose.at + 1} to ${loose.at + loose.n} exactly.`;
+  const { at, n } = longest((s) => s);
+  if (!want.slice(0, n).some((s) => s.trim().length > 3)) return "";
+  const quote = (s: string | undefined) => (s === undefined ? "nothing more" : JSON.stringify(s.slice(0, 120)));
+  return ` Lines 1 to ${n} of your old text are lines ${at + 1} to ${at + n} of the file, but its line ${n + 1} is ${quote(want[n])} and the file has ${quote(file[at + n])} there.`;
+}
+
 function nearestLines(content: string, needle: string, windowSize = 5): string {
   const lines = content.split(/\r?\n/);
   if (!lines.length) return "(empty file)";
@@ -492,7 +513,7 @@ export function buildFileTools(opts: FileToolsOpts): LoopTool[] {
         const newText = crlf ? edit.new.replace(/\r\n/g, "\n") : edit.new;
         const count = countOccurrences(content, oldText);
         if (count === 0) {
-          return `edit_file: text not found for edit ${i + 1} in ${rel}. Nearest lines:\n${nearestLines(content, oldText)}`;
+          return `edit_file: text not found for edit ${i + 1} in ${rel}, nothing was written.${whereItStops(content, oldText)} Nearest lines:\n${nearestLines(content, oldText)}`;
         }
         if (count > 1 && !edit.all) {
           return `edit_file: edit ${i + 1} matched ${count} times in ${rel}; add more context or set all:true`;

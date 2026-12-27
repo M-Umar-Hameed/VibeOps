@@ -1,0 +1,35 @@
+import { afterAll, beforeEach, expect, test } from "vitest";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { buildFileTools } from "../src/chat/file-tools.js";
+
+const dir = mkdtempSync(join(tmpdir(), "edit-message-"));
+const file = join(dir, "cart.test.js");
+const text = 'import { a } from "./a.js";\n\ntest("one", () => {\n  check(a(1), 2);\n});\n\ntest("two", () => {\n  check(a(2), 3);\n});\n';
+const edit = buildFileTools({ allow: async () => ({ kind: "allow" }), copyDir: dir, signal: new AbortController().signal, home: dir })
+  .find((t) => t.name === "edit_file")!;
+const run = (...edits: { old: string; new: string }[]) => edit.run({ path: "cart.test.js", edits });
+
+beforeEach(() => writeFileSync(file, text));
+afterAll(() => rmSync(dir, { recursive: true, force: true }));
+
+test("one line too many: the message names it, and no edit is written", async () => {
+  const said = await run(
+    { old: 'import { a } from "./a.js";', new: 'import { a, b } from "./a.js";' },
+    { old: 'test("two", () => {\n  check(a(2), 3);\n});\n}', new: "x" },
+  );
+  expect(said).toContain("text not found for edit 2 in cart.test.js, nothing was written.");
+  expect(said).toContain('Lines 1 to 3 of your old text are lines 7 to 9 of the file, but its line 4 is "}" and the file has "" there.');
+  expect(readFileSync(file, "utf8")).toBe(text);
+});
+
+test("only the spaces differ: the message says which lines to copy", async () => {
+  const said = await run({ old: 'test("one", () => {\n    check(a(1), 2);\n});', new: "x" });
+  expect(said).toContain("Only the spaces differ: copy lines 3 to 5 exactly.");
+});
+
+test("a text that is nowhere gets the nearest lines alone", async () => {
+  const said = await run({ old: "check(a(9), 9);", new: "x" });
+  expect(said).toContain("nothing was written. Nearest lines:");
+});

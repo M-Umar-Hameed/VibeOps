@@ -136,6 +136,7 @@ export function ProjectWorkspaceRow({ project }: { project: Project }) {
 
   const originalValue = project.repoPath ?? "";
   const isDirty = editValue !== originalValue;
+  const folderActions = !!project.repoPath && !project.folderMissing;
 
   return (
     <div className="flex flex-col gap-2 pb-6 border-b border-white/5 last:border-0 last:pb-0">
@@ -180,7 +181,9 @@ export function ProjectWorkspaceRow({ project }: { project: Project }) {
       </form>
 
       <div className="flex flex-wrap items-center gap-2 mt-1">
-        {project.isGit ? (
+        {project.folderMissing ? (
+          <span className="inline-flex items-center gap-1.5 text-xs text-error"><span className="w-2 h-2 rounded-full bg-error" />This folder is gone. Choose another one above, or delete the project.</span>
+        ) : project.isGit ? (
           <span className="inline-flex items-center gap-1.5 text-xs text-on-surface-variant"><span className="w-2 h-2 rounded-full bg-green-500" />Git repository</span>
         ) : project.repoPath ? (
           <>
@@ -197,7 +200,7 @@ export function ProjectWorkspaceRow({ project }: { project: Project }) {
         ) : (
           <span className="text-xs text-on-surface-variant">Default folder</span>
         )}
-        {project.repoPath && (
+        {folderActions && (
           <>
             <button
               type="button"
@@ -229,7 +232,7 @@ export function ProjectWorkspaceRow({ project }: { project: Project }) {
         )}
       </div>
 
-      {project.repoPath && (
+      {folderActions && (
         <div className="text-xs text-outline">
           Index docs: re-read this project's docs into knowledge search
         </div>

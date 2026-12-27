@@ -39,6 +39,26 @@ test("renders rows and status chips", async () => {
   expect(initButtons).toHaveLength(1);
 });
 
+test("a project whose folder is gone says so and offers no folder actions", async () => {
+  apiFetch.mockImplementation(async (path: string) => {
+    if (path === "/projects") return [{ id: "4", key: "GONE", name: "Gone Project", createdAt: "2023", repoPath: "/tmp/gone", isGit: false, folderMissing: true }];
+    if (path === "/projects/4/settings") return {};
+    return {};
+  });
+
+  render(wrap(<WorkspacesCard />));
+  await waitFor(() => expect(screen.getByText("Gone Project")).toBeInTheDocument());
+
+  expect(screen.getByText("This folder is gone. Choose another one above, or delete the project.")).toBeInTheDocument();
+  expect(screen.queryByText("Not a git repository")).toBeNull();
+  expect(screen.queryByText("Initialize git")).toBeNull();
+  expect(screen.queryByRole("button", { name: /Index docs/ })).toBeNull();
+  expect(screen.queryByRole("button", { name: "Send to NotebookLM" })).toBeNull();
+  expect(screen.queryByRole("button", { name: "Export brief" })).toBeNull();
+  expect(screen.queryByText(/Index docs: re-read/)).toBeNull();
+  expect(await screen.findByRole("switch", { name: "Scripts may promote" })).toBeInTheDocument();
+});
+
 test("Save PATCHes edited row and refreshes", async () => {
   render(wrap(<WorkspacesCard />));
   await waitFor(() => expect(screen.getByText("Default Project")).toBeInTheDocument());

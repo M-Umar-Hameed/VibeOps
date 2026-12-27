@@ -20,6 +20,15 @@ function isGit(repoPath: string): boolean {
   }
 }
 
+// Never-throw, like isGit: a workspace whose folder was moved or deleted.
+function folderGone(repoPath: string): boolean {
+  try {
+    return !existsSync(repoPath);
+  } catch {
+    return false;
+  }
+}
+
 const NOISE_DIRS = new Set(["node_modules", "dist", "coverage", "target", "build", "out"]);
 function isNoise(name: string): boolean {
   return name.startsWith(".") || NOISE_DIRS.has(name);
@@ -68,14 +77,14 @@ export function relatives(projectId: string) {
 }
 
 // Newest first: the last time a ticket or a chat of the project changed, or its creation. Ties by name.
-export async function listProjects(): Promise<(Project & { isGit: boolean; lastUsed: string })[]> {
+export async function listProjects(): Promise<(Project & { isGit: boolean; folderMissing: boolean; lastUsed: string })[]> {
   const rows = await db.select().from(projects);
   const ticketUse = await db.select({ id: tickets.projectId, at: sql<Date>`max(${tickets.updatedAt})`.mapWith(tickets.updatedAt) }).from(tickets).groupBy(tickets.projectId);
   const chatUse = await db.select({ id: chatSessions.projectId, at: sql<Date>`max(${chatSessions.updatedAt})`.mapWith(chatSessions.updatedAt) }).from(chatSessions).where(isNotNull(chatSessions.projectId)).groupBy(chatSessions.projectId);
   const used = new Map<string | null, number>();
   for (const u of [...ticketUse, ...chatUse]) used.set(u.id, Math.max(used.get(u.id) ?? 0, u.at.getTime()));
   return rows
-    .map((p) => ({ ...p, isGit: p.repoPath ? isGit(p.repoPath) : false, lastUsed: new Date(Math.max(p.createdAt.getTime(), used.get(p.id) ?? 0)).toISOString() }))
+    .map((p) => ({ ...p, isGit: p.repoPath ? isGit(p.repoPath) : false, folderMissing: p.repoPath ? folderGone(p.repoPath) : false, lastUsed: new Date(Math.max(p.createdAt.getTime(), used.get(p.id) ?? 0)).toISOString() }))
     .sort((a, b) => Date.parse(b.lastUsed) - Date.parse(a.lastUsed) || a.name.localeCompare(b.name));
 }
 
@@ -95,7 +104,7 @@ export async function createProject(input: { key: string; name: string }, execut
 
 // Empty string clears the workspace back to null (falls back to config.workdir).
 // Non-empty must be an absolute, existing directory.
-export async function updateProjectRepo(id: string, repoPath: string, executor: Executor = db): Promise<Project & { isGit: boolean }> {
+export async function updateProjectRepo(id: string, repoPath: string, executor: Executor = db): Promise<Project & { isGit: boolean; folderMissing: boolean }> {
   let value: string | null = repoPath.trim();
   if (value === "") {
     value = null;
@@ -107,7 +116,7 @@ export async function updateProjectRepo(id: string, repoPath: string, executor: 
   }
   const [p] = await executor.update(projects).set({ repoPath: value, repoKey: value ? repoKey(value) : null }).where(eq(projects.id, id)).returning();
   if (!p) throw new NotFoundError(`project not found: ${id}`);
-  return { ...p, isGit: p.repoPath ? isGit(p.repoPath) : false };
+  return { ...p, isGit: p.repoPath ? isGit(p.repoPath) : false, folderMissing: false };
 }
 
 // Once at start. A copy whose folder is gone keeps the key it had, so what it knew stays known.
@@ -158,14 +167,14 @@ function gitInit(cwd: string): Promise<{ code: number; out: string }> {
 }
 
 // Sandboxes require a git repo; this bootstraps one in an already-chosen workspace folder.
-export async function gitInitProject(id: string): Promise<Project & { isGit: boolean }> {
+export async function gitInitProject(id: string): Promise<Project & { isGit: boolean; folderMissing: boolean }> {
   const [p] = await db.select().from(projects).where(eq(projects.id, id));
   if (!p) throw new NotFoundError(`project not found: ${id}`);
   if (!p.repoPath) throw new ConflictError("project has no repoPath set");
   if (isGit(p.repoPath)) throw new ConflictError("repoPath is already a git repository");
   const { code, out } = await gitInit(p.repoPath);
   if (code !== 0) throw new Error(`git init failed: ${out.trim()}`);
-  return { ...p, isGit: true };
+  return { ...p, isGit: true, folderMissing: false };
 }
 
 export async function getProjectSettings(projectId: string): Promise<Record<string, string>> {

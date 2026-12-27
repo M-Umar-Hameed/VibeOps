@@ -14,6 +14,7 @@ import { deleteSetting, setSetting } from "../src/services/settings.js";
 import { createActor } from "../src/services/actors.js";
 import { createProject } from "../src/services/projects.js";
 import { createTicket } from "../src/services/tickets.js";
+import { saveNote } from "../src/services/notes.js";
 import { db } from "../src/db/client.js";
 import { forgeRuns } from "../src/db/schema.js";
 
@@ -89,9 +90,38 @@ describe("forge pipeline with a key lane (type http) in the own loop", () => {
     return loadRelayConfig(relayPath);
   }
 
-  async function runTicket(config: ReturnType<typeof loadRelayConfig>) {
+  // One provider plays planner, worker and reviewer of a run that passes.
+  function wholeRun(body: any, res: any): void {
+    const msgs: any[] = body.messages ?? [];
+    const userText = String(msgs.find((m) => m.role === "user")?.content ?? "");
+    const toolNames = (body.tools ?? []).map((t: any) => t.function.name);
+    if (userText.includes("Implement this plan")) {
+      if (msgs.some((m) => m.role === "tool")) {
+        writeSse(res, { content: "Updated value.txt.\nREPORT: changed value.txt" });
+      } else {
+        writeSse(res, {
+          toolCalls: [{
+            id: "w-edit",
+            name: "edit_file",
+            args: JSON.stringify({ path: "value.txt", edits: [{ old: "old", new: "new" }] }),
+          }],
+        });
+      }
+      return;
+    }
+    if (userText.includes("VERDICT:")) {
+      sawReviewTools = toolNames;
+      writeSse(res, { content: "Diff updates value.txt as planned.\nVERDICT: PASS" });
+      return;
+    }
+    sawPlanTools = toolNames;
+    writeSse(res, { content: "Update value.txt from old to new.\n\nACCEPTANCE-TEST: none (fixture)\nFiles: value.txt" });
+  }
+
+  async function runTicket(config: ReturnType<typeof loadRelayConfig>, decision?: string) {
     const { actor } = await createActor({ name: uniq("key-lane-actor"), kind: "human", role: "admin" });
     const project = await createProject({ key: uniq("key-lane-proj"), name: "KeyLane" });
+    if (decision) await saveNote(actor.id, { kind: "decision", body: decision, scope: "project", refId: project.id });
     const ticket = await createTicket(actor.id, { projectId: project.id, title: "Update value.txt" });
     const { runId } = await startPipeline(actor.id, config, {
       ticketId: ticket.id,
@@ -125,6 +155,7 @@ describe("forge pipeline with a key lane (type http) in the own loop", () => {
         res.end(JSON.stringify({
           data: [
             { id: "key-model", context_length: 8000, supported_parameters: ["tools"] },
+            { id: "vendor/key-model:free", context_length: 8000, supported_parameters: ["tools"] },
             { id: "no-tools-model", context_length: 8000, supported_parameters: ["max_tokens"] },
           ],
         }));
@@ -164,33 +195,7 @@ describe("forge pipeline with a key lane (type http) in the own loop", () => {
   });
 
   it("plan, work and review of one ticket with one key lane end in review", async () => {
-    handler = (body, res) => {
-      const msgs: any[] = body.messages ?? [];
-      const userText = String(msgs.find((m) => m.role === "user")?.content ?? "");
-      const toolNames = (body.tools ?? []).map((t: any) => t.function.name);
-      if (userText.includes("Implement this plan")) {
-        if (msgs.some((m) => m.role === "tool")) {
-          writeSse(res, { content: "Updated value.txt.\nREPORT: changed value.txt" });
-        } else {
-          writeSse(res, {
-            toolCalls: [{
-              id: "w-edit",
-              name: "edit_file",
-              args: JSON.stringify({ path: "value.txt", edits: [{ old: "old", new: "new" }] }),
-            }],
-          });
-        }
-        return;
-      }
-      if (userText.includes("VERDICT:")) {
-        sawReviewTools = toolNames;
-        writeSse(res, { content: "Diff updates value.txt as planned.\nVERDICT: PASS" });
-        return;
-      }
-      sawPlanTools = toolNames;
-      writeSse(res, { content: "Update value.txt from old to new.\n\nACCEPTANCE-TEST: none (fixture)\nFiles: value.txt" });
-    };
-
+    handler = wholeRun;
     const { ticket, out } = await runTicket(writeRelayConfig());
 
     expect(out?.status).toBe("passed");
@@ -204,6 +209,17 @@ describe("forge pipeline with a key lane (type http) in the own loop", () => {
     expect(chat.length).toBeGreaterThan(0);
     for (const c of chat) expect(c.auth).toBe(`Bearer ${KEY}`);
     expect(JSON.stringify(out)).not.toContain(KEY);
+  });
+
+  it.each([["key-model", 3], ["vendor/key-model:free", 0]])("the memory goes to every stage of %s: %i of 3", async (name, stages) => {
+    handler = wholeRun;
+    const mark = `mark${uniq("m").replace(/\W/g, "")}`;
+    const { out } = await runTicket(writeRelayConfig([{ name, tier: "cheap", quality: 3 }]), `Update value.txt only by hand ${mark}`);
+
+    expect(out?.status).toBe("passed");
+    const first = (word: string) => chat.find((c) => JSON.stringify(c.body.messages).includes(word) && !c.body.messages.some((m: any) => m.role === "tool"));
+    const seen = [chat[0], first("Implement this plan"), first("VERDICT:")];
+    expect(seen.filter((c) => JSON.stringify(c?.body.messages).includes(mark))).toHaveLength(stages);
   });
 
   it("no saved key ends the run as a fault of the lane, with a sentence that names the lane", async () => {

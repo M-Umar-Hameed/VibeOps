@@ -1,3 +1,4 @@
+import { isFreeModel } from "../chat/catalog.js";
 import { recallBlock } from "../services/recall.js";
 import { redactSecrets } from "./redact.js";
 import { searchKnowledge } from "../services/knowledge.js";
@@ -18,11 +19,14 @@ export function rankForgeKnowledge<T extends { sourceKind: string }>(hits: T[], 
   return [...hits.filter((h) => h.sourceKind !== "session"), ...hits.filter((h) => h.sourceKind === "session")].slice(0, limit);
 }
 
-export async function getKnowledgeSafe(q: string, projectId?: string, runId?: string): Promise<{ content: string; citation: string }[]> {
+// model: the one that will read it. As in the chat, nothing goes to the host of a free model unasked.
+export async function getKnowledgeSafe(q: string, projectId?: string, runId?: string, model?: string): Promise<{ content: string; citation: string }[]> {
+  if (isFreeModel(model)) return [];
   try { return rankForgeKnowledge(await searchKnowledge(q, { limit: KNOWLEDGE_POOL, projectId, caller: "forge:run", runId })); } catch { return []; }
 }
 
-export async function getMemorySafe(q: string, projectId?: string | null, runId?: string): Promise<string> {
+export async function getMemorySafe(q: string, projectId?: string | null, runId?: string, model?: string): Promise<string> {
+  if (isFreeModel(model)) return "";
   try { return await recallBlock(q, { projectId: projectId ?? undefined, runId }); }
   catch (e) { console.warn(`forge: recall failed: ${errorReason(e)}`); return ""; }
 }

@@ -103,6 +103,12 @@ export function parsePair(value: string): Pick {
   return i === -1 ? { agent: value } : { agent: value.slice(0, i), model: value.slice(i + 1) || undefined };
 }
 
+// The model a stage really uses: the named one, else the first of its lane.
+export function stageModel(composited: string, config: RelayConfig): string | undefined {
+  const { agent, model } = parsePair(composited);
+  return model ?? config.agents[agent]?.models?.[0]?.name;
+}
+
 export function applyVerification(res: { ok: boolean; output: string }, compositeName: string, run: Run, config: RelayConfig): void {
   // parsePair splits on the first colon only -- a colon-suffixed model id
   // (e.g. an OpenRouter "a/b:free" id) must reach verifyModel intact, not

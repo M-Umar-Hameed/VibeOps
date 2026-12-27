@@ -35,7 +35,7 @@ import { declaredFullPaths, overlappingDeclared, plannedFiles, missingPlannedFil
 import { isImpactOn, buildImpactBlock } from "./impact-list.js";
 import { parseAcceptanceTest, withTicketAcceptance, checkAcceptance, runAcceptanceTest, resolveAcceptanceRunner, titleInFile, acceptanceTarget, extraTestPaths, relatedTestPaths, RELATED_GROUP, RELATED_TIMEOUT_MS, countsAgainstTicket, failingTests, type FailingTest, withBaseSource, healBaseSource, type AcceptanceSpec, type AcceptanceOutcome } from "./acceptance.js";
 import { type Run, type Stage, append, enterStage, recordSpawn, recordChecksSpawn, setCause, settle, bounce, setStatus, activeRuns } from "./run-state.js";
-import { track, noteAccount, modelOf, applyVerification, plannerFailure, withFailureLine } from "./run-agents.js";
+import { track, noteAccount, modelOf, applyVerification, plannerFailure, stageModel, withFailureLine } from "./run-agents.js";
 import { knowledgeQuery, getKnowledgeSafe, getMemorySafe } from "./run-knowledge.js";
 import { reviewStage, baseSyncLine, acquireCheckSlot, releaseCheckSlot, type OperatorEvidence } from "./review-stage.js";
 
@@ -391,8 +391,8 @@ export async function pipeline(
   if (planRegenerated) {
     enterStage(run, "plan");
     append(run, `=== FORGE plan (${run.agents.plan}) ===\n`);
-    const knowledge = await getKnowledgeSafe(knowledgeQuery(ticket), ticket.projectId, run.id);
-    const memory = await getMemorySafe(ticket.title, ticket.projectId, run.id);
+    const knowledge = await getKnowledgeSafe(knowledgeQuery(ticket), ticket.projectId, run.id, stageModel(run.agents.plan, config));
+    const memory = await getMemorySafe(ticket.title, ticket.projectId, run.id, stageModel(run.agents.plan, config));
     const isSlm = isSlmWorker(run.agents.work, splitEffort(modelOf(run.agents.work)).model, config.agents);
     let sizingClause = "";
     let sizingTooBig = false;
@@ -577,8 +577,8 @@ export async function pipeline(
   const sync = existed ? await syncSandboxWithBase(workdir, ticket.id, true) : undefined;
   if (sync) append(run, baseSyncLine(sync));
   const workEv = operatorEvidence ? mirrorOperatorEvidence(operatorEvidence.dir, sandbox, operatorEvidence.files) : [];
-  const knowledge = await getKnowledgeSafe(knowledgeQuery(ticket), ticket.projectId, run.id);
-  const memory = await getMemorySafe(ticket.title, ticket.projectId, run.id);
+  const knowledge = await getKnowledgeSafe(knowledgeQuery(ticket), ticket.projectId, run.id, stageModel(run.agents.work, config));
+  const memory = await getMemorySafe(ticket.title, ticket.projectId, run.id, stageModel(run.agents.work, config));
   // Rework passes must see why the last review failed, or the worker repeats
   // the same mistakes (live-hit on the first dogfood ticket).
   const lastReview = [...(await listComments(ticket.id))].reverse().find((c) => c.kind === "review" && admins.has(c.authorId));

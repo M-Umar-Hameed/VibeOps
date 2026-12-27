@@ -18,7 +18,7 @@ import { forgeRuns, type Ticket } from "../db/schema.js";
 import { resolveChecks, runChecks, formatChecks, selectChecks, resolveCheckTimeoutMs, environmentFailure, reviewerSaysEnvironment, type CheckResult } from "./checks.js";
 import { runGate, resolveMutationCmd } from "./gate.js";
 import { type Run, append, enterStage, recordSpawn, recordChecksSpawn, setCause, settle, settleStopped, bounce, setStatus } from "./run-state.js";
-import { track, noteAccount, modelOf, applyVerification } from "./run-agents.js";
+import { track, noteAccount, modelOf, applyVerification, stageModel } from "./run-agents.js";
 import { getMemorySafe } from "./run-knowledge.js";
 import { getLessons } from "./lessons.js";
 
@@ -279,7 +279,7 @@ export async function reviewStage(
     projectId: ticket.projectId,
     ...(existsSync(attachmentsDir()) ? { addDirs: [attachmentsDir()] } : {}),
   };
-  const memory = await getMemorySafe(ticket.title, ticket.projectId, run.id);
+  const memory = await getMemorySafe(ticket.title, ticket.projectId, run.id, stageModel(run.agents.review, config));
   const lessons = await getLessons(ticket.projectId);
   const { result: reviewResults, strayPaths: reviewStray } = await withReadOnlyView(workdir, ticket.id, "review", branchName(ticket.id), async (view) => {
     const evidence = copyEvidence(sandbox, view);

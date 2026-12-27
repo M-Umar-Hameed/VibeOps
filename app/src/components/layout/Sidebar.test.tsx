@@ -137,13 +137,19 @@ test("projects that begin alike are told apart by their end", () => {
     { id: "1", name: "clip-forge, repairs by eye: cloth-tear", repoPath: null },
     { id: "2", name: "clip-forge, repairs by eye: arena-3d", repoPath: null },
     { id: "3", name: "A long name that no other project shares", repoPath: null },
+    { id: "4", name: "memory test with notes", repoPath: null },
+    { id: "5", name: "memory test without notes", repoPath: null },
+    { id: "6", name: "A long name that ends in averyveryverylongword", repoPath: null },
   ];
   try {
     render(<Sidebar />);
     const parts = (name: string) => [...screen.getByRole("button", { name }).querySelectorAll(".whitespace-pre > span")].map((s) => s.textContent);
     expect(parts("clip-forge, repairs by eye: cloth-tear")).toEqual(["clip-forge, repairs by eye: ", "cloth-tear"]);
     expect(parts("clip-forge, repairs by eye: arena-3d")).toEqual(["clip-forge, repairs by eye: ", "arena-3d"]);
-    expect(parts("A long name that no other project shares")).toEqual(["A long name that no other project shares", ""]);
+    // The word that differs is in the middle: its end alone would look like the other name.
+    expect(parts("memory test without notes")).toEqual(["memory test ", "without notes"]);
+    expect(parts("memory test with notes")).toEqual(["memory test with notes", ""]);
+    expect(parts("A long name that no other project shares")).toEqual(["A long name that no other project ", "shares"]);
   } finally {
     shown.projects = [];
   }

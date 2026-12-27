@@ -34,11 +34,17 @@ function folderHint(p: Project, all: Project[]): string {
   return twin ? (p.repoPath?.split(/[\\/]/).pop() ?? "") : "";
 }
 
-// Names that begin alike differ at their end, so the end of a long one always shows and its middle gives way.
+// Long names that begin alike: the part from the first word that differs always shows, and what is before it gives way.
 function nameEnd(p: Project, all: Project[]): string {
-  const head = p.name.slice(0, 12).toLowerCase();
-  const twin = all.some((q) => q.id !== p.id && q.name.slice(0, 12).toLowerCase() === head);
-  return twin && p.name.length > 24 ? p.name.slice(-12).replace(/^\S*\s+/, "") : "";
+  if (p.name.length <= 24) return "";
+  const alike = Math.max(0, ...all.map((q) => {
+    let n = 0;
+    while (q.id !== p.id && n < p.name.length && p.name[n].toLowerCase() === q.name[n]?.toLowerCase()) n++;
+    return n;
+  }));
+  if (alike < 12) return "";
+  const end = p.name.slice(p.name.lastIndexOf(" ", alike - 1) + 1);
+  return end.length <= 18 ? end : p.name.slice(-12).replace(/^\S*\s+/, "");
 }
 
 // A long list folds to its first projects (they are the ones in use); the active one stays visible.

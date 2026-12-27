@@ -360,7 +360,7 @@ export function ChatScreen() {
 
   const edit = (m: ChatMessage) => {
     const { text, images } = splitImages(m.body);
-    startEdit(key, m.id, text, images.map((i) => ({ id: i.markdown, name: i.name, markdown: i.markdown })));
+    startEdit(key, m.id, text, images.map((i) => ({ id: i.markdown, name: i.name, markdown: i.markdown })), messages[messages.indexOf(m) + 1]?.meta?.plan);
   };
   const lastUser = [...messages].reverse().find((m) => m.role === "user" && m.createdAt);
 
@@ -560,11 +560,11 @@ export function ChatScreen() {
         <span className="text-error">Not sent: {n.error}</span>
         <button type="button" className="text-on-surface-variant hover:text-on-surface" onClick={() => {
           drop(n.key);
-          send(n.body, n.replaceFrom);
+          send(n.body, n.replaceFrom, n.model ?? model, n.plan);
         }}>Try again</button>
         <button type="button" aria-label="Edit message" className="text-on-surface-variant hover:text-on-surface" onClick={() => {
-          if (n.replaceFrom) startEdit(key, n.replaceFrom, n.body, []);
-          else patchDraft(key, (d) => ({ text: [n.body, d.text].filter(Boolean).join("\n\n") }));
+          if (n.replaceFrom) startEdit(key, n.replaceFrom, n.body, [], n.plan);
+          else patchDraft(key, (d) => ({ text: [n.body, d.text].filter(Boolean).join("\n\n"), plan: d.plan || n.plan }));
           drop(n.key);
         }}>Edit</button>
         <button type="button" aria-label="Remove message" className="text-on-surface-variant hover:text-on-surface" onClick={() => drop(n.key)}>Remove</button>
@@ -628,8 +628,9 @@ export function ChatScreen() {
         </>
       )}
       {planable && (
-        <button type="button" aria-pressed={!!draft.plan} onClick={() => patchDraft(key, { plan: !draft.plan })}
-          className={draft.plan ? "text-xs text-on-surface font-medium" : "text-xs text-on-surface-variant hover:text-on-surface"}>
+        <button type="button" aria-pressed={!!draft.plan} title="The next message makes a plan and changes nothing"
+          onClick={() => patchDraft(key, { plan: !draft.plan })}
+          className={`px-2 py-1 rounded text-xs ${draft.plan ? "bg-white/10 text-on-surface" : "text-on-surface-variant hover:text-on-surface"}`}>
           Plan first
         </button>
       )}
@@ -825,9 +826,9 @@ export function ChatScreen() {
                     const asked = messages.slice(0, i).reverse().find((x) => x.role === "user");
                     const isOkChanged = !!m.meta?.changed && (!m.meta.status || m.meta.status === "ok");
                     const retry = isLast && !pending && asked
-                      ? (isOkChanged ? () => void askRetry(asked) : () => send(asked.body, asked.id))
+                      ? (isOkChanged ? () => void askRetry(asked) : () => send(asked.body, asked.id, model, m.meta?.plan))
                       : undefined;
-                    const cont = isLast && !pending && asked ? () => send("Continue where you stopped.") : undefined;
+                    const cont = isLast && !pending && asked ? () => send("Continue where you stopped.", undefined, model, m.meta?.plan) : undefined;
                     const stepsInitial = isLast && !pending && liveSteps.current?.sid === sid
                       ? { open: liveSteps.current.open, detail: liveSteps.current.detail }
                       : undefined;
@@ -836,7 +837,7 @@ export function ChatScreen() {
                         openId={openStep?.messageId === m.id ? openStep.stepId : undefined}
                         stepsInitial={stepsInitial}
                         copy={sid}
-                        onOtherAgent={asked ? (v) => { patchDraft(key, { model: v }); send(asked.body, asked.id, v); } : undefined}>
+                        onOtherAgent={asked ? (v) => { patchDraft(key, { model: v }); send(asked.body, asked.id, v, m.meta?.plan); } : undefined}>
                         {sid && m.meta?.changed && (
                           <AnswerChangedLine
                             sessionId={sid}

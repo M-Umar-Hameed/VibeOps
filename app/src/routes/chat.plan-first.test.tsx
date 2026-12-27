@@ -146,6 +146,20 @@ test("Do it shows only under the newest answer with a plan and sends its text on
   expect(postedMessages()).toHaveLength(1);
 });
 
+test("a plan that is asked again or changed stays a plan", async () => {
+  messages = [
+    { id: "u1", role: "user", body: "Clean up the imports", createdAt: "2026-01-01T00:00:01Z" },
+    { id: "a1", role: "assistant", body: "1. Sort imports", meta: { status: "ok", plan: true } },
+  ];
+  show();
+  fireEvent.click(await screen.findByRole("button", { name: /^(Try again|Regenerate|Ask again)/i }));
+  await waitFor(() => expect(postedMessages()).toHaveLength(1));
+  expect(postedMessages()[0]).toMatchObject({ body: "Clean up the imports", replaceFrom: "u1", plan: true });
+
+  fireEvent.click(screen.getByRole("button", { name: /^Edit/i }));
+  expect(screen.getByRole("button", { name: "Plan first" })).toHaveAttribute("aria-pressed", "true");
+});
+
 test("Do it is gone once a newer message follows the plan", async () => {
   messages = [
     { id: "u1", role: "user", body: "Clean up the imports", createdAt: "2026-01-01T00:00:01Z" },

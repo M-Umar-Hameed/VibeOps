@@ -12,6 +12,7 @@ import * as recallMod from "../src/services/recall.js";
 import * as configMod from "../src/relay/config.js";
 import * as store from "../src/chat/store.js";
 import { runTurn, setChatAgent } from "../src/chat/turns.js";
+import { decide } from "../src/chat/gate.js";
 import { createSchedule, tickSchedules } from "../src/chat/schedule.js";
 import { CATALOG_CACHE } from "../src/chat/catalog.js";
 import { chatKey, resetSandboxUsageCache, sandboxPath } from "../src/forge/sandbox.js";
@@ -196,9 +197,10 @@ describe("chat plan first", () => {
     const sess = await store.createSession("plan claude", "sonnet", proj.id);
     await store.updateSessionRuntime(sess.id, { freedom: "free" });
 
-    const seen: { level?: string; resume?: string; userBody: string; folder?: string }[] = [];
+    const seen: { level?: string; resume?: string; userBody: string; folder?: string; gate: string }[] = [];
     setChatAgent(async (p: any) => {
-      seen.push({ level: p.level, resume: p.resume, userBody: p.userBody, folder: p.folder });
+      const gate = await decide({ sessionId: sess.id, turnId: "t", tool: "Write", input: { file_path: path.join(p.folder, "x.txt"), content: "x" } });
+      seen.push({ level: p.level, resume: p.resume, userBody: p.userBody, folder: p.folder, gate: gate.kind });
       return { ok: true, text: "PLAN_ANSWER_CLAUDE", sessionId: "sdk-plan-1" };
     });
 
@@ -209,6 +211,8 @@ describe("chat plan first", () => {
     await runTurn(actor, sess.id, "Do it as planned.");
     expect(seen[1].level).toBe("free");
     expect(seen[1].resume).toBe("sdk-plan-1");
+    // What a program asks through the gate counts at the level of the turn too.
+    expect(seen.map((s) => s.gate)).toEqual(["refuse", "allow"]);
     // Claude finds a session only from the folder it began in.
     expect(seen.map((s) => s.folder)).toEqual([sandboxPath(chatKey(sess.id)), sandboxPath(chatKey(sess.id))]);
     expect((await store.getSession(sess.id))?.freedom).toBe("free");

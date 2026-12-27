@@ -468,7 +468,11 @@ export async function runTurn(
     }
     // A plan turn runs with the rights of Read; the stored level of the chat stays as it is.
     const planInCopy = !!opts.plan && session.freedom !== "read" && !!session.projectId;
-    if (opts.plan) session = { ...session, freedom: "read" };
+    if (opts.plan) {
+      // The gate and the hooks of the programs ask the store for the level while the turn runs.
+      store.setCap(sessionId, "read");
+      session = { ...session, freedom: "read" };
+    }
     turnNumber = prior.filter((m) => m.role === "user" && !m.meta?.summary).length + 1;
     if (!prior.length && session.title === "New chat") {
       await store.updateSessionRuntime(sessionId, { title: titleFrom(userBody) });
@@ -1267,6 +1271,7 @@ export async function runTurn(
     if (!row) await store.appendMessage({ sessionId, role: "assistant", body: text, meta }).catch(() => {});
     else writing.delete(row);
     state.status = "idle";
+    if (opts.plan) store.clearCap(sessionId);
     running.delete(sessionId);
     stops.delete(sessionId);
     touchPrograms(sessionId);

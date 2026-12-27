@@ -13,7 +13,7 @@ export type Draft = {
   stopError?: boolean;
   replaceFrom?: string;
   // What stood in the field when an edit started.
-  kept?: { text: string; files: Attached[] };
+  kept?: { text: string; files: Attached[]; plan?: boolean };
   model?: string;
   project?: string;
   freedom?: Freedom;
@@ -81,8 +81,8 @@ function changed() {
   listeners.forEach((l) => l());
 }
 
-export const startEdit = (id: string, replaceFrom: string, text: string, files: Attached[]) =>
-  patchDraft(id, (d) => ({ text, files, replaceFrom, kept: d.replaceFrom ? d.kept : { text: d.text, files: d.files } }));
+export const startEdit = (id: string, replaceFrom: string, text: string, files: Attached[], plan = false) =>
+  patchDraft(id, (d) => ({ text, files, replaceFrom, plan, kept: d.replaceFrom ? d.kept : { text: d.text, files: d.files, plan: d.plan } }));
 export const endEdit = (id: string) =>
   patchDraft(id, (d) => ({ text: "", files: [], ...d.kept, kept: undefined, replaceFrom: undefined }));
 export const nextKey = () => ++lastKey;

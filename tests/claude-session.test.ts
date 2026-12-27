@@ -81,15 +81,15 @@ it("skips the older files, reads a line split inside a character, and skips a br
   writeFileSync(join(dir, "old.jsonl"), entry("m0", [tool("Read", { file_path: "old.ts" })]));
   const lines: string[] = [];
   const s = followSession({ dir, cwd: dir, onLine: (l) => lines.push(l), pollMs: 10 });
-  const full = Buffer.from(entry("m1", [tool("Read", { file_path: "ä.txt" })]));
-  const cut = full.indexOf(Buffer.from("ä")) + 1;
+  const full = Buffer.from(entry("m1", [tool("Read", { file_path: "\u00e4.txt" })]));
+  const cut = full.indexOf(Buffer.from("\u00e4")) + 1;
   writeFileSync(join(dir, "new.jsonl"), Buffer.concat([Buffer.from("{broken\n"), full.subarray(0, cut)]));
   await sleep(100);
   expect(lines).toEqual([]);
   appendFileSync(join(dir, "new.jsonl"), full.subarray(cut));
   await until(() => lines.length > 0);
   expect(s.stop()).toBeUndefined();
-  expect(lines).toEqual(["> Read ä.txt"]);
+  expect(lines).toEqual(["> Read \u00e4.txt"]);
 });
 
 it("a missing folder does no harm", () => {

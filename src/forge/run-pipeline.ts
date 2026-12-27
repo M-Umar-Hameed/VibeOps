@@ -459,7 +459,11 @@ export async function pipeline(
       applyVerification(res, run.agents.plan, run, config);
       if (!res.ok) { const f = plannerFailure(res); await bounce(run, actorId, f.why, f.text); setCause(run, "planner", withFailureLine(f.why, [res.stderrTail ?? "", res.output].join("\n"))); settle(run, "failed"); return true; }
       if (!res.output.trim()) { await bounce(run, actorId, "planner returned an empty plan", ""); setCause(run, "planner", "planner returned an empty plan"); settle(run, "failed"); return true; }
-      res = { ...res, output: withTicketAcceptance(res.output, ticket.body ?? "") };
+      const own = withTicketAcceptance(res.output, ticket.body ?? "");
+      const proof = (text: string) => { const s = parseAcceptanceTest(text); return s.kind === "test" ? acceptanceLabel(s) : s.kind; };
+      // The planner's text above still shows its own choice.
+      if (proof(own) !== proof(res.output)) append(run, `\nforge: the ticket's own line counts, not the plan's: ACCEPTANCE-TEST: ${proof(own)}\n`);
+      res = { ...res, output: own };
       return false;
     };
     if (await planRound()) return;

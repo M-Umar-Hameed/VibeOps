@@ -92,6 +92,7 @@ describe("protected paths named in the plan", () => {
     expect(modes().slice(0, 2)).toEqual(["plan-no-acceptance", "work"]);
     const planComments = (await listComments(ticket.id)).filter((c) => c.kind === "plan");
     expect(planComments[0].body).toContain("ACCEPTANCE-TEST: none (only a test is added)");
+    expect(getRunOutput(runId, 0)?.chunk ?? "").toContain("forge: the ticket's own line counts, not the plan's: ACCEPTANCE-TEST: none\n");
   });
 
   it("a second invalid acceptance line fails the run", async () => {

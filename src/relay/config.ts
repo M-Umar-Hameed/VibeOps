@@ -23,7 +23,8 @@ export type RelayModel = { name: string; tier: ModelTier; quality: number };
 export type PromptDelivery = "argv" | "file" | "stdin";
 export const PROMPT_DELIVERIES: PromptDelivery[] = ["argv", "file", "stdin"];
 export type RelayAccount = { id: string; label: string; configDir: string; priority: number; disabled?: boolean };
-export type RelayAgent = { cmd: string[]; roles: string[]; timeoutMs?: number; maxTurnTokens?: number; stallWindowMs?: number; contextTokens?: number; models?: RelayModel[]; env?: Record<string, string>; type?: "cli" | "sdk" | "http"; mcp?: boolean; local?: boolean; loop?: "own" | "program"; baseUrl?: string; keySetting?: string; write?: boolean; stage?: "plan" | "work" | "review"; promptDelivery?: PromptDelivery; projectId?: string; addDirs?: string[]; liftedRules?: string[]; skillAllowlist?: string[]; accounts?: RelayAccount[]; usage?: "exact"; executable?: string };
+// stageScope is set per call by withStageTools; relay.json never sets it.
+export type RelayAgent = { cmd: string[]; roles: string[]; timeoutMs?: number; maxTurnTokens?: number; stallWindowMs?: number; contextTokens?: number; models?: RelayModel[]; env?: Record<string, string>; type?: "cli" | "sdk" | "http"; mcp?: boolean; local?: boolean; loop?: "own" | "program"; baseUrl?: string; keySetting?: string; write?: boolean; stage?: "plan" | "work" | "review"; promptDelivery?: PromptDelivery; projectId?: string; stageScope?: { projectId?: string }; addDirs?: string[]; liftedRules?: string[]; skillAllowlist?: string[]; accounts?: RelayAccount[]; usage?: "exact"; executable?: string };
 export type RelayConfig = {
   workdir: string; apiKey?: string; baseUrl?: string; pollMs?: number;
   agents: Record<string, RelayAgent>;

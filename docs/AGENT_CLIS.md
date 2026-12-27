@@ -130,6 +130,8 @@ VibeOps does this for you: `ensureMcpWiring` (src/mcp/autowire.ts) registers the
 
 In a Forge run no MCP server of Claude's own config starts: the plan and review stages pass `--mcp-config` and `--strict-mcp-config` with an in-memory per-stage token (`VIBEOPS_STAGE_KEY` in env, never in argv or logs) that only `/mcp` accepts and that exposes seven read tools (`search_knowledge`, `read_source`, `get_ticket`, `get_ticket_history`, `search_tickets`, `list_notes`, `list_projects`). The work stage gets `--strict-mcp-config` alone, so no MCP server at all, and no `mcp__vibeops` allow rule. Interactive sessions also get `continue_session` to pick up a stopped session from its transcript under another account or program; Forge stages do not receive it.
 
+Plan and review stages that run in VibeOps' own agent loop (`loop: "own"` or `type: "http"`) get the same seven read tools in the process, without a key or a network call.
+
 ```json
 "claude": {
   "cmd": ["claude", "-p", "{promptFile}"],

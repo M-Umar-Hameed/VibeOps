@@ -11,7 +11,7 @@ import type { ToolDef } from "./http-lane.js";
 
 export const DEFAULT_CONNECT_TIMEOUT_MS = 10_000;
 const IDLE_CLOSE_MS = 10 * 60_000;
-const RESULT_CAP = 30_000;
+export const RESULT_CAP = 30_000;
 const TOOL_LIST_LIMIT = 40;
 const FALLBACK_LIMIT = 5;
 
@@ -241,7 +241,7 @@ export async function toolsForTurn(ctx: {
   return results.flat();
 }
 
-function formatCallResult(raw: unknown): { text: string; isError: boolean } {
+export function formatCallResult(raw: unknown): { text: string; isError: boolean } {
   const r = raw as { content?: unknown; isError?: boolean } | null | undefined;
   let text = "";
   if (Array.isArray(r?.content)) {

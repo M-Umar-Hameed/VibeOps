@@ -31,14 +31,18 @@ export function dropStageKey(token: string): void {
 }
 
 // Gives plan/review CLI lanes a short-lived read-only MCP token for the duration
-// of fn; drops it on return, throw, failure, or stop.
+// of fn; drops it on return, throw, failure, or stop. The own loop speaks no MCP,
+// so it gets the same tools in the process, scoped to the project, and no token.
 export async function withStageTools<T>(
   agent: RelayAgent,
   projectId: string | undefined,
   fn: (agent: RelayAgent, on: boolean) => Promise<T>,
 ): Promise<T> {
-  if (agent.type === "sdk" || agent.type === "http" || agent.loop === "own" || agent.write) {
+  if (agent.type === "sdk" || agent.write) {
     return fn(agent, false);
+  }
+  if (agent.type === "http" || agent.loop === "own") {
+    return fn({ ...agent, stageScope: { projectId } }, true);
   }
   const token = mintStageKey(projectId);
   const entry = stageEntry(agent.cmd, token);

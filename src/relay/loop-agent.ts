@@ -20,6 +20,8 @@ import { getSetting } from "../services/settings.js";
 import { formatStepSummary } from "../chat/work.js";
 import { engine, EngineUnavailable } from "../local-llm/engine.js";
 import { readEngineLane } from "../local-llm/engine-config.js";
+import type { ToolDef } from "../chat/http-lane.js";
+import type { StageScope } from "./stage-tools.js";
 
 const OUTPUT_CAP = 100_000;
 // A local model takes many small steps. The time limit of the stage and the guard against repeats end a stage that leads nowhere.
@@ -100,6 +102,53 @@ export function refusedPart(command: string, allowed: string[], own: readonly st
   });
 }
 
+type StageTools = { tools: ToolDef[]; close: () => Promise<void> };
+
+// The stage's read tools in the process: a server built with the stage scope lists only the seven and
+// defaults project searches to the ticket's project. Imports are dynamic to keep the server out of this file's import circle.
+async function openStageTools(scope: StageScope, writeLine: (line: string) => void): Promise<StageTools> {
+  const opened: { close: () => Promise<void> }[] = [];
+  const close = async () => {
+    for (const x of opened.splice(0).reverse()) await x.close().catch(() => {});
+  };
+  try {
+    const { buildServer } = await import("../mcp/server.js");
+    const { Client } = await import("@modelcontextprotocol/sdk/client/index.js");
+    const { InMemoryTransport } = await import("@modelcontextprotocol/sdk/inMemory.js");
+    const { formatCallResult, RESULT_CAP } = await import("../chat/mcp-client.js");
+    const server = await buildServer("", undefined, undefined, scope);
+    opened.push(server);
+    const [c, s] = InMemoryTransport.createLinkedPair();
+    const client = new Client({ name: "forge-stage", version: "0.0.0" });
+    opened.push(client);
+    await Promise.all([server.connect(s), client.connect(c)]);
+    const { tools: listed } = await client.listTools();
+    const tools: ToolDef[] = listed.map((t) => ({
+      name: t.name,
+      description: t.description ?? "",
+      parameters: t.inputSchema,
+      run: async (args) => {
+        try {
+          const raw = await client.callTool({
+            name: t.name,
+            arguments: args && typeof args === "object" && !Array.isArray(args) ? args as Record<string, unknown> : {},
+          });
+          const { text, isError } = formatCallResult(raw);
+          const body = text.slice(0, RESULT_CAP);
+          return isError ? `tool returned an error:\n${body}` : body;
+        } catch (err) {
+          return `error: ${(err instanceof Error ? err.message : String(err)).slice(0, 300)}`;
+        }
+      },
+    }));
+    return { tools, close };
+  } catch {
+    writeLine("[forge: knowledge tools unavailable; stage runs without them]\n");
+    await close();
+    return { tools: [], close };
+  }
+}
+
 export async function runLoopAgent(
   agent: RelayAgent,
   prompt: string,
@@ -154,6 +203,7 @@ export async function runLoopAgent(
     releaseEngine = null;
     fn?.();
   };
+  let stageTools: StageTools | undefined;
 
   try {
     if (!existsSync(workdir)) {
@@ -236,6 +286,7 @@ export async function runLoopAgent(
     const tools = write
       ? allTools.filter((t) => t.name !== "todo")
       : allTools.filter((t) => t.name !== "edit_file" && t.name !== "write_file" && t.name !== "todo");
+    if (agent.stageScope && !write) stageTools = await openStageTools(agent.stageScope, writeLine);
 
     const contextTokens = (await findContextWindow(agent, baseUrl, key, useModel, catalogEntry?.context)) ?? DEFAULT_CONTEXT_TOKENS;
     const maxTokens = local ? (agent.maxTurnTokens ?? Math.min(16_384, Math.floor(contextTokens / 3))) : undefined;
@@ -251,7 +302,7 @@ export async function runLoopAgent(
       system: FORGE_INSTRUCTIONS,
       messages: [{ role: "user", content: message }],
       tools,
-      extraTools: [],
+      extraTools: stageTools?.tools ?? [],
       contextTokens,
       maxRounds: MAX_ROUNDS,
       noProgressGuard: write,
@@ -286,6 +337,7 @@ export async function runLoopAgent(
       ...(timedOut ? { timedOut: true } : {}),
     };
   } finally {
+    await stageTools?.close();
     dropTestHome(stageHome);
     endTimeLimit();
     releaseOnce();

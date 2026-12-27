@@ -101,9 +101,10 @@ export async function rulesFor(
 }
 
 // Decisions that share telling words with the question. Vectors miss some that a person sees at once: "throw an error with a clear
-// text" is far from "errors are ShopError from src/errors.js". In a small project one shared word is enough, it costs a few lines.
-// In a big one the shared words together must tell as much as 1.75 words that no other decision has. Measured: 6 of 6 needed
-// decisions instead of 4 among 36, and for 12 questions to 210 real decisions the 2 right ones and no other.
+// text" is far from "errors are ShopError from src/errors.js". Among few decisions one shared word is enough, it costs a few lines;
+// among many the shared words together must tell as much as 1.75 words that no other decision has. A small project beside many
+// global decisions counts as small for its own ones only. Measured on real data: all 6 needed decisions of 6 tasks, and no
+// global one that has nothing to do with the question.
 const SMALL_PROJECT = 40;
 const TELLING_WORDS = 1.75;
 const WORD_POOL = 500;
@@ -112,17 +113,18 @@ async function decisionsByWords(query: string, projectId?: string | null): Promi
   if (!words.length) return [];
   // Cut in the database: the embedded one breaks on an answer of more than 16 MB.
   const rows = await db
-    .select({ id: notes.id, text: sql<string>`left(concat_ws(' ', ${notes.title}, ${notes.body}, ${notes.rationale}), 2000)` })
+    .select({ id: notes.id, scope: notes.scope, text: sql<string>`left(concat_ws(' ', ${notes.title}, ${notes.body}, ${notes.rationale}), 2000)` })
     .from(notes).where(and(eq(notes.kind, "decision"), memoryWhere(projectId)))
     .orderBy(desc(notes.createdAt)).limit(WORD_POOL);
   const texts = rows.map((r) => new Set(meaningWords(r.text)));
   const tells = new Map(words.map((w) => [w, Math.log(rows.length / (texts.filter((t) => t.has(w)).length || 1))]));
-  const least = rows.length <= SMALL_PROJECT ? 0 : TELLING_WORDS * Math.log(rows.length);
+  const few = rows.length <= SMALL_PROJECT, fewOwn = rows.filter((r) => r.scope !== "global").length <= SMALL_PROJECT;
+  const least = (scope: string) => (few || (fewOwn && scope !== "global") ? 0 : TELLING_WORDS * Math.log(rows.length));
   const ids = rows
-    .map((r, i) => ({ id: r.id, shared: words.filter((w) => texts[i].has(w)) }))
+    .map((r, i) => ({ id: r.id, scope: r.scope, shared: words.filter((w) => texts[i].has(w)) }))
     .filter((r) => r.shared.length)
-    .map((r) => ({ id: r.id, score: r.shared.reduce((s, w) => s + tells.get(w)!, 0) }))
-    .filter((r) => r.score >= least)
+    .map((r) => ({ id: r.id, scope: r.scope, score: r.shared.reduce((s, w) => s + tells.get(w)!, 0) }))
+    .filter((r) => r.score >= least(r.scope))
     .sort((a, b) => b.score - a.score)
     .slice(0, MAX_DECISIONS)
     .map((r) => r.id);
@@ -167,7 +169,8 @@ export async function recall(
   const eligible = hits.filter((h) => {
     const n = h.sourceKind === "note" ? byId.get(h.sourceRef) : undefined;
     if (n?.kind === "rule") return false;
-    const decision = n?.kind === "decision";
+    // A captured decision has to fit clearly; one written on purpose may be further away.
+    const decision = n?.kind === "decision" && n.source !== "auto";
     return h.score >= (decision ? MIN_SCORE : RECALL_MIN_SCORE)
       || (!!h.exact && named && (decision || !!found.wordsOnly || h.score >= NAMED_MIN_SCORE));
   });

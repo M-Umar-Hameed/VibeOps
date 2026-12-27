@@ -1,4 +1,7 @@
 import { describe, it, expect } from "vitest";
+import { inArray } from "drizzle-orm";
+import { db } from "../src/db/client.js";
+import { notes } from "../src/db/schema.js";
 import type { Embedder } from "../src/knowledge/embedder.js";
 import { createActor } from "../src/services/actors.js";
 import { createProject } from "../src/services/projects.js";
@@ -112,6 +115,45 @@ describe("recall relevance", () => {
     const r = await recall("applyDiscount must throw an error with a clear text", { projectId: project.id }, embedder);
     expect(r.decisions.map((d) => d.id)).toContain(needed.id);
     expect(r.decisions.map((d) => d.id)).not.toContain(other.id);
+  });
+
+  it("beside many global decisions one shared word still brings the own ones of a small project, and no global one", async () => {
+    const { actor } = await createActor({ name: uniq("rel-g"), kind: "agent" });
+    const project = await createProject({ key: uniq("k"), name: uniq("SmallBesideGlobal") });
+    const { embedder } = controlledEmbedder([{ test: "shippingCost", vec: basis(760, 761, 1) }], basis(762, 763, 1));
+    const global: string[] = [];
+    try {
+      for (let i = 0; i < 44; i++) global.push((await saveNote(actor.id, { body: `calendar entry ${uniq("filler")}`, scope: "global", kind: "decision" }, embedder)).id);
+      const far = await saveNote(actor.id, { body: "Load tests run on the staging computer", scope: "global", kind: "decision" }, embedder);
+      global.push(far.id);
+      const own = await saveNote(actor.id, { body: "New tests go into test/unit", scope: "project", refId: project.id, kind: "decision" }, embedder);
+
+      const got = (await recall("Write tests for the function shippingCost", { projectId: project.id }, embedder)).decisions.map((d) => d.id);
+      expect(got).toContain(own.id);
+      expect(got).not.toContain(far.id);
+    } finally {
+      await db.update(notes).set({ deletedAt: new Date() }).where(inArray(notes.id, global));
+    }
+  });
+
+  it("a captured decision has to fit clearly, one written on purpose may be further away", async () => {
+    const { actor } = await createActor({ name: uniq("rel-a"), kind: "agent" });
+    const project = await createProject({ key: uniq("k"), name: uniq("Captured") });
+    const near = uniq("near"), purpose = uniq("purpose"), loose = uniq("loose");
+    const { embedder } = controlledEmbedder([
+      { test: "where does the lamp hang", vec: basis(770, 771, 1) },
+      // The search counts four fifths of the score of a captured note.
+      { test: near, vec: basis(770, 772, 0.6) },
+      { test: purpose, vec: basis(770, 773, RECALL_MIN_SCORE - 0.08) },
+      { test: loose, vec: basis(770, 774, 0.5) },
+    ], basis(775, 776, 1));
+    const save = (body: string, source: "manual" | "auto") => saveNote(actor.id, { body, scope: "project", refId: project.id, kind: "decision", source, confidence: 0.9 }, embedder);
+    const [a, b, c] = [await save(near, "auto"), await save(purpose, "manual"), await save(loose, "auto")];
+
+    const got = (await recall("where does the lamp hang", { projectId: project.id }, embedder)).decisions.map((d) => d.id);
+    expect(got).toContain(a.id);
+    expect(got).toContain(b.id);
+    expect(got).not.toContain(c.id);
   });
 
   it("in a big project one shared word is not enough, several telling ones are", async () => {

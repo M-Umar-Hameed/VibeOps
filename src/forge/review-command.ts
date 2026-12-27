@@ -17,7 +17,7 @@ import { evaluateProtectedPaths, resolveProtectedPaths } from "./policy.js";
 import { findSecrets, redactSecrets } from "./redact.js";
 import { mergeReviewVerdicts, notReviewedNote, planReviewChunks } from "./review-chunks.js";
 import { DIFF_PROMPT_CAP, elideGeneratedDiffs, reviewChunksIn } from "./review-stage.js";
-import { getAgent, parsePair } from "./run-agents.js";
+import { getAgent, modelOf, parsePair } from "./run-agents.js";
 import {
   conflictMarkerFiles,
   currentBranch,
@@ -404,6 +404,7 @@ export async function runReview(o: ReviewOptions): Promise<ReviewReport> {
             onSpawn,
             stopped: () => Boolean(o.signal?.aborted),
           })),
+          modelOf(compositeName) ?? agentToRun.models?.[0]?.name,
         );
         throwIfAborted(o.signal);
         const after = await git(view, "status", "--porcelain");

@@ -121,7 +121,10 @@ describe("forge pipeline with a key lane (type http) in the own loop", () => {
   async function runTicket(config: ReturnType<typeof loadRelayConfig>, decision?: string) {
     const { actor } = await createActor({ name: uniq("key-lane-actor"), kind: "human", role: "admin" });
     const project = await createProject({ key: uniq("key-lane-proj"), name: "KeyLane" });
-    if (decision) await saveNote(actor.id, { kind: "decision", body: decision, scope: "project", refId: project.id });
+    if (decision) {
+      await saveNote(actor.id, { kind: "decision", body: decision, scope: "project", refId: project.id });
+      await saveNote(actor.id, { title: "prompt-lessons", body: `- lesson ${decision}`, scope: "project", refId: project.id });
+    }
     const ticket = await createTicket(actor.id, { projectId: project.id, title: "Update value.txt" });
     const { runId } = await startPipeline(actor.id, config, {
       ticketId: ticket.id,
@@ -220,6 +223,11 @@ describe("forge pipeline with a key lane (type http) in the own loop", () => {
     const first = (word: string) => chat.find((c) => JSON.stringify(c.body.messages).includes(word) && !c.body.messages.some((m: any) => m.role === "tool"));
     const seen = [chat[0], first("Implement this plan"), first("VERDICT:")];
     expect(seen.filter((c) => JSON.stringify(c?.body.messages).includes(mark))).toHaveLength(stages);
+    expect(chat.some((c) => JSON.stringify(c.body.messages).includes(`lesson Update value.txt only by hand ${mark}`))).toBe(stages > 0);
+    for (const tools of [sawPlanTools, sawReviewTools]) {
+      expect(tools).toContain("read_file");
+      expect(tools.includes("search_knowledge")).toBe(stages > 0);
+    }
   });
 
   it("no saved key ends the run as a fault of the lane, with a sentence that names the lane", async () => {

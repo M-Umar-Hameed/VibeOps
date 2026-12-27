@@ -1,5 +1,6 @@
 import { randomBytes } from "node:crypto";
 import type { RelayAgent } from "./config.js";
+import { isFreeModel } from "../chat/catalog.js";
 import { stageEntry } from "../chat/cli-mcp.js";
 
 export type StageScope = { projectId?: string };
@@ -37,8 +38,10 @@ export async function withStageTools<T>(
   agent: RelayAgent,
   projectId: string | undefined,
   fn: (agent: RelayAgent, on: boolean) => Promise<T>,
+  model?: string,
 ): Promise<T> {
-  if (agent.type === "sdk" || agent.write) {
+  // What these tools find is memory: it stays away from the host of a free model, like the memory in the prompt.
+  if (agent.type === "sdk" || agent.write || isFreeModel(model)) {
     return fn(agent, false);
   }
   if (agent.type === "http" || agent.loop === "own") {

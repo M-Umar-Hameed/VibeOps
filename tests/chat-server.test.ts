@@ -293,7 +293,7 @@ describe("sessions", () => {
     const pair = uniq("pair");
     await runTurn(actor, a.id, pair);
     await runTurn(actor, b.id, pair);
-    expect((await store.getSession(a.id))!.title).toBe("Please repair the login page because it is broken since the");
+    expect((await store.getSession(a.id))!.title).toBe("Please repair the login page because it is broken since the last deploy...");
     expect((await store.getSession(b.id))!.title).toBe("Owner title");
 
     const page = await api(`/chat/sessions?limit=1&q=${pair}`);

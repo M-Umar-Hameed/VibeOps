@@ -36,6 +36,7 @@ import { parseAcceptanceTest, withTicketAcceptance, checkAcceptance, runAcceptan
 import { type Run, type Stage, append, enterStage, recordSpawn, recordChecksSpawn, setCause, settle, bounce, setStatus, activeRuns } from "./run-state.js";
 import { track, noteAccount, modelOf, applyVerification, plannerFailure, stageModel, withFailureLine } from "./run-agents.js";
 import { knowledgeQuery, getKnowledgeSafe, getMemorySafe } from "./run-knowledge.js";
+import { isFreeModel } from "../chat/catalog.js";
 import { reviewStage, baseSyncLine, acquireCheckSlot, releaseCheckSlot, type OperatorEvidence } from "./review-stage.js";
 
 const DEFAULT_MIN_FREE_MB = 2048;
@@ -434,13 +435,13 @@ export async function pipeline(
           skillIndex: formatSkillIndex(skillsForAgent(catalogue, agents.plan.skillAllowlist), `${ticket.title}\n${ticket.body ?? ""}`),
           operatorEvidence: opEv.length ? opEv : undefined,
           stageTools: on,
-        }) + impactBlock + PLAN_ONLY + slmDirective + lessons + sizingClause + roleStyle("plan", styleSetting) + extra + branchClause + correction;
+        }) + impactBlock + PLAN_ONLY + slmDirective + (isFreeModel(stageModel(run.agents.plan, config)) ? "" : lessons) + sizingClause + roleStyle("plan", styleSetting) + extra + branchClause + correction;
         return track(actorId, ticket.id, "plan", run.agents.plan, planPrompt.length, () => runAgent(
           { ...planAgent, projectId: ticket.projectId, stage: "plan", ...evidenceDirs }, planPrompt, view, onData,
           (child) => recordSpawn(run, child),
           (abort) => { run.abort = abort; }, modelOf(run.agents.plan), run.logPath,
         ).then((r) => noteAccount(run, "plan", r)));
-      }));
+      }, stageModel(run.agents.plan, config)));
     // One plan stage makes at most two attempts: the first, plus one correction
     // (SLM step-plan rule or ACCEPTANCE-TEST line, whichever fires first).
     let planAttempts = 1;

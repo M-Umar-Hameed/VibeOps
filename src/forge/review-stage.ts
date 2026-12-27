@@ -21,6 +21,7 @@ import { type Run, append, enterStage, recordSpawn, recordChecksSpawn, setCause,
 import { track, noteAccount, modelOf, applyVerification, stageModel } from "./run-agents.js";
 import { getMemorySafe } from "./run-knowledge.js";
 import { getLessons } from "./lessons.js";
+import { isFreeModel } from "../chat/catalog.js";
 
 // One at a time unless the setting says more: a check suite uses all cores, and several at once ran into the time limit.
 export function resolveMaxConcurrentChecks(setting: string | null): number {
@@ -280,7 +281,7 @@ export async function reviewStage(
     ...(existsSync(attachmentsDir()) ? { addDirs: [attachmentsDir()] } : {}),
   };
   const memory = await getMemorySafe(ticket.title, ticket.projectId, run.id, stageModel(run.agents.review, config));
-  const lessons = await getLessons(ticket.projectId);
+  const lessons = isFreeModel(stageModel(run.agents.review, config)) ? "" : await getLessons(ticket.projectId);
   const { result: reviewResults, strayPaths: reviewStray } = await withReadOnlyView(workdir, ticket.id, "review", branchName(ticket.id), async (view) => {
     const evidence = copyEvidence(sandbox, view);
     if (evidence.paths.length || evidence.skipped) {
@@ -310,7 +311,7 @@ export async function reviewStage(
       stopped: () => Boolean(run.stopped || run.stallReason),
       logPath: run.logPath,
       after: (r) => noteAccount(run, "review", r),
-    }));
+    }), stageModel(run.agents.review, config));
   }, await viewDepsDirs(ticket.projectId));
   run.child = undefined;
   if (run.stopped) return settleStopped(run, actorId);

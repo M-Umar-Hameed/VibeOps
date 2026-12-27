@@ -26,6 +26,7 @@ import { bump, snapshot } from "../services/metrics.js";
 import { getBackupStatus } from "../services/offsite.js";
 import { getSystemMetrics, getSystemLogs, getAiUsage, getSystemStatus, getKnowledgeUsage, recordError } from "../services/system.js";
 import { deleteSetting, getSetting, isSecretSetting, maskSecret, setSetting } from "../services/settings.js";
+import { applyTempDir, checkTempDir } from "../runtime/temp-dir.js";
 import { getCorsOrigins } from "../services/settings-cache.js";
 import { applyVaultProjectMap, getVaultStatus, startWatcher, stopWatcher, rescanProjectVaults, getProjectVaultStatus } from "../ingest/watch.js";
 import { fetchDocs } from "../knowledge/docs.js";
@@ -742,6 +743,18 @@ app.patch("/settings/:key", requireAdmin, async (c) => {
       await deleteSetting(c.req.param("key"));
       return c.json({ ok: true });
     }
+  }
+  if (c.req.param("key") === "storage.tempDir") {
+    if (value === "") {
+      await deleteSetting("storage.tempDir");
+      applyTempDir(null);
+      return c.json({ ok: true });
+    }
+    const refusal = checkTempDir(value);
+    if (refusal) return c.json({ error: refusal }, 400);
+    await setSetting("storage.tempDir", value);
+    applyTempDir(value);
+    return c.json({ ok: true });
   }
   // The app sends back what it was shown when the person did not change it.
   if (isSecretSetting(c.req.param("key")) && value.startsWith("****")) return c.json({ ok: true });

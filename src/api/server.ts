@@ -4,7 +4,8 @@ import { app } from "./app.js";
 import { isEmbedded, closeDb, embeddedDbError, embeddedDbLockError, db } from "../db/client.js";
 import { runBootstrap } from "../bootstrap.js";
 import { ensureIndex } from "../db/vector-setup.js";
-import { applyEnvSettings } from "../services/settings.js";
+import { applyEnvSettings, getSetting } from "../services/settings.js";
+import { applyTempDir } from "../runtime/temp-dir.js";
 import { startWatcher, rescanProjectVaults } from "../ingest/watch.js";
 import { startSessionAutoSync } from "../ingest/sessions/auto-sync.js";
 import { reapStaleTickets } from "../services/reaper.js";
@@ -61,6 +62,8 @@ async function bootNormally() {
     timing("boot.recovery", Date.now() - t);
   }
   await applyEnvSettings();
+  const tempDirRefusal = applyTempDir(await getSetting("storage.tempDir"));
+  if (tempDirRefusal) console.warn(`storage.tempDir not used, the folder of the system stays: ${tempDirRefusal}`);
   await markInterruptedChats().catch((e) => console.warn(`chat: marking interrupted turns failed: ${(e as Error).message}`));
   await endLeftOverPrograms().catch((e) => console.warn(`chat: ending left over programs failed: ${(e as Error).message}`));
   await refreshRepoKeys().catch((e) => console.warn(`repo keys: ${(e as Error).message}`));

@@ -5,6 +5,7 @@ import { join } from "node:path";
 import { pidAlive } from "../db/lifecycle.js";
 import { dropLink, isLink } from "../forge/sandbox.js";
 import { inUseTestHome } from "./test-home.js";
+import { systemTempDir } from "./temp-dir.js";
 
 // Exactly the names VibeOps makes itself; anything else in the temporary folder is not ours.
 const HOME_NAME = [
@@ -58,30 +59,38 @@ function unlinkLink(p: string): void {
 
 export type SweepOpts = { dir?: string; now?: number; limit?: number; pauseMs?: number; inUse?: (path: string) => boolean };
 
+// The current temporary folder and, when storage.tempDir moved it, the folder of the system.
+function tempFolders(): string[] {
+  return [...new Set([tmpdir(), systemTempDir()])];
+}
+
+function homesIn(dir: string): string[] {
+  try { return readdirSync(dir).filter((n) => HOME_NAME.some((re) => re.test(n))); } catch { return []; }
+}
+
 export async function sweepLeftovers(o: SweepOpts = {}): Promise<{ removed: number; bytes: number }> {
-  const dir = o.dir ?? tmpdir();
   const now = o.now ?? Date.now();
   const limit = o.limit ?? SWEEP_LIMIT;
   const pauseMs = o.pauseMs ?? 50;
   const inUse = o.inUse ?? inUseTestHome;
-  let names: string[];
-  try { names = readdirSync(dir).filter((n) => HOME_NAME.some((re) => re.test(n))); } catch { return { removed: 0, bytes: 0 }; }
   let removed = 0;
   let bytes = 0;
   let tried = 0;
-  for (const name of names) {
-    if (tried >= limit) break;
-    const path = join(dir, name);
-    try {
-      if (!lstatSync(path).isDirectory() || inUse(path) || now - newestTime(path) < DAY_MS || livingDatabase(path)) continue;
-      tried++;
-      const size = await treeBytes(path, pauseMs, unlinkLink);
-      await rm(path, { recursive: true, force: true });
-      removed++;
-      bytes += size;
-      await sleep(pauseMs);
-    } catch (e) {
-      console.warn(`leftovers: ${name} not removed: ${(e as Error).message}`);
+  for (const dir of o.dir ? [o.dir] : tempFolders()) {
+    for (const name of homesIn(dir)) {
+      if (tried >= limit) break;
+      const path = join(dir, name);
+      try {
+        if (!lstatSync(path).isDirectory() || inUse(path) || now - newestTime(path) < DAY_MS || livingDatabase(path)) continue;
+        tried++;
+        const size = await treeBytes(path, pauseMs, unlinkLink);
+        await rm(path, { recursive: true, force: true });
+        removed++;
+        bytes += size;
+        await sleep(pauseMs);
+      } catch (e) {
+        console.warn(`leftovers: ${name} not removed: ${(e as Error).message}`);
+      }
     }
   }
   console.log(`leftovers: removed ${removed} folders, ${(bytes / 1048576).toFixed(1)} MB`);
@@ -112,10 +121,10 @@ export function startLeftoverSweep(): void {
 }
 
 // Size of what the sweep would look at, for the storage table: every folder with an exact name, whatever its age.
-export async function leftoversSize(dir = tmpdir(), pauseMs = 5): Promise<number> {
+export async function leftoversSize(dir?: string, pauseMs = 5): Promise<number> {
   let total = 0;
-  for (const name of readdirSync(dir).filter((n) => HOME_NAME.some((re) => re.test(n)))) {
-    total += await treeBytes(join(dir, name), pauseMs);
+  for (const d of dir ? [dir] : tempFolders()) {
+    for (const name of homesIn(d)) total += await treeBytes(join(d, name), pauseMs);
   }
   return total;
 }

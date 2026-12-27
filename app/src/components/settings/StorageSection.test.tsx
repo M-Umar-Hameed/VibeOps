@@ -5,6 +5,9 @@ import { setHidden } from "../../test/visibility.js";
 const usage = vi.fn();
 const cleanUp = vi.fn();
 vi.mock("../../api/storage.js", () => ({ storage: { usage: () => usage(), cleanUp: () => cleanUp() } }));
+const apiGet = vi.fn();
+const apiPatch = vi.fn();
+vi.mock("../../lib/api.js", () => ({ api: { get: (p: string) => apiGet(p), patch: (p: string, b: unknown) => apiPatch(p, b) } }));
 
 import { StorageSection, formatBytes } from "./StorageSection.js";
 import { queryClient } from "../../lib/queryClient.js";
@@ -24,6 +27,10 @@ const ready = { state: "ready", parts, freeBytes: 50 * 1024 ** 3, totalBytes: 50
 beforeEach(() => {
   usage.mockReset();
   cleanUp.mockReset();
+  apiGet.mockReset();
+  apiGet.mockResolvedValue({ value: null });
+  apiPatch.mockReset();
+  apiPatch.mockResolvedValue({ ok: true });
   queryClient.removeQueries();
   setHidden(false);
 });
@@ -71,6 +78,40 @@ test("clean up now runs the clean-up and says what it freed", async () => {
   expect(note.textContent).toContain("leftovers 2.0 GB");
   expect(note.textContent).toContain("sandboxes 1.0 MB");
   expect(cleanUp).toHaveBeenCalledTimes(1);
+});
+
+test("the folder field shows the saved folder", async () => {
+  usage.mockResolvedValue(ready);
+  apiGet.mockResolvedValue({ value: "D:/temp-files" });
+  render(<StorageSection />);
+
+  const field = screen.getByLabelText("Folder for temporary files") as HTMLInputElement;
+  await waitFor(() => expect(field.value).toBe("D:/temp-files"));
+  expect(apiGet).toHaveBeenCalledWith("/settings/storage.tempDir");
+});
+
+test("the folder field saves a new folder when it is left", async () => {
+  usage.mockResolvedValue(ready);
+  render(<StorageSection />);
+
+  const field = screen.getByLabelText("Folder for temporary files");
+  fireEvent.change(field, { target: { value: "E:/temp-files" } });
+  fireEvent.blur(field);
+
+  await waitFor(() => expect(apiPatch).toHaveBeenCalledWith("/settings/storage.tempDir", { value: "E:/temp-files" }));
+});
+
+test("the folder field shows the refusal of the server under it", async () => {
+  usage.mockResolvedValue(ready);
+  apiPatch.mockRejectedValue(new Error("the folder must be a full path"));
+  render(<StorageSection />);
+
+  const field = screen.getByLabelText("Folder for temporary files");
+  fireEvent.change(field, { target: { value: "relative/folder" } });
+  fireEvent.blur(field);
+
+  expect(await screen.findByText("the folder must be a full path")).toBeTruthy();
+  expect((field as HTMLInputElement).value).toBe("relative/folder");
 });
 
 test("does not ask again while the window is hidden, and asks when it is shown", async () => {

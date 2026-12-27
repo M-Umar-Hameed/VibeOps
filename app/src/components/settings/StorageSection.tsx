@@ -1,10 +1,46 @@
+import { useState } from "react";
 import { useMutation, useQuery } from "@tanstack/react-query";
 import { storage } from "../../api/storage.js";
-import { BTN } from "../../lib/ui.js";
+import { api } from "../../lib/api.js";
+import { BTN, FIELD } from "../../lib/ui.js";
 import { queryClient } from "../../lib/queryClient.js";
 import { useDocumentVisible } from "../../lib/visibility.js";
 
 const KEY = ["settings", "storage"];
+const TEMP_KEY = ["settings", "storage.tempDir"];
+
+// Saves on blur, as DraftInput of AIModelsTab does; the text typed stays while the server refuses it, and the refusal shows under the field.
+function TempDirField() {
+  const { data, error } = useQuery({
+    queryKey: TEMP_KEY,
+    queryFn: async () => ((await api.get("/settings/storage.tempDir")).value as string | null) ?? "",
+  }, queryClient);
+  const save = useMutation({
+    mutationFn: (value: string) => api.patch("/settings/storage.tempDir", { value }),
+    onSuccess: () => queryClient.invalidateQueries({ queryKey: TEMP_KEY }),
+  }, queryClient);
+  const [draft, setDraft] = useState<string | null>(null);
+  const saved = data ?? "";
+  const failure = save.error ?? error;
+  return (
+    <div className="mt-4 flex flex-col gap-1">
+      <label htmlFor="tempDir" className="text-sm text-on-surface">Folder for temporary files</label>
+      <p className="text-xs text-on-surface-variant leading-relaxed">Agents and their tests write here, often gigabytes a day. Choose a drive that may wear. Empty means the folder of the system.</p>
+      <input
+        id="tempDir"
+        className={FIELD}
+        value={draft ?? saved}
+        onChange={(e) => setDraft(e.target.value)}
+        onBlur={() => {
+          if (draft !== null && draft.trim() !== saved) save.mutate(draft.trim(), { onSuccess: () => setDraft(null) });
+          else setDraft(null);
+        }}
+        onKeyDown={(e) => { if (e.key === "Enter") e.currentTarget.blur(); }}
+      />
+      {failure ? <p className="text-xs text-error">{failure.message}</p> : null}
+    </div>
+  );
+}
 
 export function formatBytes(n: number): string {
   if (n < 1024) return `${n} B`;
@@ -54,6 +90,7 @@ export function StorageSection() {
           )}
         </tbody>
       </table>
+      <TempDirField />
       <div className="mt-4 flex flex-wrap items-center gap-3">
         <button type="button" className={BTN} onClick={() => cleanup.mutate()} disabled={cleanup.isPending}>
           {cleanup.isPending ? "Cleaning up..." : "Clean up now"}

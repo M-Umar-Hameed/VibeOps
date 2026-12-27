@@ -15,6 +15,7 @@ import { watchWaiting } from "../forge/waiting.js";
 import { restoreCouncilSessions } from "../council/runs.js";
 import { markInterruptedChats } from "../chat/store.js";
 import { endLeftOverPrograms } from "../chat/program.js";
+import { refreshRepoKeys } from "../services/projects.js";
 import { startBuildListener } from "../chat/build.js";
 import { startScheduler, stopScheduler } from "../chat/schedule.js";
 import { configureExport } from "../services/export-debounce.js";
@@ -61,6 +62,7 @@ async function bootNormally() {
   await applyEnvSettings();
   await markInterruptedChats().catch((e) => console.warn(`chat: marking interrupted turns failed: ${(e as Error).message}`));
   await endLeftOverPrograms().catch((e) => console.warn(`chat: ending left over programs failed: ${(e as Error).message}`));
+  await refreshRepoKeys().catch((e) => console.warn(`repo keys: ${(e as Error).message}`));
   startBuildListener();
   startScheduler();
   await restoreCouncilSessions();

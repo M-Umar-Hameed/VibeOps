@@ -7,6 +7,7 @@ import { and, eq, gt, isNull, inArray, like, ne, notInArray, or, sql as dsql } f
 import { db } from "../db/client.js";
 import { embeddings, embeddingTerms, notes, projects, sessionNames, tickets } from "../db/schema.js";
 import { ConflictError, NotFoundError, errorReason } from "./errors.js";
+import { relatives } from "./projects.js";
 
 type Executor = typeof db | Parameters<Parameters<typeof db.transaction>[0]>[0];
 import { CHUNKER_VERSION, chunkMarkdown } from "../knowledge/chunker.js";
@@ -677,6 +678,12 @@ export function projectVisibleWhere(projectId: string) {
   return dsql`(${projectScopeWhere(projectId)} OR ${globalScopeWhere()})`;
 }
 
+// Search only: the rows of the working copies of P's repository count too, but not their repository
+// documents (each copy has its own version of the files). Every other view stays strict.
+export function relativesVisibleWhere(projectId: string) {
+  return dsql`(${projectScopeWhere(projectId)} OR (project_id IN ${relatives(projectId)} AND source_kind <> 'repo') OR ${globalScopeWhere()})`;
+}
+
 // Rows a reader sees: one project's view, or everything but the replay (benchmark) projects.
 function readableWhere(projectId?: string) {
   return projectId ? projectVisibleWhere(projectId)
@@ -751,7 +758,8 @@ export async function searchKnowledge(
   const lit = qv ? vecLiteral(qv) : null;
   // A distance to a row of another space means nothing: score 0.
   const distance = lit ? dsql`case when dim = ${dim} then embedding <=> ${lit}::vector else 1::float8 end` : dsql`1::float8`;
-  const scope = dsql`AND ${readableWhere(opts.projectId)}`;
+  const view = opts.projectId ? relativesVisibleWhere(opts.projectId) : readableWhere();
+  const scope = dsql`AND ${view}`;
   // Source and provenance weight of a candidate row c (joined to its note n).
   const weight = dsql`(case
                 when c.source_kind = 'session'
@@ -824,7 +832,7 @@ export async function searchKnowledge(
               where ${embeddingTerms} @@ to_tsquery('simple', t.q) and is_document_kind(source_kind)
               offset 0
             ) w
-            where ${readableWhere(opts.projectId)}
+            where ${view}
             limit ${TEXT_MATCH_CAP + 1}
           ) e
         ), rare as (

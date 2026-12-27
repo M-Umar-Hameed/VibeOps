@@ -1,7 +1,7 @@
-import { existsSync, statSync, readdirSync } from "node:fs";
-import { join, basename } from "node:path";
+import { existsSync, statSync, readdirSync, readFileSync } from "node:fs";
+import { join, basename, resolve } from "node:path";
 import { spawn } from "node:child_process";
-import { eq, and, or, inArray } from "drizzle-orm";
+import { eq, and, or, inArray, sql } from "drizzle-orm";
 import { db } from "../db/client.js";
 import { projects, projectSettings, tickets, comments, events, notes, syncLinks, syncCommentLinks, forgeRuns, aiUsageLogs, type Project, chatSchedules, chatSessions } from "../db/schema.js";
 import { ConflictError, NotFoundError } from "./errors.js";
@@ -45,6 +45,28 @@ function kebab(name: string): string {
   return name.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "");
 }
 
+// The git folder that all working copies of one repository share, read from the files (no git process).
+// A folder inside a repository has no .git of its own: null, it is another project, not a copy.
+export function repoKey(folder: string): string | null {
+  try {
+    const dotGit = join(folder, ".git");
+    if (statSync(dotGit).isDirectory()) return normalizePath(dotGit);
+    const m = readFileSync(dotGit, "utf8").match(/^gitdir:\s*(.+)$/m);
+    if (!m) return null;
+    const gitDir = resolve(folder, m[1].trim());
+    const common = join(gitDir, "commondir");
+    return normalizePath(existsSync(common) ? resolve(gitDir, readFileSync(common, "utf8").trim()) : gitDir);
+  } catch {
+    return null;
+  }
+}
+
+// The project and every project of the same repository: its working copies. Shared knowledge reads these.
+export function relatives(projectId: string) {
+  return sql`(select id from projects where id = ${projectId}::uuid
+    or (repo_key is not null and repo_key = (select repo_key from projects where id = ${projectId}::uuid)))`;
+}
+
 export async function listProjects(): Promise<(Project & { isGit: boolean })[]> {
   const rows = await db.select().from(projects);
   return rows.map((p) => ({ ...p, isGit: p.repoPath ? isGit(p.repoPath) : false }));
@@ -76,9 +98,19 @@ export async function updateProjectRepo(id: string, repoPath: string, executor: 
       throw new Error(`repoPath does not exist or is not a directory: ${value}`);
     }
   }
-  const [p] = await executor.update(projects).set({ repoPath: value }).where(eq(projects.id, id)).returning();
+  const [p] = await executor.update(projects).set({ repoPath: value, repoKey: value ? repoKey(value) : null }).where(eq(projects.id, id)).returning();
   if (!p) throw new NotFoundError(`project not found: ${id}`);
   return { ...p, isGit: p.repoPath ? isGit(p.repoPath) : false };
+}
+
+// Once at start. A copy whose folder is gone keeps the key it had, so what it knew stays known.
+export async function refreshRepoKeys(): Promise<void> {
+  const rows = await db.select({ id: projects.id, repoPath: projects.repoPath, repoKey: projects.repoKey }).from(projects);
+  for (const p of rows) {
+    if (!p.repoPath || !isFolder(p.repoPath)) continue;
+    const key = repoKey(p.repoPath);
+    if (key !== p.repoKey) await db.update(projects).set({ repoKey: key }).where(eq(projects.id, p.id));
+  }
 }
 
 const PROJECT_ID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;

@@ -2,6 +2,7 @@ import { and, desc, eq, inArray, isNull, ne, or, gte, sql } from "drizzle-orm";
 import { db } from "../db/client.js";
 import { notes, projects, type Note } from "../db/schema.js";
 import { identifiers, MIN_SCORE, searchKnowledge, STOP_WORDS, titled } from "./knowledge.js";
+import { relatives } from "./projects.js";
 import { getEmbedder, type Embedder } from "../knowledge/embedder.js";
 import { fenceUntrusted, UNTRUSTED_CLAUSE } from "../relay/prompts.js";
 
@@ -68,14 +69,14 @@ async function projectName(projectId?: string | null): Promise<string | null> {
   return p?.name ?? null;
 }
 
-// What a reader of this project may get: active, not deleted, its own and global notes; an automatic one only when sure.
+// What a reader of this project may get: active, not deleted, its own, its working copies' and global notes; an automatic one only when sure.
 export function memoryWhere(projectId?: string | null) {
   return and(
     eq(notes.status, "active"),
     or(eq(notes.source, "manual"), and(eq(notes.source, "auto"), gte(notes.confidence, 0.7))),
     isNull(notes.deletedAt),
     projectId
-      ? or(eq(notes.scope, "global"), and(eq(notes.scope, "project"), eq(notes.refId, projectId)))
+      ? or(eq(notes.scope, "global"), and(eq(notes.scope, "project"), inArray(notes.refId, relatives(projectId))))
       : eq(notes.scope, "global"),
   );
 }
@@ -89,7 +90,7 @@ export async function rulesFor(
   const domainMatch = domains.length ? or(isNull(notes.domain), inArray(notes.domain, domains)) : isNull(notes.domain);
   // Project rules fire in their own project whatever their domain, unless the caller passed explicit domains.
   const ownProject = opts.projectId && opts.domains === undefined
-    ? and(eq(notes.scope, "project"), eq(notes.refId, opts.projectId))
+    ? and(eq(notes.scope, "project"), inArray(notes.refId, relatives(opts.projectId)))
     : undefined;
   const fires = and(eq(notes.kind, "rule"), memoryWhere(opts.projectId), ownProject ? or(ownProject, domainMatch) : domainMatch);
   const notOwner = and(fires, or(isNull(notes.provenance), ne(notes.provenance, "owner")));

@@ -12,6 +12,8 @@ export const projects = pgTable("projects", {
   key: text("key").notNull().unique(),
   name: text("name").notNull(),
   repoPath: text("repo_path"),
+  // The git folder shared by all working copies of one repository (see repoKey in projects.ts).
+  repoKey: text("repo_key"),
   createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
 });
 

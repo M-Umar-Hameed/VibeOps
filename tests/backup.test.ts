@@ -64,6 +64,20 @@ test("restore survives JSON round-trip (ISO date coercion)", async () => {
   await src.client.close(); await tgt.client.close();
 });
 
+test("an export made before projects.repo_key existed restores; its projects have no key", async () => {
+  const src = await freshDb();
+  await seed(src.d);
+  const dump = await dumpDurable(src.d);
+  const old = JSON.parse(JSON.stringify(dump));
+  for (const p of old.projects) delete p.repoKey;
+  const tgt = await freshDb();
+  expect(await restoreDurable(tgt.d, old)).toEqual(countDump(dump));
+  const rows: { repoKey: string | null }[] = await tgt.d.select().from(projects);
+  expect(rows.length).toBeGreaterThan(0);
+  expect(rows.every((r) => r.repoKey === null)).toBe(true);
+  await src.client.close(); await tgt.client.close();
+});
+
 test("restore remaps colliding Inbox project + owner actor by key/name, no orphans", async () => {
   const src = await freshDb();
   const { t: srcTicket } = await seed(src.d);

@@ -300,7 +300,24 @@ describe("related tests in the whole-file gate", () => {
     expect(persisted.status).toBe("passed");
     expect(getRunOutput(runId, 0)?.chunk ?? "").toContain("related tests: not finished in 5 minutes (1 files)");
     const relatedCall = whole.mock.calls.find(([, paths]) => paths.includes(OLD));
-    expect(relatedCall?.[3]).toBe(acceptanceMod.RELATED_TIMEOUT_MS);
+    expect(relatedCall?.[3]).toBeGreaterThan(acceptanceMod.RELATED_TIMEOUT_MS - 10_000);
+    expect(relatedCall?.[3]).toBeLessThanOrEqual(acceptanceMod.RELATED_TIMEOUT_MS);
+    whole.mockRestore();
+    acc.mockRestore();
+  });
+
+  it("a slow file costs only the group it runs in", async () => {
+    for (let i = 1; i <= 8; i++) writeFileSync(join(workdir, "tests", `user-${i}.test.ts`), `import { value } from "../src/lib.js";\nit("u${i}", () => {});\n`);
+    execFileSync("git", ["add", "-A"], { cwd: workdir });
+    execFileSync("git", ["commit", "-m", "more tests"], { cwd: workdir });
+    const { actorId, ticket } = await start("Related with a slow file");
+    const acc = vi.spyOn(acceptanceMod, "runAcceptanceTest").mockResolvedValueOnce(red).mockResolvedValueOnce(green);
+    const whole = vi.spyOn(acceptanceMod, "failingTests").mockImplementation(async (_cwd, paths) =>
+      paths.some((p) => p.endsWith("user-5.test.ts")) ? { failed: [], passed: 0, why: "timed out" } : { failed: [], passed: paths.length * 2 });
+    setScript("work,review-pass");
+    const { runId } = await startPipeline(actorId, relayConfig(), { ticketId: ticket.id, ...picks });
+    expect((await waitForPersistedRun(runId)).status).toBe("passed");
+    expect(getRunOutput(runId, 0)?.chunk ?? "").toContain("related tests: 5 of 9 files, 10 passed");
     whole.mockRestore();
     acc.mockRestore();
   });

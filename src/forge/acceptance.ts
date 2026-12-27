@@ -286,6 +286,7 @@ export function extraTestPaths(diff: { status: string; path: string }[], accepta
 
 export const RELATED_TIMEOUT_MS = 5 * 60_000;
 export const RELATED_MAX = 20;
+export const RELATED_GROUP = 4;
 const IMPORT_RE = /(?:\bfrom\s*|\bimport\s*\(\s*|\bvi\.mock\s*\(\s*|\brequire\s*\(\s*)["'`](\.{1,2}\/[^"'`]+)["'`]/g;
 const SOURCE_EXT_RE = /\.[cm]?[jt]sx?$/;
 

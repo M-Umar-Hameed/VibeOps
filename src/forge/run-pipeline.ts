@@ -33,7 +33,7 @@ import { eq } from "drizzle-orm";
 import { resolveChecks, runChecks, formatChecks, selectChecks, filterCheckOutputToChanged, environmentFailure, resolveRequiredTools, missingRequiredTools, resolveCheckTimeoutMs, type CheckResult } from "./checks.js";
 import { declaredFullPaths, overlappingDeclared, plannedFiles, missingPlannedFiles, filesOutsidePlan, parseNeedsFiles } from "./gate.js";
 import { isImpactOn, buildImpactBlock } from "./impact-list.js";
-import { parseAcceptanceTest, withTicketAcceptance, checkAcceptance, runAcceptanceTest, resolveAcceptanceRunner, titleInFile, acceptanceTarget, extraTestPaths, relatedTestPaths, RELATED_TIMEOUT_MS, countsAgainstTicket, failingTests, type FailingTest, withBaseSource, healBaseSource, type AcceptanceSpec, type AcceptanceOutcome } from "./acceptance.js";
+import { parseAcceptanceTest, withTicketAcceptance, checkAcceptance, runAcceptanceTest, resolveAcceptanceRunner, titleInFile, acceptanceTarget, extraTestPaths, relatedTestPaths, RELATED_GROUP, RELATED_TIMEOUT_MS, countsAgainstTicket, failingTests, type FailingTest, withBaseSource, healBaseSource, type AcceptanceSpec, type AcceptanceOutcome } from "./acceptance.js";
 import { type Run, type Stage, append, enterStage, recordSpawn, recordChecksSpawn, setCause, settle, bounce, setStatus, activeRuns } from "./run-state.js";
 import { track, noteAccount, modelOf, applyVerification, plannerFailure, withFailureLine } from "./run-agents.js";
 import { knowledgeQuery, getKnowledgeSafe, getMemorySafe } from "./run-knowledge.js";
@@ -1089,12 +1089,25 @@ async function relatedFiles(
   const { paths, left } = await relatedTestPaths(sandbox, diff, acceptancePath, dir);
   if (!paths.length) return undefined;
   const note = left ? ` (${left} left out)` : "";
-  const res = await failingTests(cwd, paths, onSpawn, RELATED_TIMEOUT_MS).catch(() => undefined);
-  if (!res || res.why) return { line: `related tests: not finished in 5 minutes (${paths.length} files)`, counting: [] };
-  if (!res.failed.length) return { line: `related tests: ${paths.length} files, ${res.passed} passed${note}`, counting: [] };
-  const counting = await countAgainstBase(run, workdir, ticket.id, cwd, dir, res.failed, onSpawn, RELATED_TIMEOUT_MS);
+  // In small groups: one slow file must not take the results of the others with it.
+  const end = Date.now() + RELATED_TIMEOUT_MS;
+  const failed: FailingTest[] = [];
+  let passed = 0;
+  let ran = 0;
+  for (let i = 0; i < paths.length && !run.stopped && end - Date.now() > 5_000; i += RELATED_GROUP) {
+    const group = paths.slice(i, i + RELATED_GROUP);
+    const res = await failingTests(cwd, group, onSpawn, end - Date.now()).catch(() => undefined);
+    if (!res || res.why) continue;
+    failed.push(...res.failed);
+    passed += res.passed;
+    ran += group.length;
+  }
+  if (!ran) return { line: `related tests: not finished in 5 minutes (${paths.length} files)`, counting: [] };
+  const files = ran < paths.length ? `${ran} of ${paths.length} files` : `${ran} files`;
+  if (!failed.length) return { line: `related tests: ${files}, ${passed} passed${note}`, counting: [] };
+  const counting = await countAgainstBase(run, workdir, ticket.id, cwd, dir, failed, onSpawn, RELATED_TIMEOUT_MS);
   if (counting.length) return { line: `related tests: ${counting.length} failed: ${counting.map((f) => f.fullName).join("; ")}${note}`, counting };
-  return { line: `related tests: ${paths.length} files, ${res.passed} passed, ${res.failed.length} already red before${note}`, counting };
+  return { line: `related tests: ${files}, ${passed} passed, ${failed.length} already red before${note}`, counting };
 }
 
 // The acceptance file and every other changed test file run whole on the branch; when none of them fails, the old test files that use a changed file run too. Never throws a rejection:

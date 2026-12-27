@@ -62,3 +62,4 @@ jobs:
           name: windows-of-${{ matrix.os }}
           path: shots
           if-no-files-found: ignore
+          overwrite: true # or "Re-run failed jobs" fails on the pictures of the first try

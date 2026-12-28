@@ -36,18 +36,27 @@ test("assertBudget skips files that match no budget suffix", () => {
 test("assertManifest throws when linux-x86_64 is missing", () => {
   expect(() =>
     assertManifest({
-      platforms: { "darwin-aarch64": {}, "windows-x86_64": {} },
+      platforms: { "darwin-aarch64": {}, "windows-x86_64": {}, "linux-x86_64-deb": {} },
     }),
-  ).toThrowError(/linux-x86_64/);
+  ).toThrowError(/platform\(s\): linux-x86_64 /);
 });
 
-test("assertManifest passes with all three platforms", () => {
+test("assertManifest throws when the .deb is missing", () => {
+  expect(() =>
+    assertManifest({
+      platforms: { "darwin-aarch64": {}, "windows-x86_64": {}, "linux-x86_64": {} },
+    }),
+  ).toThrowError(/linux-x86_64-deb/);
+});
+
+test("assertManifest passes with all platforms", () => {
   expect(() =>
     assertManifest({
       platforms: {
         "darwin-aarch64": {},
         "windows-x86_64": {},
         "linux-x86_64": {},
+        "linux-x86_64-deb": {},
       },
     }),
   ).not.toThrow();

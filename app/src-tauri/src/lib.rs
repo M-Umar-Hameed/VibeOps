@@ -20,6 +20,9 @@ struct Sidecar(Mutex<Option<Child>>);
 /// Set before the exit handler takes the child: from then on no server is started.
 static EXITING: AtomicBool = AtomicBool::new(false);
 
+/// Set by `restart`: the exit handler starts the program again when its server has ended.
+static RESTART: AtomicBool = AtomicBool::new(false);
+
 /// Same as DEFAULT_PORT in src/runtime/port.ts.
 const DEFAULT_PORT: &str = "41787";
 
@@ -252,6 +255,26 @@ fn watch_sidecar(app: tauri::AppHandle) {
     });
 }
 
+/// The page has stopped the server for an update (app/src/lib/updater.ts).
+#[tauri::command]
+fn restart(app: tauri::AppHandle) {
+    RESTART.store(true, Ordering::SeqCst);
+    app.exit(0);
+}
+
+/// Not Tauri's own restart: when a program ends that macOS started at the sign-in, macOS ends its whole process group, and
+/// the new one would be in it.
+fn start_again(app: &tauri::AppHandle) -> std::io::Result<Child> {
+    let mut cmd = Command::new(tauri::process::current_binary(&app.env())?);
+    cmd.args(std::env::args_os().skip(1));
+    #[cfg(unix)]
+    {
+        use std::os::unix::process::CommandExt;
+        cmd.process_group(0);
+    }
+    cmd.spawn()
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
@@ -281,6 +304,7 @@ pub fn run() {
             .with_state_flags(StateFlags::all() & !StateFlags::VISIBLE)
             .build())
         .manage(Sidecar(Mutex::new(None)))
+        .invoke_handler(tauri::generate_handler![restart])
         .setup(|app| {
             let show_item = MenuItem::with_id(app, "show", "Show VibeOps", true, None::<&str>)?;
             let quit_item = MenuItem::with_id(app, "quit", "Quit VibeOps", true, None::<&str>)?;
@@ -386,6 +410,9 @@ pub fn run() {
                         }
                     };
                     if let Some(p) = app_sidecar_log_path(app) { log_line(&p, &line); }
+                }
+                if matches!(event, tauri::RunEvent::Exit) && RESTART.load(Ordering::SeqCst) {
+                    if let (Err(e), Some(p)) = (start_again(app), app_sidecar_log_path(app)) { log_line(&p, &format!("not started again: {e}")); }
                 }
             }
         });

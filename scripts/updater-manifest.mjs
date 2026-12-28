@@ -31,9 +31,8 @@ function walk(d) {
 }
 
 // Tauri names its updater payloads per platform; the .sig sits beside the payload.
-// Only these two platforms are in the release matrix, so an unrecognised .sig is
-// reported rather than silently skipped — a missing platform means clients on it
-// never update, which is exactly the kind of silence this ticket is about.
+// An unrecognised .sig is reported rather than silently skipped: a missing platform
+// means clients on it never update, which is exactly the kind of silence this ticket is about.
 function platformFor(sigPath) {
   const name = basename(sigPath);
   if (name.endsWith(".app.tar.gz.sig")) return "darwin-aarch64";
@@ -42,6 +41,8 @@ function platformFor(sigPath) {
   // for compatibility. v0.1.3 shipped an unmapped AppImage.sig because only the
   // v1 pattern was matched - Linux clients saw no update entry at all.
   if (name.endsWith(".AppImage.tar.gz.sig") || name.endsWith(".AppImage.sig")) return "linux-x86_64";
+  // A program that came as a .deb looks for this name first. It cannot install an AppImage.
+  if (name.endsWith(".deb.sig")) return "linux-x86_64-deb";
   return null;
 }
 

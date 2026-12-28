@@ -16,7 +16,7 @@ const BUDGETS = {
   ".AppImage": 359771127,
 };
 
-const REQUIRED_PLATFORMS = ["darwin-aarch64", "windows-x86_64", "linux-x86_64"];
+const REQUIRED_PLATFORMS = ["darwin-aarch64", "windows-x86_64", "linux-x86_64", "linux-x86_64-deb"];
 
 // Throws naming the file, its size and its budget when any entry exceeds its
 // budget. Entries whose name matches no budget suffix carry no budget: skipped.

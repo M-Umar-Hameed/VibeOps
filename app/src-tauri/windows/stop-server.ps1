@@ -5,6 +5,7 @@ param([Parameter(Mandatory = $true)][string]$Dir)
 $ours = Get-CimInstance Win32_Process | Where-Object { $_.ExecutablePath -and $_.ExecutablePath.StartsWith("$Dir\", "OrdinalIgnoreCase") }
 $servers = @($ours | Where-Object { "vibeops-server.exe", "node.exe" -contains $_.Name } | ForEach-Object { $_.ProcessId })
 if ($servers -and $ours.Name -notcontains "VibeOps.exe") {
-  Wait-Process -Id $servers -Timeout 20 -ErrorAction SilentlyContinue
+  # Closing the database can take a server 30 s (src/api/shutdown.ts).
+  Wait-Process -Id $servers -Timeout 40 -ErrorAction SilentlyContinue
   Stop-Process -Id $servers -Force -ErrorAction SilentlyContinue
 }

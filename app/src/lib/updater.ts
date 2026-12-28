@@ -8,22 +8,35 @@ export async function checkForUpdate(): Promise<void> {
     // window.confirm is not a real prompt inside the Tauri webview - it
     // resolves truthy without asking, which auto-launched the installer on
     // every boot. Use the native dialog plugin, which actually asks.
-    const { ask } = await import("@tauri-apps/plugin-dialog");
+    const { ask, message } = await import("@tauri-apps/plugin-dialog");
+    const title = "VibeOps update";
     const ok = await ask(
-      `VibeOps ${update.version} is available (you have ${update.currentVersion}). Install now?`,
-      { title: "VibeOps update", kind: "info" },
+      `VibeOps ${update.version} is available (you have ${update.currentVersion}). Install now?\n\n` +
+        "It is downloaded first. Then VibeOps closes and starts again, and running work stops.",
+      { title, kind: "info" },
     );
     if (!ok) return;
-    // Cleanly stop the sidecar first: it checkpoints the embedded DB and releases
-    // the vibeops-server.exe lock so the NSIS installer overwrites it without a force-kill
-    // (which corrupts the DB) or a file-in-use error. Best-effort — a browser/dev
-    // build with no reachable sidecar just falls through to the installer.
-    await stopSidecar();
-    // On Windows the NSIS installer takes over from here — its pre-install
-    // hook closes the running app, so no explicit relaunch is needed.
-    await update.downloadAndInstall();
+    let stopped = false;
+    try {
+      // While the server still runs: a download can break off, and one that hangs would never end by itself.
+      await update.download(undefined, { timeout: 30 * 60_000 });
+      // Cleanly stop the sidecar before its files are replaced: it checkpoints the embedded DB and releases
+      // the vibeops-server.exe lock so the NSIS installer overwrites it without a force-kill
+      // (which corrupts the DB) or a file-in-use error. Best-effort: with no reachable sidecar
+      // it just falls through to the installer.
+      stopped = true;
+      await stopSidecar();
+      // On Windows this program ends here, and the installer starts the new version.
+      await update.install();
+    } catch (e) {
+      await message(`VibeOps ${update.version} was not installed, you still have ${update.currentVersion}.\n\n${e}`, { title, kind: "error" });
+      if (!stopped) return;
+    }
+    // On macOS and Linux the new version is in place. After a failed installation the old one needs its server again.
+    const { invoke } = await import("@tauri-apps/api/core");
+    await invoke("restart");
   } catch {
-    // updater not available here — never block the app over it
+    // updater not available here - never block the app over it
   }
 }
 
@@ -42,4 +55,3 @@ async function stopSidecar(): Promise<void> {
     // no reachable sidecar, or /system/shutdown absent on an older server
   }
 }
-

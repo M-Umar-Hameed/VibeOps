@@ -56,6 +56,7 @@ test("step 1 shows the text when Git is missing, and nothing when it is there", 
   const view = render(<QueryClientProvider client={new QueryClient()}><Wizard onComplete={onComplete} gitMissing={text} /></QueryClientProvider>);
   expect(screen.getByRole("alert")).toHaveTextContent(text);
   expect(screen.getByRole("link", { name: "https://git-scm.com" })).toHaveAttribute("href", "https://git-scm.com");
+  expect(screen.getByLabelText("Project name")).toHaveFocus();
   view.unmount();
   show();
   expect(screen.queryByRole("alert")).toBeNull();

@@ -46,7 +46,11 @@ export function Wizard({ onComplete, gitMissing }: { onComplete: () => void; git
     .find((s) => s.models.length > 0);
 
   useEffect(() => { dialogAvailable().then(setCanBrowse); }, []);
-  useEffect(() => { if (!dialogRef.current?.open) dialogRef.current?.showModal(); }, []);
+  useEffect(() => {
+    if (!dialogRef.current?.open) dialogRef.current?.showModal();
+    // The browser would take the first link or field, and that is the link in the line about Git.
+    dialogRef.current?.querySelector("input")?.focus();
+  }, []);
 
   const handleCreateProject = async (e: React.FormEvent) => {
     e.preventDefault();

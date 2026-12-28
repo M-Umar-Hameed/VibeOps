@@ -2,13 +2,19 @@
 // It installs VibeOps for real, crashes it and removes it again, so it runs only on GitHub's throwaway machines
 // (.github/workflows/installer-test.yml). Windows: the version before, then the new one the way the updater does it.
 // macOS and Linux: the package is installed and the window opens. Pictures go to ./shots.
+// node e2e/installer.mjs update <folder with the packages of a release> <folder with a window program for this test>
+// The update out of the running program (app/src/lib/updater.ts, .github/workflows/update-test.yml): the release is
+// installed, its window program is replaced by one that asks this test for updates, somebody presses "Yes", and
+// afterwards the release has to run with all its data.
 import { spawn, spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, openSync, readFileSync, readdirSync } from "node:fs";
+import { copyFileSync, existsSync, mkdirSync, openSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
+import { createServer } from "node:http";
 import { homedir } from "node:os";
 import { basename, join, resolve } from "node:path";
 
 if (process.env.GITHUB_ACTIONS !== "true") throw new Error("this installs, crashes and removes VibeOps on this computer; it is for throwaway machines only");
-const [newDir, oldDir] = process.argv.slice(2);
+const updating = process.argv[2] === "update";
+const [newDir, oldDir] = process.argv.slice(updating ? 3 : 2);
 const PORT = 41787;
 const PORT_BEFORE_0_3 = 8787;
 const home = join(homedir(), ".vibeops");
@@ -45,7 +51,8 @@ const call = async (port, method, path, body) => {
   if (!res.ok) throw new Error(`${method} ${path}: ${res.status} ${(await res.text()).slice(0, 200)}`);
   return res.json();
 };
-const serves = (port) => fetch(`http://127.0.0.1:${port}/projects`).then((r) => r.status === 401, () => false);
+// A new connection each time: a kept one that ended while a PowerShell call held this test up looks like a server that is off.
+const serves = (port) => fetch(`http://127.0.0.1:${port}/projects`, { headers: { connection: "close" } }).then((r) => r.status === 401, () => false);
 const up = async (what, seconds, ports = [PORT]) => {
   const started = Date.now();
   while (Date.now() - started < seconds * 1000) {
@@ -74,10 +81,11 @@ const holds = async () => {
   return projects.some((p) => p.key === "shop") && tickets.filter((t) => t.title.startsWith("Ticket ")).length === 5 && notes.some((n) => n.title === "Zebra");
 };
 
+const ps = (script) => run("powershell", ["-NoProfile", "-NonInteractive", "-Command", script]).out;
+
 async function windows() {
   const app = join(process.env.LOCALAPPDATA, "VibeOps");
   const exe = join(app, "VibeOps.exe");
-  const ps = (script) => run("powershell", ["-NoProfile", "-NonInteractive", "-Command", script]).out;
   const start = (...args) => spawn(exe, args, { detached: true, stdio: "ignore" }).unref();
   const kill = (...names) => ps(`Get-Process -Name ${names.join(",")} -ErrorAction SilentlyContinue | Stop-Process -Force`);
   // What Windows sends to the windows of a program when the person signs out.
@@ -224,8 +232,145 @@ async function linux() {
   check("the AppImage opens too and finds everything", await holds());
 }
 
+// Offers packages as an update. In the middle of each download it notes whether the server of VibeOps still answers.
+const offer = (version, packages) => {
+  const seen = {};
+  const files = Object.values(packages);
+  const address = (file) => `http://127.0.0.1:8798/${basename(file)}`;
+  createServer(async (request, answer) => {
+    if (request.url === "/latest.json") {
+      const platforms = Object.fromEntries(Object.entries(packages).map(([key, file]) => [key, { url: address(file), signature: readFileSync(`${file}.sig`, "utf8").trim() }]));
+      answer.setHeader("content-type", "application/json");
+      return answer.end(JSON.stringify({ version, pub_date: new Date().toISOString(), platforms }));
+    }
+    const file = files.find((f) => address(f).endsWith(request.url));
+    if (!file) { answer.statusCode = 404; return answer.end(); }
+    const body = readFileSync(file);
+    answer.setHeader("content-length", body.length);
+    answer.write(body.subarray(0, body.length >> 1));
+    seen[basename(file)] = await serves(PORT);
+    answer.end(body.subarray(body.length >> 1));
+  }).listen(8798, "127.0.0.1");
+  return seen;
+};
+const same = (a, b) => readFileSync(a).equals(readFileSync(b));
+// From "Yes" to the release that runs. `processes`: the numbers of the window programs that run.
+const pressAndWait = async (press, processes) => {
+  const before = processes();
+  await until("the question is answered", 90, press);
+  await until("the server ends for the update", 180, async () => !(await serves(PORT)));
+  await up("the release after the update", 240);
+  // At the end of a program that macOS started at the sign-in, it ends everything that belongs to it.
+  await sleep(20_000);
+  const after = processes();
+  check("one window program runs, and it is a new one", after.length === 1 && !before.includes(after[0]), `${before} | ${after}`);
+  check("its server answers, and everything is there", await holds());
+};
+
+async function updateWindows() {
+  const app = join(process.env.LOCALAPPDATA, "VibeOps"), exe = join(app, "VibeOps.exe"), setup = find(newDir, "-setup.exe");
+  const start = () => spawn(exe, ["--minimized"], { detached: true, stdio: "ignore" }).unref();
+  run(setup, ["/S"]);
+  start();
+  await up("the release", 240);
+  await fill(PORT);
+  await call(PORT, "POST", "/system/shutdown").catch(() => {});
+  await until("the server ends", 60, async () => !(await serves(PORT)));
+  writeFileSync(join(app, "stopped-by-user"), ""); // or the watchdog starts it again
+  ps("Get-Process VibeOps | Stop-Process -Force; Start-Sleep 1");
+  copyFileSync(find(oldDir, ".exe"), exe);
+  const seen = offer(versionOf(setup), { "windows-x86_64": setup });
+  start();
+  await up("the program that asks for updates", 120);
+  // 0x466 presses a button of a Windows task dialog, 6 is "Yes".
+  await pressAndWait(() => ps(`Add-Type -Namespace Win -Name Ask -MemberDefinition '[DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern IntPtr FindWindowEx(IntPtr parent, IntPtr after, string type, string title); [DllImport("user32.dll")] public static extern bool PostMessage(IntPtr h, int m, IntPtr w, IntPtr l);'; $h = [Win.Ask]::FindWindowEx([IntPtr]::Zero, [IntPtr]::Zero, '#32770', 'VibeOps update'); if ($h -ne [IntPtr]::Zero) { [Win.Ask]::PostMessage($h, 0x466, [IntPtr]6, [IntPtr]::Zero) }`) === "True",
+    () => ps("(Get-Process VibeOps -ErrorAction SilentlyContinue).Id").split(/\s+/).filter(Boolean));
+  check("the server answered during the download", seen[basename(setup)]);
+  check("the program is the one of the release", ps(`(Get-Item '${exe}').VersionInfo.FileVersion`) === versionOf(setup));
+}
+
+async function updateMac() {
+  const app = "/Applications/VibeOps.app", exe = `${app}/Contents/MacOS/VibeOps`, dmg = find(newDir, ".dmg"), packed = resolve(newDir, "VibeOps.app.tar.gz"), test = find(oldDir, "VibeOps");
+  must("hdiutil", ["attach", "-nobrowse", "-mountpoint", "/tmp/vibeops-dmg", dmg]);
+  must("cp", ["-R", "/tmp/vibeops-dmg/VibeOps.app", "/Applications/"]);
+  must("hdiutil", ["detach", "/tmp/vibeops-dmg"]);
+  must("open", [app]);
+  await up("the release", 240);
+  await fill(PORT);
+  must("pkill", ["-TERM", "-x", "VibeOps"]);
+  await until("the server ends", 60, async () => !(await serves(PORT)));
+  must("rm", [exe]); // macOS remembers the signature of a program file, so a new one takes its place
+  must("cp", [test, exe]);
+  const seen = offer(versionOf(dmg), { "darwin-aarch64": packed });
+  // As at the sign-in: the entry was made by the first start.
+  must("launchctl", ["bootstrap", `gui/${process.getuid()}`, join(homedir(), "Library/LaunchAgents/VibeOps.plist")]);
+  await up("the program that asks for updates", 120);
+  const numbers = () => run("pgrep", ["-x", "VibeOps"]).out.split("\n").filter(Boolean);
+  let tries = 0;
+  const press = () => {
+    // Started at the sign-in, the window is hidden. A question that does not show then is a fault; go on and see the rest.
+    if (++tries === 40) run("open", [app]);
+    const [id] = numbers();
+    run("screencapture", ["-x", "shots/macos-question.png"]);
+    const said = run("osascript", ["-e", `tell application "System Events" to tell (first process whose unix id is ${id})
+      repeat with w in windows
+        repeat with place in {w} & sheets of w
+          if exists button "Yes" of place then
+            click button "Yes" of place
+            return "pressed"
+          end if
+        end repeat
+      end repeat
+      return "no question, windows: " & (count of windows)
+    end tell`]).out;
+    if (tries % 10 === 1) console.log(`     try ${tries}: ${said}`);
+    return said.endsWith("pressed");
+  };
+  await pressAndWait(press, numbers);
+  run("screencapture", ["-x", "shots/macos-after.png"]);
+  check("the server answered during the download", seen[basename(packed)]);
+  check("the program is the one of the release", !same(exe, test));
+  check("the question shows although the window is hidden", tries < 40, `only after ${tries} tries and with the window open`);
+}
+
+async function updateLinux() {
+  const deb = find(newDir, ".deb"), image = find(newDir, ".AppImage"), exe = "/usr/bin/VibeOps", test = "/tmp/test-program", own = "/tmp/VibeOps.AppImage";
+  must("sudo", ["apt-get", "update", "-q"], { stdio: ["ignore", "ignore", "inherit"] });
+  must("sudo", ["apt-get", "install", "-y", deb, "xvfb", "dbus-x11", "x11-utils", "imagemagick", "xdotool", "libfuse2"], { stdio: ["ignore", "ignore", "inherit"] });
+  spawn("Xvfb", [":99", "-screen", "0", "1280x900x24"], { detached: true, stdio: "ignore" }).unref();
+  await sleep(2_000);
+  // One session bus for all: a program must not lose it when the one before it ends.
+  const bus = must("dbus-launch", ["--sh-syntax"], { stdio: ["ignore", "pipe", "ignore"] }).match(/ADDRESS='([^']+)'/)[1];
+  const env = { ...process.env, DISPLAY: ":99", DBUS_SESSION_BUS_ADDRESS: bus };
+  const log = openSync("shots/linux-update.log", "a");
+  const open = (cmd) => spawn(cmd, ["--minimized"], { detached: true, stdio: ["ignore", log, log], env }).unref();
+  const numbers = () => run("pgrep", ["-x", "VibeOps"]).out.split("\n").filter(Boolean);
+  const press = () => { run("import", ["-window", "root", "shots/linux-question.png"], { env }); return run("xdotool", ["search", "--onlyvisible", "--name", "^VibeOps update$", "windowfocus", "sleep", "0.5", "key", "alt+y"], { env }).code === 0; };
+  const end = async () => { must("pkill", ["-TERM", "-x", "VibeOps"]); await until("the server ends", 60, async () => !(await serves(PORT))); };
+  open("VibeOps");
+  await up("the release", 240);
+  await fill(PORT);
+  await end();
+  must("dpkg-deb", ["-x", find(oldDir, ".deb"), test]);
+  must("sudo", ["cp", `${test}/usr/bin/VibeOps`, exe]);
+  const seen = offer(versionOf(deb), { "linux-x86_64-deb": deb, "linux-x86_64": image });
+  open("VibeOps");
+  await up("the program that asks for updates", 120);
+  await pressAndWait(press, numbers);
+  check("the server answered during the download", seen[basename(deb)]);
+  check("the .deb of the release is installed", !same(exe, `${test}/usr/bin/VibeOps`));
+  await end();
+
+  copyFileSync(find(oldDir, ".AppImage"), own);
+  must("chmod", ["+x", own]);
+  open(own); // it holds no server
+  await until("the question of the AppImage is answered", 90, press);
+  await up("the AppImage after the update", 240);
+  check("the AppImage is the one of the release, starts again and finds everything", same(own, image) && await holds());
+}
+
 try {
-  await { win32: windows, darwin: mac, linux }[process.platform]();
+  await (updating ? { win32: updateWindows, darwin: updateMac, linux: updateLinux } : { win32: windows, darwin: mac, linux })[process.platform]();
   console.log("PASS");
 } catch (e) {
   console.error(`FAIL ${e.message}`);

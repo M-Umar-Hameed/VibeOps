@@ -1,0 +1,110 @@
+name: Update test
+
+# The update out of the running program (app/src/lib/updater.ts) on real machines, the part "update" of e2e/installer.mjs.
+# The newest public release is installed, a window program of this commit takes the place of its own one and asks the test
+# for updates, somebody presses "Yes", and the release has to run afterwards. It publishes nothing.
+on:
+  workflow_dispatch:
+  push:
+    branches: [update-test]
+
+permissions:
+  contents: read
+
+env:
+  ONNXRUNTIME_NODE_INSTALL: skip # see release-build.yml
+
+jobs:
+  update:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows-latest
+            packages: "*-setup.exe"
+            build: --no-bundle
+            program: VibeOps.exe
+          - os: macos-latest
+            packages: "*.dmg *.app.tar.gz"
+            build: --no-bundle
+            program: VibeOps
+          # A program for Linux learns from its package what it is, a .deb or an AppImage.
+          - os: ubuntu-22.04
+            packages: "*.deb *.AppImage"
+            build: --bundles deb,appimage
+            program: bundle/deb/*.deb bundle/appimage/*.AppImage
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: |
+            package-lock.json
+            app/package-lock.json
+
+      - name: The newest release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -f
+          for p in ${{ matrix.packages }}; do gh release download --dir release --pattern "$p"; done
+          ls -la release
+
+      - name: Install Linux build dependencies
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libwebkit2gtk-4.1-dev build-essential curl wget file \
+            libxdo-dev libssl-dev libayatana-appindicator3-dev librsvg2-dev
+
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: app/src-tauri
+
+      - name: Install dependencies at root
+        run: npm ci
+
+      # A key of its own for this run: the one of the releases stays out of tests.
+      - name: A window program that asks the test for updates
+        working-directory: app
+        env:
+          APPIMAGE_EXTRACT_AND_RUN: 1
+        run: |
+          npm ci
+          npx tauri signer generate -w ../update.key -p test --ci > /dev/null
+          node -e '
+            const fs = require("fs");
+            fs.writeFileSync("../update.json", JSON.stringify({
+              version: "0.0.1",
+              bundle: { resources: [], createUpdaterArtifacts: false },
+              plugins: { updater: {
+                pubkey: fs.readFileSync("../update.key.pub", "utf8").trim(),
+                endpoints: ["http://127.0.0.1:8798/latest.json"],
+                dangerousInsecureTransportProtocol: true,
+              } },
+            }));
+          '
+          npx tauri build ${{ matrix.build }} --config ../update.json
+          mkdir ../test
+          (cd src-tauri/target/release && cp ${{ matrix.program }} "$GITHUB_WORKSPACE/test/")
+          for f in ../release/*; do npx tauri signer sign -f ../update.key -p test "$f" > /dev/null; done
+          ls -la ../release ../test
+
+      - name: Press Yes and see
+        run: node e2e/installer.mjs update release test
+
+      - name: Pictures
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: update-on-${{ matrix.os }}
+          path: shots
+          if-no-files-found: ignore
+          overwrite: true

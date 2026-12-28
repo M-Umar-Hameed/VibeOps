@@ -27,6 +27,8 @@ A tag publishes nothing while the tests of the same commit are red on GitHub. Pu
 
 Sometimes GitHub has no Mac free: it gives the macOS test up after 15 minutes ("not acquired by Runner"), and nothing is published. **Re-run failed jobs** then repeats only that test and publishes; the packages of the run are kept.
 
+The update out of the running program has a test of its own, `.github/workflows/update-test.yml`: on all three systems the newest release is installed, a window program of the commit takes the place of its own one and asks the test for updates, "Yes" is pressed, and the release has to run afterwards with all its data. Start it after a change of `app/src/lib/updater.ts`, of `restart` in `lib.rs` or of the update library.
+
 ## Before the tag: the update test
 People update from an older version with their data. Try that with two server packages, the last public one and the new one:
 

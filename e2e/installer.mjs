@@ -82,9 +82,10 @@ async function windows() {
   const kill = (...names) => ps(`Get-Process -Name ${names.join(",")} -ErrorAction SilentlyContinue | Stop-Process -Force`);
   // What Windows sends to the windows of a program when the person signs out.
   const signOut = (id) => ps(`Add-Type -Namespace Win -Name Msg -MemberDefinition '[DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern IntPtr FindWindowEx(IntPtr parent, IntPtr after, string type, string title); [DllImport("user32.dll")] public static extern int GetWindowThreadProcessId(IntPtr h, out int id); [DllImport("user32.dll")] public static extern bool PostMessage(IntPtr h, int m, IntPtr w, IntPtr l);'; $h = [IntPtr]::Zero; while (($h = [Win.Msg]::FindWindowEx([IntPtr]::Zero, $h, 'Tao Thread Event Target', [NullString]::Value)) -ne [IntPtr]::Zero) { $of = 0; [void][Win.Msg]::GetWindowThreadProcessId($h, [ref]$of); if ($of -eq ${id}) { [Win.Msg]::PostMessage($h, 0x16, [IntPtr]1, [IntPtr]::Zero) } }`);
+  // The startup entry is one for the whole computer when the program runs as administrator, as it does on GitHub's machines.
   // Windows marks an entry that a person switched off with a 3. A new computer does not have the folder of the marks yet.
-  const ENTRIES = "HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion", MARKS = `${ENTRIES}\\Explorer\\StartupApproved\\Run`;
-  const startup = () => ps(`$entry = (Get-ItemProperty '${ENTRIES}\\Run' -ErrorAction SilentlyContinue).VibeOps; $mark = (Get-ItemProperty '${MARKS}' -ErrorAction SilentlyContinue).VibeOps; if (-not $entry) { 'no entry' } elseif ($mark -and $mark[0] -eq 3) { 'off' } else { 'on' }`);
+  const ENTRY = `$at = 'HKCU:', 'HKLM:' | ForEach-Object { "$_\\Software\\Microsoft\\Windows\\CurrentVersion" } | Where-Object { (Get-ItemProperty "$_\\Run" -ErrorAction SilentlyContinue).VibeOps } | Select-Object -First 1; $marks = "$at\\Explorer\\StartupApproved\\Run"`;
+  const startup = () => ps(`${ENTRY}; $mark = (Get-ItemProperty $marks -ErrorAction SilentlyContinue).VibeOps; if (-not $at) { 'no entry' } elseif ($mark -and $mark[0] -eq 3) { 'off' } else { 'on' }`);
   const setup = find(newDir, "-setup.exe");
 
   if (oldDir) {
@@ -140,7 +141,7 @@ async function windows() {
   await sleep(75_000);
   check("after a sign-out the watchdog leaves the start to the autostart", !(await serves(PORT)));
   check("VibeOps starts with the computer", startup() === "on", startup());
-  ps(`if (-not (Test-Path '${MARKS}')) { New-Item -Force '${MARKS}' | Out-Null }; Set-ItemProperty '${MARKS}' VibeOps ([byte[]](3,0,0,0,1,1,1,1,1,1,1,1))`);
+  ps(`${ENTRY}; if (-not (Test-Path $marks)) { New-Item -Force $marks | Out-Null }; Set-ItemProperty $marks VibeOps ([byte[]](3,0,0,0,1,1,1,1,1,1,1,1))`);
   start("--minimized");
   await up("after the next sign-in", 120);
   check("not any more once a person switched that off", startup() === "off", startup());
@@ -151,6 +152,7 @@ async function windows() {
   // The last thing the uninstaller does; it goes on in the background.
   await until("the watchdog goes with it", 90, () => ps("@(Get-ScheduledTask -TaskName \"VibeOps $env:USERNAME\" -ErrorAction SilentlyContinue).Count") === "0");
   check("the watchdog goes with it", true);
+  check("the startup entry too", startup() === "no entry", startup());
   check("removing the program keeps the data", existsSync(join(home, "data", "PG_VERSION")));
   run(setup, ["/S"]);
   start("--minimized");

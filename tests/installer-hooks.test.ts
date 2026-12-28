@@ -45,5 +45,8 @@ test("the autostart is switched on once, and an uninstall forgets that", () => {
   expect(rust).not.toContain("is_enabled()");
   const body = read("windows/hooks.nsh").split("!macro NSIS_HOOK_POSTUNINSTALL\n")[1]!.split("!macroend")[0]!;
   // An update keeps the startup entry, so it keeps this file too.
-  expect(body).toMatch(/\$\{If\} \$UpdateMode <> 1\n\s+Delete "\$APPDATA\\\$\{BUNDLEID\}\\autostart-set"\n\s+\$\{EndIf\}/);
+  const gone = body.split("${If} $UpdateMode <> 1\n")[1]!.split("${EndIf}")[0]!;
+  expect(gone).toContain('Delete "$APPDATA\\${BUNDLEID}\\autostart-set"');
+  // The autostart library writes there when the app runs as administrator, and Tauri's uninstaller does not look there.
+  expect(gone).toContain('DeleteRegValue HKLM "Software\\Microsoft\\Windows\\CurrentVersion\\Run" "${PRODUCTNAME}"');
 });

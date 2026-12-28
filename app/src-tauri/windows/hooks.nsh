@@ -44,6 +44,8 @@
   ; Tauri's uninstaller removes the startup entry, but not during an update. A later install starts with it again.
   ${If} $UpdateMode <> 1
     Delete "$APPDATA\${BUNDLEID}\autostart-set"
+    ; When the app ran as administrator, its entry is one for the whole computer.
+    DeleteRegValue HKLM "Software\Microsoft\Windows\CurrentVersion\Run" "${PRODUCTNAME}"
   ${EndIf}
   !insertmacro VIBEOPS_RUN keepalive-remove.ps1
 !macroend

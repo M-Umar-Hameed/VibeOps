@@ -317,7 +317,15 @@ You can go on typing while an answer runs, edit a question and send it again, or
 
 ## Install (one file)
 
-Grab or build the installer, a single artifact per platform (NSIS `.exe` on Windows; `deb`/`AppImage` configs for Linux):
+Download the file for your system from the [newest release](https://github.com/M-Umar-Hameed/VibeOps/releases/latest) and open it. The programs are not signed yet, so your system asks once whether you trust them.
+
+| System | File | When your system asks |
+|---|---|---|
+| Windows | `VibeOps_..._x64-setup.exe` | **More info**, then **Run anyway** |
+| macOS (Apple silicon) | `VibeOps_..._aarch64.dmg` | **System Settings > Privacy & Security > Open Anyway**. When macOS calls VibeOps damaged, run `xattr -cr /Applications/VibeOps.app` in the Terminal |
+| Linux | `VibeOps_..._amd64.deb` or `.AppImage` | nothing |
+
+Or build it yourself:
 
 ```bash
 npm run build:sidecar          # bundles the server + portable Node (sha256-verified)
@@ -538,7 +546,7 @@ Through the server (admin): `POST /forge/review` with `{ path?, base?, task?, mo
 
 Tagged releases (`v*`) build and publish everything in one run: the Windows NSIS installer, the macOS `.app.tar.gz` + `.dmg`, the Linux `.deb`, the browser-extension zip, minisign signatures for every updater payload, and the `latest.json` updater manifest. A fail-fast guard refuses to build if the tag and the app's own version disagree. (A lesson bought the hard way: one release shipped binaries that offered themselves as their own update forever.)
 
-**Windows** is the proven platform: the NSIS installer is self-contained (bundled Node runtime, embedded database, all migrations), closes running instances before upgrading, and the app kills its own sidecar on exit. **The auto-updater is live**: the app checks `latest.json` at boot and asks, with a real native dialog rather than a silent install, before downloading. **macOS** builds green in CI and ships signed updater artifacts; it awaits notarization and a real-hardware pass (see `docs/RELEASING.md` for the Gatekeeper workaround). **Linux** ships a working `.deb`; the AppImage (the Linux auto-update path) was blocked by onnxruntime's GPU provider libraries demanding CUDA on the build runner. Those are stripped now, pending the next tag to confirm.
+**Windows** is the proven platform: the NSIS installer is self-contained (bundled Node runtime, embedded database, all migrations), closes running instances before upgrading, and the app kills its own sidecar on exit. **The auto-updater is live**: the app checks `latest.json` at boot and asks, with a real native dialog rather than a silent install, before downloading. **macOS** (Apple silicon) and **Linux** (`.deb` and AppImage) are built in the same run. Nothing goes public before the packages of all three systems were installed and opened on real machines and a crashed server came back there (`e2e/installer.mjs`). The macOS app awaits notarization (see `docs/RELEASING.md` for the Gatekeeper workaround).
 
 Remaining caveat: the Windows executable is not Authenticode-signed, so SmartScreen warns on first run.
 

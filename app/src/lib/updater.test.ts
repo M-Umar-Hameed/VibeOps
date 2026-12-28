@@ -50,6 +50,13 @@ test("a failed installation says so and starts the program again, because its se
 });
 
 // A connection that hangs gives no error by itself.
+test("a message that cannot be shown does not keep the program without its server", async () => {
+  install.mockRejectedValue("no space");
+  message.mockRejectedValue("not allowed");
+  await checkForUpdate();
+  expect(steps).toEqual(["download", "stop", "restart"]);
+});
+
 test("the download has a time limit", async () => {
   await checkForUpdate();
   expect(download.mock.calls[0]![1].timeout).toBeGreaterThan(0);

@@ -29,7 +29,7 @@ export async function checkForUpdate(): Promise<void> {
       // On Windows this program ends here, and the installer starts the new version.
       await update.install();
     } catch (e) {
-      await message(`VibeOps ${update.version} was not installed, you still have ${update.currentVersion}.\n\n${e}`, { title, kind: "error" });
+      await message(`VibeOps ${update.version} was not installed, you still have ${update.currentVersion}.\n\n${e}`, { title, kind: "error" }).catch(() => {});
       if (!stopped) return;
     }
     // On macOS and Linux the new version is in place. After a failed installation the old one needs its server again.

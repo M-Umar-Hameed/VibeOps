@@ -64,6 +64,13 @@ test("the watchdog runs without VBScript, and also where an editor has taken ove
   expect(read("windows/keepalive-remove.ps1")).toContain('"keepalive.js", "keepalive.vbs"');
 });
 
+test("only one VibeOps at a time: the old one lets go before it starts the new one", () => {
+  // start_again (lib.rs) runs in the callback for the end of the program. This library drops its lock before that callback
+  // up to 2.4, and after it from 2.5 on: then the new one finds the old one, ends, and nobody is left. With a newer
+  // version call tauri_plugin_single_instance::destroy(app) at the top of start_again, then change this line.
+  expect(read("Cargo.lock")).toMatch(/name = "tauri-plugin-single-instance"\nversion = "2\.4\./);
+});
+
 test("the autostart is switched on once, and an uninstall forgets that", () => {
   const rust = read("src/lib.rs");
   expect(rust).toContain('once(&dir.join("autostart-set"), || app.autolaunch().enable().is_ok());');

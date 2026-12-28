@@ -227,7 +227,7 @@ export function ListScreen() {
                 : statusQ.data.search === "failed" ? statusRow("Search model", `${statusQ.data.embedder}, not available`, "bg-red-500", statusQ.data.searchError)
                 : statusRow("Search model", statusQ.data.embedder, ok)}
               {statusQ.data.partsLeft > 0 && statusRow("Search index", `${statusQ.data.partsLeft} ${statusQ.data.partsLeft === 1 ? "part" : "parts"} still to be read`, off)}
-              {statusRow("Folder watch", `${statusLabel(statusQ.data.watcher?.status ?? "")} (${statusQ.data.watcher?.indexed} files read)`, statusQ.data.watcher?.status === "running" ? ok : off)}
+              {statusRow("Folder watch", statusQ.data.search === "loading" && statusQ.data.watcher?.status === "stopped" ? "Waits for the search model" : `${statusLabel(statusQ.data.watcher?.status ?? "")} (${statusQ.data.watcher?.indexed} files read)`, statusQ.data.watcher?.status === "running" ? ok : off)}
               {statusRow("Forge", statusQ.data.activeRuns === 1 ? "1 run is active" : `${statusQ.data.activeRuns} runs are active`, ok)}
             </>
           )}

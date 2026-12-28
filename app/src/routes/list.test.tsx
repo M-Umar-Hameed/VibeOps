@@ -292,6 +292,8 @@ test("a click on a stop of the board track filters the table, a second click cle
 
 test.each([
   [{ search: "loading" }, "fake-embedder, loading", "bg-outline-variant", null],
+  // The first start downloads the model, and the folders are read after that.
+  [{ search: "loading", watcher: { status: "stopped", indexed: 0 } }, "Waits for the search model", "bg-outline-variant", null],
   [{ search: "failed", searchError: "no disk space" }, "fake-embedder, not available", "bg-red-500", "no disk space"],
   [{}, "fake-embedder", "bg-green-500", null],
 ])("the Search model row with %j", async (extra, value, dot, title) => {

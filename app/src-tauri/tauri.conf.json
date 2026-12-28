@@ -36,6 +36,7 @@
   },
   "bundle": {
     "active": true,
+    "copyright": "VibeOps, MIT License",
     "createUpdaterArtifacts": true,
     "targets": [
       "nsis",
@@ -57,6 +58,10 @@
     ],
     "windows": {
       "nsis": {
+        "installerIcon": "icons/icon.ico",
+        "uninstallerIcon": "icons/icon.ico",
+        "sidebarImage": "windows/sidebar.bmp",
+        "headerImage": "windows/header.bmp",
         "installerHooks": "windows/hooks.nsh"
       }
     }

@@ -32,11 +32,36 @@ test("every account of a computer has its own watchdog task", () => {
   for (const script of ["keepalive-setup.ps1", "keepalive-remove.ps1"]) expect(read(`windows/${script}`)).toContain('-TaskName "VibeOps $env:USERNAME"');
 });
 
-test("the watchdog looks for the file that Quit writes", () => {
+// Runs the watchdog's own script against stand-ins for what Windows gives it.
+const watch = (now: { quit?: boolean; running?: number }) => {
+  const script = read("windows/keepalive-setup.ps1").split("@'\n")[1]!.split("\n'@")[0]!;
+  const started: unknown[][] = [], asked: string[] = [];
+  const ActiveXObject = function (name: string) {
+    return name === "WScript.Shell"
+      ? { ExpandEnvironmentStrings: (s: string) => s.replace("%LOCALAPPDATA%", "C:\\Users\\O'Brien\\Local"), Run: (...how: unknown[]) => { started.push(how); } }
+      : { FileExists: (path: string) => { asked.push(path); return Boolean(now.quit); } };
+  };
+  const GetObject = (name: string) => { asked.push(name); return { ExecQuery: () => ({ Count: now.running ?? 0 }) }; };
+  new Function("ActiveXObject", "GetObject", "WScript", script)(ActiveXObject, GetObject, { Arguments: () => "C:\\Programs\\VibeOps.exe" });
+  return { started, asked };
+};
+
+test("the watchdog starts a crashed app, but not after Quit and not while the app or an installer runs", () => {
+  expect(watch({}).started).toEqual([['"C:\\Programs\\VibeOps.exe" --minimized', 0, false]]);
+  expect(watch({ running: 1 }).started).toEqual([]);
+  expect(watch({ quit: true }).started).toEqual([]);
+  // The first is the file that Quit writes.
+  expect(watch({}).asked).toEqual(["C:\\Users\\O'Brien\\Local\\VibeOps\\stopped-by-user", "winmgmts:\\\\.\\root\\cimv2"]);
   expect(read("src/lib.rs")).toContain('.join("stopped-by-user")');
-  expect(read("windows/keepalive-setup.ps1")).toContain("\\VibeOps\\stopped-by-user");
-  // With one backslash GetObject fails and the watchdog ends before it starts anything.
-  expect(read("windows/keepalive-setup.ps1")).toContain("winmgmts:\\\\.\\root\\cimv2");
+});
+
+test("the watchdog runs without VBScript, and also where an editor has taken over .js files", () => {
+  const ps = read("windows/keepalive-setup.ps1");
+  expect(ps).toContain("//E:JScript");
+  expect(ps).not.toContain("CreateObject(");
+  // The old task needs the old script until the new one is there.
+  expect(ps.indexOf('"keepalive.vbs"')).toBeGreaterThan(ps.indexOf("Register-ScheduledTask"));
+  expect(read("windows/keepalive-remove.ps1")).toContain('"keepalive.js", "keepalive.vbs"');
 });
 
 test("the autostart is switched on once, and an uninstall forgets that", () => {

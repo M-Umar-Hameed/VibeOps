@@ -1,8 +1,8 @@
 import { build } from "esbuild";
-import { cpSync, mkdirSync, rmSync, readFileSync, mkdtempSync, readdirSync } from "node:fs";
-import { join } from "node:path";
+import { copyFileSync, cpSync, mkdirSync, rmSync, readFileSync, mkdtempSync, readdirSync } from "node:fs";
+import { dirname, join } from "node:path";
 import { tmpdir } from "node:os";
-import { execSync } from "node:child_process";
+import { execFileSync, execSync } from "node:child_process";
 import { stripDeadWeight } from "./prune-platform.mjs";
 
 const outDir = process.argv.includes("--out")
@@ -105,6 +105,20 @@ try {
     }
   }
 } catch { /* package layout changed; the AppImage step will say so */ }
+
+// onnxruntime needs C++ files of Microsoft that a new Windows does not have: without them the search model does not load
+// there, and only exact words are found. Visual Studio brings them for this use, and Rust on Windows needs it anyway.
+if (target === "win-x64" && process.platform === "win32") {
+  const vswhere = join(process.env["ProgramFiles(x86)"], "Microsoft Visual Studio", "Installer", "vswhere.exe");
+  const version = (file) => file.split("\\MSVC\\")[1];
+  const newest = execFileSync(vswhere, ["-products", "*", "-find", "VC\\Redist\\MSVC\\*\\x64\\Microsoft.VC*.CRT\\vcruntime140.dll"], { encoding: "utf8" })
+    .split(/\r?\n/).filter(Boolean).sort((a, b) => version(a).localeCompare(version(b), "en", { numeric: true })).at(-1);
+  if (!newest) throw new Error("build-server: Visual Studio has no C++ redistributable files (VC\\Redist)");
+  for (const name of ["msvcp140", "msvcp140_1", "msvcp140_atomic_wait", "vcruntime140", "vcruntime140_1"]) {
+    copyFileSync(join(dirname(newest), `${name}.dll`), join(onnxBin, "napi-v6", "win32", "x64", `${name}.dll`));
+  }
+  console.log(`added the C++ files ${version(newest).split("\\")[0]}`);
+}
  
 stripDeadWeight(outDir);
 

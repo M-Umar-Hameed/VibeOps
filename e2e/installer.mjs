@@ -119,6 +119,8 @@ async function windows() {
   }
   const installed = ps(`(Get-Item '${exe}').VersionInfo.FileVersion`);
   check(`version ${versionOf(setup)} is installed`, installed === versionOf(setup), installed);
+  // GitHub's machines have these files in Windows itself, a new computer does not.
+  check("the search model brings the C++ files it needs", existsSync(join(app, "resources", "server", "node_modules", "onnxruntime-node", "bin", "napi-v6", "win32", "x64", "vcruntime140.dll")));
   // The server starts helpers of its own under the same name.
   const running = ps("$p = Get-CimInstance Win32_Process; \"$(@($p | Where-Object Name -eq 'VibeOps.exe').Count) $(@($p | Where-Object { $_.Name -eq 'vibeops-server.exe' -and $_.CommandLine -match 'server\\.mjs' }).Count)\"");
   check("one window program and one server run", running === "1 1", running);

@@ -25,6 +25,8 @@ A tag publishes nothing while the tests of the same commit are red on GitHub. Pu
 ## Before the tag: a trial
 `gh workflow run release-build.yml --ref master` tests, builds the packages of all three systems, installs them on real machines (`e2e/installer.mjs`: on Windows the public version and then the update, a crash of the server and of the whole program, a sign-out, removing and installing again) and makes the update file, but publishes nothing. It takes about 25 minutes. The window's code for macOS and Linux is compiled only there, and what the Windows installer does shows only there: the task that starts a crashed program again was never registered from v0.2.0 to v0.3.0.
 
+Sometimes GitHub has no Mac free: it gives the macOS test up after 15 minutes ("not acquired by Runner"), and nothing is published. **Re-run failed jobs** then repeats only that test and publishes; the packages of the run are kept.
+
 ## Before the tag: the update test
 People update from an older version with their data. Try that with two server packages, the last public one and the new one:
 

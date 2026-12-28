@@ -819,8 +819,9 @@ try {
     const cardAfter = page.locator('section[aria-label="Question from the agent"]').first();
     await cardAfter.waitFor({ state: "visible", timeout: 30_000 });
     await cardAfter.locator("button", { hasText: "Allow once" }).click();
+    // The page that was loaded again shows the running turn only after its next look at the server.
+    await until("reload.txt after answering the reloaded card", () => existsSync(join(copyDirFor(home, sid6A), "reload.txt")), 30_000);
     await waitTurnDone(page);
-    if (!existsSync(join(copyDirFor(home, sid6A), "reload.txt"))) return "reload.txt missing after answering reloaded card";
 
     const p2 = await browser.newPage();
     watchPage(p2);
